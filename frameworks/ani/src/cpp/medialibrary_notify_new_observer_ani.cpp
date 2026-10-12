@@ -30,7 +30,6 @@ namespace Media {
 shared_ptr<ChangeInfoTaskWorker> ChangeInfoTaskWorker::changeInfoTaskWorker_{nullptr};
 mutex ChangeInfoTaskWorker::instanceMtx_;
 mutex ChangeInfoTaskWorker::vectorMutex_;
-mutex ChangeInfoTaskWorker::taskInfoMutex_;
 mutex MediaOnNotifyNewObserverAni::clientObserverAnisMutex_;
 
 static const int64_t MAX_NOTIFY_MILLISECONDS = 10;
@@ -199,6 +198,7 @@ bool MediaOnNotifyNewObserverAni::ProcessDbAvailabilityData(NewJsOnChangeCallbac
 
     callbackWrapper.ClientObserverAnis_ = it->second;
     callbackWrapper.observerUriType_ = Notification::NotifyUriType::AVAILABILITY_URI;
+    callbackWrapper.env_ = env_;
     callbackWrapper.etsVm_ = vm_;
 
     auto worker = ChangeInfoTaskWorker::GetInstance();
@@ -536,28 +536,30 @@ static void OnChangeNotifyDetail(NewJsOnChangeCallbackWrapperAni* wrapper)
         ANI_ERR_LOG("AttachCurrentThread fail");
         return;
     }
-    auto ret = ProcessSceneSpecificNotifications(etsEnv, wrapper, mediaChangeInfo);
-    CHECK_AND_RETURN_LOG(ret, "Failed to process scene specific notifications");
-    ani_object buildResult = nullptr;
-    buildResult = HandleObserverUriType(etsEnv, wrapper, mediaChangeInfo);
-    if (buildResult == nullptr) {
-        ANI_ERR_LOG("Failed to build result");
-        return;
-    }
-    if (wrapper->observerUriType_ == Notification::SINGLE_PHOTO_URI ||
-        wrapper->observerUriType_ == Notification::SINGLE_PHOTO_ALBUM_URI) {
-        return;
-    }
-    std::vector<ani_ref> args = { buildResult };
-    for (auto &observer : wrapper->ClientObserverAnis_) {
-        ani_fn_object aniCallback = static_cast<ani_fn_object>(observer->ref_);
-        ani_ref returnVal;
-        ani_status status = etsEnv->FunctionalObject_Call(aniCallback, ARGS_ONE, args.data(), &returnVal);
-        if (status != ANI_OK) {
-            ANI_ERR_LOG("CallJs FunctionalObject_Call fail, status: %{public}d", status);
-            continue;
+    do {
+        if (!ProcessSceneSpecificNotifications(etsEnv, wrapper, mediaChangeInfo)) {
+            ANI_ERR_LOG("Failed to process scene specific notifications");
+            break;
         }
-    }
+        ani_object buildResult = HandleObserverUriType(etsEnv, wrapper, mediaChangeInfo);
+        if (buildResult == nullptr) {
+            ANI_ERR_LOG("Failed to build result");
+            break;
+        }
+        if (wrapper->observerUriType_ == Notification::SINGLE_PHOTO_URI ||
+            wrapper->observerUriType_ == Notification::SINGLE_PHOTO_ALBUM_URI) {
+            break;
+        }
+        std::vector<ani_ref> args = { buildResult };
+        for (auto &observer : wrapper->ClientObserverAnis_) {
+            ani_fn_object aniCallback = static_cast<ani_fn_object>(observer->ref_);
+            ani_ref returnVal;
+            ani_status status = etsEnv->FunctionalObject_Call(aniCallback, ARGS_ONE, args.data(), &returnVal);
+            if (status != ANI_OK) {
+                ANI_ERR_LOG("CallJs FunctionalObject_Call fail, status: %{public}d", status);
+            }
+        }
+    } while (false);
     CHECK_IF_EQUAL(etsVm->DetachCurrentThread() == ANI_OK, "DetachCurrentThread fail");
 }
 
@@ -580,11 +582,9 @@ void MediaOnNotifyNewObserverAni::OnJsCallbackEvent(std::unique_ptr<NewJsOnChang
 
 shared_ptr<ChangeInfoTaskWorker> ChangeInfoTaskWorker::GetInstance()
 {
+    lock_guard<mutex> lockGuard(instanceMtx_);
     if (changeInfoTaskWorker_ == nullptr) {
-        lock_guard<mutex> lockGuard(instanceMtx_);
-        if (changeInfoTaskWorker_ == nullptr) {
-            changeInfoTaskWorker_ = make_shared<ChangeInfoTaskWorker>();
-        }
+        changeInfoTaskWorker_ = make_shared<ChangeInfoTaskWorker>();
     }
     return changeInfoTaskWorker_;
 }
@@ -595,17 +595,16 @@ ChangeInfoTaskWorker::~ChangeInfoTaskWorker() {}
 
 void ChangeInfoTaskWorker::StartWorker()
 {
-    if (!isThreadRunning_.load()) {
-        isThreadRunning_.store(true);
-        std::thread([this]() { this->HandleNotifyTaskPeriod(); }).detach();
-    }
+    bool expected = false;
+    CHECK_AND_RETURN_INFO_LOG(isThreadRunning_.compare_exchange_strong(expected, true),
+        "changeInfo notify worker is running");
+    std::thread([this]() { this->HandleNotifyTaskPeriod(); }).detach();
 }
 
 void ChangeInfoTaskWorker::GetTaskInfos()
 {
     // taskMap key: 注册给服务端的uriType  value: uriType对应的clientObservers_
     map<Notification::NotifyUriType, NewJsOnChangeCallbackWrapperAni> taskMap;
-    lock_guard<mutex> lock(taskInfoMutex_);
     for (const auto& taskInfo : taskInfos_) {
         const auto& clientObservers = taskInfo.ClientObserverAnis_;
         if (clientObservers.empty()) {
@@ -614,8 +613,9 @@ void ChangeInfoTaskWorker::GetTaskInfos()
         Notification::NotifyUriType observerUriType = taskInfo.observerUriType_;
         ani_env *env = taskInfo.env_;
         ani_vm *aniVm {};
-        if (env->GetVM(&aniVm) != ANI_OK) {
+        if (env == nullptr || env->GetVM(&aniVm) != ANI_OK) {
             ANI_ERR_LOG("getVM failed");
+            continue;
         }
 
         if (taskMap.find(observerUriType) == taskMap.end()) {
@@ -679,7 +679,8 @@ bool ChangeInfoTaskWorker::IsRunning()
 
 void ChangeInfoTaskWorker::WaitForTask()
 {
-    if (IsTaskInfosEmpty()) {
+    lock_guard<mutex> lock(vectorMutex_);
+    if (taskInfos_.empty()) {
         isThreadRunning_.store(false);
     }
 }
@@ -704,18 +705,22 @@ void ChangeInfoTaskWorker::HandleTimeoutNotifyTask()
 
 void ChangeInfoTaskWorker::HandleNotifyTask()
 {
-    lock_guard<mutex> lock(vectorMutex_);
-    if (notifyTaskCount_ > START_NOTIFY_TASK_COUNT) {
-        ANI_DEBUG_LOG("taskInfos_ size: %{public}zu, notifyTaskCount_: %{public}d, notifyTaskInfoSize_: %{public}zu",
-            taskInfos_.size(), notifyTaskCount_, notifyTaskInfoSize_);
-        return;
+    NewJsOnChangeCallbackWrapperAni callbackWrapper;
+    {
+        lock_guard<mutex> lock(vectorMutex_);
+        if (notifyTaskCount_ > START_NOTIFY_TASK_COUNT) {
+            ANI_DEBUG_LOG(
+                "taskInfos_ size: %{public}zu, notifyTaskCount_: %{public}d, notifyTaskInfoSize_: %{public}zu",
+                taskInfos_.size(), notifyTaskCount_, notifyTaskInfoSize_);
+            return;
+        }
+        if (taskInfos_.empty()) {
+            ANI_INFO_LOG("taskInfos_ is empty");
+            return;
+        }
+        callbackWrapper = taskInfos_.front();
+        taskInfos_.erase(taskInfos_.begin());
     }
-    if (taskInfos_.empty()) {
-        ANI_INFO_LOG("taskInfos_ is empty");
-        return;
-    }
-    NewJsOnChangeCallbackWrapperAni callbackWrapper = taskInfos_.front();
-    taskInfos_.erase(taskInfos_.begin());
     MediaOnNotifyNewObserverAni::ReadyForCallbackEvent(callbackWrapper);
 }
 

@@ -107,6 +107,10 @@ napi_value TransferUtils::CreateFetchFileResult(napi_env env, std::unique_ptr<Fe
 
 FetchResType TransferUtils::GetFetchResType(FetchFileResultNapi* fileResult)
 {
+    if (fileResult == nullptr) {
+        NAPI_ERR_LOG("FetchFileResultNapi is null.");
+        return FetchResType::TYPE_FILE;
+    }
     return fileResult->GetFetchResType();
 }
 std::shared_ptr<FetchResult<FileAsset>> TransferUtils::GetFetchFileResultObject(FetchFileResultNapi* fileResult)
@@ -205,8 +209,9 @@ TransferUtils::TransferSharedPtr GetPhotoAlbumInstance(PhotoAlbumNapi* napiPhoto
 napi_value CreateFetchFileResultFileAsset(napi_env env, TransferUtils::TransferSharedPtr transferPtr)
 {
     NAPI_INFO_LOG("%{public}s Called", __func__);
+    CHECK_COND_RET(transferPtr.fetchFileResultPtr != nullptr, nullptr, "fileResult is null");
     std::unique_ptr<FetchResult<FileAsset>> fileResult =
-        std::unique_ptr<FetchResult<FileAsset>>(transferPtr.fetchFileResultPtr);
+        std::make_unique<FetchResult<FileAsset>>(*transferPtr.fetchFileResultPtr);
     CHECK_COND_RET(fileResult != nullptr, nullptr, "fileResult is null");
     return TransferUtils::CreateFetchFileResult(env, fileResult);
 }
@@ -214,8 +219,9 @@ napi_value CreateFetchFileResultFileAsset(napi_env env, TransferUtils::TransferS
 napi_value CreateFetchFileResultAlbumAsset(napi_env env, TransferUtils::TransferSharedPtr transferPtr)
 {
     NAPI_INFO_LOG("%{public}s Called", __func__);
+    CHECK_COND_RET(transferPtr.fetchAlbumResultPtr != nullptr, nullptr, "fileResult is null");
     std::unique_ptr<FetchResult<AlbumAsset>> fileResult =
-        std::unique_ptr<FetchResult<AlbumAsset>>(transferPtr.fetchAlbumResultPtr);
+        std::make_unique<FetchResult<AlbumAsset>>(*transferPtr.fetchAlbumResultPtr);
     CHECK_COND_RET(fileResult != nullptr, nullptr, "fileResult is null");
     return TransferUtils::CreateFetchFileResult(env, fileResult);
 }
@@ -223,8 +229,9 @@ napi_value CreateFetchFileResultAlbumAsset(napi_env env, TransferUtils::Transfer
 napi_value CreateFetchFileResultPhotoAlbum(napi_env env, TransferUtils::TransferSharedPtr transferPtr)
 {
     NAPI_INFO_LOG("%{public}s Called", __func__);
+    CHECK_COND_RET(transferPtr.fetchPhotoAlbumPtr != nullptr, nullptr, "fileResult is null");
     std::unique_ptr<FetchResult<PhotoAlbum>> fileResult =
-        std::unique_ptr<FetchResult<PhotoAlbum>>(transferPtr.fetchPhotoAlbumPtr);
+        std::make_unique<FetchResult<PhotoAlbum>>(*transferPtr.fetchPhotoAlbumPtr);
     CHECK_COND_RET(fileResult != nullptr, nullptr, "fileResult is null");
     return TransferUtils::CreateFetchFileResult(env, fileResult);
 }
@@ -232,8 +239,9 @@ napi_value CreateFetchFileResultPhotoAlbum(napi_env env, TransferUtils::Transfer
 napi_value CreateFetchFileResultSmartAlbumAsset(napi_env env, TransferUtils::TransferSharedPtr transferPtr)
 {
     NAPI_INFO_LOG("%{public}s Called", __func__);
+    CHECK_COND_RET(transferPtr.fetchSmartAlbumResultPtr != nullptr, nullptr, "fileResult is null");
     std::unique_ptr<FetchResult<SmartAlbumAsset>> fileResult =
-        std::unique_ptr<FetchResult<SmartAlbumAsset>>(transferPtr.fetchSmartAlbumResultPtr);
+        std::make_unique<FetchResult<SmartAlbumAsset>>(*transferPtr.fetchSmartAlbumResultPtr);
     CHECK_COND_RET(fileResult != nullptr, nullptr, "fileResult is null");
     return TransferUtils::CreateFetchFileResult(env, fileResult);
 }
@@ -242,8 +250,9 @@ napi_value CreateFetchFileResultPhotoAssetCustomRecord(napi_env env,
     TransferUtils::TransferSharedPtr transferPtr)
 {
     NAPI_INFO_LOG("%{public}s Called", __func__);
+    CHECK_COND_RET(transferPtr.fetchPhotoAssetCustomRecordPtr != nullptr, nullptr, "fileResult is null");
     std::unique_ptr<FetchResult<PhotoAssetCustomRecord>> fileResult =
-        std::unique_ptr<FetchResult<PhotoAssetCustomRecord>>(transferPtr.fetchPhotoAssetCustomRecordPtr);
+        std::make_unique<FetchResult<PhotoAssetCustomRecord>>(*transferPtr.fetchPhotoAssetCustomRecordPtr);
     CHECK_COND_RET(fileResult != nullptr, nullptr, "fileResult is null");
     return TransferUtils::CreateFetchFileResult(env, fileResult);
 }
@@ -251,8 +260,9 @@ napi_value CreateFetchFileResultPhotoAssetCustomRecord(napi_env env,
 napi_value CreateFetchFileResultAlbumOrder(napi_env env, TransferUtils::TransferSharedPtr transferPtr)
 {
     NAPI_INFO_LOG("%{public}s Called", __func__);
+    CHECK_COND_RET(transferPtr.fetchAlbumOrderPtr != nullptr, nullptr, "fileResult is null");
     std::unique_ptr<FetchResult<AlbumOrder>> fileResult =
-        std::unique_ptr<FetchResult<AlbumOrder>>(transferPtr.fetchAlbumOrderPtr);
+        std::make_unique<FetchResult<AlbumOrder>>(*transferPtr.fetchAlbumOrderPtr);
     CHECK_COND_RET(fileResult != nullptr, nullptr, "fileResult is null");
     return TransferUtils::CreateFetchFileResult(env, fileResult);
 }

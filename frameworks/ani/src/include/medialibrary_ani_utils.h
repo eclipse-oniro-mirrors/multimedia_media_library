@@ -190,12 +190,13 @@ enum HiddenPhotosDisplayMode {
     ALBUMS_MODE = 1
 };
 
-typedef union ColumnUnion {
-    ~ColumnUnion() {}
+typedef struct ColumnUnion {
     std::string sval_;
-    int ival_;
-    int64_t lval_;
-    double dval_;
+    union {
+        int ival_;
+        int64_t lval_;
+        double dval_;
+    };
 } ColumnUnion;
 
 struct RowObject;
@@ -324,12 +325,15 @@ public:
     static ani_status MakeAniRecordObject(ani_env *env, ani_object &aniObj);
 
     static ani_status GetUint32Array(ani_env *env, ani_object arg, std::vector<uint32_t> &array);
-    static ani_status GetInt32Array(ani_env *env, ani_object arg, std::vector<int32_t> &array);
+    static ani_status GetInt32Array(ani_env *env, ani_object arg, std::vector<int32_t> &array,
+        size_t maxCount = 0);
     static ani_status ToAniInt32Array(ani_env *env, const std::vector<uint32_t> &array, ani_object &aniArray);
     static ani_status ToAniNumberArray(ani_env *env, const std::vector<int32_t> &array, ani_object &aniArray);
-    static ani_status GetStringArray(ani_env *env, ani_object arg, std::vector<std::string> &array);
+    static ani_status GetStringArray(ani_env *env, ani_object arg, std::vector<std::string> &array,
+        size_t maxCount = 0);
     static ani_status ToAniStringArray(ani_env *env, const std::vector<std::string> &array, ani_object &aniArray);
-    static ani_status GetObjectArray(ani_env *env, ani_object arg, std::vector<ani_object> &array);
+    static ani_status GetObjectArray(ani_env *env, ani_object arg, std::vector<ani_object> &array,
+        size_t maxCount = 0);
     static ani_status ToAniMap(ani_env *env, const std::map<std::string, std::string> &map, ani_object &aniMap);
     static ani_status MakeAniArray(ani_env* env, uint32_t size, ani_object &aniArray, ani_method &setMethod);
     static ani_status GetAniValueArray(ani_env *env, ani_object arg, vector<ani_object> &array);
@@ -339,7 +343,7 @@ public:
     static ani_status GetProperty(ani_env *env, ani_object arg, const std::string &propName, std::string &propValue);
     static ani_status GetProperty(ani_env *env, ani_object arg, const std::string &propName, ani_object &propObj);
     static ani_status GetArrayProperty(ani_env *env, ani_object arg, const std::string &propName,
-        std::vector<std::string> &array);
+        std::vector<std::string> &array, size_t maxCount = 0);
 
     static ani_status GetUriArrayFromAssets(ani_env *env, ani_object arg, std::vector<std::string> &array);
     static ani_status GetArrayFromAssets(ani_env *env, ani_object arg, std::vector<std::shared_ptr<FileAsset>> &array);

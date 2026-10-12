@@ -23,7 +23,8 @@ MediaChangeRequestAni* MediaChangeRequestAni::Unwrap(ani_env *env, ani_object an
 {
     CHECK_COND_RET(env != nullptr, nullptr, "env is nullptr");
     ani_long nativeHandle;
-    if (ANI_OK != env->Object_GetFieldByName_Long(aniObject, "nativeHandle", &nativeHandle)) {
+    if (ANI_OK != env->Object_GetFieldByName_Long(aniObject, "nativeHandle", &nativeHandle) || nativeHandle == 0) {
+        ANI_ERR_LOG("Failed to get nativeHandle");
         return nullptr;
     }
     return reinterpret_cast<MediaChangeRequestAni*>(nativeHandle);

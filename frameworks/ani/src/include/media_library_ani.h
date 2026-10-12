@@ -160,13 +160,33 @@ public:
 
 class MediaOnNotifyObserver : public DataShare::DataShareObserver {
 public:
-    MediaOnNotifyObserver(const ChangeListenerAni &listObj, std::string uri, ani_ref ref) : listObj_(listObj)
+    MediaOnNotifyObserver(const ChangeListenerAni &listObj, std::string uri, ani_ref ref, ani_env *env)
+        : listObj_(listObj), env_(env)
     {
         uri_ = uri;
         ref_ = ref;
+        if (env_ == nullptr || env_->GetVM(&vm_) != ANI_OK) {
+            vm_ = nullptr;
+        }
     }
 
-    ~MediaOnNotifyObserver() = default;
+    ~MediaOnNotifyObserver()
+    {
+        if (vm_ != nullptr && ref_ != nullptr) {
+            ani_env *cleanupEnv = nullptr;
+            bool attached = false;
+            if (vm_->GetEnv(ANI_VERSION_1, &cleanupEnv) != ANI_OK || cleanupEnv == nullptr) {
+                attached = vm_->AttachCurrentThread(nullptr, ANI_VERSION_1, &cleanupEnv) == ANI_OK;
+            }
+            if (cleanupEnv != nullptr) {
+                cleanupEnv->GlobalReference_Delete(ref_);
+                if (attached) {
+                    vm_->DetachCurrentThread();
+                }
+            }
+            ref_ = nullptr;
+        }
+    }
 
     void OnChange(const ChangeInfo &changeInfo) override
     {
@@ -178,6 +198,8 @@ public:
     ChangeListenerAni listObj_;
     std::string uri_;
     ani_ref ref_;
+    ani_env *env_ = nullptr;
+    ani_vm *vm_ = nullptr;
 };
 
 class MediaLibraryAni {

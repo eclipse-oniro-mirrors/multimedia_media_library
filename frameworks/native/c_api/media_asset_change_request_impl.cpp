@@ -15,6 +15,7 @@
 
 #include "media_asset_change_request_impl.h"
 
+#include <cinttypes>
 #include <fcntl.h>
 #include <sys/sendfile.h>
 #include "securec.h"
@@ -568,6 +569,9 @@ int32_t MediaAssetChangeRequestImpl::SendFile(const OHOS::UniqueFd& srcFd, const
         CHECK_AND_RETURN_RET_LOG(sent >= 0, sent,
             "Failed to sendfile with errno=%{public}d, srcFd=%{public}d, destFd=%{public}d",
             errno, srcFd.Get(), destFd.Get());
+        CHECK_AND_RETURN_RET_LOG(sent != 0, E_ERR,
+            "sendfile returned 0, source may be truncated (TOCTOU). offset=%{public}" PRId64
+            ", fileSize=%{public}" PRId64, static_cast<int64_t>(offset), static_cast<int64_t>(fileSize));
     }
 
     return E_OK;

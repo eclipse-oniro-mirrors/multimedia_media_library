@@ -17,6 +17,7 @@
 
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <charconv>
 
 #include "map_operation_flag.h"
 #include "media_file_utils.h"
@@ -38,6 +39,12 @@ std::mutex MediaLibraryFormMapOperations::mutex_;
 const string MEDIA_LIBRARY_PROXY_URI = "datashareproxy://com.ohos.medialibrary.medialibrarydata";
 const string MEDIA_LIBRARY_PROXY_DATA_URI = "datashareproxy://com.ohos.medialibrary.medialibrarydata/image_data";
 const string MEDIA_LIBRARY_PROXY_IMAGE_URI = "datashareproxy://com.ohos.medialibrary.medialibrarydata/image_uri";
+
+static bool ParseFormId(const std::string &formId, int64_t &value)
+{
+    auto [ptr, ec] = std::from_chars(formId.data(), formId.data() + formId.size(), value);
+    return ec == std::errc() && ptr == formId.data() + formId.size();
+}
 const string NO_PICTURES = "";
 constexpr int32_t MAX_THUMBNAIL_FILE_SIZE = 10 * 1024 * 1024; // 缩略图文件最大不超过10MB
 
@@ -118,8 +125,9 @@ void MediaLibraryFormMapOperations::GetFormMapFormId(const string &uri, vector<i
             MEDIA_WARN_LOG("invalid formId: %{public}s", formId.c_str());
             continue;
         }
-        if (GetStringVal(FormMap::FORMMAP_URI, queryResult) == uri) {
-            formIds.push_back(std::stoll(formId));
+        int64_t formIdValue = 0;
+        if (GetStringVal(FormMap::FORMMAP_URI, queryResult) == uri && ParseFormId(formId, formIdValue)) {
+            formIds.push_back(formIdValue);
         }
     }
 }
@@ -148,8 +156,9 @@ void MediaLibraryFormMapOperations::GetFormIdsByUris(const vector<string> &notif
             continue;
         }
         string uri = GetStringVal(FormMap::FORMMAP_URI, queryResult);
-        if (std::count(notifyUris.begin(), notifyUris.end(), uri) > 0) {
-            formIds.push_back(std::stoll(formId));
+        int64_t formIdValue = 0;
+        if (std::count(notifyUris.begin(), notifyUris.end(), uri) > 0 && ParseFormId(formId, formIdValue)) {
+            formIds.push_back(formIdValue);
         }
     }
     queryResult->Close();
@@ -305,9 +314,10 @@ int32_t MediaLibraryFormMapOperations::HandleStoreFormIdOperation(MediaLibraryCo
         MediaFileUri mediaUri(uri);
         CHECK_AND_RETURN_RET_LOG(MediaLibraryFormMapOperations::CheckQueryIsInDb(OperationObject::UFM_PHOTO,
             mediaUri.GetFileId()), E_GET_PRAMS_FAIL, "the fileId is not exist");
-        CHECK_AND_RETURN_RET_LOG(MediaLibraryDataManagerUtils::IsNumber(formId),
+        int64_t formIdValue = 0;
+        CHECK_AND_RETURN_RET_LOG(MediaLibraryDataManagerUtils::IsNumber(formId) && ParseFormId(formId, formIdValue),
             E_GET_PRAMS_FAIL, "invalid formId: %{public}s", formId.c_str());
-        vector<int64_t> formIds = { std::stoll(formId) };
+        vector<int64_t> formIds = { formIdValue };
         MediaLibraryFormMapOperations::PublishedChange(uri, formIds, true);
     }
     if (MediaLibraryFormMapOperations::CheckQueryIsInDb(OperationObject::PAH_FORM_MAP, formId)) {

@@ -68,10 +68,11 @@ static std::vector<std::string> SplitUriString(const std::string& str, char deli
     return elements;
 }
 
-static int32_t CheckFile(std::shared_ptr<MediaLibraryRdbStore> &rdbStore, std::string fileId)
+static int32_t CheckFile(std::shared_ptr<MediaLibraryRdbStore> &rdbStore, const std::string &fileId)
 {
-    std::string queryFileIdExist = "SELECT dirty, sync_status FROM Photos WHERE file_id = " + fileId;
-    std::shared_ptr<NativeRdb::ResultSet> resultSet = rdbStore->QuerySql(queryFileIdExist);
+    const std::string queryFileIdExist = "SELECT dirty, sync_status FROM Photos WHERE file_id = ?";
+    const std::vector<std::string> queryArgs = { fileId };
+    std::shared_ptr<NativeRdb::ResultSet> resultSet = rdbStore->QuerySql(queryFileIdExist, queryArgs);
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, false, "Query not match data fails");
     int columnIndex =  0;
     int32_t dirtyType = -1;

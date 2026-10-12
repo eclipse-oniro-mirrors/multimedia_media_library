@@ -112,7 +112,7 @@ private:
     bool isCharging_ {false};
     bool isDeviceTemperatureProper_{false};
     static bool isWifiConnected_;
-    static bool currentStatus_;
+    static std::atomic_bool currentStatus_;
     static bool checkCriticalTypeStatus_;
     bool thumbnailBgGenerationStatus_{false};
     bool checkInLakeStatus_{false};

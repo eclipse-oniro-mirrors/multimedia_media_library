@@ -206,11 +206,14 @@ ani_object AlbumOrderAni::AlbumOrderAniConstructor(ani_env *env, const AniAlbumO
     AlbumOrderAttributes attrs;
     CHECK_COND_RET(GetAlbumOrderAttributes(env, obj, attrs) == ANI_OK, nullptr, "GetAlbumOrderAttributes fail");
     ani_object albumHandle { nullptr };
+    auto nativeObject = obj.get();
     CHECK_COND_RET(env->Object_New(opt.cls, opt.ctor, &albumHandle,
-        reinterpret_cast<ani_long>(obj.get())) == ANI_OK, nullptr, "New AlbumOrderHandle fail");
-    (void)obj.release();
-    CHECK_COND_RET(BindAniAttributes(env, opt, albumHandle, attrs) == ANI_OK,
-        nullptr, "AlbumOrder BindAniAttributes fail");
+        reinterpret_cast<ani_long>(nativeObject)) == ANI_OK, nullptr, "New AlbumOrderHandle fail");
+    obj.release();
+    if (BindAniAttributes(env, opt, albumHandle, attrs) != ANI_OK) {
+        delete nativeObject;
+        return nullptr;
+    }
     return albumHandle;
 }
 

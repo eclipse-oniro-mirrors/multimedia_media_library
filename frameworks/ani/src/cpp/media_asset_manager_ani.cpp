@@ -122,8 +122,7 @@ static AssetHandler* CreateAssetHandler(ani_env *env, unique_ptr<MediaAssetManag
     AssetHandler *assetHandler =
         new AssetHandler(etsVm, context->photoId, context->requestId, context->photoUri, handler, func);
     CHECK_COND_RET(assetHandler != nullptr, nullptr, "assetHandler is null");
-    ANI_DEBUG_LOG("[AssetHandler create] photoId: %{public}s, requestId: %{public}s, uri: %{public}s",
-        context->photoId.c_str(), context->requestId.c_str(), context->photoUri.c_str());
+    ANI_DEBUG_LOG("[AssetHandler create] request created");
     return assetHandler;
 }
 
@@ -146,9 +145,20 @@ static void DeleteProcessHandlerSafe(ProgressHandler *handler, ani_env *env)
     if (handler == nullptr) {
         return;
     }
-    if (handler->progressRef != nullptr && env != nullptr) {
-        env->GlobalReference_Delete(handler->progressRef);
+    if (handler->progressRef != nullptr) {
+        ani_env *cleanupEnv = env;
+        bool attached = false;
+        if (cleanupEnv == nullptr && handler->etsVm != nullptr &&
+            handler->etsVm->AttachCurrentThread(nullptr, ANI_VERSION_1, &cleanupEnv) == ANI_OK) {
+            attached = true;
+        }
+        if (cleanupEnv != nullptr) {
+            cleanupEnv->GlobalReference_Delete(handler->progressRef);
+        }
         handler->progressRef = nullptr;
+        if (attached) {
+            handler->etsVm->DetachCurrentThread();
+        }
     }
     delete handler;
     handler = nullptr;
@@ -846,8 +856,6 @@ void MediaAssetManagerAni::SendFile(ani_env *env, int srcFd, int destFd, ani_obj
         return;
     }
     if (sendfile(destFd, srcFd, nullptr, fileSize) == -1) {
-        close(srcFd);
-        close(destFd);
         MediaLibraryAniUtils::ToAniBooleanObject(env, false, result);
         ANI_ERR_LOG("send file failed, %{public}d", errno);
         return;
@@ -859,12 +867,19 @@ int32_t MediaAssetManagerAni::GetFdFromSandBoxUri(const std::string &sandBoxUri)
 {
     AppFileService::ModuleFileUri::FileUri destUri(sandBoxUri);
     string destPath = destUri.GetRealPath();
+    if (destPath.empty() || destPath.find("..") != std::string::npos) {
+        ANI_DEBUG_LOG("Invalid sandbox path");
+        return E_ERR;
+    }
+    string absDestPath;
+    if (MediaFileUtils::IsFileExists(destPath) && !PathToRealPath(destPath, absDestPath)) {
+        return E_ERR;
+    }
     if (!MediaFileUtils::IsFileExists(destPath) && !MediaFileUtils::CreateFile(destPath)) {
         ANI_DEBUG_LOG("Create empty dest file in sandbox failed, path:%{private}s", destPath.c_str());
         return E_ERR;
     }
-    string absDestPath;
-    if (destPath.find("..") != std::string::npos || !PathToRealPath(destPath, absDestPath)) {
+    if (!PathToRealPath(destPath, absDestPath)) {
         ANI_DEBUG_LOG("PathToRealPath failed, path:%{private}s", destPath.c_str());
         return E_ERR;
     }
@@ -1347,18 +1362,21 @@ void MultiStagesTaskObserver::OnChange(const ChangeInfo &changeInfo)
             uriString = uriString.substr(0, index);
         }
 
-        std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
-        if (inProcessUriMap.find(uriString) == inProcessUriMap.end()) {
-            ANI_INFO_LOG("current uri does not in process, uri: %{public}s", uriString.c_str());
-            return;
+        std::vector<AssetHandler*> assetHandlers;
+        {
+            std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
+            if (inProcessUriMap.find(uriString) == inProcessUriMap.end()) {
+                ANI_INFO_LOG("current uri does not in process, uri: %{public}s", uriString.c_str());
+                return;
+            }
+            for (const auto &handler : inProcessUriMap[uriString]) {
+                if (handler.second != nullptr) {
+                    assetHandlers.push_back(handler.second);
+                    DeleteRecordNoLock(handler.second->requestUri, handler.second->requestId);
+                }
+            }
         }
-        std::map<std::string, AssetHandler*> assetHandlers = inProcessUriMap[uriString];
-        for (auto handler : assetHandlers) {
-            DeleteRecordNoLock(handler.second->requestUri, handler.second->requestId);
-        }
-        for (auto handler : assetHandlers) {
-            auto assetHandler = handler.second;
-            CHECK_NULL_PTR_RETURN_VOID(assetHandler, "assetHandler is nullptr");
+        for (auto assetHandler : assetHandlers) {
             if (uriHightemp.find(HIGH_TEMPERATURE) != std::string::npos) {
                 ANI_INFO_LOG("OnChange receive high_temperature");
                 assetHandler->isError = true;
@@ -1876,7 +1894,6 @@ static bool IsFastRequestCanceled(const std::string &requestId, std::string &pho
 static bool IsMapRecordCanceled(const std::string &requestId, std::string &photoId, ani_env *env)
 {
     AssetHandler *assetHandler = nullptr;
-    std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
     if (!IsInProcessInMapRecord(requestId, assetHandler)) {
         ANI_ERR_LOG("requestId(%{public}s) not in progress.", requestId.c_str());
         return false;
@@ -1928,7 +1945,10 @@ void MediaAssetManagerAni::CancelRequest(ani_env *env, [[maybe_unused]] ani_clas
         OHOS_INVALID_PARAM_CODE);
     std::string photoId = "";
     bool hasFastRequestInProcess = IsFastRequestCanceled(requestId, photoId);
-    bool hasMapRecordInProcess = IsMapRecordCanceled(requestId, photoId, env);
+    bool hasMapRecordInProcess = false;
+    if (!hasFastRequestInProcess) {
+        hasMapRecordInProcess = IsMapRecordCanceled(requestId, photoId, env);
+    }
     if (hasFastRequestInProcess || hasMapRecordInProcess) {
         unique_ptr<MediaAssetManagerAniContext> aniContext = make_unique<MediaAssetManagerAniContext>();
         CHECK_NULL_PTR_RETURN_VOID(aniContext, "aniContext is nullptr");

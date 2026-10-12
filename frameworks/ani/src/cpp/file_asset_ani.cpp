@@ -15,7 +15,9 @@
 #define MLOG_TAG "FileAssetAni"
 
 #include "file_asset_ani.h"
+#include <cmath>
 #include <fcntl.h>
+#include <limits>
 #include <sys/stat.h>
 #include <unordered_map>
 #include "access_token.h"
@@ -81,6 +83,10 @@ namespace {
 using DataSharePredicates = OHOS::DataShare::DataSharePredicates;
 using DataShareValuesBucket = OHOS::DataShare::DataShareValuesBucket;
 using DataShareResultSet = OHOS::DataShare::DataShareResultSet;
+
+constexpr int32_t MAX_OPEN_MODE_LENGTH = 32;
+constexpr int32_t MAX_THUMBNAIL_DIMENSION = 4096;
+constexpr size_t MAX_EXIF_JSON_SIZE = 1024 * 1024;
 
 const std::array fileAssetAniMethods = {
     ani_native_function {"set", nullptr, reinterpret_cast<void *>(FileAssetAni::Set)},
@@ -391,28 +397,11 @@ FileAssetAni* FileAssetAni::Unwrap(ani_env *env, ani_object object)
     return reinterpret_cast<FileAssetAni*>(fileAsset);
 }
 
-void FileAssetAni::Set(ani_env *env, ani_object object, ani_string member, ani_string value)
+static void SetFileAssetMemberByType(ani_env *env, const std::shared_ptr<FileAsset> &fileAssetPtr,
+    ResultNapiType resultNapiType, const string &memberStr, const string &valueStr)
 {
     CHECK_NULL_PTR_RETURN_VOID(env, "env is null");
-    auto fileAssetAni = Unwrap(env, object);
-    if (fileAssetAni == nullptr || fileAssetAni->fileAssetPtr == nullptr) {
-        ANI_ERR_LOG("fileAssetAni is nullptr");
-        return;
-    }
-
-    std::string memberStr;
-    MediaLibraryAniUtils::GetString(env, member, memberStr);
-    std::string valueStr;
-    MediaLibraryAniUtils::GetString(env, value, valueStr);
-
-    std::shared_ptr<FileAsset> fileAssetPtr = fileAssetAni->fileAssetPtr;
     CHECK_NULL_PTR_RETURN_VOID(fileAssetPtr, "fileAssetPtr is null");
-    if (fileAssetPtr->GetIsShared() == static_cast<int32_t>(PhotoSharedType::SHARED)) {
-        AniError::ThrowError(env, OHOS_INVALID_PARAM_CODE,
-            "This operation is not supported for assets in shared albums");
-        return;
-    }
-    ResultNapiType resultNapiType = fileAssetPtr->GetResultNapiType();
     ANI_INFO_LOG("fileAsset set key: %{public}s, value: %{public}s, type: %{public}d",
         memberStr.c_str(), valueStr.c_str(), resultNapiType);
     if (resultNapiType == ResultNapiType::TYPE_PHOTOACCESS_HELPER) {
@@ -441,6 +430,31 @@ void FileAssetAni::Set(ani_env *env, ani_object object, ani_string member, ani_s
         ANI_ERR_LOG("invalid resultNapiType");
         AniError::ThrowError(env, JS_E_FILE_KEY);
     }
+}
+
+void FileAssetAni::Set(ani_env *env, ani_object object, ani_string member, ani_string value)
+{
+    CHECK_NULL_PTR_RETURN_VOID(env, "env is null");
+    auto fileAssetAni = Unwrap(env, object);
+    if (fileAssetAni == nullptr || fileAssetAni->fileAssetPtr == nullptr) {
+        ANI_ERR_LOG("fileAssetAni is nullptr");
+        return;
+    }
+
+    std::string memberStr;
+    MediaLibraryAniUtils::GetString(env, member, memberStr);
+    std::string valueStr;
+    MediaLibraryAniUtils::GetString(env, value, valueStr);
+
+    std::shared_ptr<FileAsset> fileAssetPtr = fileAssetAni->fileAssetPtr;
+    CHECK_NULL_PTR_RETURN_VOID(fileAssetPtr, "fileAssetPtr is null");
+    if (fileAssetPtr->GetIsShared() == static_cast<int32_t>(PhotoSharedType::SHARED)) {
+        AniError::ThrowError(env, OHOS_INVALID_PARAM_CODE,
+            "This operation is not supported for assets in shared albums");
+        return;
+    }
+    ResultNapiType resultNapiType = fileAssetPtr->GetResultNapiType();
+    SetFileAssetMemberByType(env, fileAssetPtr, resultNapiType, memberStr, valueStr);
 }
 
 static int32_t CheckSystemApiKeys(ani_env *env, const string &key)
@@ -493,14 +507,14 @@ static ani_object HandleDateTransitionKey(ani_env *env, const string &key, const
     CHECK_COND_RET(env != nullptr, nullptr, "env is nullptr");
     CHECK_COND_RET(fileAssetPtr != nullptr, nullptr, "fileAssetPtr is nullptr");
     ani_object aniResult = nullptr;
-    if (fileAssetPtr->GetMemberMap().count(key) == 0) {
+    std::variant<int32_t, int64_t, std::string, double> memberValue;
+    if (!fileAssetPtr->GetMemberValue(key, memberValue)) {
         AniError::ThrowError(env, JS_E_FILE_KEY);
         return aniResult;
     }
 
-    auto m = fileAssetPtr->GetMemberMap().at(key);
-    if (m.index() == MEMBER_TYPE_INT64) {
-        int64_t val = get<int64_t>(m);
+    if (memberValue.index() == MEMBER_TYPE_INT64) {
+        int64_t val = get<int64_t>(memberValue);
         MediaLibraryAniUtils::ToAniLongObject(env, val, aniResult);
     } else {
         AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
@@ -552,7 +566,7 @@ static void UpdateDetailTimeByDateTaken(ani_env *env, const shared_ptr<FileAsset
         ANI_ERR_LOG("Failed to modify detail time, err: %{public}d", changedRows);
         AniError::ThrowError(env, JS_INNER_FAIL);
     } else {
-        ANI_INFO_LOG("success to modify detial time, detailTime: %{public}s, dateTaken: %{public}" PRId64,
+        ANI_INFO_LOG("success to modify detial time, detailTime: %{private}s, dateTaken: %{private}" PRId64,
             detailTime.c_str(), dateTaken);
     }
 }
@@ -597,9 +611,9 @@ static ani_object HandleGettingDetailTimeKey(ani_env *env, const shared_ptr<File
     CHECK_COND_RET(env != nullptr, nullptr, "env is nullptr");
     CHECK_COND_RET(fileAssetPtr != nullptr, nullptr, "enfileAssetPtrv is nullptr");
     ani_object aniResult = nullptr;
-    CHECK_COND_RET(fileAssetPtr->GetMemberMap().count(PhotoColumn::PHOTO_DETAIL_TIME) > 0, nullptr,
+    std::variant<int32_t, int64_t, std::string, double> detailTimeValue;
+    CHECK_COND_RET(fileAssetPtr->GetMemberValue(PhotoColumn::PHOTO_DETAIL_TIME, detailTimeValue), nullptr,
         "MemberMap is not have PHOTO_DETAIL_TIME");
-    auto detailTimeValue = fileAssetPtr->GetMemberMap().at(PhotoColumn::PHOTO_DETAIL_TIME);
     if (detailTimeValue.index() == MEMBER_TYPE_STRING && !get<string>(detailTimeValue).empty()) {
         ani_string aniDetailTime {};
         MediaLibraryAniUtils::ToAniString(env, get<string>(detailTimeValue), aniDetailTime);
@@ -663,7 +677,8 @@ ani_object FileAssetAni::Get(ani_env *env, ani_object object, ani_string member)
         return HandleDateTransitionKey(env, DATE_TRANSITION_MAP.at(inputKey), fileAssetPtr);
     }
 
-    if (fileAssetPtr->GetMemberMap().count(inputKey) == 0) {
+    std::variant<int32_t, int64_t, std::string, double> memberValue;
+    if (!fileAssetPtr->GetMemberValue(inputKey, memberValue)) {
         AniError::ThrowError(env, JS_E_FILE_KEY);
         return aniResult;
     }
@@ -674,16 +689,15 @@ ani_object FileAssetAni::Get(ani_env *env, ani_object object, ani_string member)
     if (inputKey == PhotoColumn::PHOTO_DETAIL_TIME) {
         return HandleGettingDetailTimeKey(env, fileAssetPtr);
     }
-    auto m = fileAssetPtr->GetMemberMap().at(inputKey);
-    if (m.index() == MEMBER_TYPE_STRING) {
+    if (memberValue.index() == MEMBER_TYPE_STRING) {
         ani_string aniString {};
-        MediaLibraryAniUtils::ToAniString(env, std::get<std::string>(m), aniString);
+        MediaLibraryAniUtils::ToAniString(env, std::get<std::string>(memberValue), aniString);
         return reinterpret_cast<ani_object>(aniString);
-    } else if (m.index() == MEMBER_TYPE_INT32) {
-        int32_t val = std::get<int32_t>(m);
+    } else if (memberValue.index() == MEMBER_TYPE_INT32) {
+        int32_t val = std::get<int32_t>(memberValue);
         MediaLibraryAniUtils::ToAniIntObject(env, val, aniResult);
-    } else if (m.index() == MEMBER_TYPE_INT64) {
-        int64_t val = GetCompatDate(inputKey, get<int64_t>(m));
+    } else if (memberValue.index() == MEMBER_TYPE_INT64) {
+        int64_t val = GetCompatDate(inputKey, get<int64_t>(memberValue));
         MediaLibraryAniUtils::ToAniLongObject(env, val, aniResult);
     } else {
         AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
@@ -798,7 +812,10 @@ static bool CheckDisplayNameInCommitModify(unique_ptr<FileAssetContext> &context
             }
         }
     } else {
-        if (MediaFileUtils::CheckTitleCompatible(context->objectPtr->GetTitle()) != E_OK) {
+        constexpr size_t maxCommitTitleLength = 255;
+        const string &title = context->objectPtr->GetTitle();
+        if (title.size() > maxCommitTitleLength ||
+            MediaFileUtils::CheckTitleCompatible(title) != E_OK) {
             context->error = JS_E_DISPLAYNAME;
             return false;
         }
@@ -993,7 +1010,10 @@ ani_double FileAssetAni::PhotoAccessHelperOpen(ani_env *env, ani_object object, 
     context->valuesBucket.Put(CONST_MEDIA_DATA_DB_URI, fileUri);
 
     std::string modeStr;
-    MediaLibraryAniUtils::GetString(env, mode, modeStr);
+    if (MediaLibraryAniUtils::GetParamStringWithLength(env, mode, MAX_OPEN_MODE_LENGTH, modeStr) != ANI_OK) {
+        AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
+        return aniDouble;
+    }
     transform(modeStr.begin(), modeStr.end(), modeStr.begin(), ::tolower);
     if (!MediaFileUtils::CheckMode(modeStr)) {
         AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
@@ -1012,11 +1032,10 @@ static bool CheckFileOpenStatus(FileAssetContext *context, int fd)
     CHECK_COND_RET(context != nullptr, false, "context is nullptr");
     auto fileAssetPtr = context->objectPtr;
     CHECK_COND_RET(fileAssetPtr != nullptr, false, "fileAssetPtr is nullptr");
-    int ret = fileAssetPtr->GetOpenStatus(fd);
+    int ret = fileAssetPtr->ConsumeOpenStatus(fd);
     if (ret < 0) {
         return false;
     } else {
-        fileAssetPtr->RemoveOpenStatus(fd);
         if (ret == OPEN_TYPE_READONLY) {
             close(fd);
             return false;
@@ -1097,7 +1116,8 @@ void FileAssetAni::PhotoAccessHelperClose(ani_env *env, ani_object object, ani_d
 
     double fdValue;
     MediaLibraryAniUtils::GetDouble(env, fd, fdValue);
-    if (fdValue <= 0) {
+    if (!std::isfinite(fdValue) || std::trunc(fdValue) != fdValue || fdValue <= 0 ||
+        fdValue > static_cast<double>(std::numeric_limits<int32_t>::max())) {
         AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
         return;
     }
@@ -1134,6 +1154,19 @@ static void GetThumbnailCompleteCallback(ani_env *env, unique_ptr<FileAssetConte
     context.reset();
 }
 
+static void GetThumbnailSizeValue(ani_env *env, ani_object size, ani_int &heightValue, ani_int &widthValue)
+{
+    ani_object errorObj {};
+    if (ANI_OK != env->Object_GetPropertyByName_Int(size, "height", &heightValue)) {
+        ANI_ERR_LOG("Class_FindMethod Fail %{public}s", PAH_ANI_CLASS_SIZE.c_str());
+        MediaLibraryAniUtils::CreateAniErrorObject(env, errorObj, ERR_INVALID_OUTPUT, "Get size height failed");
+    }
+    if (ANI_OK != env->Object_GetPropertyByName_Int(size, "width", &widthValue)) {
+        ANI_ERR_LOG("Class_FindMethod Fail %{public}s", PAH_ANI_CLASS_SIZE.c_str());
+        MediaLibraryAniUtils::CreateAniErrorObject(env, errorObj, ERR_INVALID_OUTPUT, "Get size width failed");
+    }
+}
+
 ani_object FileAssetAni::PhotoAccessHelperGetThumbnail(ani_env *env, ani_object object, ani_object size)
 {
     CHECK_COND_RET(env != nullptr, nullptr, "env is nullptr");
@@ -1153,17 +1186,15 @@ ani_object FileAssetAni::PhotoAccessHelperGetThumbnail(ani_env *env, ani_object 
     if (MediaLibraryAniUtils::IsUndefined(env, size) == ANI_FALSE) {
         ani_int heightValue = DEFAULT_THUMB_SIZE;
         ani_int widthValue = DEFAULT_THUMB_SIZE;
-        ani_object errorObj {};
-        if (ANI_OK != env->Object_GetPropertyByName_Int(size, "height", &heightValue)) {
-            ANI_ERR_LOG("Class_FindMethod Fail %{public}s", PAH_ANI_CLASS_SIZE.c_str());
-            MediaLibraryAniUtils::CreateAniErrorObject(env, errorObj, ERR_INVALID_OUTPUT, "Get size height failed");
-        }
-        if (ANI_OK != env->Object_GetPropertyByName_Int(size, "width", &widthValue)) {
-            ANI_ERR_LOG("Class_FindMethod Fail %{public}s", PAH_ANI_CLASS_SIZE.c_str());
-            MediaLibraryAniUtils::CreateAniErrorObject(env, errorObj, ERR_INVALID_OUTPUT, "Get size width failed");
-        }
+        GetThumbnailSizeValue(env, size, heightValue, widthValue);
         context->size.width = static_cast<int32_t>(widthValue);
         context->size.height = static_cast<int32_t>(heightValue);
+        if (((widthValue < 0 || heightValue < 0) &&
+            (widthValue != DEFAULT_ORIGINAL || heightValue != DEFAULT_ORIGINAL)) ||
+            widthValue > MAX_THUMBNAIL_DIMENSION || heightValue > MAX_THUMBNAIL_DIMENSION) {
+            AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
+            return pixelMapAni;
+        }
         if (heightValue == 0 && widthValue == 0) {
             AniError::ThrowError(env, ERR_INVALID_OUTPUT, __FUNCTION__, __LINE__);
             return pixelMapAni;
@@ -1262,7 +1293,10 @@ void FileAssetAni::PhotoAccessHelperSetUserComment(ani_env *env, ani_object obje
     }
 
     string userCommentStr;
-    MediaLibraryAniUtils::GetString(env, userComment, userCommentStr);
+    if (MediaLibraryAniUtils::GetString(env, userComment, userCommentStr) != ANI_OK) {
+        AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID, "Failed to get user comment");
+        return;
+    }
 
     auto fileAssetPtr = fileAssetAni->GetFileAssetInstance();
     if (fileAssetPtr->GetIsShared() == static_cast<int32_t>(PhotoSharedType::SHARED)) {
@@ -1833,6 +1867,10 @@ ani_object FileAssetAni::PhotoAccessHelperCloneAsset(ani_env * env, ani_object o
 
 static bool CheckConvertFormatParams(const std::string &title, const std::string &extension)
 {
+    if (MediaFileUtils::CheckTitleAndExtensionSize(title, extension) != E_OK) {
+        ANI_ERR_LOG("The length of title or extension exceeds the limit");
+        return false;
+    }
     std::string displayName = title + "." + extension;
     if (MediaFileUtils::CheckDisplayName(displayName, true) != E_OK) {
         ANI_ERR_LOG("displayName: %{public}s is invalid", displayName.c_str());
@@ -1931,7 +1969,7 @@ ani_object FileAssetAni::PhotoAccessHelperConvertFormat(ani_env *env, ani_object
     CHECK_COND_WITH_RET_MESSAGE(env, MediaLibraryEnumAni::EnumGetValueString(env,
         imageFormat, extension) == ANI_OK, nullptr, "Failed to get imageFormat");
     string titleStr;
-    CHECK_COND_WITH_RET_MESSAGE(env, MediaLibraryAniUtils::GetString(env, title, titleStr) == ANI_OK,
+    CHECK_COND_WITH_RET_MESSAGE(env, MediaLibraryAniUtils::GetParamStringPathMax(env, title, titleStr) == ANI_OK,
         nullptr, "Failed to call GetString");
     int32_t fileId = fileAssetAni->GetFileId();
     ANI_INFO_LOG("ConvertFormat title: %{public}s, extension: %{public}s", titleStr.c_str(), extension.c_str());
@@ -2849,11 +2887,15 @@ static ani_string UserFileMgrGetExifComplete(ani_env *env, std::unique_ptr<FileA
     auto obj = context->objectPtr;
     CHECK_COND_WITH_RET_MESSAGE(env, obj != nullptr, result, "obj is null");
     nlohmann::json allExifJson;
-    if (!obj->GetAllExif().empty() && nlohmann::json::accept(obj->GetAllExif())) {
-        allExifJson = nlohmann::json::parse(obj->GetAllExif());
+    std::string allExif = obj->GetAllExif();
+    if (allExif.size() > MAX_EXIF_JSON_SIZE) {
+        ANI_ERR_LOG("exif json size exceeds the limit: %{public}zu", allExif.size());
+        return result;
+    }
+    if (!allExif.empty() && nlohmann::json::accept(allExif)) {
+        allExifJson = nlohmann::json::parse(allExif);
     }
 
-    std::string allExif = obj->GetAllExif();
     std::string userComment = obj->GetUserComment();
     context.reset();
     if (allExifJson.is_discarded() || allExif.empty()) {

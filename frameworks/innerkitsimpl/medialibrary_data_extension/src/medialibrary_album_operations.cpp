@@ -1071,7 +1071,7 @@ int32_t GetPortraitSubtype(const string &subtypeName, const string &whereClause,
             argsIndex++;
         }
     }
-    if (argsIndex > whereArgs.size() - 1) {
+    if (argsIndex >= whereArgs.size()) {
         MEDIA_ERR_LOG("whereArgs is invalid");
         return E_INDEX;
     }
@@ -1193,6 +1193,7 @@ static string GetPortraitAlbumIsRemovedClause(const string &whereClause, const v
         int32_t value = GetPortraitSubtype(IS_REMOVED_EQ, whereClause, whereArgs, itemPos);
         if (value == E_INDEX) {
             pos = itemPos + IS_REMOVED_EQ.size();
+            itemPos = whereClause.find(IS_REMOVED_EQ, pos);
             continue;
         }
         isRemovedClause += isRemovedClause == "" ? "" : " OR ";
@@ -1220,6 +1221,7 @@ static string GetPortraitAlbumFriendIdClause(const string &whereClause,
         int32_t value = GetPortraitSubtype(FRIEND_ID_EQ, whereClause, whereArgs, itemPos);
         if (value == E_INDEX) {
             pos = itemPos + FRIEND_ID_EQ.size();
+            itemPos = whereClause.find(FRIEND_ID_EQ, pos);
             continue;
         }
         friendIdClause += friendIdClause == "" ? "" : " OR ";
@@ -1252,6 +1254,7 @@ static string GetPortraitAlbumExtraInfoClause(const string &whereClause,
         int32_t value = GetPortraitSubtype(EXTRA_INFO_EQ, whereClause, whereArgs, itemPos);
         if (value == E_INDEX) {
             pos = itemPos + EXTRA_INFO_EQ.size();
+            itemPos = whereClause.find(EXTRA_INFO_EQ, pos);
             continue;
         }
         extraInfoClause += extraInfoClause == "" ? "" : " OR ";

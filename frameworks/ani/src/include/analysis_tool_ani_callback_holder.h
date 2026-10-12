@@ -17,6 +17,7 @@
 #define FRAMEWORKS_ANI_SRC_INCLUDE_ANALYSIS_TOOL_ANI_CALLBACK_HOLDER_H
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -66,13 +67,16 @@ public:
     void SetRegistryId(uint64_t registryId);
 
 private:
-    PrepareNotifyStatus PrepareNotifyResult(const char *source, uint64_t &registryId);
-    void CallAniCallback(int32_t code, const std::string &result);
+    PrepareNotifyStatus PrepareNotifyResult(const char *source, uint64_t &registryId, ani_vm *&vm,
+        ani_ref &callbackRef);
+    void CallAniCallback(ani_vm *vm, ani_ref callbackRef, int32_t code, const std::string &result);
     void CleanupRegistry();
 
     std::mutex mutex_;
+    std::condition_variable releaseCv_;
     bool released_ = false;
     bool resultReceived_ = false;
+    uint32_t inFlightCallbacks_ = 0;
     std::atomic<uint64_t> registryId_ {0};
     ani_vm *aniVm_ = nullptr;
     ani_ref callbackRef_ = nullptr;

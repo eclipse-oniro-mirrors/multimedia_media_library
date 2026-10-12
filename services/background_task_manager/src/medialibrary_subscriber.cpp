@@ -154,7 +154,7 @@ const int32_t BEARER_CELLULAR = 0;
 const int32_t THUMB_ASTC_ENOUGH = 20000;
 bool MedialibrarySubscriber::isCellularNetConnected_ = false;
 bool MedialibrarySubscriber::isWifiConnected_ = false;
-bool MedialibrarySubscriber::currentStatus_ = false;
+std::atomic_bool MedialibrarySubscriber::currentStatus_ = false;
 bool MedialibrarySubscriber::checkCriticalTypeStatus_ = false;
 // BetaVersion will upload the DB
 const std::string KEY_HIVIEW_VERSION_TYPE = "const.logsystem.versiontype";
@@ -507,20 +507,21 @@ void MedialibrarySubscriber::UpdateCurrentStatus()
     }
 
     newStatus = newStatus && isBackgroundTaskAllowed_;
-    if (currentStatus_ == newStatus) {
+    bool currentStatus = currentStatus_.load();
+    if (currentStatus == newStatus) {
         return;
     }
 
     MEDIA_INFO_LOG("update status current:%{public}d, new:%{public}d, %{public}d, %{public}d, %{public}d, %{public}d",
-        currentStatus_, newStatus, isScreenOff_, isCharging_, isPowerSufficient, newTemperatureLevel_);
-    currentStatus_ = newStatus;
+        currentStatus, newStatus, isScreenOff_, isCharging_, isPowerSufficient, newTemperatureLevel_);
+    currentStatus_.store(newStatus);
     backgroundDelayTask_.EndBackgroundOperationThread();
-    if (currentStatus_) {
+    if (newStatus) {
         backgroundDelayTask_.SetOperationThread([this] { this->DoBackgroundOperation(); });
     } else {
         StopBackgroundOperation();
     }
-    MediaLibraryAllAlbumRefreshProcessor::GetInstance()->OnCurrentStatusChanged(currentStatus_);
+    MediaLibraryAllAlbumRefreshProcessor::GetInstance()->OnCurrentStatusChanged(newStatus);
 }
 
 void MedialibrarySubscriber::WalCheckPointAsync()
@@ -618,7 +619,7 @@ void MedialibrarySubscriber::UpdateCloudMediaAssetDownloadStatus(const AAFwk::Wa
 
 bool MedialibrarySubscriber::IsCurrentStatusOn()
 {
-    return currentStatus_;
+    return currentStatus_.load();
 }
 
 bool MedialibrarySubscriber::IsMainUser()
@@ -1183,7 +1184,7 @@ void MedialibrarySubscriber::DoFillUUIDOfPhotoAndAlbums()
 void MedialibrarySubscriber::DoBackgroundOperation()
 {
     std::shared_lock<std::shared_mutex> sharedLock(MedialibrarySubscriber::backgroundTaskMutex_);
-    bool cond = (!backgroundDelayTask_.IsDelayTaskTimeOut() || !currentStatus_);
+    bool cond = (!backgroundDelayTask_.IsDelayTaskTimeOut() || !currentStatus_.load());
     CHECK_AND_RETURN_LOG(!cond, "The conditions for DoBackgroundOperation are not met, will return.");
     Background::MediaCloudDentryBatchTask::CheckDentryCreation();
     PeriodicAnalyzePhotosData();

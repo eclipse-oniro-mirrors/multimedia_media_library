@@ -58,6 +58,7 @@ public:
 
 class MediaLibraryPeriodWorker {
 public:
+    COMPILE_HIDDEN MediaLibraryPeriodWorker();
     virtual ~MediaLibraryPeriodWorker();
     EXPORT static std::shared_ptr<MediaLibraryPeriodWorker> GetInstance();
     EXPORT void StopThread(PeriodTaskType periodTaskType);
@@ -65,7 +66,6 @@ public:
     EXPORT bool StartTask(PeriodTaskType periodTaskType, PeriodExecute executor, PeriodTaskData *data);
 
 private:
-    COMPILE_HIDDEN MediaLibraryPeriodWorker();
     COMPILE_HIDDEN void Init();
     COMPILE_HIDDEN static void HandleTask(PeriodTaskType periodTaskType);
 
