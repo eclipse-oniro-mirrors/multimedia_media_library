@@ -66,6 +66,8 @@ public:
         const std::string &path, bool isCameraShotMovingPhoto, bool isScanCreateThumb = false);
     EXPORT static int32_t GetIdByPathFromDb(const std::string &path);
     static std::string GetPathByIdFromDb(const std::string &id, const bool isDelete = false);
+    EXPORT static std::string GetStringColumnByIdFromDb(const std::string &id,
+        const std::string &column, const bool isDelete = false);
     static std::unique_ptr<FileAsset> GetFileAssetByPredicates(const NativeRdb::AbsRdbPredicates &predicates,
         const std::vector<std::string> &columns);
     static std::shared_ptr<FileAsset> GetFileAssetFromId(const std::string &id, const std::string &networkId = "");
@@ -101,8 +103,6 @@ private:
     static void ScanFile(const std::string &srcPath, MediaLibraryApi api = MediaLibraryApi::API_OLD);
     EXPORT static int32_t ModifyInfoByPathInDb(MediaLibraryCommand &cmd, const std::string &path);
     EXPORT static int32_t DeleteInfoByPathInDb(MediaLibraryCommand &cmd, const std::string &path);
-    EXPORT static std::string GetStringColumnByIdFromDb(const std::string &id,
-        const std::string &column, const bool isDelete = false);
     EXPORT static int32_t InsertFileInDb(MediaLibraryCommand &cmd, const FileAsset &fileAsset,
         const NativeAlbumAsset &dirAsset);
     EXPORT static int32_t DeleteInvalidRowInDb(const std::string &path);
