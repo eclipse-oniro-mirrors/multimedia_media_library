@@ -25,6 +25,7 @@
 
 #include "asset_accurate_refresh.h"
 #include "check_audit_reporter.h"
+#include "check_scene.h"
 #include "dfx_utils.h"
 #include "file_scan_utils.h"
 #include "media_column.h"
@@ -32,6 +33,7 @@
 #include "media_file_utils.h"
 #include "media_file_monitor_rdb_utils.h"
 #include "media_lake_album.h"
+#include "media_pure_file_utils.h"
 #include "media_thread.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_notify.h"
@@ -462,7 +464,7 @@ std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileI
 
     std::string querySql = "SELECT file_id, storage_path, data, position, display_name, "
         "file_source_type, cloud_id, date_modified, date_taken, subtype, moving_photo_effect_mode, "
-        "photo_original_subtype, hidden, hidden_time, date_trashed, time_pending, size, local_asset_size "
+        "photo_original_subtype, hidden, hidden_time, date_trashed, time_pending, size "
         "FROM Photos WHERE file_id > ? AND file_source_type IN (?, ?) AND storage_path IS NOT NULL AND "
         "storage_path <> '' AND position IN (?, ?) AND time_pending IN (?, ?) AND sync_status = 0 AND "
         "clean_flag = 0 AND is_temp = 0 ORDER BY file_id LIMIT ?";
@@ -490,9 +492,8 @@ std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileI
         record.hidden = GetInt32Val(MediaColumn::MEDIA_HIDDEN, resultSet);
         record.hiddenTime = GetInt64Val(PhotoColumn::PHOTO_HIDDEN_TIME, resultSet);
         record.dateTrashed = GetInt64Val(MediaColumn::MEDIA_DATE_TRASHED, resultSet);
-        record.timePending = GetInt32Val(MediaColumn::MEDIA_TIME_PENDING, resultSet);
+        record.timePending = GetInt64Val(MediaColumn::MEDIA_TIME_PENDING, resultSet);
         record.size = GetInt64Val(MediaColumn::MEDIA_SIZE, resultSet);
-        record.localAssetSize = GetInt64Val(MediaColumn::LOCAL_ASSET_SIZE, resultSet);
         records.emplace_back(record);
     }
     resultSet->Close();

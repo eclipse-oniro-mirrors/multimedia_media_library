@@ -19,6 +19,7 @@
 #include "lake_scan_rule_config.h"
 #include "media_lake_check.h"
 #include "media_log.h"
+#include "medialibrary_errno.h"
 
 namespace OHOS::Media {
 bool LakeCheckScenario::IsConditionSatisfied(const ConsistencyCheck::DeviceStatus &deviceStatus)
@@ -65,7 +66,7 @@ void LakeCheckScenario::Execute(std::atomic<bool> &isInterrupted)
 int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
 {
     MEDIA_INFO_LOG("Start RunRepairPhoto");
-    CHECK_INTERRUPT(context);
+    CHECK_AND_RETURN_RET(!context.isInterrupted.load(), RunningStatus::INTERRUPTED);
     std::vector<ConsistencyCheck::PhotoRecord> photoRecords;
 
     do {
@@ -74,7 +75,7 @@ int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
         photoRecords = GetLakePhotoRecords(context.progress.lastFileId, BATCH_SIZE);
         int32_t repairedCount = 0;
         for (const auto &record : photoRecords) {
-            CHECK_AND_BREAK_WARN_LOG(!context.isInterrupted.load(),
+            CHECK_AND_BREAK_INFO_LOG(!context.isInterrupted.load(),
                 "RunRepairPhoto interrupted, lastFileId: %{public}d", context.progress.lastFileId);
             context.progress.lastFileId = record.fileId;
             CHECK_AND_CONTINUE(RepairLakePhoto(record) == E_OK);
