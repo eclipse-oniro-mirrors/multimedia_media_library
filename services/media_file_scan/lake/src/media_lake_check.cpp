@@ -24,8 +24,10 @@
 #include "parameters.h"
 
 #include "asset_accurate_refresh.h"
+#include "check_audit_reporter.h"
 #include "dfx_utils.h"
 #include "file_scan_utils.h"
+#include "media_column.h"
 #include "media_log.h"
 #include "media_file_utils.h"
 #include "media_file_monitor_rdb_utils.h"
@@ -33,10 +35,15 @@
 #include "media_thread.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_notify.h"
+#include "medialibrary_type_const.h"
 #include "medialibrary_unistore_manager.h"
+#include "moving_photo_file_utils.h"
 #include "photo_album_column.h"
+#include "result_set_utils.h"
+#include "userfile_manager_types.h"
 
 namespace OHOS::Media {
+using namespace AccurateRefresh;
 namespace {
     constexpr int COLUMN_INDEX_MEDIA_ID = 0;
     constexpr int COLUMN_INDEX_STORAGE_PATH = 1;
@@ -375,5 +382,261 @@ void ClearLakeAlbum()
         return;
     }
     MEDIA_INFO_LOG("ClearLakeAlbum succeeded, deletedRows: %{public}d", deletedRows);
+}
+
+LakeFileStatus NormalizeLakeFileStatus(LakeFileStatus status)
+{
+    return (status == LakeFileStatus::SIZE_ZERO) ? LakeFileStatus::NOT_EXIST : status;
+}
+
+LakeFileStatus CheckPhotoFileStatus(const std::string &path, int64_t expectedSize, bool isMovingPhotoAtData)
+{
+    FileStatInfo statInfo;
+    if (!MediaFileUtils::GetFileStat(path, statInfo) || !statInfo.exists) {
+        return LakeFileStatus::NOT_EXIST;
+    }
+    int64_t diskSize = statInfo.size;
+    if (isMovingPhotoAtData) {
+        diskSize = static_cast<int64_t>(MovingPhotoFileUtils::GetMovingPhotoSize(path));
+    }
+    if (diskSize == 0) {
+        return LakeFileStatus::SIZE_ZERO;
+    }
+    if (diskSize == expectedSize) {
+        return LakeFileStatus::SIZE_MATCH;
+    }
+    return LakeFileStatus::SIZE_MISMATCH;
+}
+
+bool IsFileComplete(LakeFileStatus status)
+{
+    return status == LakeFileStatus::SIZE_MATCH;
+}
+
+LakeRepairAction DecideLakeAction(LakeFileStatus dataPathStatus, LakeFileStatus storagePathStatus,
+    const ConsistencyCheck::PhotoRecord &record)
+{
+    LakeFileStatus normalizedDataStatus = NormalizeLakeFileStatus(dataPathStatus);
+    LakeFileStatus normalizedStoragePathStatus = NormalizeLakeFileStatus(storagePathStatus);
+
+    bool dataPathMatch = (normalizedDataStatus == LakeFileStatus::SIZE_MATCH);
+    bool storagePathMatch = (normalizedStoragePathStatus == LakeFileStatus::SIZE_MATCH);
+    bool dataPathExists = (normalizedDataStatus != LakeFileStatus::NOT_EXIST);
+    bool storagePathExists = (normalizedStoragePathStatus != LakeFileStatus::NOT_EXIST);
+
+    if (dataPathExists && storagePathExists) {
+        if (storagePathMatch && dataPathMatch) {
+            return (record.fileSourceType == static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE))
+                ? LakeRepairAction::DEDUP_KEEP_STORAGE
+                : LakeRepairAction::DEDUP_KEEP_DATA;
+        }
+        if (storagePathMatch) {
+            return LakeRepairAction::DEDUP_KEEP_STORAGE;
+        }
+        if (dataPathMatch) {
+            return LakeRepairAction::DEDUP_KEEP_DATA;
+        }
+        return LakeRepairAction::SKIP_MESSY;
+    }
+    if (storagePathMatch) {
+        return LakeRepairAction::NORMALIZE_TO_LAKE;
+    }
+    if (dataPathMatch) {
+        return LakeRepairAction::NORMALIZE_TO_DATA;
+    }
+    if (!dataPathExists && !storagePathExists) {
+        if (record.position == static_cast<int32_t>(PhotoPositionType::LOCAL_AND_CLOUD) &&
+            !record.cloudId.empty()) {
+            return LakeRepairAction::DEMOTE_TO_CLOUD;
+        }
+        return LakeRepairAction::DELETE_ROW;
+    }
+    return LakeRepairAction::SKIP_MESSY;
+}
+
+std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileId, int32_t batchSize)
+{
+    std::vector<ConsistencyCheck::PhotoRecord> records;
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, records, "GetLakePhotoRecords failed. rdbStore is nullptr");
+
+    std::string querySql = "SELECT file_id, storage_path, data, position, display_name, "
+        "file_source_type, cloud_id, date_modified, date_taken, subtype, moving_photo_effect_mode, "
+        "photo_original_subtype, hidden, hidden_time, date_trashed, time_pending, size, local_asset_size "
+        "FROM Photos WHERE file_id > ? AND file_source_type IN (?, ?) AND storage_path IS NOT NULL AND "
+        "storage_path <> '' AND position IN (?, ?) AND time_pending IN (?, ?) AND sync_status = 0 AND "
+        "clean_flag = 0 AND is_temp = 0 ORDER BY file_id LIMIT ?";
+    std::vector<NativeRdb::ValueObject> args = {lastFileId,
+        static_cast<int32_t>(FileSourceType::MEDIA), static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE),
+        static_cast<int32_t>(PhotoPositionType::LOCAL), static_cast<int32_t>(PhotoPositionType::LOCAL_AND_CLOUD),
+        static_cast<int32_t>(TIME_PENDING_HIDE_IN_PROGRESS), static_cast<int32_t>(TIME_PENDING_HIDE_RESERVED),
+        batchSize};
+    auto resultSet = rdbStore->QueryByStep(querySql, args);
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, records, "GetLakePhotoRecords failed. resultSet is nullptr");
+    while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
+        ConsistencyCheck::PhotoRecord record;
+        record.fileId = GetInt32Val(MediaColumn::MEDIA_ID, resultSet);
+        record.storagePath = GetStringVal(PhotoColumn::PHOTO_STORAGE_PATH, resultSet);
+        record.data = GetStringVal(MediaColumn::MEDIA_FILE_PATH, resultSet);
+        record.position = GetInt32Val(PhotoColumn::PHOTO_POSITION, resultSet);
+        record.displayName = GetStringVal(MediaColumn::MEDIA_NAME, resultSet);
+        record.fileSourceType = GetInt32Val(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, resultSet);
+        record.cloudId = GetStringVal(PhotoColumn::PHOTO_CLOUD_ID, resultSet);
+        record.dateModified = GetInt64Val(MediaColumn::MEDIA_DATE_MODIFIED, resultSet);
+        record.dateTaken = GetInt64Val(MediaColumn::MEDIA_DATE_TAKEN, resultSet);
+        record.subtype = GetInt32Val(PhotoColumn::PHOTO_SUBTYPE, resultSet);
+        record.effectMode = GetInt32Val(PhotoColumn::MOVING_PHOTO_EFFECT_MODE, resultSet);
+        record.originalSubType = GetInt32Val(PhotoColumn::PHOTO_ORIGINAL_SUBTYPE, resultSet);
+        record.hidden = GetInt32Val(MediaColumn::MEDIA_HIDDEN, resultSet);
+        record.hiddenTime = GetInt64Val(PhotoColumn::PHOTO_HIDDEN_TIME, resultSet);
+        record.dateTrashed = GetInt64Val(MediaColumn::MEDIA_DATE_TRASHED, resultSet);
+        record.timePending = GetInt32Val(MediaColumn::MEDIA_TIME_PENDING, resultSet);
+        record.size = GetInt64Val(MediaColumn::MEDIA_SIZE, resultSet);
+        record.localAssetSize = GetInt64Val(MediaColumn::LOCAL_ASSET_SIZE, resultSet);
+        records.emplace_back(record);
+    }
+    resultSet->Close();
+    MEDIA_INFO_LOG("GetLakePhotoRecords size: %{public}zu", records.size());
+    return records;
+}
+
+static void AuditLakePhoto(const ConsistencyCheck::PhotoRecord &record, const std::string &type,
+    const std::string &reason)
+{
+    CheckAuditReporter::ReportPhoto(record, type, std::to_string(static_cast<int32_t>(CheckScene::LAKE)));
+    MEDIA_INFO_LOG("audit %{public}s, type: %{public}s, reason: %{public}s",
+        record.ToString().c_str(), type.c_str(), reason.c_str());
+}
+
+static int32_t NormalizeToLake(AccurateRefreshBase &refresh, const ConsistencyCheck::PhotoRecord &record)
+{
+    NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_ID, record.fileId);
+    NativeRdb::ValuesBucket values;
+    values.PutInt(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE));
+    values.PutInt(MediaColumn::MEDIA_HIDDEN, 0);
+    values.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME, 0);
+    values.PutLong(MediaColumn::MEDIA_DATE_TRASHED, 0);
+    values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
+    int32_t changedRows = 0;
+    int32_t ret = refresh.Update(changedRows, values, predicates);
+    CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_ERR, "NormalizeToLake update failed, ret: %{public}d", ret);
+    AuditLakePhoto(record, "NORMALIZE_TO_LAKE", "file at storage_path, normalize to lake visible");
+    return E_OK;
+}
+
+static int32_t NormalizeToData(AccurateRefreshBase &refresh, const ConsistencyCheck::PhotoRecord &record)
+{
+    NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_ID, record.fileId);
+    NativeRdb::ValuesBucket values;
+    values.PutInt(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceType::MEDIA));
+    int64_t now = MediaFileUtils::UTCTimeMilliSeconds();
+    if (record.hidden == 1 && record.hiddenTime > 0) {
+    } else if (record.hidden == 1 && record.hiddenTime == 0) {
+        values.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME, now);
+    } else if (record.hidden == 0 && record.dateTrashed > 0) {
+        values.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME, 0);
+    } else {
+        values.PutInt(MediaColumn::MEDIA_HIDDEN, 1);
+        values.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME, now);
+    }
+    values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
+    int32_t changedRows = 0;
+    int32_t ret = refresh.Update(changedRows, values, predicates);
+    CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_ERR, "NormalizeToData update failed, ret: %{public}d", ret);
+    AuditLakePhoto(record, "NORMALIZE_TO_DATA", "file at data path, normalize to hidden/trashed");
+    return E_OK;
+}
+
+static int32_t DeletePhotoRow(AccurateRefreshBase &refresh, const ConsistencyCheck::PhotoRecord &record)
+{
+    NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_ID, record.fileId);
+    int32_t deletedRows = 0;
+    int32_t ret = refresh.LogicalDeleteReplaceByUpdate(predicates, deletedRows);
+    CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_ERR, "DeletePhotoRow failed, ret: %{public}d", ret);
+    AuditLakePhoto(record, "DELETE_ROW", "file missing, delete row");
+    return E_OK;
+}
+
+static int32_t DemoteToCloud(AccurateRefreshBase &refresh, const ConsistencyCheck::PhotoRecord &record)
+{
+    NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_ID, record.fileId);
+    NativeRdb::ValuesBucket values;
+    values.PutInt(PhotoColumn::PHOTO_POSITION, static_cast<int32_t>(PhotoPositionType::CLOUD));
+    values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
+    int32_t changedRows = 0;
+    int32_t ret = refresh.Update(changedRows, values, predicates);
+    CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_ERR, "DemoteToCloud update failed, ret: %{public}d", ret);
+    AuditLakePhoto(record, "DEMOTE_TO_CLOUD", "file missing, position=3+cloud_id, demote to cloud");
+    return E_OK;
+}
+
+static int32_t DedupKeepStorage(AccurateRefreshBase &refresh, const ConsistencyCheck::PhotoRecord &record)
+{
+    int32_t ret = NormalizeToLake(refresh, record);
+    CHECK_AND_RETURN_RET(ret == E_OK, ret);
+    if (!record.data.empty() && MediaFileUtils::IsFileExists(record.data)) {
+        MediaFileUtils::DeleteFile(record.data);
+        MEDIA_INFO_LOG("dedup delete data file, id: %{public}d", record.fileId);
+    }
+    AuditLakePhoto(record, "DEDUP_KEEP_STORAGE", "both exist, keep storage_path, delete data file");
+    return E_OK;
+}
+
+static int32_t DedupKeepData(AccurateRefreshBase &refresh, const ConsistencyCheck::PhotoRecord &record)
+{
+    int32_t ret = NormalizeToData(refresh, record);
+    CHECK_AND_RETURN_RET(ret == E_OK, ret);
+    if (!record.storagePath.empty() && MediaFileUtils::IsFileExists(record.storagePath)) {
+        MediaFileUtils::DeleteFile(record.storagePath);
+        MEDIA_INFO_LOG("dedup delete storage file, id: %{public}d", record.fileId);
+    }
+    AuditLakePhoto(record, "DEDUP_KEEP_DATA", "both exist, keep data path, delete storage file");
+    return E_OK;
+}
+
+int32_t RepairLakePhoto(const ConsistencyCheck::PhotoRecord &record)
+{
+    bool isMovingPhoto = MovingPhotoFileUtils::IsMovingPhoto(record.subtype, record.effectMode,
+        record.originalSubType);
+    int64_t expectedSize = record.size;
+
+    LakeFileStatus dataPathStatus = CheckPhotoFileStatus(record.data, expectedSize, isMovingPhoto);
+    LakeFileStatus storagePathStatus = CheckPhotoFileStatus(record.storagePath, expectedSize, false);
+    LakeRepairAction action = DecideLakeAction(dataPathStatus, storagePathStatus, record);
+
+    MEDIA_INFO_LOG("repair id: %{public}d, data: %{public}d, storage: %{public}d, action: %{public}d",
+        record.fileId, static_cast<int32_t>(dataPathStatus), static_cast<int32_t>(storagePathStatus),
+        static_cast<int32_t>(action));
+
+    if (action == LakeRepairAction::SKIP_MESSY) {
+        MEDIA_WARN_LOG("skip messy, id: %{public}d, dataPathStatus: %{public}d, storagePathStatus: %{public}d, "
+            "size: %{public}" PRId64 ", storagePath: %{public}s, data: %{public}s",
+            record.fileId, static_cast<int32_t>(dataPathStatus), static_cast<int32_t>(storagePathStatus),
+            record.size, DfxUtils::GetSafePath(record.storagePath).c_str(),
+            DfxUtils::GetSafePath(record.data).c_str());
+        return E_OK;
+    }
+
+    AssetAccurateRefresh refresh;
+    switch (action) {
+        case LakeRepairAction::NORMALIZE_TO_LAKE:
+            return NormalizeToLake(refresh, record);
+        case LakeRepairAction::NORMALIZE_TO_DATA:
+            return NormalizeToData(refresh, record);
+        case LakeRepairAction::DEDUP_KEEP_STORAGE:
+            return DedupKeepStorage(refresh, record);
+        case LakeRepairAction::DEDUP_KEEP_DATA:
+            return DedupKeepData(refresh, record);
+        case LakeRepairAction::DEMOTE_TO_CLOUD:
+            return DemoteToCloud(refresh, record);
+        case LakeRepairAction::DELETE_ROW:
+            return DeletePhotoRow(refresh, record);
+        default:
+            return E_OK;
+    }
 }
 }

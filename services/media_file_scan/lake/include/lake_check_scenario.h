@@ -15,6 +15,7 @@
 #ifndef OHOS_MEDIA_LAKE_CHECK_SCENARIO_H
 #define OHOS_MEDIA_LAKE_CHECK_SCENARIO_H
 
+#include "asset_accurate_refresh.h"
 #include "i_check_scenario.h"
 
 namespace OHOS::Media {
@@ -24,10 +25,13 @@ public:
     void Execute(std::atomic<bool> &isInterrupted) override;
 
 private:
+    int32_t RunRepairPhoto(ScenarioContext &context);
     int32_t RunForward(ScenarioContext &context);
     int32_t RunBackward(ScenarioContext &context);
-
     void SaveFinishedStatus();
+
+    static constexpr int32_t BATCH_SIZE = 100;
+    AccurateRefresh::AssetAccurateRefresh assetRefresh_;
 };
 } // namespace OHOS::Media
 

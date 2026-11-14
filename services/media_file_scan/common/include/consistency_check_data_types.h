@@ -57,7 +57,15 @@ struct PhotoRecord {
     int32_t fileId {-1};
     int32_t position {-1};
     int32_t subtype {0};
+    int32_t effectMode {0};
+    int32_t originalSubType {0};
     int32_t fileSourceType {-1};
+    int32_t hidden {0};
+    int64_t hiddenTime {0};
+    int64_t dateTrashed {0};
+    int32_t timePending {0};
+    int64_t size {0};
+    int64_t localAssetSize {0};
     int64_t dateModified {0};
     int64_t dateTaken {0};
     std::string storagePath;

@@ -2358,6 +2358,7 @@ static void HideNonMediaPhotos(int32_t hiddenState, const std::vector<std::strin
     AccurateRefresh::AssetAccurateRefresh &assetRefresh, int32_t &changedRows)
 {
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
+    HideOpInFlightGuard hideOpGuard;
     if (hiddenState == 0) {
         int32_t lakeRows = LakeFileOperations::MoveAssetsToLake(assetRefresh, fileIds,
             HiddenStateInfo{HiddenState::NOT_HIDDEN});

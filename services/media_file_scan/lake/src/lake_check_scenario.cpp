@@ -15,6 +15,7 @@
 #include "lake_check_scenario.h"
 
 #include "global_scanner.h"
+#include "lake_file_operations.h"
 #include "lake_scan_rule_config.h"
 #include "media_lake_check.h"
 #include "media_log.h"
@@ -38,7 +39,13 @@ void LakeCheckScenario::Execute(std::atomic<bool> &isInterrupted)
     ConsistencyCheck::ScenarioProgress progress;
     ScenarioContext context = {isInterrupted, dfxCollector, progress};
 
-    int32_t runningStatus = RunForward(context);
+    int32_t runningStatus = RunRepairPhoto(context);
+    if (runningStatus == RunningStatus::INTERRUPTED) {
+        MEDIA_WARN_LOG("RunRepairPhoto interrupted");
+        return;
+    }
+
+    runningStatus = RunForward(context);
     if (runningStatus != RunningStatus::FINISHED) {
         MEDIA_ERR_LOG("RunForward not finished, end executing. RunningStatus: %{public}d", runningStatus);
         return;
@@ -53,6 +60,32 @@ void LakeCheckScenario::Execute(std::atomic<bool> &isInterrupted)
     dfxCollector.OnCheckEnd();
     dfxCollector.Report();
     SaveFinishedStatus();
+}
+
+int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
+{
+    MEDIA_INFO_LOG("Start RunRepairPhoto");
+    CHECK_INTERRUPT(context);
+    std::vector<ConsistencyCheck::PhotoRecord> photoRecords;
+
+    do {
+        CHECK_AND_BREAK_INFO_LOG(!LakeFileOperations::IsHideOpInFlight(),
+            "hide op in flight, finish RunRepairPhoto this cycle");
+        photoRecords = GetLakePhotoRecords(context.progress.lastFileId, BATCH_SIZE);
+        int32_t repairedCount = 0;
+        for (const auto &record : photoRecords) {
+            CHECK_AND_BREAK_WARN_LOG(!context.isInterrupted.load(),
+                "RunRepairPhoto interrupted, lastFileId: %{public}d", context.progress.lastFileId);
+            context.progress.lastFileId = record.fileId;
+            CHECK_AND_CONTINUE(RepairLakePhoto(record) == E_OK);
+            repairedCount++;
+        }
+        context.dfxCollector.OnPhotoUpdate(repairedCount);
+        assetRefresh_.RefreshAlbum();
+        assetRefresh_.Notify();
+    } while (!context.isInterrupted.load() && photoRecords.size() == BATCH_SIZE);
+
+    return context.isInterrupted.load() ? RunningStatus::INTERRUPTED : RunningStatus::FINISHED;
 }
 
 int32_t LakeCheckScenario::RunForward(ScenarioContext &context)

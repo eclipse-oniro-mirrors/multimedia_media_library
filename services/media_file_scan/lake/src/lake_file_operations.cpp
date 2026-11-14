@@ -48,7 +48,28 @@ namespace OHOS::Media {
 constexpr uint32_t RENAME_MAX_RETRY_COUNT = 10000;
 constexpr int32_t ERRNO_FILE_NOT_EXIST = 2;
 constexpr int64_t LAKE_MODIFY_TIME_THRESHOLD_MS = 5000;
+std::atomic<int32_t> LakeFileOperations::hideOpInFlightCount_{0};
+
 // LCOV_EXCL_START
+bool LakeFileOperations::IsHideOpInFlight()
+{
+    return hideOpInFlightCount_.load() > 0;
+}
+
+void LakeFileOperations::IncrementHideOpInFlight()
+{
+    hideOpInFlightCount_.fetch_add(1);
+}
+
+void LakeFileOperations::DecrementHideOpInFlight()
+{
+    int32_t prev = hideOpInFlightCount_.fetch_sub(1);
+    if (prev <= 0) {
+        hideOpInFlightCount_.store(0);
+        MEDIA_WARN_LOG("DecrementHideOpInFlight underflow, reset to 0");
+    }
+}
+
 static void UpdateModifyTime(const string &path, int64_t localMtime)
 {
     struct timeval times[2];
@@ -210,6 +231,7 @@ static int32_t UpdateAssetHiddenState(AccurateRefreshBase &refresh, int32_t medi
     values.PutInt(MediaColumn::MEDIA_HIDDEN, static_cast<int32_t>(hiddenInfo.hiddenState));
     values.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME,
         hiddenInfo.hiddenState == HiddenState::HIDDEN ? MediaFileUtils::UTCTimeMilliSeconds() : 0);
+    values.PutLong(PhotoColumn::MEDIA_TIME_PENDING, static_cast<int32_t>(TIME_PENDING_HIDE_IN_PROGRESS));
     int32_t changedRows = refresh.UpdateWithDateTime(values, predicates);
     CHECK_AND_RETURN_RET_LOG(changedRows > 0, E_ERR, "update hidden state error");
     return E_OK;
@@ -837,7 +859,7 @@ int32_t LakeFileOperations::UpdateTimePendingAsHideInProgress(const AbsRdbPredic
     int64_t startTime = MediaFileUtils::UTCTimeMilliSeconds();
     CHECK_AND_RETURN_RET(hiddenInfo.NeedUpdate(), E_OK);
     ValuesBucket values;
-    values.PutLong(PhotoColumn::MEDIA_TIME_PENDING, static_cast<int32_t>(TIME_PENDING_HIDE_IN_PROGRESS));
+    values.PutLong(PhotoColumn::MEDIA_TIME_PENDING, static_cast<int32_t>(TIME_PENDING_HIDE_RESERVED));
 
     AssetAccurateRefresh assetRefresh;
     int32_t changedRows = assetRefresh.UpdateWithDateTime(values, predicates);
