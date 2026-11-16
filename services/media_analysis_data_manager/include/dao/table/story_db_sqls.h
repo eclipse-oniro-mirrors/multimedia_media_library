@@ -91,7 +91,7 @@ const std::string CREATE_HIGHLIGHT_COVER_INFO_TABLE =
     COVER_ALGO_VERSION + " INT, " +
     COVER_SERVICE_VERSION + " INT DEFAULT 0, " +
     COVER_KEY + " TEXT, " +
-    COVER_STATUS + "INT DEFAULT 0, " +
+    COVER_STATUS + " INT DEFAULT 0, " +
     "PRIMARY KEY (" + ALBUM_ID + "," + RATIO + ")) ";
 
 const std::string CREATE_HIGHLIGHT_PLAY_INFO_TABLE =

@@ -18,6 +18,7 @@
 #include "file_asset_ani.h"
 #include "fetch_result_ani.h"
 #include "highlight_album_ani.h"
+#include "result_set_ani.h"
 #include "media_album_change_request_ani.h"
 #include "media_asset_change_request_ani.h"
 #include "media_assets_change_request_ani.h"
@@ -81,6 +82,7 @@ ANI_EXPORT ani_status ANI_Constructor(ani_vm *vm, uint32_t *result)
     CHECK_STATUS_RET(FetchFileResultAni::PhotoAccessHelperInit(env), "FetchFileResult init fail");
     CHECK_STATUS_RET(FileAssetAni::PhotoAccessHelperInit(env), "FileAssetAni init fail");
     CHECK_STATUS_RET(PhotoAlbumAni::PhotoAccessInit(env), "PhotoAccessInit fail");
+    CHECK_STATUS_RET(ResultSetAni::Init(env), "ResultSetAni init fail");
     CHECK_STATUS_RET(HighlightAlbumAni::Init(env), "HighlightAlbumAni init fail");
     CHECK_STATUS_RET(HighlightAlbumAni::AnalysisAlbumInit(env), "AnalysisAlbumInit fail");
     CHECK_STATUS_RET(MediaAssetEditDataAni::Init(env), "MediaAssetEditDataAni init fail");

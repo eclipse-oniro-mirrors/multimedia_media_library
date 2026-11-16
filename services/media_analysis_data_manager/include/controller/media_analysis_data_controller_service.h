@@ -47,6 +47,7 @@ public:
     EXPORT int32_t GetAnalysisProcess(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t GetFaceId(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t GetHighlightAlbumInfo(MessageParcel &data, MessageParcel &reply);
+    EXPORT int32_t GetHighlightAlbumInfos(MessageParcel &data, MessageParcel &reply);
     int32_t SetHighlightUserActionData(MessageParcel &data, MessageParcel &reply);
     int32_t SetSubtitle(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t DeleteHighlightAlbums(MessageParcel &data, MessageParcel &reply);
@@ -121,6 +122,10 @@ private:
         {
             static_cast<uint32_t>(MediaLibraryBusinessCode::GET_HIGHLIGHT_ALBUM_INFO),
             &MediaAnalysisDataControllerService::GetHighlightAlbumInfo
+        },
+        {
+            static_cast<uint32_t>(MediaLibraryBusinessCode::GET_HIGHLIGHT_ALBUM_INFOS),
+            &MediaAnalysisDataControllerService::GetHighlightAlbumInfos
         },
         {
             static_cast<uint32_t>(MediaLibraryBusinessCode::SET_HIGH_LIGHT_USER_ACTION_DATA),
