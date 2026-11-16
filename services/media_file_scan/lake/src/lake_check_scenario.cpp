@@ -12,6 +12,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#define MLOG_TAG "LakeCheckScenario"
+
 #include "lake_check_scenario.h"
 
 #include "global_scanner.h"
@@ -78,7 +80,7 @@ int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
             CHECK_AND_BREAK_INFO_LOG(!context.isInterrupted.load(),
                 "RunRepairPhoto interrupted, lastFileId: %{public}d", context.progress.lastFileId);
             context.progress.lastFileId = record.fileId;
-            CHECK_AND_CONTINUE(RepairLakePhoto(record) == E_OK);
+            CHECK_AND_CONTINUE(RepairLakePhoto(assetRefresh_, record) == E_OK);
             repairedCount++;
         }
         context.dfxCollector.OnPhotoUpdate(repairedCount);

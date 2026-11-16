@@ -23,6 +23,9 @@
 #include "file_const.h"
 
 namespace OHOS::Media {
+namespace AccurateRefresh {
+class AssetAccurateRefresh;
+}
 
 enum class LakeFileStatus {
     NOT_EXIST,
@@ -55,6 +58,7 @@ bool IsFileComplete(LakeFileStatus status);
 LakeRepairAction DecideLakeAction(LakeFileStatus dataPathStatus, LakeFileStatus storagePathStatus,
     const ConsistencyCheck::PhotoRecord &record);
 std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileId, int32_t batchSize);
-int32_t RepairLakePhoto(const ConsistencyCheck::PhotoRecord &record);
+int32_t RepairLakePhoto(AccurateRefresh::AssetAccurateRefresh &assetRefresh,
+    const ConsistencyCheck::PhotoRecord &record);
 }
 #endif // MEDIA_LAKE_CHECK_H
