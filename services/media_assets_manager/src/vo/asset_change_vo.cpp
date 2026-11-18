@@ -18,6 +18,7 @@
 #include <sstream>
 
 #include "itypes_util.h"
+#include "rdb_data_types_util.h"
 #include "media_log.h"
 
 namespace OHOS::Media {
