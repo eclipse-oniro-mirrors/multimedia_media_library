@@ -108,7 +108,8 @@ public:
         std::string displayName = "");
     EXPORT static int32_t CopyCloudSingleFile(const std::shared_ptr<MediaLibraryRdbStore> upgradeStore,
         CloudCopyParam &param, std::shared_ptr<NativeRdb::ResultSet> &resultSet,
-        std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> assetRefresh = nullptr);
+        std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> assetRefresh = nullptr,
+        bool useLocalSourcePath = false);
     EXPORT static int32_t CloneCloudAsset(const CloneAssetInfo &cloneAssetInfo, int64_t &newAssetId);
     EXPORT static int32_t DeleteAlbumAndUpdateRelationship(ExecuteObject& executeObject,
         const int32_t &oldAlbumId, const int64_t &newAlbumId, bool isCloudAblum,
