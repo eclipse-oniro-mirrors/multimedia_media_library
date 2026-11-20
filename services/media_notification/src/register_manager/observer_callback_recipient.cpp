@@ -24,6 +24,7 @@ void ObserverCallbackRecipient::OnRemoteDied(const wptr<IRemoteObject> &object)
 {
     MEDIA_INFO_LOG("enter OnRemoteDied");
     auto observerManger = MediaObserverManager::GetObserverManager();
+    CHECK_AND_RETURN_LOG(observerManger != nullptr, "MergeNotifyInfoForSingleType: observerManger is null");
     int32_t ret = observerManger->RemoveObserver(object);
     if (ret != E_OK) {
         MEDIA_ERR_LOG("failed to RemoveObserver, ret is %{public}d", (int)ret);

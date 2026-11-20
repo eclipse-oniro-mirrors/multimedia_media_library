@@ -21,7 +21,7 @@
 #include <map>
 #include <sys/stat.h>
 #include <cerrno>
- 
+
 #include "analysis_album_attribute_dispatcher.h"
 #include "analysis_album_attribute_request_utils.h"
 #include "medialibrary_album_operations.h"

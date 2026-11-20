@@ -3125,6 +3125,7 @@ int32_t IsMediaAlbumExist(const std::string &albumId)
     NativeRdb::AbsRdbPredicates predicates = NativeRdb::AbsRdbPredicates(PhotoAlbumColumns::TABLE);
     predicates.EqualTo(PhotoAlbumColumns::ALBUM_ID, albumId);
     auto resultSet = rdbStore->Query(predicates, {PhotoAlbumColumns::ALBUM_TYPE, PhotoAlbumColumns::ALBUM_SUBTYPE});
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_TARGET_ALBUM_INVAILD, "Failed to query album.");
     int32_t errCode = resultSet->GoToFirstRow();
     CHECK_AND_RETURN_RET_LOG(errCode == E_OK, E_TARGET_ALBUM_INVAILD, "target album is not exist");
     int32_t type =
