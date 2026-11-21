@@ -127,7 +127,8 @@ static const std::vector<std::string> perms = {
     "ohos.permission.READ_MEDIA",
     "ohos.permission.WRITE_MEDIA",
     "ohos.permission.MEDIA_LOCATION",
-    "ohos.permission.GET_BUNDLE_INFO_PRIVILEGED"
+    "ohos.permission.GET_BUNDLE_INFO_PRIVILEGED",
+    "ohos.permission.INRERACT_ACROSS_LOCAL_ACCOUNTS"    // 新增
 };
 
 static std::shared_ptr<MediaLibraryMockHapToken> hapToken = nullptr;
@@ -172,7 +173,12 @@ void mockToken(const std::vector<std::string>& perms, shared_ptr<MediaLibraryMoc
     // mock tokenID
     token = make_shared<MediaLibraryMockHapToken>("com.ohos.medialibrary.medialibrarydata", perms);
     for (auto &perm : perms) {
-        MediaLibraryMockTokenUtils::GrantPermissionByTest(IPCSkeleton::GetSelfTokenID(), perm, 0);
+        PermissionDef def;
+        if (AccessTokenKit::GetPermissionDef(perm, def) == RET_SUCCESS && def.grantMode == GrantMode::SYSTEM_GRANT) {
+            continue;   // system grant 已在创建时以SYSTEM_FIXED授权，显式grant必被拒
+        }
+        ASSERT_EQ(RET_SUCCESS, MediaLibraryMockTokenUtils::GrantPermissionByTest(
+            IPCSkeleton::GetSelfTokenID(), perm, 0)) << "GrantPermission failed: " << perm;
     }
 }
 

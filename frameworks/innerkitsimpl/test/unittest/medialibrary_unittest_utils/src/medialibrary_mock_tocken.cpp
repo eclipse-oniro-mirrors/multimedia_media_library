@@ -53,15 +53,17 @@ AccessTokenIDEx MediaLibraryMockTokenUtils::AllocTestHapToken(const HapInfoParam
             hapPolicy.aclRequestedList.emplace_back(permissionStateFull.permissionName);
         }
     }
+    int32_t initRet;
     if (MediaLibraryMockTokenUtils::GetNativeTokenIdFromProcess("foundation") == selfTokenId) {
-        AccessTokenKit::InitHapToken(hapInfo, hapPolicy, tokenIdEx);
+        initRet = AccessTokenKit::InitHapToken(hapInfo, hapPolicy, tokenIdEx);
     } else {
         // set sh token for self
         MediaLibraryMockNativeToken mock("foundation");
-        AccessTokenKit::InitHapToken(hapInfo, hapPolicy, tokenIdEx);
+        initRet = AccessTokenKit::InitHapToken(hapInfo, hapPolicy, tokenIdEx);
         // restore
         EXPECT_EQ(0, SetSelfTokenID(selfTokenId));
     }
+    EXPECT_EQ(RET_SUCCESS, initRet) << "InitHapToken failed, ret=" << initRet;
     return tokenIdEx;
 }
 
@@ -152,6 +154,7 @@ MediaLibraryMockHapToken::MediaLibraryMockHapToken(const std::string &bundle,
         .userID = 0,
         .bundleName = bundle,
         .instIndex = 0,
+        .dlptype = DLP_COMMON,
         .appIDDesc = "AccessTokenTestAppID",
         .apiVersion = MediaLibraryMockTokenUtils::DEFAULT_API_VERSION,
         .isSystemApp = isSystemApp,
@@ -171,8 +174,8 @@ MediaLibraryMockHapToken::MediaLibraryMockHapToken(const std::string &bundle,
         PermissionStateFull permState = {.permissionName = reqPerm[i],
             .isGeneral = true,
             .resDeviceID = {"local3"},
-            .grantStatus = {PermissionState::PERMISSION_DENIED},
-            .grantFlags = {PermissionFlag::PERMISSION_DEFAULT_FLAG}};
+            .grantStatus = {PermissionState::PERMISSION_GRANTED},
+            .grantFlags = {PermissionFlag::PERMISSION_SYSTEM_FIXED}};
         policyParams.permStateList.emplace_back(permState);
         if (permDefResult.availableLevel > policyParams.apl) {
             policyParams.aclRequestedList.emplace_back(reqPerm[i]);
@@ -189,7 +192,9 @@ MediaLibraryMockHapToken::MediaLibraryMockHapToken(const std::string &bundle,
 MediaLibraryMockHapToken::~MediaLibraryMockHapToken()
 {
     if (mockToken_ != INVALID_TOKENID) {
-        EXPECT_EQ(0, MediaLibraryMockTokenUtils::DeleteTestHapToken(mockToken_));
+        // token 已不存在（返回 12100001/12100004）时不计为失败
+        int32_t ret = MediaLibraryMockTokenUtils::DeleteTestHapToken(mockToken_);
+        EXPECT_TRUE(ret == 0 || ret == 12100001 || ret == 12100004);    // token已消失不算失败
     }
     EXPECT_EQ(0, SetSelfTokenID(shellToken));
 }
