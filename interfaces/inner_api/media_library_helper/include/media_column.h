@@ -204,6 +204,7 @@ public:
     static const std::string C2PA_CONFIG_INFO;
     static const std::string LOCAL_ENHANCEMENT_ABILITY;
     static const std::string LOCAL_ENHANCEMENT_STATUS;
+    static const std::string SUPPORT_LUMINANCE_TRANSFER;
 
     // Photo-only default fetch columns
     static const std::set<std::string> DEFAULT_FETCH_COLUMNS;

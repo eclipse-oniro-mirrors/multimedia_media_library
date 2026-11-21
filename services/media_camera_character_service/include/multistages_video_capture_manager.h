@@ -79,6 +79,12 @@ public:
     EXPORT int32_t GetProgressCallback(GetProgressCallbackRespBody &respbody);
     int32_t SaveCameraVideo(const SaveCameraPhotoDto &dto);
 
+    // 全局迁移标记：客户端拍照时经 ValueBucket 传入，进程级缓存 + xml 持久化（断电恢复）
+    EXPORT int32_t GetSupportLuminanceTransfer();
+    EXPORT void SetSupportLuminanceTransfer(int32_t supportLuminanceTransfer);
+    EXPORT void SaveSupportLuminanceTransferToXml(int32_t supportLuminanceTransfer);
+    EXPORT void LoadSupportLuminanceTransferFromXml();
+
 private:
     MultiStagesVideoCaptureManager();
     ~MultiStagesVideoCaptureManager();
@@ -90,6 +96,8 @@ private:
 
     std::map<std::string, std::pair<std::string, double>> cinematicProgressMap_;     // <videoId, <requestId, progress>>
     std::mutex progressMutex_;
+
+    int32_t supportLuminanceTransfer_ = 0;
 };
 } // namespace Media
 } // namespace OHOS

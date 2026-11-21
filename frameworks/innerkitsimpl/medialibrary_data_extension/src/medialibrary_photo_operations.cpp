@@ -49,6 +49,7 @@
 #include "multistages_camera_capture_manager.h"
 #include "multistages_capture_manager.h"
 #include "multistages_moving_photo_capture_manager.h"
+#include "multistages_video_capture_manager.h"
 #ifdef MEDIALIBRARY_FEATURE_CLOUD_ENHANCEMENT
 #include "enhancement_manager.h"
 #endif
@@ -959,6 +960,18 @@ static void SetCompressionQualityFromCmd(MediaLibraryCommand &cmd, FileAsset &fi
     fileAsset.SetCompressionQuality(compressionQuality);
 }
 
+static void SetSupportLuminanceTransferFromCmd(MediaLibraryCommand &cmd)
+{
+    int32_t supportLuminanceTransfer = 0;
+    ValueObject value;
+    if (cmd.GetValueBucket().GetObject(PhotoColumn::SUPPORT_LUMINANCE_TRANSFER, value)) {
+        value.GetInt(supportLuminanceTransfer);
+    }
+    MultiStagesVideoCaptureManager::GetInstance().SetSupportLuminanceTransfer(supportLuminanceTransfer);
+    MEDIA_DEBUG_LOG("SetSupportLuminanceTransferFromCmd, supportLuminanceTransfer:%{public}d",
+        supportLuminanceTransfer);
+}
+
 static void SetC2paConfigInfoFromCmd(MediaLibraryCommand &cmd, FileAsset &fileAsset)
 {
     string c2paConfigInfo;
@@ -1134,6 +1147,7 @@ void MediaLibraryPhotoOperations::SetFileAssetFromCmd(FileAsset &fileAsset, Medi
     SetCameraShotKeyFromCmd(cmd, fileAsset);
     SetCallingPackageName(cmd, fileAsset);
     SetCompressionQualityFromCmd(cmd, fileAsset);
+    SetSupportLuminanceTransferFromCmd(cmd);
     SetC2paConfigInfoFromCmd(cmd, fileAsset);
 }
 

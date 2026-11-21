@@ -119,6 +119,7 @@ const std::string PhotoColumn::SUPPORTED_WATERMARK_TYPE = "supported_watermark_t
 const std::string PhotoColumn::PHOTO_METADATA_FLAGS = "metadata_flags";
 const std::string PhotoColumn::PHOTO_CHECK_FLAG = "check_flag";
 const std::string PhotoColumn::STAGE_VIDEO_TASK_STATUS = "stage_video_task_status";
+const std::string PhotoColumn::SUPPORT_LUMINANCE_TRANSFER = "support_luminance_transfer";
 const std::string PhotoColumn::PHOTO_IS_AUTO = "is_auto";
 const std::string PhotoColumn::PHOTO_MEDIA_SUFFIX = "media_suffix";
 const std::string PhotoColumn::PHOTO_REAL_LCD_VISIT_TIME = "real_lcd_visit_time";

@@ -20,6 +20,9 @@
 #include <fcntl.h>
 #include <string>
 
+#include "preferences.h"
+#include "preferences_helper.h"
+
 #include "asset_accurate_refresh.h"
 #include "database_adapter.h"
 #include "dfx_utils.h"
@@ -28,6 +31,7 @@
 #include "userfilemgr_uri.h"
 #include "media_file_utils.h"
 #include "media_log.h"
+#include "media_path_utils.h"
 #include "medialibrary_async_worker.h"
 #include "medialibrary_command.h"
 #include "medialibrary_errno.h"
@@ -56,6 +60,52 @@ namespace Media {
 const int32_t MULTISTAGES_OPERATION_CMD_SIZE = 2;
 std::map<std::string, VideoInfo> MultiStagesVideoCaptureManager::videoInfoMap_ = {};
 constexpr uint32_t BASE_USER_RANGE = 200000;
+const std::string SUPPORT_LUMINANCE_TRANSFER_XML = "/data/storage/el2/base/preferences/support_luminance_transfer.xml";
+const std::string SUPPORT_LUMINANCE_TRANSFER_KEY = PhotoColumn::SUPPORT_LUMINANCE_TRANSFER;
+constexpr int32_t LUMINANCE_TRANSFER_LOCKED = 1;
+
+int32_t MultiStagesVideoCaptureManager::GetSupportLuminanceTransfer()
+{
+    return supportLuminanceTransfer_;
+}
+
+void MultiStagesVideoCaptureManager::SetSupportLuminanceTransfer(int32_t supportLuminanceTransfer)
+{
+    if (supportLuminanceTransfer_ == LUMINANCE_TRANSFER_LOCKED) {
+        MEDIA_INFO_LOG("SupportLuminanceTransfer already locked at 1, ignore: %{public}d", supportLuminanceTransfer);
+        return;
+    }
+    supportLuminanceTransfer_ = supportLuminanceTransfer;
+    SaveSupportLuminanceTransferToXml(supportLuminanceTransfer);
+}
+
+void MultiStagesVideoCaptureManager::SaveSupportLuminanceTransferToXml(int32_t supportLuminanceTransfer)
+{
+    int32_t errCode = E_OK;
+    auto prefs = NativePreferences::PreferencesHelper::GetPreferences(
+        MediaPathUtils::AdaptPreferencesPathForAllDevice(SUPPORT_LUMINANCE_TRANSFER_XML, true), errCode);
+    if (prefs == nullptr) {
+        MEDIA_ERR_LOG("SaveSupportLuminanceTransferToXml get preferences failed, errCode: %{public}d", errCode);
+        return;
+    }
+    prefs->PutInt(SUPPORT_LUMINANCE_TRANSFER_KEY, supportLuminanceTransfer);
+    prefs->FlushSync();
+    MEDIA_DEBUG_LOG("SaveSupportLuminanceTransferToXml supportLuminanceTransfer: %{public}d", supportLuminanceTransfer);
+}
+
+void MultiStagesVideoCaptureManager::LoadSupportLuminanceTransferFromXml()
+{
+    int32_t errCode = E_OK;
+    auto prefs = NativePreferences::PreferencesHelper::GetPreferences(
+        MediaPathUtils::AdaptPreferencesPathForAllDevice(SUPPORT_LUMINANCE_TRANSFER_XML, true), errCode);
+    if (prefs == nullptr) {
+        MEDIA_ERR_LOG("LoadSupportLuminanceTransferFromXml get preferences failed, errCode: %{public}d", errCode);
+        return;
+    }
+    supportLuminanceTransfer_ = prefs->GetInt(SUPPORT_LUMINANCE_TRANSFER_KEY, 0);
+    MEDIA_DEBUG_LOG("LoadSupportLuminanceTransferFromXml supportLuminanceTransfer: %{public}d",
+        supportLuminanceTransfer_);
+}
 
 MultiStagesVideoCaptureManager::MultiStagesVideoCaptureManager()
 {
@@ -128,12 +178,10 @@ shared_ptr<OHOS::NativeRdb::ResultSet> MultiStagesVideoCaptureManager::HandleMul
 void MultiStagesVideoCaptureManager::AddSingleVideo(const std::string &videoId,
     VideoInfo &videoInfo, bool isMovingPhoto)
 {
-    if (isMovingPhoto) {
-        videoInfo.videoPath = MovingPhotoFileUtils::GetMovingPhotoVideoPath(videoInfo.filePath);
-    } else {
-        videoInfo.videoPath = videoInfo.filePath;
-    }
-    MEDIA_INFO_LOG("AddSingleVideo videoPath = %{private}s", videoInfo.videoPath.c_str());
+    videoInfo.videoPath = isMovingPhoto ?
+        MovingPhotoFileUtils::GetMovingPhotoVideoPath(videoInfo.filePath) : videoInfo.filePath;
+    MEDIA_INFO_LOG("AddSingleVideo videoPath = %{private}s, supportLuminanceTransfer: %{public}d",
+        videoInfo.videoPath.c_str(), supportLuminanceTransfer_);
     std::string physicalPathToFileDir = PHYSICAL_PATH_PREFIX + std::to_string(getuid() / BASE_USER_RANGE) +
         PHYSICAL_PATH_SUFFIX;
     size_t indexPrefixEnd = videoInfo.videoPath.rfind('/');
@@ -158,7 +206,25 @@ void MultiStagesVideoCaptureManager::AddSingleVideo(const std::string &videoId,
     std::string editDirOriginPath = physicalPathToFileDir + MEDIA_EDITDATA_DIR_REAL_PATH +
         videoInfo.filePath.substr(ROOT_MEDIA_DIR.length()) + "/source.mp4";
     std::vector<std::string> srcPath = {editDirOriginPath, srcPhysicalPath};
-    deferredProcSession_->AddVideo(videoId, srcPath, sharedTemp1PhysicalPath, sharedTemp2PhysicalPath);
+    if (isMovingPhoto) {
+        CHECK_AND_RETURN_LOG(videoInfo.filePath.size() > ROOT_MEDIA_DIR.length() &&
+            videoInfo.filePath.substr(0, ROOT_MEDIA_DIR.length()) == ROOT_MEDIA_DIR,
+            "Invalid moving photo image path %{private}s does not begin with ROOT_MEDIA_DIR",
+            videoInfo.filePath.c_str());
+        std::string srcImagePhysicalPath = physicalPathToFileDir + videoInfo.filePath.substr(ROOT_MEDIA_DIR.length());
+        std::string editDirOriginImagePath = physicalPathToFileDir + MEDIA_EDITDATA_DIR_REAL_PATH +
+            videoInfo.filePath.substr(ROOT_MEDIA_DIR.length()) + "/source." +
+            MediaPathUtils::GetExtension(videoInfo.filePath);
+        std::vector<std::string> srcImagePaths = { editDirOriginImagePath, srcImagePhysicalPath };
+#ifdef ABILITY_CAMERA_SUPPORT
+        CameraStandard::DpsMetadata metadata;
+        metadata.Set(CameraStandard::SUPPORT_LUMINANCE_TRANSFER, supportLuminanceTransfer_);
+        std::vector<std::string> tempPaths = { sharedTemp1PhysicalPath, sharedTemp2PhysicalPath };
+        deferredProcSession_->AddVideo(videoId, srcPath, srcImagePaths, tempPaths, metadata);
+#endif
+    } else {
+        deferredProcSession_->AddVideo(videoId, srcPath, sharedTemp1PhysicalPath, sharedTemp2PhysicalPath);
+    }
     MultiStagesCaptureDfxTotalTime::GetInstance().AddStartTime(videoId);
 }
 
@@ -325,6 +391,7 @@ bool MultiStagesVideoCaptureManager::Init()
 void MultiStagesVideoCaptureManager::SyncWithDeferredVideoProcSessionInternal()
 {
     MEDIA_INFO_LOG("SyncWithDeferredVideoProcSessionInternal enter");
+    LoadSupportLuminanceTransferFromXml();
 
     MediaLibraryCommand cmd(OperationObject::FILESYSTEM_PHOTO, OperationType::QUERY);
     string where = string(CONST_MEDIA_DATA_DB_PHOTO_ID) + " IS NOT NULL AND " +
