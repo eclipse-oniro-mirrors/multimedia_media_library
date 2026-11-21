@@ -194,7 +194,7 @@ MediaLibraryMockHapToken::~MediaLibraryMockHapToken()
     if (mockToken_ != INVALID_TOKENID) {
         // token 已不存在（返回 12100001/12100004）时不计为失败
         int32_t ret = MediaLibraryMockTokenUtils::DeleteTestHapToken(mockToken_);
-        EXPECT_TRUE(ret == 0 || ret == 12100001 || ret == 12100004);    // token已消失不算失败
+        EXPECT_TRUE(ret == RET_SUCCESS || ret == ERROR_PARAM_INVALID || ret == ERROR_TOKENID_NOT_EXIST);    // token已消失不算失败
     }
     EXPECT_EQ(0, SetSelfTokenID(shellToken));
 }
