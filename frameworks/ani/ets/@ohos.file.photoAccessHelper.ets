@@ -87,7 +87,7 @@ function getBundleInfo() {
     bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_HAP_MODULE | // for appName
     bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_SIGNATURE_INFO | // for appId
     bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION; // for appInfo
-  let bundleInfo: bundleManager.bundleInfo;
+  let bundleInfo: bundleManager.BundleInfo;
   try {
     bundleInfo = bundleManager.getBundleInfoForSelfSync(flags);
   } catch (error) {
