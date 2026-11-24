@@ -139,7 +139,8 @@ const CAPABILITY_NOT_SUPPORTED_CODE = 801;
 const PERMISSION_DENNIED = 401;
 
 function checkCarDeviceUnsupported() {
-    if (deviceinfo.deviceType === 'car') {
+    if (!DeviceInfo.isPhoneOrTablet()) {
+        // 手机和平板之外的设备：PC(2in1)、TV、车机(car)等
         throw new BusinessError(CAPABILITY_NOT_SUPPORTED_MESSAGE, CAPABILITY_NOT_SUPPORTED_CODE);
     }
 }
@@ -267,11 +268,15 @@ export class PhotoPickerComponent extends ViewPU {
         if (e.revokeIndex !== undefined) { 
             this.revokeIndex = e.revokeIndex; 
         }
-        const displayName = display.getDefaultDisplaySync().name;
-        console.info(`displayName = ${displayName}`);
-        if (cooperation_multi_name.includes(displayName)) {
-            this.dpiFollowStrategy = SecurityDpiFollowStrategy.FOLLOW_HOST_DPI;
-            console.info(`dpiFollowStrategy = ${this.dpiFollowStrategy}`);
+        try {
+            const displayName = display.getDefaultDisplaySync().name;
+            console.info(`displayName = ${displayName}`);
+            if (cooperation_multi_name.includes(displayName)) {
+                this.dpiFollowStrategy = SecurityDpiFollowStrategy.FOLLOW_HOST_DPI;
+                console.info(`dpiFollowStrategy = ${this.dpiFollowStrategy}`);
+            }
+        } catch (err) {
+            console.error('PhotoPickerComponent getDefaultDisplaySync failed: ' + (err && err.message ? err.message : err));
         }
     }
 
@@ -1333,10 +1338,14 @@ let PickerController = class {
      async updatePickerOptions(e) {
         if (e !== undefined) {
             this.data = new Map([['UPDATE_CONFIG', e]]);
-            const bundleInfo = bundleManager.getBundleInfoForSelfSync(
-                bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION
-            );
-            console.info('PhotoPickerComponent UPDATE_CONFIG bundleName: ' + bundleInfo.name + ', config: ' + JSON.stringify(e));
+            try {
+                const bundleInfo = bundleManager.getBundleInfoForSelfSync(
+                    bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION
+                );
+                console.info('PhotoPickerComponent UPDATE_CONFIG bundleName: ' + bundleInfo.name + ', config: ' + JSON.stringify(e));
+            } catch (err) {
+                console.error('PhotoPickerComponent UPDATE_CONFIG getBundleInfoForSelfSync failed: ' + (err && err.message ? err.message : err));
+            }
         }
     }
     
@@ -1355,20 +1364,24 @@ let PickerController = class {
     }
 
     async getAppName() {
-        let flags = bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_ABILITY |
-            bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_HAP_MODULE |
-            bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_SIGNATURE_INFO |
-            bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION;
-        let c2 = bundleManager.getBundleInfoForSelfSync(flags);
-        let labelId = c2.appInfo.labelId;
         let appName = '';
-        let moduleName = '';
-        for (let d2 of c2.hapModulesInfo) {
-            if (labelId === d2.labelId) {
-                moduleName = d2.name;
+        try {
+            let flags = bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_ABILITY |
+                bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_HAP_MODULE |
+                bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_SIGNATURE_INFO |
+                bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION;
+            let c2 = bundleManager.getBundleInfoForSelfSync(flags);
+            let labelId = c2.appInfo.labelId;
+            let moduleName = '';
+            for (let d2 of c2.hapModulesInfo) {
+                if (labelId === d2.labelId) {
+                    moduleName = d2.name;
+                }
             }
+            appName = await getContext(this).createModuleContext(moduleName).resourceManager.getStringValue(labelId);
+        } catch (err) {
+            console.error('PhotoPickerComponent getAppName failed: ' + (err && err.message ? err.message : err));
         }
-        appName = await getContext(this).createModuleContext(moduleName).resourceManager.getStringValue(labelId);
         return appName;
     }
 

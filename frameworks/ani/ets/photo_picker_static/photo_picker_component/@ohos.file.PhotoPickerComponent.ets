@@ -217,33 +217,37 @@ export class PickerController {
   }
 
   private async getAppName(): Promise<string> {
-    let flags: int = bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_ABILITY | // for appName
-    bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_HAP_MODULE | // for appName
-    bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_SIGNATURE_INFO | // for appId
-    bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION; // for appInfo
-    let bundleInfo: bundleManager.BundleInfo = bundleManager.getBundleInfoForSelfSync(flags);
-    let labelId: long = bundleInfo.appInfo!.labelId;
     let appName: string = '';
-    let moduleName: string = '';
-    for (let hapInfo of bundleInfo.hapModulesInfo) {
-      if (labelId === hapInfo.labelId) {
-        moduleName = hapInfo.name;
+    try {
+      let flags: int = bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_ABILITY | // for appName
+      bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_HAP_MODULE | // for appName
+      bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_SIGNATURE_INFO | // for appId
+      bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION; // for appInfo
+      let bundleInfo: bundleManager.BundleInfo = bundleManager.getBundleInfoForSelfSync(flags);
+      let labelId: long = bundleInfo.appInfo!.labelId;
+      let moduleName: string = '';
+      for (let hapInfo of bundleInfo.hapModulesInfo) {
+        if (labelId === hapInfo.labelId) {
+          moduleName = hapInfo.name;
+        }
       }
-    }
-    let uiContext: UIContext | undefined = UIContext.getCallingScopeUIContext();
-    if (!uiContext || !uiContext.isAvailable()) {
-      console.warn('UIContext is not available, using default instance');
-      const allContexts: UIContext[] = UIContext.getAllUIContexts();
-      if (allContexts.length > 0) {
-        uiContext = allContexts[0];
-      } else {
-        uiContext = new UIContext();
+      let uiContext: UIContext | undefined = UIContext.getCallingScopeUIContext();
+      if (!uiContext || !uiContext.isAvailable()) {
+        console.warn('UIContext is not available, using default instance');
+        const allContexts: UIContext[] = UIContext.getAllUIContexts();
+        if (allContexts.length > 0) {
+          uiContext = allContexts[0];
+        } else {
+          uiContext = new UIContext();
+        }
       }
-    }
-    let appContext: Context | undefined = uiContext?.getHostContext();
-    if (appContext != undefined) {
-      let moduleContext: Context = await application.createModuleContext(appContext!, moduleName);
-      appName = await moduleContext.resourceManager.getStringValue(labelId);
+      let appContext: Context | undefined = uiContext?.getHostContext();
+      if (appContext != undefined) {
+        let moduleContext: Context = await application.createModuleContext(appContext!, moduleName);
+        appName = await moduleContext.resourceManager.getStringValue(labelId);
+      }
+    } catch (err) {
+      console.error('PhotoPickerComponent getAppName failed: ' + (err && err.message ? err.message : err));
     }
     return appName;
   }

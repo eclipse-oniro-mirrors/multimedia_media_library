@@ -1199,12 +1199,17 @@ export class PickerController {
 
   updatePickerOptions(updateConfig: UpdatablePickerConfigs): Promise<void> {
     return new Promise((resolve, reject) => {
-      if (e !== undefined) {
+      if (updateConfig !== undefined) {
         this.data = new Map([['UPDATE_CONFIG', updateConfig]]);
-        const bundleInfo = bundleManager.getBundleInfoForSelfSync(
-          bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION
-        );
-        console.info('PhotoPickerComponent UPDATE_CONFIG bundleName: ' + bundleInfo.name + ', config: ' + JSON.stringify(updateConfig));
+        try {
+          const bundleInfo = bundleManager.getBundleInfoForSelfSync(
+            bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION
+          );
+          console.info('PhotoPickerComponent UPDATE_CONFIG bundleName: ' + bundleInfo.name + ', config: ' + JSON.stringify(updateConfig));
+        } catch (err) {
+          console.error('PhotoPickerComponent UPDATE_CONFIG getBundleInfoForSelfSync failed: ' +
+            (err && err.message ? err.message : err));
+        }
       }
       resolve();
     });
@@ -1234,20 +1239,24 @@ export class PickerController {
   }
 
   private async getAppName(): Promise<string> {
-    let flags = bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_ABILITY | // for appName
-    bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_HAP_MODULE | // for appName
-    bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_SIGNATURE_INFO | // for appId
-    bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION; // for appInfo
-    let bundleInfo = bundleManager.getBundleInfoForSelfSync(flags);
-    let labelId = bundleInfo.appInfo.labelId;
     let appName = '';
-    let moduleName = '';
-    for (let hapInfo of bundleInfo.hapModulesInfo) {
-      if (labelId === hapInfo.labelId) {
-        moduleName = hapInfo.name;
+    try {
+      let flags = bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_ABILITY | // for appName
+      bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_HAP_MODULE | // for appName
+      bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_SIGNATURE_INFO | // for appId
+      bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION; // for appInfo
+      let bundleInfo = bundleManager.getBundleInfoForSelfSync(flags);
+      let labelId = bundleInfo.appInfo.labelId;
+      let moduleName = '';
+      for (let hapInfo of bundleInfo.hapModulesInfo) {
+        if (labelId === hapInfo.labelId) {
+          moduleName = hapInfo.name;
+        }
       }
+      appName = await getContext(this).createModuleContext(moduleName).resourceManager.getStringValue(labelId);
+    } catch (err) {
+      console.error('PhotoPickerComponent getAppName failed: ' + (err && err.message ? err.message : err));
     }
-    appName = await getContext(this).createModuleContext(moduleName).resourceManager.getStringValue(labelId);
     return appName;
   }
 
