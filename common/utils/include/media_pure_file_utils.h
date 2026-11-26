@@ -42,6 +42,8 @@ public:
     EXPORT static bool CopyFileUtil(const std::string &filePath, const std::string &newPath,
         bool skipCheckPermit = false);
     EXPORT static void PrintStatInformation(const std::string &path);
+    // 严格脱敏：每6个字符簇保留1个，其余替换为*，保留数上限6个，异常时返回全*
+    EXPORT static std::string DesensitizeNameStrict(const std::string &name);
 private:
     static int32_t RemoveDirectory(const std::string &path);
     static bool Mkdir(const std::string &subStr, std::shared_ptr<int> errCodePtr);

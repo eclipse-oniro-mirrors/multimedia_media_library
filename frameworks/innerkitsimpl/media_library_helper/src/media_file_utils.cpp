@@ -183,6 +183,12 @@ std::string MediaFileUtils::DesensitizeName(const std::string &name)
     return MediaPathUtils::DesensitizeName(name);
 }
 
+// 严格脱敏：委托 MediaPureFileUtils 实现，每6个字符簇保留1个，其余替换为*
+std::string MediaFileUtils::DesensitizeNameStrict(const std::string &name)
+{
+    return MediaPureFileUtils::DesensitizeNameStrict(name);
+}
+
 bool MediaFileUtils::IsFileExistsWithExtRetry(const string &fileName)
 {
     if (MediaPureFileUtils::IsFileExists(fileName)) {

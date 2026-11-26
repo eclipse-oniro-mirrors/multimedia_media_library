@@ -235,7 +235,7 @@ string PhotoAssetChangeInfo::ToString(bool isDetail) const
         ss << ", timePending_: " << timePending_ << ", isTemp_: " << isTemp_;
         ss << ", burstCoverLevel_: " << burstCoverLevel_;
         ss << ", hiddenTime_: " << hiddenTime_ << ", thumbnailReady_: " << thumbnailReady_;
-        ss << ", displayName_: " << MediaFileUtils::DesensitizeName(displayName_);
+        ss << ", displayName_: " << MediaFileUtils::DesensitizeNameStrict(displayName_);
         ss << ", path_: " << MediaPathUtils::DesensitizePath(path_) << ", dirty_: " << dirty_;
         ss << ", position_: " << position_ << ", size_: " << size_;
         ss << ", mimeType_: " << mimeType_ << ", shootingMode_: " << shootingMode_;

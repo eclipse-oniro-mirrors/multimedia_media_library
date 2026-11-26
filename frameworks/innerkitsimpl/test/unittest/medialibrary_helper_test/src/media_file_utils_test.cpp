@@ -1487,6 +1487,55 @@ HWTEST_F(MediaLibraryHelperUnitTest, MediaFileUtils_DesensitizeName_Test_04, Tes
     MEDIA_INFO_LOG("MediaFileUtils_DesensitizeName_Test_04 end");
 }
 
+// 测试 DesensitizeNameStrict 对 ASCII 字符串的脱敏：每6个字符簇保留1个，其余替换为*
+HWTEST_F(MediaLibraryHelperUnitTest, MediaFileUtils_DesensitizeNameStrict_Test_01, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("MediaFileUtils_DesensitizeNameStrict_Test_01 Start");
+
+    std::vector<std::pair<std::string, std::string>> testCases{
+        {"", ""},
+        {"a", "a"},
+        {"ab", "a*"},
+        {"abcdef", "a*****"},
+        {"abcdefghijk", "a**********"},
+        {"abcdefghijklmnopqrst", "a*****g*****m*******"},
+    };
+
+    for (const auto &testCase : testCases) {
+        std::string displayName = testCase.first;
+        std::string expect = testCase.second;
+        std::string actual = MediaFileUtils::DesensitizeNameStrict(displayName);
+        MEDIA_DEBUG_LOG("DisplayName: %{public}s, Actual: %{public}s", displayName.c_str(), actual.c_str());
+        EXPECT_EQ(actual, expect);
+    }
+
+    MEDIA_INFO_LOG("MediaFileUtils_DesensitizeNameStrict_Test_01 end");
+}
+
+// 测试 DesensitizeNameStrict 对中文字符串的脱敏：每6个汉字保留1个，其余替换为*
+// 第3条覆盖 MAX_KEEP=6 上限：48个字符簇保留数 48/6=8 超过上限6，被截断为6
+HWTEST_F(MediaLibraryHelperUnitTest, MediaFileUtils_DesensitizeNameStrict_Test_02, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("MediaFileUtils_DesensitizeNameStrict_Test_02 Start");
+
+    std::vector<std::pair<std::string, std::string>> testCases{
+        {"我的照片相册备份文件测试用例编号一", "我*******文********"},
+        {"一二三四五六七八九十", "一*********"},
+        {"甲乙丙丁戊己庚辛壬癸甲乙丙丁戊己庚辛壬癸甲乙丙丁戊己庚辛壬癸甲乙丙丁戊己庚辛壬癸甲乙丙丁戊己庚辛",
+            "甲*******壬*******庚*******戊*******丙*******甲*******"},
+    };
+
+    for (const auto &testCase : testCases) {
+        std::string displayName = testCase.first;
+        std::string expect = testCase.second;
+        std::string actual = MediaFileUtils::DesensitizeNameStrict(displayName);
+        MEDIA_DEBUG_LOG("DisplayName: %{public}s, Actual: %{public}s", displayName.c_str(), actual.c_str());
+        EXPECT_EQ(actual, expect);
+    }
+
+    MEDIA_INFO_LOG("MediaFileUtils_DesensitizeNameStrict_Test_02 end");
+}
+
 HWTEST_F(MediaLibraryHelperUnitTest, MediaFileUtils_CopyFileAndDelSrc_Test_001, TestSize.Level1)
 {
     MEDIA_INFO_LOG("MediaFileUtils_CopyFileAndDelSrc_Test_001 Start");
