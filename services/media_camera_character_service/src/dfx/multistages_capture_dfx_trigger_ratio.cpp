@@ -69,7 +69,8 @@ bool MultiStagesCaptureDfxTriggerRatio::ShouldReport()
 
 void MultiStagesCaptureDfxTriggerRatio::Report()
 {
-    MEDIA_INFO_LOG("Report thirdPartCount_ = %{public}d, autoCount_ = %{public}d", thirdPartCount_.load(), autoCount_.load());
+    MEDIA_INFO_LOG("Report thirdPartCount_ = %{public}d, autoCount_ = %{public}d",
+        thirdPartCount_.load(), autoCount_.load());
     if (thirdPartCount_.load() == 0 && autoCount_.load() == 0) {
         return;
     }
