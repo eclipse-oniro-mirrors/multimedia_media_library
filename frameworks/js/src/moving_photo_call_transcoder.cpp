@@ -112,6 +112,7 @@ void MovingphotoTranscoderObserver::CallMovingProgressCallback(bool isComplete)
         napi_tsfn_blocking);
     if (status != napi_ok) {
         NAPI_ERR_LOG("napi_call_threadsafe_function fail, status: %{public}d", static_cast<int32_t>(status));
+        return;
     }
     (void)asyncHandler.release();
 }
@@ -119,7 +120,7 @@ void MovingphotoTranscoderObserver::CallMovingProgressCallback(bool isComplete)
 void MovingPhotoCallTranscoder::OnProgress(napi_env env, napi_value cb, void *context, void *data)
 {
     NAPI_DEBUG_LOG("OnProgress");
-    auto mpHandler = reinterpret_cast<MovingPhotoProgressHandler *>(data);
+    auto mpHandler = std::make_unique<MovingPhotoProgressHandler>(data);
     if (mpHandler == nullptr) {
         NAPI_ERR_LOG("Moving photo progress env is null");
         return;
