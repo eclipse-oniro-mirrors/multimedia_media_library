@@ -120,7 +120,8 @@ void MovingphotoTranscoderObserver::CallMovingProgressCallback(bool isComplete)
 void MovingPhotoCallTranscoder::OnProgress(napi_env env, napi_value cb, void *context, void *data)
 {
     NAPI_DEBUG_LOG("OnProgress");
-    auto mpHandler = std::make_unique<MovingPhotoProgressHandler>(data);
+    std::unique_ptr<MovingPhotoProgressHandler> mpHandler(
+        reinterpret_cast<MovingPhotoProgressHandler *>(data));
     if (mpHandler == nullptr) {
         NAPI_ERR_LOG("Moving photo progress env is null");
         return;

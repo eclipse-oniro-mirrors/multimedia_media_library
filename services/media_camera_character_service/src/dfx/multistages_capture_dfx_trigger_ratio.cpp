@@ -69,12 +69,12 @@ bool MultiStagesCaptureDfxTriggerRatio::ShouldReport()
 
 void MultiStagesCaptureDfxTriggerRatio::Report()
 {
-    MEDIA_INFO_LOG("Report thirdPartCount_ = %{public}d, autoCount_ = %{public}d", thirdPartCount_, autoCount_.load());
-    if (thirdPartCount_ == 0 && autoCount_ == 0) {
+    MEDIA_INFO_LOG("Report thirdPartCount_ = %{public}d, autoCount_ = %{public}d", thirdPartCount_.load(), autoCount_.load());
+    if (thirdPartCount_.load() == 0 && autoCount_.load() == 0) {
         return;
     }
 
-    VariantMap map = {{KEY_THIRD_PART_COUNT, thirdPartCount_}, {KEY_AUTO_COUNT, autoCount_.load()}};
+    VariantMap map = {{KEY_THIRD_PART_COUNT, thirdPartCount_.load()}, {KEY_AUTO_COUNT, autoCount_.load()}};
     PostEventUtils::GetInstance().PostStatProcess(StatType::MSC_TRIGGER_RATIO_STAT, map);
 
     thirdPartCount_.exchange(0);
