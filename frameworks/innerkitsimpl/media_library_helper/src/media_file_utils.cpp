@@ -62,13 +62,11 @@
 #include "moving_photo_file_utils.h"
 #include "photo_file_utils.h"
 #include "media_edit_utils.h"
-#include "medialibrary_type_const.h"
 
 using namespace std;
 // LCOV_EXCL_START
 namespace OHOS::Media {
 static const mode_t CHOWN_RO_USR_GRP = 0644;
-static const std::string LOCAL_MEDIA_ROOT_DIR = "/storage/media/local/files/";
 constexpr size_t DISPLAYNAME_MAX = 255;
 constexpr int32_t HAS_APPLINK_MIN = 0;
 constexpr int32_t HAS_APPLINK_MAX = 2;
@@ -617,63 +615,15 @@ static int32_t CheckFilePathAndGetFd(const string &filePath)
     return open(absFilePath.c_str(), O_RDONLY);
 }
 
-/***
-* @return 真实路径 realPath 是否位于 root 目录下
-*/
-
-static bool IsDestPathUnderRoot(const std::string &realPath, const std::string &root)
-{
-    if (realPath.empty() || root.empty()) {
-        return false;
-    }
-    std::string rootDir = root;
-    if (rootDir.back() == '/') {
-        rootDir.pop_back();
-    }
-    return !rootDir.empty() && 
-        (realPath == rootDir || MediaStringUtils::StartsWith(realPath, rootDir + "/"));
-}
-
-static bool NormalizeAndCheckDestPath(const string &destPath, string &safePath)
-{
-    if (destPath.empty() || destPath.size() >= PATH_MAX) {
-        return false;
-    }
-    std::filesystem::path path(destPath);
-    if (!path.is_absolute()) {
-        return false;
-    }
-    std::string fileName = path.filename().string();
-    std::string parentDir = path.parent_path().string();
-    if (fileName.empty() || fileName == "." || fileName == ".." || parentDir.empty()) {
-        return false;
-    }
-    string realParentDir;
-    if (!PathToRealPath(parentDir, realParentDir) || realParentDir.empty()) {
-        return false;
-    }
-    if (!IsDestPathUnderRoot(realParentDir, ROOT_MEDIA_DIR) &&
-        !IsDestPathUnderRoot(realParentDir, LOCAL_MEDIA_ROOT_DIR)) {
-            return false;
-    }
-    safePath = realParentDir;
-    if (safePath.back() != '/') {
-        safePath += '/';
-    }
-    safePath += fileName;
-    return safePath.size() < PATH_MAX;
-}
-
 static int32_t CheckDestPathAndGetFd(const string &destPath)
 {
-    string safePath;
-    if (!NormalizeAndCheckDestPath(destPath, safePath)) {
-        MEDIA_ERR_LOG("Invalid dest path:%{public}s",
-            MediaPathUtils::DesensitizePath(destPath).c_str());
-        errno = EINVAL;
+    auto normalizedPath = std::filesystem::absolute(destPath).lexically_normal();
+    if (normalizedPath.empty()) {
+        MEDIA_ERR_LOG("Failed to normalize dest path:%{public}s",
+            MediaFileUtils::DesensitizePath(destPath).c_str());
         return -1;
     }
-    return open(safePath.c_str(), O_WRONLY | O_CREAT | O_NOFOLLOW, CHOWN_RO_USR_GRP);
+    return open(normalizedPath.c_str(), O_WRONLY | O_CREAT, CHOWN_RO_USR_GRP);
 }
 
 bool MediaFileUtils::CheckCancelCopy(const std::string &requestId)
