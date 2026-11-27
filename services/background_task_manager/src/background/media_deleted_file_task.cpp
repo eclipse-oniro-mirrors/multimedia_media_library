@@ -77,7 +77,7 @@ static int32_t CheckFile(std::shared_ptr<MediaLibraryRdbStore> &rdbStore, std::s
     int32_t dirtyType = -1;
     int32_t syncStatus = -1;
     int columnIndexDirtyType =  0;
-    int columnIndexSyncStatus =  0;
+    int columnIndexSyncStatus =  1;
     CHECK_AND_RETURN_RET(resultSet->GoToFirstRow() == NativeRdb::E_OK, FILE_ID_NOT_EXIST);
     resultSet->GetInt(columnIndexDirtyType, dirtyType);
     resultSet->GetInt(columnIndexSyncStatus, syncStatus);
