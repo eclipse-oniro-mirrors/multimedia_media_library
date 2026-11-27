@@ -56,6 +56,10 @@ ohos_executable("mediatool") {
 
   defines += [ "MEDIALIBRARY_MEDIATOOL_START=1" ]
 
+  if (media_library_multi_account_enable) {
+    defines += [ "MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT" ]
+  }
+
   deps += [
     "${MEDIALIB_INNERKITS_PATH}/media_library_helper:media_library",
     "${MEDIALIB_COMMON_PATH}:media_library_common",
@@ -81,6 +85,7 @@ ohos_executable("mediatool") {
     "hilog:libhilog",
     "hitrace:hitrace_meter",
     "icu:shared_icuuc",
+    "image_framework:image_native",
     "init:libbegetutil",
     "ipc:ipc_napi",
     "ipc:ipc_single",

@@ -81,8 +81,6 @@ const std::string DEFAULT_SCREENSHOT_LPATH_EN = "/Pictures/Screenshots";
 const std::string SCREEN_SHOT_AND_RECORDER_EN = ".Screenshots";
 const std::string DEFAULT_SCREENSHOT_CLOUDID = "default-album-2";
 const std::string DEFAULT_SCREENRECORDS_LPATH = "/Pictures/Screenrecords";
-const std::string PHOTO_CLOUD_PATH_URI = "/storage/cloud/files/";
-const std::string PHOTO_MEDIA_PATH_URI = "/storage/media/local/files/";
 const std::string ALBUM_PATH = "localPath";
 const std::string ALBUM_PROPERTIES = "properties";
 const std::string ALBUM_NAME = "albumName";
@@ -214,6 +212,7 @@ const std::vector<std::string> PHOTOS_SYNC_COLUMN_INT64 = {
     // Add Photos int64 fields here.
     PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_STATUS,
     PhotoColumn::MUSIC_MASTER_MODE,
+    PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER,
 };
 
 const std::vector<std::string> ALBUM_SYNC_COLUMN_STRING_TO_CLOUD = {

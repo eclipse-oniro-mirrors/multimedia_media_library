@@ -15,6 +15,7 @@
 #define MLOG_TAG "UserFileClientEx"
 #include "userfile_client_ex.h"
 
+#include <cerrno>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -39,6 +40,7 @@
 #include "userfile_manager_types.h"
 #include "mediatool_uri.h"
 #include "media_audio_column.h"
+#include "userfilemgr_uri.h"
 
 using namespace OHOS::DataShare;
 namespace OHOS {
@@ -238,7 +240,7 @@ static string GetFileExtension(const string& pathOrDisplayName)
 }
 
 int32_t UserFileClientEx::InsertExt(const std::string &tableName, const std::string &name,
-    std::string &outString, bool isRestart)
+    std::string &outString, bool isRestart, bool isMovingPhoto)
 {
     if (isRestart && Init() != Media::E_OK) {
         MEDIA_ERR_LOG("Init failed");
@@ -258,10 +260,18 @@ int32_t UserFileClientEx::InsertExt(const std::string &tableName, const std::str
     }
     string mimeType = MimeTypeUtils::GetMimeTypeFromExtension(GetFileExtension(name));
     values.Put(MediaColumn::MEDIA_TYPE, MimeTypeUtils::GetMediaTypeFromMimeType(mimeType));
+    if (isMovingPhoto) {
+        CHECK_AND_RETURN_RET_LOG(tableName == PhotoColumn::PHOTOS_TABLE &&
+            MimeTypeUtils::GetMediaTypeFromMimeType(mimeType) == MediaType::MEDIA_TYPE_IMAGE, Media::E_ERR,
+            "Moving photo creation requires image, table:%{public}s, mime:%{public}s",
+            tableName.c_str(), mimeType.c_str());
+        values.Put(PhotoColumn::PHOTO_SUBTYPE, static_cast<int32_t>(PhotoSubType::MOVING_PHOTO));
+    }
     values.Put(MediaColumn::MEDIA_OWNER_PACKAGE, "com.mediatool.album");
     values.Put(MediaColumn::MEDIA_OWNER_APPID, "mediatool.appid");
     values.Put(MediaColumn::MEDIA_PACKAGE_NAME, "mediatool");
-    MEDIA_INFO_LOG("insertext. insertUri:%{public}s, name:%{public}s", insertUri.ToString().c_str(), name.c_str());
+    MEDIA_INFO_LOG("insertext. insertUri:%{public}s, name:%{private}s, movingPhoto:%{public}d",
+        insertUri.ToString().c_str(), name.c_str(), isMovingPhoto);
     auto ret = UserFileClient::InsertExt(insertUri, values, outString);
     if (ret <= 0) {
         MEDIA_ERR_LOG("insertext failed. ret:%{public}d", ret);
@@ -319,7 +329,8 @@ int32_t UserFileClientEx::Query(const std::string &tableName, const std::string 
     return Media::E_OK;
 }
 
-int UserFileClientEx::Open(const std::string &uri, const std::string &mode, bool isRestart)
+int UserFileClientEx::Open(const std::string &uri, const std::string &mode, bool isRestart,
+    bool noNeedWatchNotify)
 {
     if (isRestart && Init() != Media::E_OK) {
         MEDIA_ERR_LOG("Init failed");
@@ -331,29 +342,28 @@ int UserFileClientEx::Open(const std::string &uri, const std::string &mode, bool
     std::string uriWithKey {uri};
     MediaFileUtils::UriAppendKeyValue(uriWithKey, CONST_IS_TOOL_OPEN,
         CONST_TOOL_OPEN_TRUE);
+    if (noNeedWatchNotify) {
+        MediaFileUtils::UriAppendKeyValue(uriWithKey, CONST_MEDIA_WHETHER_NEED_WATCH_NOTIFY,
+            CONST_NO_NEED_WATCH_NOTIFY);
+    }
     Uri openUri(uriWithKey);
-    MEDIA_INFO_LOG("open. uri:%{public}s, mode:%{public}s", uriWithKey.c_str(), mode.c_str());
+    MEDIA_INFO_LOG("open. uri:%{private}s, mode:%{public}s, noNeedWatchNotify:%{public}d",
+        uriWithKey.c_str(), mode.c_str(), noNeedWatchNotify);
     return UserFileClient::OpenFile(openUri, mode);
 }
 
-int UserFileClientEx::Close(const std::string &uri, const int fileFd, const std::string &mode,
+static int32_t NotifyFileClosed(const std::string &uri, const std::string &mode,
     bool isCreateThumbSync, bool isRestart)
 {
-    if (isRestart && Init() != Media::E_OK) {
+    if (isRestart && UserFileClientEx::Init() != Media::E_OK) {
         MEDIA_ERR_LOG("Init failed");
         return Media::E_ERR;
     }
     if (!UserFileClient::IsValid()) {
-        MEDIA_ERR_LOG("close failed. helper:null. uri:%{public}s, fileFd:%{public}d, mode:%{public}s",
-            uri.c_str(), fileFd, mode.c_str());
+        MEDIA_ERR_LOG("close failed. helper:null.");
         return Media::E_FAIL;
     }
     if (mode == Media::MEDIA_FILEMODE_READONLY) {
-        if (close(fileFd) != E_SUCCESS) {
-            MEDIA_ERR_LOG("close failed. uri:%{public}s, fileFd:%{public}d, mode:%{public}s",
-                uri.c_str(), fileFd, mode.c_str());
-            return Media::E_FAIL;
-        }
         return Media::E_OK;
     }
     DataShare::DataShareValuesBucket valuesBucket;
@@ -361,7 +371,7 @@ int UserFileClientEx::Close(const std::string &uri, const int fileFd, const std:
     if (isCreateThumbSync) {
         valuesBucket.Put(CLOSE_CREATE_THUMB_STATUS, CREATE_THUMB_SYNC_STATUS);
     }
-    std::string closeUriStr = GetCloseUri(GetTableNameByUri(uri));
+    std::string closeUriStr = GetCloseUri(UserFileClientEx::GetTableNameByUri(uri));
     if (closeUriStr.empty()) {
         MEDIA_ERR_LOG("get close uri failed. uri:%{public}s", uri.c_str());
         return Media::E_FAIL;
@@ -373,12 +383,56 @@ int UserFileClientEx::Close(const std::string &uri, const int fileFd, const std:
         MEDIA_ERR_LOG("close the file failed. ret:%{public}d, closeUri:%{public}s, uri:%{public}s",
             ret, closeUri.ToString().c_str(), uri.c_str());
     }
-    if (close(fileFd) != E_SUCCESS) {
-        MEDIA_ERR_LOG("close failed. uri:%{public}s, fileFd:%{public}d, mode:%{public}s",
-            uri.c_str(), fileFd, mode.c_str());
+    return ret;
+}
+
+int UserFileClientEx::Close(const std::string &uri, const int fileFd, const std::string &mode,
+    bool isCreateThumbSync, bool isRestart)
+{
+    if (fileFd < 0) {
+        MEDIA_ERR_LOG("close failed. invalid file descriptor.");
+        return Media::E_FAIL;
+    }
+    // Preserve notification-before-close order; release the fd even if notification fails.
+    const auto ret = NotifyFileClosed(uri, mode, isCreateThumbSync, isRestart);
+    int fd = fileFd;
+    const int closeResult = close(fd);
+    fd = -1;
+    if (closeResult != E_SUCCESS) {
+        const int closeError = errno;
+        MEDIA_ERR_LOG("close local file failed. errno:%{public}d", closeError);
         return Media::E_FAIL;
     }
     return ret;
+}
+
+int UserFileClientEx::CompleteMovingPhoto(const std::string &uri, int32_t version,
+    bool isCreateThumbSync, bool isRestart)
+{
+    CHECK_AND_RETURN_RET_LOG(!uri.empty() &&
+        (version == TOOL_MOVING_PHOTO_JPEG_VERSION || version == TOOL_MOVING_PHOTO_HEIF_VERSION),
+        Media::E_INVALID_VALUES, "Invalid moving photo completion arguments, version:%{public}d", version);
+    CHECK_AND_RETURN_RET_LOG(GetTableNameByUri(uri) == PhotoColumn::PHOTOS_TABLE, Media::E_INVALID_VALUES,
+        "Moving photo completion requires photo URI, uri:%{private}s", uri.c_str());
+    if (isRestart && Init() != Media::E_OK) {
+        MEDIA_ERR_LOG("Reconnect for moving photo completion failed");
+        return Media::E_ERR;
+    }
+    CHECK_AND_RETURN_RET_LOG(UserFileClient::IsValid(), Media::E_ERR, "Moving photo completion client unavailable");
+    DataShare::DataShareValuesBucket values;
+    values.Put(CONST_MEDIA_DATA_DB_URI, uri);
+    values.Put(CONST_TOOL_MOVING_PHOTO_VERSION, version);
+    if (isCreateThumbSync) {
+        values.Put(CLOSE_CREATE_THUMB_STATUS, CREATE_THUMB_SYNC_STATUS);
+    }
+    Uri closeUri(GetCloseUri(PhotoColumn::PHOTOS_TABLE));
+    MEDIA_INFO_LOG("Submit moving photo completion, uri:%{private}s, version:%{public}d, sync:%{public}d",
+        uri.c_str(), version, isCreateThumbSync);
+    const int32_t result = UserFileClient::Insert(closeUri, values);
+    if (result != Media::E_OK) {
+        MEDIA_ERR_LOG("Submit moving photo completion failed, ret:%{public}d, uri:%{private}s", result, uri.c_str());
+    }
+    return result;
 }
 
 int32_t UserFileClientEx::Trash(const std::string &uri, bool isRestart)

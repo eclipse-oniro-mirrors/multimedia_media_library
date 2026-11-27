@@ -938,8 +938,8 @@ static napi_value ParseArgsCreateAssetCommon(
     CHECK_COND_WITH_MESSAGE(env,
         MediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[PARAM2], extension) == napi_ok,
         "The extension parameter must be a string and within 260 characters");
-    CHECK_COND_WITH_MESSAGE(
-        env, mediaType == MediaFileUtils::GetMediaType("." + extension), "The extension does notmatch the photoType");
+    CHECK_COND_WITH_MESSAGE(env, mediaType == MediaFileUtils::GetMediaTypeFromExtension(extension),
+        "The extension does notmatch the photoType");
     context->valuesBucket.Put(CONST_ASSET_EXTENTION, extension);
     context->valuesBucket.Put(CONST_MEDIA_DATA_DB_MEDIA_TYPE, static_cast<int32_t>(mediaType));
 
@@ -2334,7 +2334,8 @@ napi_value MediaAssetChangeRequestNapi::JSAddResource(napi_env env, napi_callbac
     if (resourceType == static_cast<int32_t>(ResourceType::PRIVATE_MOVING_PHOTO_RESOURCE)) {
         CHECK_COND_WITH_MESSAGE(env, fileAsset->GetMediaType() == MediaType::MEDIA_TYPE_IMAGE ||
             changeRequest->IsMovingPhoto(), "The resourceType does not match the media type of the asset");
-        if (ParseSingleFileResource(env, asyncContext, JS_ERR_NO_SUCH_FILE, OHOS_INVALID_PARAM_CODE) == nullptr) {
+        // 单文件分支的 URI 解析失败与其它参数错误统一按 401 返回
+        if (ParseSingleFileResource(env, asyncContext, OHOS_INVALID_PARAM_CODE, OHOS_INVALID_PARAM_CODE) == nullptr) {
             return nullptr;
         }
         changeRequest->RecordChangeOperation(AssetChangeOperation::ADD_RESOURCE);

@@ -27,7 +27,9 @@
 #include "media_exif.h"
 #include "media_file_utils.h"
 #include "media_log.h"
+#include "media_path_utils.h"
 #include "media_container_types.h"
+#include "media_pure_file_utils.h"
 #include "medialibrary_db_const.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_tracer.h"
@@ -354,6 +356,20 @@ string MetadataExtractor::GetCompatibleUserComment(const string& userComment)
     return userComment;
 }
 
+static int32_t ParseXtStyleTemplateNumber(const std::string &value)
+{
+    // 相机写入的非负整数才是有效色号(0 也是有效值)，空值/占位值/非数字一律视为无法解析
+    int32_t number = FILE_XT_STYLE_TEMPLATE_NUMBER_INVALID;
+    const char *begin = value.data();
+    const char *end = begin + value.size();
+    auto result = std::from_chars(begin, end, number);
+    // 非纯数字、越界、负数(含相机占位值 -1 / default_exif_value)均视为无法解析
+    if (result.ec != std::errc() || result.ptr != end || number < 0) {
+        return FILE_XT_STYLE_TEMPLATE_NUMBER_INVALID;
+    }
+    return number;
+}
+
 int32_t MetadataExtractor::ExtractImageExif(std::unique_ptr<ImageSource> &imageSource, std::unique_ptr<Metadata> &data)
 {
     if (imageSource == nullptr) {
@@ -377,6 +393,15 @@ int32_t MetadataExtractor::ExtractImageExif(std::unique_ptr<ImageSource> &imageS
 
     err = imageSource->GetImagePropertyString(0, PHOTO_DATA_IMAGE_FRONT_CAMERA, propertyStr);
     data->SetFrontCamera(err == 0 ? propertyStr : "0");
+
+    err = imageSource->GetImagePropertyString(0, PHOTO_DATA_IMAGE_XT_STYLE_TEMPLATE_NAME, propertyStr);
+    data->SetXtStyleTemplateName(err == 0 ? propertyStr : FILE_XT_STYLE_TEMPLATE_NAME_DEFAULT);
+
+    if (data->GetFieldsChanged() ||
+        data->GetXtStyleTemplateNumber() == FILE_XT_STYLE_TEMPLATE_NUMBER_DEFAULT) {
+        data->SetXtStyleTemplateNumber(err == 0 ? ParseXtStyleTemplateNumber(propertyStr) :
+            FILE_XT_STYLE_TEMPLATE_NUMBER_INVALID);
+    }
 
     for (auto &exifKey : exifInfoKeys) {
         err = imageSource->GetImagePropertyString(0, exifKey, propertyStr);
@@ -991,7 +1016,7 @@ int32_t MetadataExtractor::BuildMetaData(
     std::string realFilePath;
     if (!PathToRealPath(filePath, realFilePath)) {
         MEDIA_ERR_LOG("file is not real path, file path: %{public}s",
-            MediaFileUtils::DesensitizePath(filePath).c_str());
+            MediaPathUtils::DesensitizePath(filePath).c_str());
         return E_AVMETADATA;
     }
     int32_t fd = open(realFilePath.c_str(), O_RDONLY);
@@ -1022,7 +1047,7 @@ int32_t MetadataExtractor::BuildMetaData(
             FillFrameIndex(avMetadataHelper, data);
         }
     } else {
-        MEDIA_ERR_LOG("resultMap is empty, file path: %{private}s", MediaFileUtils::DesensitizePath(filePath).c_str());
+        MEDIA_ERR_LOG("resultMap is empty, file path: %{private}s", MediaPathUtils::DesensitizePath(filePath).c_str());
     }
     int32_t extVideoMode = ExtractAVLogMetadata(meta);
     data->SetVideoMode(extVideoMode);
@@ -1053,7 +1078,7 @@ int32_t MetadataExtractor::CombineMovingPhotoMetadata(std::unique_ptr<Metadata> 
 {
     // if video of moving photo does not exist, just return
     string videoPath = MediaFileUtils::GetMovingPhotoVideoPath(data->GetFilePath());
-    if (!MediaFileUtils::IsFileExists(videoPath)) {
+    if (!MediaPureFileUtils::IsFileExists(videoPath)) {
         MEDIA_INFO_LOG("Video of moving photo does not exist, path: %{private}s", videoPath.c_str());
         return E_OK;
     }

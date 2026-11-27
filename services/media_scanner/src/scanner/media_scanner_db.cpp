@@ -29,6 +29,8 @@
 #include "media_audio_column.h"
 #include "media_values_bucket_utils.h"
 #include "moving_photo_file_utils.h"
+#include "scanner_utils.h"
+#include "media_path_utils.h"
 
 namespace OHOS {
 namespace Media {
@@ -353,6 +355,7 @@ static void SetImageVideoValuesFromMetaDataApi10(const Metadata &metadata, Value
     values.PutLong(PhotoColumn::PHOTO_COVER_POSITION, metadata.GetCoverPosition());
     values.PutString(PhotoColumn::PHOTO_FRONT_CAMERA, metadata.GetFrontCamera());
     values.PutString(PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, metadata.GetXtStyleTemplateName());
+    values.PutInt(PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER, metadata.GetXtStyleTemplateNumber());
     values.PutString(PhotoColumn::PHOTO_DETAIL_TIME, metadata.GetDetailTime());
     values.PutLong(PhotoColumn::PHOTO_META_DATE_MODIFIED, MediaFileUtils::UTCTimeMilliSeconds());
     values.PutString(PhotoColumn::MEDIA_MIME_TYPE, metadata.GetFileMimeType());
@@ -622,14 +625,15 @@ bool MediaScannerDb::DeleteMetadata(const vector<string> &idList, const string &
 
 static OperationObject GetOprnObjectFromPath(const string &path)
 {
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
     const map<string, OperationObject> oprnMap = {
-        { ROOT_MEDIA_DIR + PHOTO_BUCKET, OperationObject::FILESYSTEM_PHOTO },
-        { ROOT_MEDIA_DIR + AUDIO_BUCKET, OperationObject::FILESYSTEM_AUDIO },
+        { cloudFilesDir + PHOTO_BUCKET, OperationObject::FILESYSTEM_PHOTO },
+        { cloudFilesDir + AUDIO_BUCKET, OperationObject::FILESYSTEM_AUDIO },
 #ifdef MEDIALIBRARY_COMPATIBILITY
-        { ROOT_MEDIA_DIR + PIC_DIR_VALUES, OperationObject::FILESYSTEM_PHOTO },
-        { ROOT_MEDIA_DIR + AUDIO_DIR_VALUES, OperationObject::FILESYSTEM_AUDIO },
-        { ROOT_MEDIA_DIR + VIDEO_DIR_VALUES, OperationObject::FILESYSTEM_PHOTO },
-        { ROOT_MEDIA_DIR + CAMERA_DIR_VALUES, OperationObject::FILESYSTEM_PHOTO }
+        { cloudFilesDir + PIC_DIR_VALUES, OperationObject::FILESYSTEM_PHOTO },
+        { cloudFilesDir + AUDIO_DIR_VALUES, OperationObject::FILESYSTEM_AUDIO },
+        { cloudFilesDir + VIDEO_DIR_VALUES, OperationObject::FILESYSTEM_PHOTO },
+        { cloudFilesDir + CAMERA_DIR_VALUES, OperationObject::FILESYSTEM_PHOTO }
 #endif
     };
 
@@ -657,6 +661,7 @@ static void GetQueryParamsByPath(const string &path, MediaLibraryApi api, vector
                 PhotoColumn::PHOTO_BURST_COVER_LEVEL, PhotoColumn::PHOTO_OWNER_ALBUM_ID,
                 PhotoColumn::PHOTO_FILE_SOURCE_TYPE, PhotoColumn::PHOTO_VIDEO_MODE,
                 PhotoColumn::PHOTO_NEED_THUMBNAIL,
+                PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER,
             };
         } else if (oprnObject == OperationObject::FILESYSTEM_AUDIO) {
             columns = {
@@ -935,7 +940,7 @@ int32_t MediaScannerDb::GetIdFromPath(const string &path)
 
 int32_t MediaScannerDb::ReadAlbums(const string &path, unordered_map<string, Metadata> &albumMap)
 {
-    if ((path + "/").find(ROOT_MEDIA_DIR) != 0) {
+    if ((path + "/").find(MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES)) != 0) {
         VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__}, {KEY_ERR_CODE, E_INVALID_ARGUMENTS},
             {KEY_OPT_TYPE, OptType::SCAN}};
         PostEventUtils::GetInstance().PostErrorProcess(ErrType::DB_OPT_ERR, map);

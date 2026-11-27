@@ -132,6 +132,7 @@ const std::string PhotoColumn::PHOTO_CRITICAL_TYPE =  "critical_type";  // aband
 const std::string PhotoColumn::PHOTO_RISK_STATUS =  "photo_risk_status";
 const std::string PhotoColumn::PHOTO_IS_RECENT_SHOW = "is_recent_show";
 const std::string PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME = "xt_style_template_name";
+const std::string PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER = "xt_style_template_number";
 const std::string PhotoColumn::PHOTO_HAS_APPLINK = "has_applink";
 const std::string PhotoColumn::PHOTO_APPLINK = "applink";
 const std::string PhotoColumn::PHOTO_CHANGE_TIME = "change_time";
@@ -200,8 +201,6 @@ const std::string PhotoColumn::PHOTOS_TABLE = "Photos";
 const std::string PhotoColumn::TAB_OLD_PHOTOS_TABLE = "tab_old_photos";
 const std::string PhotoColumn::TAB_ASSET_AND_ALBUM_OPERATION_TABLE = "tab_asset_and_album_operation";
 
-const std::string PhotoColumn::FILES_CLOUD_DIR = "/storage/cloud/files/";
-const std::string PhotoColumn::FILES_LOCAL_DIR = "/storage/media/local/files/";
 
 const std::string PhotoColumn::HIGHLIGHT_TABLE = "tab_analysis_video_label";
 const std::string PhotoColumn::MEDIA_DATA_DB_HIGHLIGHT_TRIGGER = "trigger_generate_thumbnail";
@@ -243,6 +242,8 @@ const std::string PhotoColumn::COMPRESSION_QUALITY = "compression_quality";
 const std::string PhotoColumn::MUSIC_MASTER_MODE = "music_master_mode";
 
 const std::string PhotoColumn::C2PA_CONFIG_INFO = "c2pa_config_info";
+const std::string PhotoColumn::PHOTO_ACCOUNT_ID = "account_id";
+
 const std::string PhotoColumn::LCD_ASPECT_RATIO = "lcd_aspect_ratio";
 const std::string PhotoColumn::PHOTO_LCD_FILE_SIZE = "lcd_file_size";
 
@@ -279,6 +280,7 @@ const std::set<std::string> PhotoColumn::PHOTO_COLUMNS = {
     PhotoColumn::PHOTO_THUMBNAIL_VISIBLE, PhotoColumn::PHOTO_QUALITY, PhotoColumn::PHOTO_IS_AUTO,
     PhotoColumn::PHOTO_MEDIA_SUFFIX, PhotoColumn::PHOTO_IS_RECENT_SHOW, PhotoColumn::PHOTO_IS_RECTIFICATION_COVER,
     PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME,
+    PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER,
     PhotoColumn::PHOTO_EXIF_ROTATE, PhotoColumn::PHOTO_HAS_APPLINK, PhotoColumn::PHOTO_APPLINK,
     PhotoColumn::PHOTO_EXIST_COMPATIBLE_DUPLICATE, PhotoColumn::PHOTO_COMPOSITE_DISPLAY_STATUS,
     PhotoColumn::PHOTO_HDR_MODE,
@@ -292,7 +294,8 @@ const std::set<std::string> PhotoColumn::PHOTO_COLUMNS = {
     PhotoColumn::PHOTO_TRANSCODE_TIME, PhotoColumn::PHOTO_IS_SHARED, PhotoColumn::PHOTO_SHARE_OWNER_INFO,
     PhotoColumn::PHOTO_SHARE_ALBUM_OWNER, PhotoColumn::PHOTO_VISIBILITY, PhotoColumn::PHOTO_SHARE_RISK_STATUS,
     PhotoColumn::PHOTO_SHARE_RISK_TYPE, PhotoColumn::PHOTO_SHARE_DATE_DAY, PhotoColumn::PHOTO_SHARE_GROUP,
-    PhotoColumn::C2PA_CONFIG_INFO, PhotoColumn::MUSIC_MASTER_MODE, PhotoColumn::LOCAL_ENHANCEMENT_ABILITY,
+    PhotoColumn::C2PA_CONFIG_INFO, PhotoColumn::PHOTO_ACCOUNT_ID, PhotoColumn::MUSIC_MASTER_MODE,
+    PhotoColumn::LOCAL_ENHANCEMENT_ABILITY,
     PhotoColumn::LOCAL_ENHANCEMENT_STATUS,
 };
 
