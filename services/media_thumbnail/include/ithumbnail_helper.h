@@ -32,6 +32,9 @@
 
 namespace OHOS {
 namespace Media {
+
+class ThumbnailHelperEncoder;
+class ThumbnailEncoderContract;
 enum WaitStatus {
     INSERT,
     WAIT_SUCCESS,
@@ -113,7 +116,6 @@ public:
     EXPORT static std::unique_ptr<PixelMap> GetPixelMap(const std::vector<uint8_t> &image, Size &size);
     EXPORT static bool DoCreateLcd(ThumbRdbOpt &opts, ThumbnailData &data);
     EXPORT static bool DoCreateThumbnail(ThumbRdbOpt &opts, ThumbnailData &data);
-    EXPORT static bool DoCreateAstc(ThumbRdbOpt &opts, ThumbnailData &data);
     EXPORT static bool DoCreateAstcEx(ThumbRdbOpt &opts, ThumbnailData &data);
     EXPORT static bool DoCreateAstcMthAndYear(ThumbRdbOpt &opts, ThumbnailData &data);
     EXPORT static bool DoRotateThumbnail(ThumbRdbOpt &opts, ThumbnailData &data);
@@ -124,15 +126,18 @@ public:
     EXPORT static bool CacheThumbnailState(const ThumbRdbOpt &opts, ThumbnailData &data, const bool isSuccess);
     EXPORT static void UpdateHighlightDbState(ThumbRdbOpt &opts, ThumbnailData &data);
     EXPORT static void CreateAstcOnlyWithThm(std::shared_ptr<ThumbnailTaskData> &data);
+    EXPORT static bool DoSilentUpgradeAstc(ThumbRdbOpt &opts, ThumbnailData &data);
+    EXPORT static bool SetEncoder(const std::shared_ptr<ThumbnailEncoderContract> &encoder);
 private:
+    static std::shared_ptr<ThumbnailHelperEncoder> encoder_;
+    EXPORT static bool EncodeDayViewAstc6x6(ThumbRdbOpt &opts, ThumbnailData &data);
     EXPORT static bool TrySavePixelMap(ThumbnailData &data, ThumbnailType type);
     EXPORT static bool TrySavePicture(ThumbnailData &data, const bool isSourceEx, const std::string &tempOutputPath);
     EXPORT static bool SaveLcdPixelMapSource(ThumbRdbOpt &opts, ThumbnailData &data, const bool isSourceEx);
     EXPORT static bool SaveLcdPictureSource(ThumbRdbOpt &opts, ThumbnailData &data, const bool isSourceEx);
-    EXPORT static bool GenThumbnail(ThumbRdbOpt &opts, ThumbnailData &data, const ThumbnailType type);
     EXPORT static bool GenThumbnailEx(ThumbRdbOpt &opts, ThumbnailData &data);
     EXPORT static bool TryLoadSource(ThumbRdbOpt &opts, ThumbnailData &data);
-    EXPORT static bool GenMonthAndYearAstcData(ThumbnailData &data, const ThumbnailType type);
+    EXPORT static bool GenMonthAndYearAstc(std::shared_ptr<PixelMap> pixelMap, ThumbnailData &data);
     EXPORT static bool CacheSuccessState(const ThumbRdbOpt &opts, ThumbnailData &data);
     EXPORT static bool CacheFailState(const ThumbRdbOpt &opts, ThumbnailData &data);
     EXPORT static int32_t CacheThumbDbState(const ThumbRdbOpt &opts, ThumbnailData &data);

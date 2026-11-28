@@ -52,6 +52,7 @@ public:
     EXPORT static bool FlipAndRotatePixelMap(std::shared_ptr<PixelMap> pixelMap, int32_t exifRotate);
     EXPORT static bool FlipAndRotatePixelMap(std::shared_ptr<PixelMap> pixelMap, const FlipAndRotateInfo &info);
     EXPORT static bool ConvertPixelMapToSdrAndFormatRGBA8888(std::shared_ptr<PixelMap> &pixelMap);
+    EXPORT static bool NormalizePixelMapToSdrWithYuv420OrRgba8888Format(std::shared_ptr<PixelMap> &pixelMap);
     EXPORT static PicturePtr CreatePicture(const ImageSourcePtr &imageSource, const Size &targetSize);
     EXPORT static PixelMapPtr CreatePixelMap(const ImageSourcePtr &imageSource,
         const DecodeOptions &decodeOpts, uint32_t &err);

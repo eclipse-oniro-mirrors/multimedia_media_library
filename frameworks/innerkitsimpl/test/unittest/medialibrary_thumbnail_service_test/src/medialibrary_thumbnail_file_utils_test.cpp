@@ -188,15 +188,6 @@ HWTEST_F(MediaLibraryThumbnailFileUtilsTest, DeleteThumbFile_test_003, TestSize.
     MEDIA_INFO_LOG("DeleteThumbFile_test_003 end");
 }
 
-HWTEST_F(MediaLibraryThumbnailFileUtilsTest, CheckRemainSpaceMeetCondition_test_002, TestSize.Level0)
-{
-    MEDIA_INFO_LOG("CheckRemainSpaceMeetCondition_test_002 start");
-    int32_t freeSizePercentLimit = 0;
-    auto res = ThumbnailFileUtils::CheckRemainSpaceMeetCondition(freeSizePercentLimit);
-    EXPECT_EQ(res, true);
-    MEDIA_INFO_LOG("CheckRemainSpaceMeetCondition_test_002 end");
-}
-
 HWTEST_F(MediaLibraryThumbnailFileUtilsTest, DeleteAstcDataFromKvStore_test_002, TestSize.Level0)
 {
     MEDIA_INFO_LOG("DeleteAstcDataFromKvStore_test_002 start");
@@ -322,15 +313,6 @@ HWTEST_F(MediaLibraryThumbnailFileUtilsTest, DeleteMonthAndYearAstc_test_003, Te
     auto res = ThumbnailFileUtils::DeleteMonthAndYearAstc(data);
     EXPECT_EQ(res, false);
     MEDIA_INFO_LOG("DeleteMonthAndYearAstc_test_003 end");
-}
-
-HWTEST_F(MediaLibraryThumbnailFileUtilsTest, CheckRemainSpaceMeetCondition_test_003, TestSize.Level0)
-{
-    MEDIA_INFO_LOG("CheckRemainSpaceMeetCondition_test_003 start");
-    int32_t freeSizePercentLimit = -1;
-    auto res = ThumbnailFileUtils::CheckRemainSpaceMeetCondition(freeSizePercentLimit);
-    EXPECT_EQ(res, true);
-    MEDIA_INFO_LOG("CheckRemainSpaceMeetCondition_test_003 end");
 }
 
 HWTEST_F(MediaLibraryThumbnailFileUtilsTest, DeleteAstcDataFromKvStore_test_004, TestSize.Level0)

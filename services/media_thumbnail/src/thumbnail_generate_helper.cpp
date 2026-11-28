@@ -37,6 +37,7 @@
 #endif
 #include "medialibrary_bundle_manager.h"
 #include "medialibrary_errno.h"
+#include "medialibrary_astc_stat.h"
 #include "medialibrary_kvstore_manager.h"
 #include "medialibrary_photo_operations.h"
 #include "medialibrary_type_const.h"
@@ -192,6 +193,16 @@ void ThumbnailGenerateHelper::CreateAstcBackgroundTask(std::shared_ptr<Thumbnail
     thumbnailData.needGenerateExThumbnail = false;
     thumbnailData.loaderOpts.loadingStates = SourceLoader::CLOUD_THM_SOURCE_LOADING_STATES;
     IThumbnailHelper::CreateAstcOnlyWithThm(data);
+}
+
+void ThumbnailGenerateHelper::SilentUpgradeAstcTask(std::shared_ptr<ThumbnailTaskData> &data)
+{
+    CHECK_AND_RETURN_LOG(data != nullptr, "Data is null");
+    auto &thumbnailData = data->thumbnailData_;
+
+    thumbnailData.loaderOpts.loadingStates = SourceLoader::LOCAL_THUMB_SOURCE_LOADING_STATES;
+    thumbnailData.genThumbScene = GenThumbScene::ASTC_SILENT_UPGRADE_BACKGROUND;
+    (void)IThumbnailHelper::DoSilentUpgradeAstc(data->opts_, thumbnailData);
 }
 
 int32_t ThumbnailGenerateHelper::CreateAstcCloudDownload(ThumbRdbOpt &opts, bool isCloudInsertTaskPriorityHigh)

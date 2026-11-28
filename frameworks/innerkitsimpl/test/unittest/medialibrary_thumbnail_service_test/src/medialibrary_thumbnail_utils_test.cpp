@@ -71,9 +71,9 @@ HWTEST_F(MediaLibraryThumbnailUtilsTest, LoadVideoFrame_test_001, TestSize.Level
 
 HWTEST_F(MediaLibraryThumbnailUtilsTest, GenTargetPixelmap_test_001, TestSize.Level0)
 {
-    ThumbnailData data;
+    std::shared_ptr<PixelMap> pixelMap = nullptr;
     Size desiredsize;
-    auto res = ThumbnailUtils::GenTargetPixelmap(data, desiredsize);
+    auto res = ThumbnailUtils::GenTargetPixelmap(pixelMap, desiredsize);
     EXPECT_EQ(res, false);
 }
 
@@ -391,6 +391,132 @@ HWTEST_F(MediaLibraryThumbnailUtilsTest, IsUseRotatedSource_test_001, TestSize.L
     auto ret = ThumbnailUtils::IsUseRotatedSource(data);
     EXPECT_EQ(ret, true);
     MEDIA_INFO_LOG("IsUseRotatedSource_test_001 end");
+}
+
+HWTEST_F(MediaLibraryThumbnailUtilsTest, ResizeThumb_test_001, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("ResizeThumb_test_001: minLen is 0");
+    int width = 0;
+    int height = 0;
+    auto ret = ThumbnailUtils::ResizeThumb(width, height);
+    EXPECT_EQ(ret, false);
+    MEDIA_INFO_LOG("ResizeThumb_test_001 end");
+}
+
+HWTEST_F(MediaLibraryThumbnailUtilsTest, ResizeThumb_test_002, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("ResizeThumb_test_002: minLen > SHORT_SIDE_THRESHOLD, maxLen > MAXIMUM_SHORT_SIDE_THRESHOLD");
+    int width = 400;
+    int height = 1400;
+    auto ret = ThumbnailUtils::ResizeThumb(width, height);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(width, 350);
+    EXPECT_EQ(height, 1050);
+    MEDIA_INFO_LOG("ResizeThumb_test_002 end");
+}
+
+HWTEST_F(MediaLibraryThumbnailUtilsTest, ResizeThumb_test_003, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("ResizeThumb_test_003: minLen > SHORT_SIDE_THRESHOLD,"
+        "maxLen <= MAXIMUM_SHORT_SIDE_THRESHOLD");
+    int width = 400;
+    int height = 800;
+    auto ret = ThumbnailUtils::ResizeThumb(width, height);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(width, 350);
+    EXPECT_EQ(height, 700);
+    MEDIA_INFO_LOG("ResizeThumb_test_003 end");
+}
+
+HWTEST_F(MediaLibraryThumbnailUtilsTest, ResizeThumb_test_004, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("ResizeThumb_test_004: minLen > SHORT_SIDE_THRESHOLD, maxLen = int(350 * 810 / 400)");
+    int width = 400;
+    int height = 810;
+    auto ret = ThumbnailUtils::ResizeThumb(width, height);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(width, 350);
+    EXPECT_EQ(height, static_cast<int>(350 * 810.0 / 400));
+    MEDIA_INFO_LOG("ResizeThumb_test_004 end");
+}
+
+HWTEST_F(MediaLibraryThumbnailUtilsTest, ResizeThumb_test_005, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("ResizeThumb_test_005: minLen > SHORT_SIDE_THRESHOLD, maxLen = int(350 * 816 / 400)");
+    int width = 400;
+    int height = 816;
+    auto ret = ThumbnailUtils::ResizeThumb(width, height);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(width, 350);
+    EXPECT_EQ(height, static_cast<int>(350 * 816.0 / 400));
+    MEDIA_INFO_LOG("ResizeThumb_test_005 end");
+}
+
+HWTEST_F(MediaLibraryThumbnailUtilsTest, ResizeThumb_test_006, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("ResizeThumb_test_006: minLen > SHORT_SIDE_THRESHOLD, maxLen capped at MAXIMUM");
+    int width = 400;
+    int height = 1300;
+    auto ret = ThumbnailUtils::ResizeThumb(width, height);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(width, 350);
+    EXPECT_EQ(height, 1050);
+    MEDIA_INFO_LOG("ResizeThumb_test_006 end");
+}
+
+HWTEST_F(MediaLibraryThumbnailUtilsTest, ResizeThumb_test_007, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("ResizeThumb_test_007: small resolution, minLen <= SHORT_SIDE_THRESHOLD");
+    int width = 200;
+    int height = 400;
+    auto ret = ThumbnailUtils::ResizeThumb(width, height);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(width, 200);
+    EXPECT_EQ(height, 400);
+    MEDIA_INFO_LOG("ResizeThumb_test_007 end");
+}
+
+HWTEST_F(MediaLibraryThumbnailUtilsTest, ResizeThumb_test_008, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("ResizeThumb_test_008: small resolution, ratio > ASPECT_RATIO_THRESHOLD");
+    int width = 200;
+    int height = 700;
+    auto ret = ThumbnailUtils::ResizeThumb(width, height);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(width, 200);
+    EXPECT_EQ(height, 200 * 3);
+    MEDIA_INFO_LOG("ResizeThumb_test_008 end");
+}
+
+HWTEST_F(MediaLibraryThumbnailUtilsTest, ResizeThumb_test_009, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("ResizeThumb_test_009: height > width, minLen > SHORT_SIDE_THRESHOLD");
+    int width = 800;
+    int height = 400;
+    auto ret = ThumbnailUtils::ResizeThumb(width, height);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(height, 350);
+    EXPECT_EQ(width, static_cast<int>(350 * 800.0 / 400));
+    MEDIA_INFO_LOG("ResizeThumb_test_009 end");
+}
+
+HWTEST_F(MediaLibraryThumbnailUtilsTest, ResizeThumb_test_010, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("ResizeThumb_test_010: minLen > SHORT_SIDE_THRESHOLD, ratio just above 1");
+    int width = 520;
+    int height = 500;
+    auto ret = ThumbnailUtils::ResizeThumb(width, height);
+    EXPECT_EQ(ret, true);
+    int minLen = 350;
+    int expectedMaxLen = static_cast<int>(350 * 520.0 / 500);
+    if (height > width) {
+        EXPECT_EQ(width, minLen);
+        EXPECT_EQ(height, expectedMaxLen);
+    } else {
+        EXPECT_EQ(width, expectedMaxLen);
+        EXPECT_EQ(height, minLen);
+    }
+    MEDIA_INFO_LOG("ResizeThumb_test_010 end");
 }
 
 } // namespace Media

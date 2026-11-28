@@ -557,6 +557,7 @@ struct FileInfo {
     int64_t thumbnailReady {0};
     int32_t lcdVisitTime {0};
     int32_t lcdUsingStatus {0};
+    int32_t thumbAstc {0};
     int32_t strongAssociation {0};
     int32_t position {1};
     int32_t cloudVersion {0};
@@ -622,6 +623,7 @@ struct FileInfo {
     bool hasMergedThmThumbnail {false};
     bool needMergeThumbnail {false};
     int32_t lcdUsingStatusOld {0};
+    int32_t thumbAstcOld {0};
     int32_t newEffectMode {0};
     int64_t newMediaSize {0};
     std::string newPackageName;

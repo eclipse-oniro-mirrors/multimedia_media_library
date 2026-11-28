@@ -64,6 +64,29 @@ namespace Media {
 static constexpr int STORAGE_MANAGER_MANAGER_ID = 5003;
 static const std::string CLOUD_DATASHARE_URI = "datashareproxy://com.huawei.hmos.clouddrive/cloud_sp?Proxy=true";
 
+static bool QueryPendingThumbAstcFileIds(const std::shared_ptr<MediaLibraryRdbStore> &store,
+    std::vector<std::string> &fileIds, uint32_t limit)
+{
+    std::string sql = "SELECT " + PhotoExtColumn::PHOTO_ID + " FROM " + PhotoExtColumn::PHOTOS_EXT_TABLE +
+        " WHERE " + PhotoExtColumn::THUMB_ASTC + " = ?";
+    std::vector<std::string> args = { std::to_string(static_cast<int32_t>(ThumbAstcState::THUMB_4X4_GENERATED)) };
+    if (limit > 0) {
+        sql += " LIMIT " + std::to_string(limit);
+    }
+    auto resultSet = store->QuerySql(sql, args);
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, false, "query pending thumb astc failed");
+    int32_t fileIdIndex = -1;
+    CHECK_AND_RETURN_RET_LOG(resultSet->GetColumnIndex(PhotoExtColumn::PHOTO_ID, fileIdIndex) == NativeRdb::E_OK,
+        false, "get photo id column index failed");
+    while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
+        int64_t fileId = -1;
+        if (resultSet->GetLong(fileIdIndex, fileId) == NativeRdb::E_OK) {
+            fileIds.push_back(std::to_string(fileId));
+        }
+    }
+    return true;
+}
+
 bool ThumbnailUtils::LoadAudioFileInfo(shared_ptr<AVMetadataHelper> avMetadataHelper, ThumbnailData &data,
     Size &desiredSize, uint32_t &errCode)
 {
@@ -194,17 +217,13 @@ bool ThumbnailUtils::ParseVideoSize(std::shared_ptr<AVMetadataHelper> &avMetadat
     return true;
 }
 
-// gen pixelmap from data.souce.pixelMapSource, should ensure source is not null
-bool ThumbnailUtils::GenTargetPixelmap(ThumbnailData &data, const Size &desiredSize)
+bool ThumbnailUtils::GenTargetPixelmap(std::shared_ptr<PixelMap> &pixelMap, const Size &desiredSize)
 {
     MediaLibraryTracer tracer;
     tracer.Start("GenTargetPixelmap");
-    auto pixelMap = data.source.GetPixelMap();
-    if (pixelMap == nullptr) {
-        return false;
-    }
+    CHECK_AND_RETURN_RET_LOG(pixelMap != nullptr, false, "pixelMap is nullptr");
 
-    if (!ScaleFastThumb(data, desiredSize)) {
+    if (!CenterScaleEx(pixelMap, desiredSize)) {
         return false;
     }
 
@@ -228,11 +247,10 @@ bool ThumbnailUtils::ScaleTargetPixelMap(std::shared_ptr<PixelMap> &dataSource, 
     return true;
 }
 
-bool ThumbnailUtils::CenterScaleEx(std::shared_ptr<PixelMap> &dataSource, const Size &desiredSize,
-    const std::string path)
+bool ThumbnailUtils::CenterScaleEx(std::shared_ptr<PixelMap> &dataSource, const Size &desiredSize)
 {
     CHECK_AND_RETURN_RET_LOG(ThumbnailImageFrameWorkUtils::IsPixelMapValid(dataSource),
-        false, "Invalid PixelMap! path: %{public}s.", DfxUtils::GetSafePath(path).c_str());
+        false, "Invalid PixelMap!");
 
     float sourceScale = static_cast<float>(dataSource->GetHeight()) / static_cast<float>(dataSource->GetWidth());
     float scale = 1.0f;
@@ -250,8 +268,8 @@ bool ThumbnailUtils::CenterScaleEx(std::shared_ptr<PixelMap> &dataSource, const 
             static_cast<int32_t>(scale * dataSource->GetHeight())
         };
         if (!ScaleTargetPixelMap(dataSource, targetSize, Media::AntiAliasingOption::GAUSS)) {
-            MEDIA_ERR_LOG("Fail in CenterScaleEx, ScalePixelMapEx failed, path: %{public}s",
-                DfxUtils::GetSafePath(path).c_str());
+            MEDIA_ERR_LOG("Fail in CenterScaleEx, ScalePixelMapEx failed, targetSize: %{public}d * %{public}d",
+                targetSize.width, targetSize.height);
             return false;
         }
     }
@@ -260,8 +278,8 @@ bool ThumbnailUtils::CenterScaleEx(std::shared_ptr<PixelMap> &dataSource, const 
     innerTracer.Start("CenterScale");
     PostProc postProc;
     if (!postProc.CenterScale(desiredSize, *dataSource)) {
-        MEDIA_ERR_LOG("Fail in CenterScaleEx, CenterScale failed, path: %{public}s",
-            DfxUtils::GetSafePath(path).c_str());
+        MEDIA_ERR_LOG("Fail in CenterScaleEx, CenterScale failed, desiredSize: %{public}d * %{public}d",
+            desiredSize.width, desiredSize.height);
         return false;
     }
     return true;
@@ -917,6 +935,63 @@ bool ThumbnailUtils::QueryNoAstcInfos(ThumbRdbOpt &opts, vector<ThumbnailData> &
     return true;
 }
 
+bool ThumbnailUtils::QueryAstcUpgradeInfos(ThumbRdbOpt &opts, vector<ThumbnailData> &infos, int &err,
+    uint32_t limit)
+{
+    vector<string> fileIds;
+    if (!QueryPendingThumbAstcFileIds(opts.store, fileIds, limit)) {
+        MEDIA_ERR_LOG("QueryPendingThumbAstcFileIds failed");
+        err = E_ERR;
+        return false;
+    }
+    if (fileIds.empty()) {
+        return true;
+    }
+    // 第二步：按现有过滤条件 + file_id 集合查 Photos 详情
+    vector<string> column = {
+        CONST_MEDIA_DATA_DB_ID, CONST_MEDIA_DATA_DB_FILE_PATH, CONST_MEDIA_DATA_DB_MEDIA_TYPE, CONST_MEDIA_DATA_DB_NAME,
+        CONST_MEDIA_DATA_DB_POSITION, CONST_MEDIA_DATA_DB_ORIENTATION, PhotoColumn::PHOTO_EXIF_ROTATE,
+        CONST_MEDIA_DATA_DB_DATE_TAKEN, CONST_MEDIA_DATA_DB_DATE_MODIFIED, PhotoColumn::PHOTO_THUMB_STATUS,
+        PhotoColumn::PHOTO_IS_SHARED, CONST_MEDIA_DATA_DB_THUMBNAIL_READY,
+    };
+    RdbPredicates rdbPredicates(opts.table);
+    rdbPredicates.EqualTo(PhotoColumn::PHOTO_SYNC_STATUS, static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE));
+    rdbPredicates.EqualTo(PhotoColumn::PHOTO_CLEAN_FLAG, static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN));
+    rdbPredicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, 0);
+    rdbPredicates.EqualTo(PhotoColumn::PHOTO_IS_TEMP, 0);
+    rdbPredicates.EqualTo(PhotoColumn::PHOTO_THUMBNAIL_VISIBLE, 1);
+    rdbPredicates.In(CONST_MEDIA_DATA_DB_ID, fileIds);
+    rdbPredicates.BeginWrap()
+        ->BeginWrap()
+        ->EqualTo(PhotoColumn::PHOTO_POSITION, "1")->Or()->EqualTo(PhotoColumn::PHOTO_POSITION, "3")
+        ->EndWrap()->Or()->BeginWrap()
+        ->EqualTo(PhotoColumn::PHOTO_POSITION, "2")->And()
+        ->BeginWrap()
+        ->EqualTo(PhotoColumn::PHOTO_THUMB_STATUS, "0")->Or()->EqualTo(PhotoColumn::PHOTO_THUMB_STATUS, "1")
+        ->EndWrap()
+        ->EndWrap()->EndWrap();
+    rdbPredicates.OrderByAsc(CONST_MEDIA_DATA_DB_ID);
+    if (limit > 0) {
+        rdbPredicates.Limit(limit);
+    }
+
+    CHECK_AND_RETURN_RET_LOG(ThumbnailRdbUtils::QueryThumbnailDataInfos(opts.store, rdbPredicates, column, infos, err),
+        false, "QueryThumbnailDataInfos failed, err:%{public}d", err);
+    return true;
+}
+
+void ThumbnailUtils::StoreThumbnailSizeWithThumbAstc(const ThumbRdbOpt &opts, const ThumbnailData &data,
+    const ThumbAstcState state)
+{
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
+    std::string photoId = opts.row.empty() ? data.id : opts.row;
+    std::string tmpPath = opts.path.empty() ? data.path : opts.path;
+    if (tmpPath.find(cloudFilesDir + PHOTO_BUCKET) != string::npos) {
+        MediaLibraryPhotoOperations::StoreThumbnailSizeWithThumbAstc(photoId, tmpPath,
+            static_cast<int32_t>(state));
+    }
+}
+
 bool ThumbnailUtils::QueryNewThumbnailCount(ThumbRdbOpt &opts, const int64_t &time, int &count,
     int &err)
 {
@@ -1118,7 +1193,7 @@ bool ThumbnailUtils::LoadSourceImage(ThumbnailData &data)
     tracer.Finish();
 
     auto pixelMap = data.source.GetPixelMap();
-    if (data.loaderOpts.decodeInThumbSize && !CenterScaleEx(pixelMap, desiredSize, data.path)) {
+    if (data.loaderOpts.decodeInThumbSize && !CenterScaleEx(pixelMap, desiredSize)) {
         MEDIA_ERR_LOG("thumbnail center crop failed [%{private}s]", data.id.c_str());
         return false;
     }
@@ -1127,19 +1202,6 @@ bool ThumbnailUtils::LoadSourceImage(ThumbnailData &data)
         PostProcPictureSource(data);
     } else {
         PostProcPixelMapSource(data);
-    }
-    return true;
-}
-
-bool ThumbnailUtils::ScaleFastThumb(ThumbnailData &data, const Size &size)
-{
-    MediaLibraryTracer tracer;
-    tracer.Start("ScaleFastThumb");
-
-    auto pixelMap = data.source.GetPixelMap();
-    if (!CenterScaleEx(pixelMap, size, data.path)) {
-        MEDIA_ERR_LOG("Fast thumb center crop failed [%{private}s]", data.id.c_str());
-        return false;
     }
     return true;
 }
@@ -1775,7 +1837,7 @@ bool ThumbnailUtils::ScaleThumbnailFromSource(ThumbnailData &data, const bool is
         MEDIA_ERR_LOG("Fail to scale to targetSize");
         return false;
     }
-    if (!CenterScaleEx(dataSource, desiredSize, data.path)) {
+    if (!CenterScaleEx(dataSource, desiredSize)) {
         MEDIA_ERR_LOG("ScaleThumbnailFromSource center crop failed, path: %{public}s, isSourceEx: %{public}d.",
             DfxUtils::GetSafePath(data.path).c_str(), isSourceEx);
         return false;

@@ -161,7 +161,7 @@ protected:
     void GetQueryWhereClause(const std::string &tableName,
         const std::unordered_map<std::string, std::string> &columnInfoMap);
     void BatchQueryPhoto(std::vector<FileInfo> &fileInfos);
-    void PreQueryLcdUsingStatus(std::vector<FileInfo> &fileInfos);
+    void PreQueryPhotoExtInfo(std::vector<FileInfo> &fileInfos);
     void UpdateAlbumOrderColumns(AlbumInfo &albumInfo, const string &tableName);
     void UpdateSystemAlbumColumns(const string &tableName);
     void PopulateSystemAlbumIdMap();

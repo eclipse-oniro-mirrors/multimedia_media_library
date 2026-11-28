@@ -1129,12 +1129,13 @@ void CloneRestore::MergeCloudDuplicateThumbnail(FileInfo &fileInfo)
         MediaPureFileUtils::IsFileExists(GetThumbnailLocalPath(fileInfo.cloudPath));
     CHECK_AND_RETURN(cond);
     if (!fileInfo.hasMergedLcdThumbnail) {
-        MediaLibraryPhotoOperations::StoreThumbnailSize(
-            to_string(fileInfo.fileIdNew), fileInfo.cloudPath);
+        MediaLibraryPhotoOperations::StoreThumbnailSizeWithThumbAstc(
+            to_string(fileInfo.fileIdNew), fileInfo.cloudPath, fileInfo.thumbAstcOld);
         return;
     }
-    MediaLibraryPhotoOperations::StorePhotoExtWithLcdStatus(
-        to_string(fileInfo.fileIdNew), fileInfo.cloudPath, fileInfo.lcdUsingStatusOld);
+    MediaLibraryPhotoOperations::StorePhotoExtInfo(
+        to_string(fileInfo.fileIdNew), fileInfo.cloudPath, fileInfo.lcdUsingStatusOld,
+        fileInfo.thumbAstcOld);
 }
 
 bool CloneRestore::CheckDestDbHasRiskStatusColumn()
@@ -1417,7 +1418,7 @@ int CloneRestore::InsertPhoto(vector<FileInfo> &fileInfos)
 
     int64_t startInsertRelated = MediaFileUtils::UTCTimeMilliSeconds();
     InsertPhotoRelated(fileInfos, SourceType::PHOTOS);
-    PreQueryLcdUsingStatus(fileInfos);
+    PreQueryPhotoExtInfo(fileInfos);
 
     int64_t startMove = MediaFileUtils::UTCTimeMilliSeconds();
     int64_t fileMoveCount = 0;
@@ -1894,8 +1895,9 @@ int32_t CloneRestore::MoveAsset(FileInfo &fileInfo)
     // Thumbnail of photos.
     this->MoveThumbnail(fileInfo);
 
-    MediaLibraryPhotoOperations::StorePhotoExtWithLcdStatus(
-        to_string(fileInfo.fileIdNew), fileInfo.cloudPath, fileInfo.lcdUsingStatusOld);
+    MediaLibraryPhotoOperations::StorePhotoExtInfo(
+        to_string(fileInfo.fileIdNew), fileInfo.cloudPath, fileInfo.lcdUsingStatusOld,
+        fileInfo.thumbAstcOld);
     return E_OK;
 }
 
@@ -1993,8 +1995,9 @@ int32_t CloneRestore::MergeDuplicateAsset(FileInfo &fileInfo)
             to_string(fileInfo.fileIdNew), fileInfo.cloudPath, EditAndAttachmentUpdateType::EDIT_ONLY);
         return E_OK;
     }
-    MediaLibraryPhotoOperations::StorePhotoExtWithLcdStatus(
-        to_string(fileInfo.fileIdNew), fileInfo.cloudPath, fileInfo.lcdUsingStatusOld);
+    MediaLibraryPhotoOperations::StorePhotoExtInfo(
+        to_string(fileInfo.fileIdNew), fileInfo.cloudPath, fileInfo.lcdUsingStatusOld,
+        fileInfo.thumbAstcOld);
     return E_OK;
 }
 
@@ -2475,7 +2478,7 @@ void CloneRestore::BatchQueryPhoto(vector<FileInfo> &fileInfos)
     BackupDatabaseUtils::UpdateAssociateFileId(mediaLibraryRdb_, fileInfos);
 }
 
-void CloneRestore::PreQueryLcdUsingStatus(std::vector<FileInfo> &fileInfos)
+void CloneRestore::PreQueryPhotoExtInfo(std::vector<FileInfo> &fileInfos)
 {
     std::string selection;
     std::unordered_map<int32_t, FileInfo *> fileInfoMap;
@@ -2488,17 +2491,20 @@ void CloneRestore::PreQueryLcdUsingStatus(std::vector<FileInfo> &fileInfos)
     if (selection.empty()) {
         return;
     }
-    std::string querySql = "SELECT " + PhotoExtColumn::PHOTO_ID + ", " + PhotoExtColumn::LCD_USING_STATUS +
-        " FROM " + PhotoExtColumn::PHOTOS_EXT_TABLE +
+    std::string querySql = "SELECT * FROM " + PhotoExtColumn::PHOTOS_EXT_TABLE +
         " WHERE " + PhotoExtColumn::PHOTO_ID + " IN (" + selection + ")";
     auto resultSet = BackupDatabaseUtils::GetQueryResultSet(mediaRdb_, querySql);
-    CHECK_AND_RETURN_LOG(resultSet != nullptr, "PreQueryLcdUsingStatus query failed");
+    CHECK_AND_RETURN_LOG(resultSet != nullptr, "PreQueryPhotoExtInfo query failed");
     while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
         int32_t photoId = GetInt32Val(PhotoExtColumn::PHOTO_ID, resultSet);
-        int32_t status = GetInt32Val(PhotoExtColumn::LCD_USING_STATUS, resultSet);
         auto it = fileInfoMap.find(photoId);
-        if (it != fileInfoMap.end()) {
-            it->second->lcdUsingStatusOld = status;
+        if (it == fileInfoMap.end()) {
+            continue;
+        }
+        it->second->lcdUsingStatusOld = GetInt32Val(PhotoExtColumn::LCD_USING_STATUS, resultSet);
+        int32_t thumbAstcIndex = -1;
+        if (resultSet->GetColumnIndex(PhotoExtColumn::THUMB_ASTC, thumbAstcIndex) == NativeRdb::E_OK) {
+            it->second->thumbAstcOld = GetInt32Val(PhotoExtColumn::THUMB_ASTC, resultSet);
         }
     }
     resultSet->Close();
@@ -3448,7 +3454,7 @@ int CloneRestore::InsertCloudPhoto(int32_t sceneCode, std::vector<FileInfo> &fil
 
     int64_t startInsertRelated = MediaFileUtils::UTCTimeMilliSeconds();
     InsertPhotoRelated(fileInfos, SourceType::PHOTOS);
-    PreQueryLcdUsingStatus(fileInfos);
+    PreQueryPhotoExtInfo(fileInfos);
 
     // create dentry file for cloud origin, save failed cloud id
     std::vector<std::string> dentryFailedOrigin;
@@ -3913,8 +3919,8 @@ void CloneRestore::BatchUpdateFileInfoData(std::vector<FileInfo> &fileInfos,
         if (!MediaPureFileUtils::IsFileExists(dirPath)) {
             continue;
         }
-        MediaLibraryPhotoOperations::StorePhotoExtWithLcdStatus(to_string(fileInfos[i].fileIdNew),
-            fileInfos[i].cloudPath, fileInfos[i].lcdUsingStatusOld);
+        MediaLibraryPhotoOperations::StorePhotoExtInfo(to_string(fileInfos[i].fileIdNew),
+            fileInfos[i].cloudPath, fileInfos[i].lcdUsingStatusOld, fileInfos[i].thumbAstcOld);
     }
 }
 

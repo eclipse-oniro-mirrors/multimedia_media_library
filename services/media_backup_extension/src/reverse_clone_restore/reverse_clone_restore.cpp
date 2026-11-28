@@ -299,12 +299,12 @@ static const std::string SQL_QUERY_CLASSIFY_ALBUM_EXIST_REVERSE = " \
     AND \
         album_subtype = ?;";
 
-// 反向克隆：查询所有照片的 SQL 语句
 const std::string ReverseCloneRestore::SQL_PHOTOS_TABLE_QUERY_ALL = "\
     SELECT \
         PhotoAlbum.lpath, \
         Photos.*, \
-        COALESCE(PhotoExt.lcd_using_status, 0) AS lcd_using_status \
+        COALESCE(PhotoExt.lcd_using_status, 0) AS lcd_using_status, \
+        COALESCE(PhotoExt.thumb_astc, 0) AS thumb_astc \
     FROM Photos \
         LEFT JOIN PhotoAlbum \
         ON Photos.owner_album_id=PhotoAlbum.album_id AND COALESCE(PhotoAlbum.album_type, 0) != 8192 \
@@ -320,7 +320,8 @@ const std::string ReverseCloneRestore::SQL_CLOUD_PHOTOS_TABLE_QUERY_ALL = "\
     SELECT \
         PhotoAlbum.lpath, \
         Photos.*, \
-        COALESCE(PhotoExt.lcd_using_status, 0) AS lcd_using_status \
+        COALESCE(PhotoExt.lcd_using_status, 0) AS lcd_using_status, \
+        COALESCE(PhotoExt.thumb_astc, 0) AS thumb_astc \
     FROM Photos \
         LEFT JOIN PhotoAlbum \
         ON Photos.owner_album_id=PhotoAlbum.album_id AND COALESCE(PhotoAlbum.album_type, 0) != 8192 \
@@ -5294,6 +5295,7 @@ vector<FileInfo> ReverseCloneRestore::QueryFileInfos(int32_t offset, int32_t isR
         fileInfo.isRelatedToPhotoMap = isRelatedToPhotoMap;
         if (ParseReverseResultSet(resultSet, fileInfo)) {
             fileInfo.lcdUsingStatus = GetInt32Val(PhotoExtColumn::LCD_USING_STATUS, resultSet);
+            fileInfo.thumbAstc = GetInt32Val(PhotoExtColumn::THUMB_ASTC, resultSet);
             result.emplace_back(fileInfo);
         }
     }
@@ -5319,6 +5321,7 @@ vector<FileInfo> ReverseCloneRestore::QueryCloudFileInfos(int32_t offset, int32_
         fileInfo.isRelatedToPhotoMap = isRelatedToPhotoMap;
         if (ParseReverseResultSet(resultSet, fileInfo)) {
             fileInfo.lcdUsingStatus = GetInt32Val(PhotoExtColumn::LCD_USING_STATUS, resultSet);
+            fileInfo.thumbAstc = GetInt32Val(PhotoExtColumn::THUMB_ASTC, resultSet);
             result.emplace_back(fileInfo);
             RemoveInvalidLocalFiles(fileInfo);
         }

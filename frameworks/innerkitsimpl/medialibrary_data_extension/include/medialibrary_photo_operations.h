@@ -131,11 +131,13 @@ public:
     EXPORT static int32_t ProcessMultistagesPhoto(const std::shared_ptr<FileAsset> &fileAsset,
         const uint8_t *addr, const long bytes);
     EXPORT static void StoreThumbnailSize(const std::string& photoId, const std::string& photoPath);
+    EXPORT static void StoreThumbnailSizeWithThumbAstc(const std::string& photoId, const std::string& photoPath,
+        int32_t thumbAstc);
     EXPORT static void StoreThumbnailSizeAndTime(const std::string& photoId, const std::string& photoPath);
     EXPORT static void StoreThumbnailAndEditSize(const std::string& photoId, const std::string& photoPath,
         EditAndAttachmentUpdateType updateType = EditAndAttachmentUpdateType::EDIT_AND_ATTACHMENT_SIZE);
-    EXPORT static void StorePhotoExtWithLcdStatus(const std::string& photoId, const std::string& photoPath,
-        int32_t lcdUsingStatus);
+    EXPORT static void StorePhotoExtInfo(const std::string& photoId, const std::string& photoPath,
+        int32_t lcdUsingStatus, int32_t thumbAstc);
     EXPORT static bool HasDroppedThumbnailSize(const std::string& photoId);
     EXPORT static bool BatchDropThumbnailSize(const std::vector<std::string>& photoIds);
     EXPORT static int32_t ScanFileWithoutAlbumUpdate(MediaLibraryCommand &cmd);

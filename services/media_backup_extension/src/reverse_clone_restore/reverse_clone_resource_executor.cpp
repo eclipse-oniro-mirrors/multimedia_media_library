@@ -1110,12 +1110,14 @@ void UpdatePhotoExtMetadata(const ReverseCloneResourcePlan &plan, const ReverseC
     int64_t editDataSize = GetDirectorySize(paths.GetTargetEditDataPath());
     bool hasLcdSource = result.thumbnail.lcd.Exists();
     std::string sql = hasLcdSource ?
-        "INSERT INTO tab_photos_ext (photo_id, thumbnail_size, editdata_size, lcd_using_status) VALUES (?, ?, ?, ?) "
+        "INSERT INTO tab_photos_ext (photo_id, thumbnail_size, editdata_size, lcd_using_status, thumb_astc) "
+        "VALUES (?, ?, ?, ?, ?) "
         "ON CONFLICT(photo_id) DO UPDATE SET thumbnail_size = excluded.thumbnail_size, "
-        "editdata_size = excluded.editdata_size, lcd_using_status = excluded.lcd_using_status" :
-        "INSERT INTO tab_photos_ext (photo_id, thumbnail_size, editdata_size) VALUES (?, ?, ?) "
+        "editdata_size = excluded.editdata_size, lcd_using_status = excluded.lcd_using_status, "
+        "thumb_astc = excluded.thumb_astc" :
+        "INSERT INTO tab_photos_ext (photo_id, thumbnail_size, editdata_size, thumb_astc) VALUES (?, ?, ?, ?) "
         "ON CONFLICT(photo_id) DO UPDATE SET thumbnail_size = excluded.thumbnail_size, "
-        "editdata_size = excluded.editdata_size";
+        "editdata_size = excluded.editdata_size, thumb_astc = excluded.thumb_astc";
     std::vector<NativeRdb::ValueObject> args = {
         NativeRdb::ValueObject(plan.absorbed.fileId),
         NativeRdb::ValueObject(thumbnailSize),
@@ -1124,15 +1126,17 @@ void UpdatePhotoExtMetadata(const ReverseCloneResourcePlan &plan, const ReverseC
     if (hasLcdSource) {
         args.emplace_back(result.thumbnail.lcd.source.lcdUsingStatus);
     }
+    args.emplace_back(plan.absorbed.thumbAstc);
 
     int32_t ret = BackupDatabaseUtils::ExecuteSQL(targetRdb, sql, args);
     CHECK_AND_RETURN_LOG(ret == NativeRdb::E_OK,
         "RevRes Reverse clone update photo ext metadata failed, fileId=%{public}d, ret=%{public}d",
         plan.absorbed.fileId, ret);
     MEDIA_INFO_LOG("RevRes Reverse clone photo ext metadata updated, fileId=%{public}d, "
-        "thumbnailSize=%{public}lld, editDataSize=%{public}lld, hasLcdSource=%{public}d, lcdUsingStatus=%{public}d",
+        "thumbnailSize=%{public}lld, editDataSize=%{public}lld, hasLcdSource=%{public}d, lcdUsingStatus=%{public}d, "
+        "thumbAstc=%{public}d",
         plan.absorbed.fileId, static_cast<long long>(thumbnailSize), static_cast<long long>(editDataSize),
-        hasLcdSource, hasLcdSource ? result.thumbnail.lcd.source.lcdUsingStatus : 0);
+        hasLcdSource, hasLcdSource ? result.thumbnail.lcd.source.lcdUsingStatus : 0, plan.absorbed.thumbAstc);
 }
 
 void AppendOriginFieldsIfNeeded(const ReverseCloneResourcePlan &plan, const ReverseCloneResourceLocator &paths,

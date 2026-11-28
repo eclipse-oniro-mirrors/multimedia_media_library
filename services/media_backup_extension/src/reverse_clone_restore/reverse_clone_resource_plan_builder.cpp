@@ -147,6 +147,7 @@ ReverseCloneAssetResource ReverseCloneResourcePlanBuilder::ToResource(const File
     resource.thumbnailReady = fileInfo.thumbnailReady;
     resource.lcdVisitTime = fileInfo.lcdVisitTime;
     resource.lcdUsingStatus = fileInfo.lcdUsingStatus;
+    resource.thumbAstc = fileInfo.thumbAstc;
     resource.compositeDisplayStatus = fileInfo.compositeDisplayStatus;
     resource.position = fileInfo.position;
     int64_t int64Value = 0;

@@ -23,6 +23,7 @@
 #include "media_func_timer.h"
 #include "medialibrary_kvstore_manager.h"
 #include "medialibrary_notify.h"
+#include "thumbnail_helper_encoder.h"
 #include "media_file_utils.h"
 #include "media_pure_file_utils.h"
 #include "post_event_utils.h"
@@ -45,6 +46,15 @@ using namespace OHOS::NativeRdb;
 
 namespace OHOS {
 namespace Media {
+
+std::shared_ptr<ThumbnailHelperEncoder> IThumbnailHelper::encoder_ = nullptr;
+
+bool IThumbnailHelper::SetEncoder(const shared_ptr<ThumbnailEncoderContract> &encoder)
+{
+    CHECK_AND_RETURN_RET_LOG(encoder != nullptr, false, "encoder is nullptr");
+    encoder_ = make_shared<ThumbnailHelperEncoder>(encoder);
+    return true;
+}
 
 // LCOV_EXCL_START
 void IThumbnailHelper::CloudSyncOnGenerationComplete(std::shared_ptr<ThumbnailTaskData> &data)
@@ -814,41 +824,6 @@ bool IThumbnailHelper::IsCreateLcdExSuccess(ThumbRdbOpt &opts, ThumbnailData &da
     }
 }
 
-bool IThumbnailHelper::GenThumbnail(ThumbRdbOpt &opts, ThumbnailData &data, const ThumbnailType type)
-{
-    auto pixelMap = data.source.GetPixelMap();
-    CHECK_AND_RETURN_RET_LOG(pixelMap != nullptr, false,
-        "source is nullptr when generate type: %{public}s", TYPE_NAME_MAP.at(type).c_str());
-
-    if (type == ThumbnailType::THUMB || type == ThumbnailType::THUMB_ASTC) {
-        if (!ThumbnailUtils::CompressImage(pixelMap, type == ThumbnailType::THUMB ? data.thumbnail : data.thumbAstc,
-            type == ThumbnailType::THUMB_ASTC)) {
-            MEDIA_ERR_LOG("CompressImage faild id %{public}s", opts.row.c_str());
-            VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__}, {KEY_ERR_CODE, E_THUMBNAIL_UNKNOWN},
-                {KEY_OPT_FILE, opts.path}, {KEY_OPT_TYPE, OptType::THUMB}};
-            PostEventUtils::GetInstance().PostErrorProcess(ErrType::FILE_OPT_ERR, map);
-            return false;
-        }
-    } else if (type == ThumbnailType::MTH_ASTC || type == ThumbnailType::YEAR_ASTC) {
-        // 共享相册资产不支持生成年月纹理图
-        if (data.isShared == static_cast<int32_t>(PhotoSharedType::SHARED)) {
-            MEDIA_DEBUG_LOG("share asset not support create month/year astc, id: %{public}s", data.id.c_str());
-            return true;
-        }
-        CHECK_AND_RETURN_RET_LOG(ThumbnailUtils::CheckDateTaken(opts, data), false,
-            "CheckDateTaken failed in GenThumbnail");
-        CHECK_AND_RETURN_RET_LOG(GenMonthAndYearAstcData(data, type), false,
-            "GenMonthAndYearAstcData failed in GenThumbnail");
-    } else {
-        MEDIA_ERR_LOG("invalid thumbnail type: %{public}d", type);
-        return false;
-    }
-    CHECK_AND_RETURN_RET_LOG(TrySavePixelMap(data, type), false,
-        "SaveThumbnailData failed: %{public}s", DfxUtils::GetSafePath(opts.path).c_str());
-    data.thumbnail.clear();
-    return true;
-}
-
 bool IThumbnailHelper::GenThumbnailEx(ThumbRdbOpt &opts, ThumbnailData &data)
 {
     string fileName = GetThumbnailPath(data.path, THUMBNAIL_THUMB_EX_SUFFIX);
@@ -866,33 +841,6 @@ bool IThumbnailHelper::GenThumbnailEx(ThumbRdbOpt &opts, ThumbnailData &data)
     CHECK_AND_RETURN_RET_LOG(TrySavePixelMap(data, ThumbnailType::THUMB_EX), false,
         "SaveThumbnailEx failed: %{public}s", DfxUtils::GetSafePath(opts.path).c_str());
     data.thumbnail.clear();
-    return true;
-}
-
-bool IThumbnailHelper::GenMonthAndYearAstcData(ThumbnailData &data, const ThumbnailType type)
-{
-    Size size;
-    if (type == ThumbnailType::MTH_ASTC) {
-        size = {DEFAULT_MTH_SIZE, DEFAULT_MTH_SIZE };
-    } else if (type == ThumbnailType::YEAR_ASTC) {
-        size = {DEFAULT_YEAR_SIZE, DEFAULT_YEAR_SIZE };
-    } else {
-        MEDIA_ERR_LOG("invalid thumbnail type");
-        return false;
-    }
-    ThumbnailUtils::GenTargetPixelmap(data, size);
-    auto pixelMap = data.source.GetPixelMap();
-    CHECK_AND_RETURN_RET_LOG(pixelMap != nullptr, false, "pixelMap is nullptr");
-#ifdef IMAGE_COLORSPACE_FLAG
-    if (pixelMap->ApplyColorSpace(ColorManager::ColorSpaceName::DISPLAY_P3) != E_OK) {
-        MEDIA_ERR_LOG("ApplyColorSpace to p3 failed");
-    }
-#endif
-    if (!ThumbnailUtils::CompressImage(pixelMap,
-        (type == ThumbnailType::MTH_ASTC) ? data.monthAstc : data.yearAstc, true)) {
-        MEDIA_ERR_LOG("CompressImage to astc failed");
-        return false;
-    }
     return true;
 }
 
@@ -932,12 +880,13 @@ bool IThumbnailHelper::CacheFailState(const ThumbRdbOpt &opts, ThumbnailData &da
 
 int32_t IThumbnailHelper::CacheThumbDbState(const ThumbRdbOpt &opts, ThumbnailData &data)
 {
-    ThumbnailUtils::StoreThumbnailSize(opts, data);
+    ThumbnailUtils::StoreThumbnailSizeWithThumbAstc(opts, data);
     CHECK_AND_RETURN_RET_LOG(opts.table == PhotoColumn::PHOTOS_TABLE, E_ERR,
         "Not %{public}s table, table: %{public}s", PhotoColumn::PHOTOS_TABLE.c_str(), opts.table.c_str());
 
     ValuesBucket& values = data.rdbUpdateCache;
     values.PutLong(PhotoColumn::PHOTO_THUMBNAIL_READY, MediaFileUtils::UTCTimeMilliSeconds());
+    
     values.PutLong(PhotoColumn::PHOTO_THUMBNAIL_VISIBLE, 1);
     Size lcdSize;
     if (ThumbnailUtils::GetLocalThumbSize(data, ThumbnailType::LCD, lcdSize)) {
@@ -1011,32 +960,118 @@ bool IThumbnailHelper::IsCreateThumbnailSuccess(ThumbRdbOpt &opts, ThumbnailData
         return false;
     }
     auto pixelMap = data.source.GetPixelMap();
-    CHECK_AND_RETURN_RET_LOG(ThumbnailImageFrameWorkUtils::ConvertPixelMapToSdrAndFormatRGBA8888(pixelMap), false,
-        "Failed to convert pixelMap to sdr and RGBA_8888, id: %{public}s", data.id.c_str());
+    // 生成日jpg需要sdr，rgba8888 或yuv420 的 pixelmap
+    CHECK_AND_RETURN_RET_LOG(ThumbnailImageFrameWorkUtils::NormalizePixelMapToSdrWithYuv420OrRgba8888Format(pixelMap),
+        false, "Failed to convert pixelMap to sdr and RGBA_8888");
+    CHECK_AND_RETURN_RET_LOG(encoder_ != nullptr, false, "encoder_ is nullptr");
+    CHECK_AND_RETURN_RET_LOG(encoder_->EncodeToDayViewThumbJpg(pixelMap, data.thumbnail),
+        false, "EncodeToDayViewThumbJpg failed");
+    CHECK_AND_RETURN_RET_LOG(TrySavePixelMap(data, ThumbnailType::THUMB), false,
+        "Save day view thumb jpg failed");
+    data.thumbnail.clear();
 
-    CHECK_AND_RETURN_RET(GenThumbnail(opts, data, ThumbnailType::THUMB), false);
-    if (opts.table == AudioColumn::AUDIOS_TABLE) {
-        MEDIA_DEBUG_LOG("AUDIOS_TABLE, no need to create all thumbnail");
+    if (!ThumbnailImageFrameWorkUtils::IsSupportGenAstc()) {
+        MEDIA_INFO_LOG("The device do not support astc, skip astc generation step");
         return true;
     }
+    // 生成astc需要sdr，rgba8888 的pixelmap
+    CHECK_AND_RETURN_RET_LOG(ThumbnailImageFrameWorkUtils::ConvertPixelMapToSdrAndFormatRGBA8888(pixelMap), false,
+        "Failed to convert pixelMap to sdr and RGBA_8888");
+    CHECK_AND_RETURN_RET_LOG(encoder_->EncodeToDayViewThumbAstc(pixelMap, data.thumbAstc),
+        false, "Encode to day view thumb astc failed");
+    CHECK_AND_RETURN_RET_LOG(TrySavePixelMap(data, ThumbnailType::THUMB_ASTC), false,
+        "Save day view thumb astc failed");
+    data.thumbAstc.clear();
 
-    if (ThumbnailImageFrameWorkUtils::IsSupportGenAstc() && !GenThumbnail(opts, data, ThumbnailType::THUMB_ASTC)) {
-        return false;
+    if (data.isShared == static_cast<int32_t>(PhotoSharedType::SHARED)) {
+        MEDIA_DEBUG_LOG("Share asset no need generate month and year astc");
+        return true;
     }
+    CHECK_AND_RETURN_RET_LOG(GenMonthAndYearAstc(pixelMap, data),
+        false, "gen month and year astc failed");
 
+    return true;
+}
+
+bool IThumbnailHelper::EncodeDayViewAstc6x6(ThumbRdbOpt &opts, ThumbnailData &data)
+{
+    data.loaderOpts.decodeInThumbSize = true;
+    CHECK_AND_RETURN_RET_LOG(TryLoadSource(opts, data), false,
+        "try to load source failed, id: %{public}s", data.id.c_str());
+    auto pixelMap = data.source.GetPixelMap();
+    CHECK_AND_RETURN_RET_LOG(pixelMap != nullptr, false, "pixel map is nullptr, id: %{public}s", data.id.c_str());
+    CHECK_AND_RETURN_RET_LOG(ThumbnailImageFrameWorkUtils::ConvertPixelMapToSdrAndFormatRGBA8888(pixelMap),
+        false, "Failed to convert pixelMap to sdr and RGBA_8888, id: %{public}s", data.id.c_str());
+    CHECK_AND_RETURN_RET_LOG(encoder_ != nullptr, false, "encoder_ is nullptr, id: %{public}s", data.id.c_str());
+    CHECK_AND_RETURN_RET_LOG(encoder_->EncodeToDayViewThumbAstc6_6(pixelMap, data.thumbAstc), false,
+        "Encode to day view thumb astc failed, id: %{public}s", data.id.c_str());
+    CHECK_AND_RETURN_RET_LOG(TrySavePixelMap(data, ThumbnailType::THUMB_ASTC), false,
+        "Save day view thumb astc failed, id: %{public}s", data.id.c_str());
+    return true;
+}
+
+bool IThumbnailHelper::DoSilentUpgradeAstc(ThumbRdbOpt &opts, ThumbnailData &data)
+{
+    MEDIA_INFO_LOG("id: %{public}s, path: %{public}s, exifRotate:%{public}d, "
+        "position:%{public}d, gen thumb scene: %{public}s, task info: %{public}s",
+        data.id.c_str(), DfxUtils::GetSafePath(data.path).c_str(), data.exifRotate, data.position,
+        GetGenThumbSceneName(data.genThumbScene).c_str(), data.taskCreatedInfo.c_str());
+    ThumbnailWait thumbnailWait(true);
+    WaitStatus ret = thumbnailWait.InsertAndWait(data.id, ThumbnailType::THUMB, data.dateModified,
+        data.tracks.empty() ? "" : data.timeStamp);
+    if (ret != WaitStatus::INSERT && ret != WaitStatus::WAIT_CONTINUE) {
+        return ret == WaitStatus::WAIT_SUCCESS;
+    }
+    data.needCheckWaitStatus = true;
+    bool isSuccess = EncodeDayViewAstc6x6(opts, data);
+    data.thumbAstc.clear();
+    ThumbnailUtils::StoreThumbnailSizeWithThumbAstc(opts, data,
+        isSuccess ? ThumbAstcState::ASTC_6X6_GENERATED : ThumbAstcState::ASTC_6X6_FAILED);
+    if (isSuccess) {
+        thumbnailWait.UpdateThumbnailMap();
+    }
+    data.needCheckWaitStatus = false;
+    return isSuccess;
+}
+
+bool IThumbnailHelper::GenMonthAndYearAstc(std::shared_ptr<PixelMap> pixelMap, ThumbnailData &data)
+{
+    CHECK_AND_RETURN_RET_LOG(pixelMap != nullptr, false, "pixel map is nullptr");
     if (!data.tracks.empty()) {
         MEDIA_INFO_LOG("generate highlight frame, no need to create month and year astc");
         return true;
     }
 
-    // for some device that do not support KvStore, no need to generate the month and year astc.
     if (MediaLibraryKvStoreManager::GetInstance()
         .GetKvStore(KvStoreRoleType::OWNER, KvStoreValueType::MONTH_ASTC) == nullptr) {
         MEDIA_DEBUG_LOG("kvStore is nullptr, no need to create month and year astc");
         return true;
     }
-    CHECK_AND_RETURN_RET(GenThumbnail(opts, data, ThumbnailType::MTH_ASTC), false);
-    CHECK_AND_RETURN_RET(GenThumbnail(opts, data, ThumbnailType::YEAR_ASTC), false);
+
+#ifdef IMAGE_COLORSPACE_FLAG
+    if (pixelMap->ApplyColorSpace(ColorManager::ColorSpaceName::DISPLAY_P3) != E_OK) {
+        MEDIA_ERR_LOG("ApplyColorSpace to p3 failed");
+    }
+#endif
+
+    Size size = { DEFAULT_MTH_SIZE, DEFAULT_MTH_SIZE };
+    CHECK_AND_RETURN_RET_LOG(ThumbnailUtils::GenTargetPixelmap(pixelMap, size), false,
+        "Scale and center trip month pixel map failed");
+
+    CHECK_AND_RETURN_RET_LOG(encoder_ != nullptr, false, "encoder_ is nullptr");
+    CHECK_AND_RETURN_RET_LOG(encoder_->EncodeToMonthViewThumbAstc(pixelMap, data.monthAstc),
+        false, "Encode to month view thumb astc falied");
+    CHECK_AND_RETURN_RET_LOG(TrySavePixelMap(data, ThumbnailType::MTH_ASTC), false,
+        "Save month view thumb astc failed");
+    data.monthAstc.clear();
+    size = { DEFAULT_YEAR_SIZE, DEFAULT_YEAR_SIZE };
+    CHECK_AND_RETURN_RET_LOG(ThumbnailUtils::GenTargetPixelmap(pixelMap, size), false,
+        "Scale and center trip year pixel map failed");
+    CHECK_AND_RETURN_RET_LOG(encoder_->EncodeToYearViewThumbAstc(pixelMap, data.yearAstc),
+        false, "Encode to year view thumb astc falied");
+    CHECK_AND_RETURN_RET_LOG(TrySavePixelMap(data, ThumbnailType::YEAR_ASTC), false,
+        "Save year view thumb astc failed");
+    data.yearAstc.clear();
     return true;
 }
 
@@ -1157,39 +1192,6 @@ std::string GetAvailableThumbnailSuffix(ThumbnailData &data)
     return "";
 }
 
-bool IThumbnailHelper::DoCreateAstc(ThumbRdbOpt &opts, ThumbnailData &data)
-{
-    MEDIA_INFO_LOG("Start DoCreateAstc, id: %{public}s, path: %{public}s, exifRotate:%{public}d, "
-        "position:%{public}d, gen thumb scene: %{public}s, task info: %{public}s",
-        data.id.c_str(), DfxUtils::GetSafePath(data.path).c_str(), data.exifRotate, data.position,
-        GetGenThumbSceneName(data.genThumbScene).c_str(), data.taskCreatedInfo.c_str());
-    data.loaderOpts.decodeInThumbSize = true;
-    if (!TryLoadSource(opts, data)) {
-        MEDIA_ERR_LOG("DoCreateAstc failed, try to load exist thumbnail failed, id: %{public}s", data.id.c_str());
-        return false;
-    }
-    auto pixelMap = data.source.GetPixelMap();
-    CHECK_AND_RETURN_RET_LOG(ThumbnailImageFrameWorkUtils::ConvertPixelMapToSdrAndFormatRGBA8888(pixelMap), false,
-        "Failed to convert pixelMap to sdr and RGBA_8888, id: %{public}s", data.id.c_str());
-    if (!GenThumbnail(opts, data, ThumbnailType::THUMB)) {
-        MEDIA_ERR_LOG("DoCreateAstc GenThumbnail THUMB failed, id: %{public}s", data.id.c_str());
-        return false;
-    }
-    if (!GenThumbnail(opts, data, ThumbnailType::THUMB_ASTC)) {
-        VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__},
-            {KEY_ERR_CODE, E_THUMBNAIL_UNKNOWN}, {KEY_OPT_FILE, opts.path}, {KEY_OPT_TYPE, OptType::THUMB}};
-        PostEventUtils::GetInstance().PostErrorProcess(ErrType::FILE_OPT_ERR, map);
-        return false;
-    }
-    if (!GenThumbnail(opts, data, ThumbnailType::MTH_ASTC) || !GenThumbnail(opts, data, ThumbnailType::YEAR_ASTC)) {
-        VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__},
-            {KEY_ERR_CODE, E_THUMBNAIL_UNKNOWN}, {KEY_OPT_FILE, opts.path}, {KEY_OPT_TYPE, OptType::THUMB}};
-        PostEventUtils::GetInstance().PostErrorProcess(ErrType::FILE_OPT_ERR, map);
-        return false;
-    }
-    return true;
-}
-
 bool IThumbnailHelper::DoCreateAstcMthAndYear(ThumbRdbOpt &opts, ThumbnailData &data)
 {
     MEDIA_INFO_LOG("Start DoCreateAstcMthAndYear, id: %{public}s, path: %{public}s, gen thumb scene: %{public}s",
@@ -1201,14 +1203,11 @@ bool IThumbnailHelper::DoCreateAstcMthAndYear(ThumbRdbOpt &opts, ThumbnailData &
         return false;
     }
     auto pixelMap = data.source.GetPixelMap();
-    CHECK_AND_RETURN_RET_LOG(pixelMap != nullptr, false,
-        "DoCreateAstc failed, no available pixelMap, id: %{public}s.", data.id.c_str());
+    CHECK_AND_RETURN_RET_LOG(pixelMap != nullptr, false, "pixel map is null");
     CHECK_AND_RETURN_RET_LOG(ThumbnailImageFrameWorkUtils::ConvertPixelMapToSdrAndFormatRGBA8888(pixelMap), false,
         "Failed to convert pixelMap to sdr and RGBA_8888, id: %{public}s", data.id.c_str());
-    if (!GenThumbnail(opts, data, ThumbnailType::MTH_ASTC) || !GenThumbnail(opts, data, ThumbnailType::YEAR_ASTC)) {
-        MEDIA_ERR_LOG("DoCreateAstc failed, GenThumbnail failed, id: %{public}s.", data.id.c_str());
-        return false;
-    }
+    CHECK_AND_RETURN_RET_LOG(GenMonthAndYearAstc(pixelMap, data),
+        false, "Gen month and year astc failed");
     return true;
 }
 

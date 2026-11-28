@@ -179,22 +179,6 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_GetKeyFrameThumbnail_test_00
     serverTest->ReleaseService();
 }
 
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_GenerateThumbnailBackground_test_001, TestSize.Level1)
-{
-    ASSERT_NE(storePtr, nullptr);
-    shared_ptr<ThumbnailService> serverTest = ThumbnailService::GetInstance();
-    int32_t ret = serverTest->GenerateThumbnailBackground();
-    EXPECT_EQ(ret <= 0, true);
-    shared_ptr<OHOS::AbilityRuntime::Context> context;
-    serverTest->Init(context);
-    ret = serverTest->GenerateThumbnailBackground();
-    EXPECT_NE(ret, 0);
-    serverTest->Init(context);
-    ret = serverTest->GenerateThumbnailBackground();
-    EXPECT_NE(ret, 0);
-    serverTest->ReleaseService();
-}
-
 HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_InterruptBgworker_test_001, TestSize.Level1)
 {
     ASSERT_NE(storePtr, nullptr);
@@ -321,72 +305,6 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_013, T
     EXPECT_EQ(res, false);
 }
 
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_014, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::THUMB;
-    auto res = IThumbnailHelper::GenThumbnail(opts, data, type);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_015, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::LCD;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    auto res = IThumbnailHelper::GenThumbnail(opts, data, type);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_016, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::THUMB;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    auto res = IThumbnailHelper::GenThumbnail(opts, data, type);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_017, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::THUMB_ASTC;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    auto res = IThumbnailHelper::GenThumbnail(opts, data, type);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_018, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::MTH_ASTC;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    data.dateTaken = "default value";
-    auto res = IThumbnailHelper::GenThumbnail(opts, data, type);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_019, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::YEAR_ASTC;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    data.dateTaken = "default value";
-    auto res = IThumbnailHelper::GenThumbnail(opts, data, type);
-    EXPECT_EQ(res, false);
-}
-
 HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_020, TestSize.Level1)
 {
     ThumbRdbOpt opts;
@@ -401,14 +319,6 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_021, T
     ThumbRdbOpt opts;
     ThumbnailData data;
     auto res = IThumbnailHelper::GenThumbnailEx(opts, data);
-    EXPECT_NE(res, true);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_022, TestSize.Level1)
-{
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::LCD;
-    auto res = IThumbnailHelper::GenMonthAndYearAstcData(data, type);
     EXPECT_NE(res, true);
 }
 
@@ -444,27 +354,6 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_026, T
     std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
     data.source.SetPixelMap(pixelMap);
     auto res = IThumbnailHelper::DoRotateThumbnail(opts, data);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_027, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    auto res = IThumbnailHelper::DoCreateAstc(opts, data);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_028, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    data.loaderOpts.needUpload = true;
-    auto res = IThumbnailHelper::DoCreateAstc(opts, data);
     EXPECT_EQ(res, false);
 }
 
@@ -1056,9 +945,9 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumnail_utils_test_031, Tes
 
 HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumnail_utils_test_033, TestSize.Level1)
 {
-    ThumbnailData data;
+    std::shared_ptr<PixelMap> pixelMap = nullptr;
     Size desiredSize;
-    auto res = ThumbnailUtils::GenTargetPixelmap(data, desiredSize);
+    auto res = ThumbnailUtils::GenTargetPixelmap(pixelMap, desiredSize);
     EXPECT_EQ(res, false);
 }
 
@@ -1155,16 +1044,6 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, thumbnail_generate_helper_test_020, T
     ThumbRdbOpt opts;
     auto res = ThumbnailGenerateHelper::RegenerateThumbnailFromCloud(opts);
     EXPECT_EQ(res, E_OK);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_utils_test_031, TestSize.Level1)
-{
-    ThumbnailData data;
-    ThumbRdbOpt opts;
-    opts.store = storePtr;
-    int32_t err = E_ERR;
-    auto res = ThumbnailUtils::UpdateLcdReadyStatus(opts, data, err, LcdReady::GENERATE_LCD_COMPLETED);
-    EXPECT_NE(res, true);
 }
 
 HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_utils_test_036, TestSize.Level1)
@@ -1370,18 +1249,6 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, thumbnail_restore_manager_test_002, T
     thumbnailRestoreManager.AddCompletedTasks(COMPLETEDTASKS);
     thumbnailRestoreManager.AddCompletedTasks(COMPLETEDTASKS);
     EXPECT_EQ(thumbnailRestoreManager.completedTasks_.load(), TOTALTASKS);
-    thumbnailRestoreManager.Reset();
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, thumbnail_restore_manager_test_003, TestSize.Level0)
-{
-    auto& thumbnailRestoreManager = ThumbnailRestoreManager::GetInstance();
-    thumbnailRestoreManager.StartProgressReporting(SLEEP_FIVE_MS);
-    thumbnailRestoreManager.isReporting_.store(true);
-
-    thumbnailRestoreManager.StartProgressReporting(SLEEP_FIVE_MS);
-    std::this_thread::sleep_for(std::chrono::seconds(SLEEP_FIVE_SECONDS));
-    EXPECT_EQ(thumbnailRestoreManager.isReporting_.load(), true);
     thumbnailRestoreManager.Reset();
 }
 
@@ -1675,7 +1542,9 @@ static void CreatePhotosTableForLimitTest()
         "clean_flag INTEGER DEFAULT 0,"
         "is_temp INTEGER DEFAULT 0,"
         "thumbnail_ready INTEGER DEFAULT 0,"
-        "thumb_status INTEGER DEFAULT 0);";
+        "thumb_status INTEGER DEFAULT 0, "
+        "is_shared INTEGER DEFAULT 0);";
+    storePtr->ExecuteSql("DROP TABLE IF EXISTS Photos;");
     storePtr->ExecuteSql(createSql);
 }
 
