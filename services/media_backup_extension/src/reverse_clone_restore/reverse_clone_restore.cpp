@@ -1864,7 +1864,7 @@ bool ReverseCloneRestore::PrepareForResume()
 
 bool ReverseCloneRestore::ReplaceDirWithBackup(ReverseCloneRestore::AssetMoveState &move)
 {
-    move.hadSrc = IsPathExists(move.src);
+    move.hadSrc = IsAssetMovePathExists(move.src);
     move.hadDst = IsPathExists(move.dstLocal);
     if (!move.hadSrc && !move.hadDst) {
         MEDIA_INFO_LOG("ReplaceDirWithBackup: both not exist, skip");
@@ -1906,11 +1906,11 @@ bool ReverseCloneRestore::ReplaceDirWithBackup(ReverseCloneRestore::AssetMoveSta
     }
 
     if (move.hadSrc) {
-        if (rename(move.src.c_str(), move.dstLocal.c_str()) != 0) {
+        if (rename(move.src.c_str(), move.dstMerge.c_str()) != 0) {
             int savedErrno = errno;
             MEDIA_WARN_LOG("ReplaceDirWithBackup: rename src %{public}s to dst %{public}s failed, errno=%{public}d",
-                move.src.c_str(), move.dstLocal.c_str(), savedErrno);
-            DiagnoseRenameFailure(move.src, move.dstLocal, savedErrno);
+                move.src.c_str(), move.dstMerge.c_str(), savedErrno);
+            DiagnoseRenameFailure(move.src, move.dstMerge, savedErrno);
             if (move.hadDst && !RollbackAssetMove(move)) {
                 MEDIA_ERR_LOG("ReplaceDirWithBackup: rollback current asset dir failed, src=%{public}s",
                     move.src.c_str());
@@ -1919,7 +1919,7 @@ bool ReverseCloneRestore::ReplaceDirWithBackup(ReverseCloneRestore::AssetMoveSta
             return false;
         }
         MEDIA_INFO_LOG("ReplaceDirWithBackup: moved src %{public}s -> %{public}s", move.src.c_str(),
-            move.dstLocal.c_str());
+            move.dstMerge.c_str());
         move.movedSrc = true;
     }
     return true;
@@ -1929,25 +1929,25 @@ bool ReverseCloneRestore::RollbackAssetMove(const AssetMoveState &move)
 {
     bool ret = true;
     if (move.movedSrc) {
-        if (IsPathExists(move.src)) {
+        if (IsAssetMovePathExists(move.src)) {
             MEDIA_INFO_LOG("RollbackAssetMove: source already restored, src=%{public}s", move.src.c_str());
         } else if (IsPathExists(move.dstLocal)) {
-            if (rename(move.dstLocal.c_str(), move.src.c_str()) != 0) {
+            if (rename(move.dstMerge.c_str(), move.src.c_str()) != 0) {
                 int savedErrno = errno;
                 MEDIA_ERR_LOG("RollbackAssetMove: restore source %{public}s from dst %{public}s failed, "
-                    "errno=%{public}d", move.src.c_str(), move.dstLocal.c_str(), savedErrno);
-                DiagnoseRenameFailure(move.dstLocal, move.src, savedErrno);
+                    "errno=%{public}d", move.src.c_str(), move.dstMerge.c_str(), savedErrno);
+                DiagnoseRenameFailure(move.dstMerge, move.src, savedErrno);
                 ret = false;
             } else {
                 MEDIA_INFO_LOG("RollbackAssetMove: restored source %{public}s from dst %{public}s",
-                    move.src.c_str(), move.dstLocal.c_str());
+                    move.src.c_str(), move.dstMerge.c_str());
             }
         } else {
             MEDIA_ERR_LOG("RollbackAssetMove: source and dst are both missing, src=%{public}s, dst=%{public}s",
                 move.src.c_str(), move.dstLocal.c_str());
             ret = false;
         }
-    } else if (move.hadSrc && !IsPathExists(move.src)) {
+    } else if (move.hadSrc && !IsAssetMovePathExists(move.src)) {
         MEDIA_ERR_LOG("RollbackAssetMove: source missing after failed move, src=%{public}s", move.src.c_str());
         ret = false;
     }
@@ -2011,8 +2011,10 @@ bool ReverseCloneRestore::SaveAssetMoveToXml(const AssetMoveState &move, int ind
 }
 
 std::vector<ReverseCloneRestore::AssetMoveState> ReverseCloneRestore::GenerateAssetMoveStates(
-    const std::string& backupRoot, const std::string& reverseRestoreBase)
+    const std::string& backupPath, const std::string& reverseRestoreBase)
 {
+    const std::string backupRoot = IsPathUnderDirectory(backupPath, MEDIA_LOCAL_FILES_ROOT) ?
+        BackupFileUtils::GetReplacedPathByPrefixType(PrefixType::LOCAL, PrefixType::CLOUD, backupPath) : backupPath;
     std::vector<AssetMoveState> moves = {
         { backupRoot + "/storage/media/local/files/Photo",     "/storage/media/local/files/Photo",
           "/storage/cloud/files/Photo",     reverseRestoreBase + "/Photo" },
