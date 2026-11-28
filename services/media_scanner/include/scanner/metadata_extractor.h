@@ -33,11 +33,12 @@ class MetadataExtractor {
 public:
     EXPORT static int32_t ExtractAVLogMetadata(std::shared_ptr<Meta> &meta);
     EXPORT static int32_t Extract(std::unique_ptr<Metadata> &data,
-        bool isCameraShotMovingPhoto = false, int32_t scene = 0);
+        bool isCameraShotMovingPhoto = false, int32_t scene = 0, bool isFileNotChanged = false);
     EXPORT static int32_t ExtractMusicMasterMetadata(std::shared_ptr<Meta> &meta);
     EXPORT static int32_t ExtractAVMetadata(std::unique_ptr<Metadata> &data, int32_t scene = 0);
-    EXPORT static int32_t ExtractImageMetadata(std::unique_ptr<Metadata> &data);
-    static int32_t ExtractImageExif(std::unique_ptr<ImageSource> &imageSource, std::unique_ptr<Metadata> &data);
+    EXPORT static int32_t ExtractImageMetadata(std::unique_ptr<Metadata> &data, bool isFileNotChanged = false);
+    static int32_t ExtractImageExif(std::unique_ptr<ImageSource> &imageSource, std::unique_ptr<Metadata> &data,
+        bool isFileNotChanged = false);
     EXPORT static int32_t BuildMetaData(
         std::shared_ptr<AVMetadataHelper> &avMetadataHelper, std::unique_ptr<Metadata> &data);
     EXPORT static string GetCompatibleUserComment(const string &userComment);

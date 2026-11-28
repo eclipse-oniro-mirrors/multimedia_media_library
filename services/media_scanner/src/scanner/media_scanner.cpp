@@ -426,7 +426,7 @@ int32_t MediaScannerObj::GetMediaInfo()
     string mimePrefix = data_->GetFileMimeType().substr(0, pos) + "/*";
     if (find(EXTRACTOR_SUPPORTED_MIME.begin(), EXTRACTOR_SUPPORTED_MIME.end(),
         mimePrefix) != EXTRACTOR_SUPPORTED_MIME.end()) {
-        return MetadataExtractor::Extract(data_, isCameraShotMovingPhoto_);
+        return MetadataExtractor::Extract(data_, isCameraShotMovingPhoto_, 0, isFileNotChanged_);
     }
 
     return E_OK;
@@ -616,9 +616,8 @@ int32_t MediaScannerObj::BuildData(const struct stat &statInfo)
     // file path
     data_->SetFilePath(path_);
     // may need isPending here
-    bool isFileNotChanged = IsFileNotChanged(data_, statInfo);
-    data_->SetFieldsChanged(!isFileNotChanged);
-    if (isFileNotChanged && !isForceScan_) {
+    isFileNotChanged_ = IsFileNotChanged(data_, statInfo);
+    if (isFileNotChanged_ && !isForceScan_) {
         scannedIds_.insert(make_pair(data_->GetTableName(), data_->GetFileId()));
         if (path_.find(ROOT_MEDIA_DIR + PHOTO_BUCKET) != string::npos) {
             MEDIA_WARN_LOG("no need to scan, date_modified:%{public}ld, size:%{public}ld, pending:%{public}ld",

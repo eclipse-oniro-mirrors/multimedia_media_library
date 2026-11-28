@@ -839,16 +839,6 @@ int32_t Metadata::GetXtStyleTemplateNumber() const
     return xtStyleTemplateNumber_;
 }
 
-void Metadata::SetFieldsChanged(bool fieldsChanged)
-{
-    fieldsChanged_ = fieldsChanged;
-}
-
-bool Metadata::GetFieldsChanged() const
-{
-    return fieldsChanged_;
-}
-
 void Metadata::SetDetailTime(const VariantData &detailTime)
 {
     detailTime_ = std::get<string>(detailTime);
