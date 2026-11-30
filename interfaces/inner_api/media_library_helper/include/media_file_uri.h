@@ -102,12 +102,12 @@ public:
     EXPORT static std::string GetPhotoId(const std::string &uri);
     EXPORT static void GetTimeIdFromUri(const std::vector<std::string> &uriBatch,
         std::vector<std::string> &timeIdBatch);
+    EXPORT static std::string GetPathWithOrgSubFixFromUri(const std::string &uri, bool isPhoto);
     EXPORT static void GetTimeIdFromUri(const std::vector<std::string> &uriBatch,
         std::vector<std::string> &timeIdBatch, int32_t &start, int32_t &count);
     EXPORT static int32_t CreateAssetBucket(int32_t fileId, int32_t &bucketNum,
         AssetBucketType bucketType = AssetBucketType::NORMAL);
     EXPORT static std::string GetPathFromUri(const std::string &uri, bool isPhoto);
-    EXPORT static std::string GetPathWithOrgSubFixFromUri(const std::string &uri, bool isPhoto);
     EXPORT static std::string GetPhotoUri(const std::string &fileId, const std::string &path,
         const std::string &displayName);
 };

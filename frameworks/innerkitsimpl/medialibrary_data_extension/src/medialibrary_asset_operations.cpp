@@ -963,7 +963,10 @@ int32_t MediaLibraryAssetOperations::GetFileAssetVectorFromDb(AbsPredicates &pre
 static void handleFilePath(const shared_ptr<FileAsset> &fileAsset, std::string &path)
 {
     if (PermissionUtils::IsSystemApp()) {
-        fileAsset->SetPath(path);
+        // 如果fileAsset的path忽略大小写不等于path。才会需要吧path set到fileasset
+        if (!MediaStringUtils::EqualToIgnoreCase(fileAsset->GetPath(), path)) {
+            fileAsset->SetPath(path);
+        }
     }
 }
 
@@ -1505,7 +1508,7 @@ int32_t MediaLibraryAssetOperations::SetAssetPathInCreate(FileAsset &fileAsset,
     if (!fileAsset.GetPath().empty()) {
         return E_OK;
     }
-    string extension = MediaFileUtils::SplitByChar(fileAsset.GetDisplayName(), '.');
+    string extension = MediaFileUtils::GetExtensionFromPath(fileAsset.GetDisplayName());
     string mimetype = MimeTypeUtils::GetMimeTypeFromExtension(extension);
     fileAsset.SetMimeType(mimetype);
     string filePath;
