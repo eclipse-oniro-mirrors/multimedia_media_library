@@ -87,7 +87,13 @@ function getBundleInfo() {
     bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_HAP_MODULE | // for appName
     bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_SIGNATURE_INFO | // for appId
     bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION; // for appInfo
-  let bundleInfo = bundleManager.getBundleInfoForSelfSync(flags);
+  let bundleInfo: bundleManager.BundleInfo;
+  try {
+    bundleInfo = bundleManager.getBundleInfoForSelfSync(flags);
+  } catch (error) {
+    console.error('photoAccessHelper failed to get bundle info.');
+    return undefined;
+  }
   if (((bundleInfo === undefined) || (bundleInfo.name === undefined)) ||
       ((bundleInfo.hapModulesInfo === undefined) || (bundleInfo.hapModulesInfo.length === 0)) ||
       (bundleInfo.signatureInfo === undefined) || (bundleInfo.appInfo === undefined)) {
