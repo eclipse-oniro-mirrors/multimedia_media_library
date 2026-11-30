@@ -26,6 +26,7 @@
 #include "lake_file_operations.h"
 #include "media_file_utils.h"
 #include "media_log.h"
+#include "media_path_utils.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_rdb_utils.h"
 #include "medialibrary_unistore_manager.h"
@@ -700,6 +701,128 @@ HWTEST_F(LakeFileOperationsTest, UpdateMediaAssetEditData_Test_010, TestSize.Lev
     
     int32_t ret = LakeFileOperations::UpdateMediaAssetEditData(fileUri);
     EXPECT_EQ(ret, E_OK);
+}
+
+// DeleteFileSafe
+
+/**
+ * @tc.name: DeleteFileSafe_EmptyPath_001
+ * @tc.desc: empty path returns E_INVALID_PATH
+ * @tc.type: FUNC
+ */
+HWTEST_F(LakeFileOperationsTest, DeleteFileSafe_EmptyPath_001, TestSize.Level1)
+{
+    EXPECT_EQ(MediaFileUtils::DeleteFileSafe(""), E_INVALID_PATH);
+}
+
+/**
+ * @tc.name: DeleteFileSafe_NotExist_001
+ * @tc.desc: non-existent path returns E_OK
+ * @tc.type: FUNC
+ */
+HWTEST_F(LakeFileOperationsTest, DeleteFileSafe_NotExist_001, TestSize.Level1)
+{
+    EXPECT_EQ(MediaFileUtils::DeleteFileSafe("/data/test/nonexistent_file.jpg"), E_OK);
+}
+
+/**
+ * @tc.name: DeleteFileSafe_ExistingFile_001
+ * @tc.desc: existing file is deleted, returns E_OK
+ * @tc.type: FUNC
+ */
+HWTEST_F(LakeFileOperationsTest, DeleteFileSafe_ExistingFile_001, TestSize.Level1)
+{
+    std::string path = TEST_SRC_PATH;
+    MediaFileUtils::CreateFile(path);
+    EXPECT_TRUE(MediaFileUtils::IsFileExists(path));
+    EXPECT_EQ(MediaFileUtils::DeleteFileSafe(path), E_OK);
+    EXPECT_FALSE(MediaFileUtils::IsFileExists(path));
+}
+
+// MoveLakeFile .temp_ cleanup
+
+/**
+ * @tc.name: MoveLakeFile_TempFileCleaned_001
+ * @tc.desc: after successful move, .temp_ file does not exist
+ * @tc.type: FUNC
+ */
+HWTEST_F(LakeFileOperationsTest, MoveLakeFile_TempFileCleaned_001, TestSize.Level1)
+{
+    std::string srcPath = TEST_SRC_PATH;
+    std::string destPath = TEST_DEST_PATH;
+    MediaFileUtils::DeleteFile(srcPath);
+    MediaFileUtils::DeleteFile(destPath);
+    MediaFileUtils::CreateFile(srcPath);
+    MediaFileUtils::WriteStrToFile(srcPath, "temp cleanup test");
+
+    int32_t ret = LakeFileOperations::MoveLakeFile(srcPath, destPath);
+    EXPECT_EQ(ret, E_OK);
+    std::string tempPath = MediaPathUtils::GetTempFilePath(destPath);
+    EXPECT_FALSE(MediaFileUtils::IsFileExists(tempPath));
+    EXPECT_FALSE(MediaFileUtils::IsFileExists(srcPath));
+    EXPECT_TRUE(MediaFileUtils::IsFileExists(destPath));
+
+    MediaFileUtils::DeleteFile(destPath);
+}
+
+/**
+ * @tc.name: MoveLakeFile_TempFileCleanupOnError_001
+ * @tc.desc: if src doesn't exist, .temp_ file is not created and returns error
+ * @tc.type: FUNC
+ */
+HWTEST_F(LakeFileOperationsTest, MoveLakeFile_TempFileCleanupOnError_001, TestSize.Level1)
+{
+    std::string srcPath = "/data/test/nonexistent_src.jpg";
+    std::string destPath = TEST_DEST_PATH;
+    MediaFileUtils::DeleteFile(destPath);
+
+    int32_t ret = LakeFileOperations::MoveLakeFile(srcPath, destPath);
+    EXPECT_NE(ret, E_OK);
+    std::string tempPath = MediaPathUtils::GetTempFilePath(destPath);
+    EXPECT_FALSE(MediaFileUtils::IsFileExists(tempPath));
+    EXPECT_FALSE(MediaFileUtils::IsFileExists(destPath));
+}
+
+// GetTempFilePath
+
+/**
+ * @tc.name: GetTempFilePath_NormalPath_001
+ * @tc.desc: /dir/photo.jpg → /dir/.temp_photo.jpg
+ * @tc.type: FUNC
+ */
+HWTEST_F(LakeFileOperationsTest, GetTempFilePath_NormalPath_001, TestSize.Level1)
+{
+    EXPECT_EQ(MediaPathUtils::GetTempFilePath("/dir/photo.jpg"), "/dir/.temp_photo.jpg");
+}
+
+/**
+ * @tc.name: GetTempFilePath_DeepPath_001
+ * @tc.desc: /a/b/c/file.txt → /a/b/c/.temp_file.txt
+ * @tc.type: FUNC
+ */
+HWTEST_F(LakeFileOperationsTest, GetTempFilePath_DeepPath_001, TestSize.Level1)
+{
+    EXPECT_EQ(MediaPathUtils::GetTempFilePath("/a/b/c/file.txt"), "/a/b/c/.temp_file.txt");
+}
+
+/**
+ * @tc.name: GetTempFilePath_NoSlash_001
+ * @tc.desc: photo.jpg (no slash) → .temp_photo.jpg
+ * @tc.type: FUNC
+ */
+HWTEST_F(LakeFileOperationsTest, GetTempFilePath_NoSlash_001, TestSize.Level1)
+{
+    EXPECT_EQ(MediaPathUtils::GetTempFilePath("photo.jpg"), ".temp_photo.jpg");
+}
+
+/**
+ * @tc.name: GetTempFilePath_RootSlash_001
+ * @tc.desc: /photo.jpg (root only) → .temp_photo.jpg
+ * @tc.type: FUNC
+ */
+HWTEST_F(LakeFileOperationsTest, GetTempFilePath_RootSlash_001, TestSize.Level1)
+{
+    EXPECT_EQ(MediaPathUtils::GetTempFilePath("/photo.jpg"), ".temp_photo.jpg");
 }
 
 } // namespace Media
