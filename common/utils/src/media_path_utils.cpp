@@ -702,4 +702,14 @@ int32_t MediaPathUtils::CopyDirectory(const std::string &srcDir, const std::stri
     }
     return CopyDirectoryByEntry(srcDir, dstDir);
 }
+
+std::string MediaPathUtils::GetTempFilePath(const std::string &path)
+{
+    constexpr const char *tempPrefix = ".temp_";
+    size_t lastSlash = path.find_last_of('/');
+    if (lastSlash == std::string::npos || lastSlash == 0) {
+        return tempPrefix + path;
+    }
+    return path.substr(0, lastSlash + 1) + tempPrefix + path.substr(lastSlash + 1);
+}
 } // namespace OHOS::Media

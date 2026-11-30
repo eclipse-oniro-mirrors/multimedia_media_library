@@ -17,7 +17,6 @@
 #include "lake_check_scenario.h"
 
 #include "global_scanner.h"
-#include "lake_file_operations.h"
 #include "lake_scan_rule_config.h"
 #include "media_lake_check.h"
 #include "media_log.h"
@@ -72,8 +71,6 @@ int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
     std::vector<ConsistencyCheck::PhotoRecord> photoRecords;
 
     do {
-        CHECK_AND_BREAK_INFO_LOG(!LakeFileOperations::IsHideOpInFlight(),
-            "hide op in flight, finish RunRepairPhoto this cycle");
         photoRecords = GetLakePhotoRecords(context.progress.lastFileId, BATCH_SIZE);
         int32_t repairedCount = 0;
         for (const auto &record : photoRecords) {

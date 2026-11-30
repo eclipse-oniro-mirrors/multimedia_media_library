@@ -14,7 +14,6 @@
  */
 #ifndef MEDIALIBRARY_LAKE_FILE_OPERATIONS_H
 #define MEDIALIBRARY_LAKE_FILE_OPERATIONS_H
-#include <atomic>
 #include <string>
  
 #include "file_const.h"
@@ -60,20 +59,9 @@ public:
     static std::vector<MoveAssetsToLakeUpdateData> GetInnerLakeAssets(const std::vector<std::string> &ids);
     static int32_t MoveLakeFile(const std::string &srcPath, const std::string &destPath);
 
-    static bool IsHideOpInFlight();
-    static void IncrementHideOpInFlight();
-    static void DecrementHideOpInFlight();
-
 private:
     static int32_t UpdateTimePendingAsHideInProgress(const NativeRdb::AbsRdbPredicates &predicates,
         const HiddenStateInfo &hiddenInfo);
-    static std::atomic<int32_t> hideOpInFlightCount_;
-};
-
-class HideOpInFlightGuard {
-public:
-    HideOpInFlightGuard() { LakeFileOperations::IncrementHideOpInFlight(); }
-    ~HideOpInFlightGuard() { LakeFileOperations::DecrementHideOpInFlight(); }
 };
 } // namespace OHOS::Media
 #endif // MEDIALIBRARY_LAKE_FILE_OPERATIONS_H

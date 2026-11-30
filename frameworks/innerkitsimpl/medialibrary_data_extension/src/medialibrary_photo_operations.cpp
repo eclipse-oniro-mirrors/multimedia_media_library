@@ -75,6 +75,8 @@
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
 #include "lake_file_operations.h"
 #include "file_scan_utils.h"
+#include "task_coordinator.h"
+#include "consistency_check_manager.h"
 #else
 #include "scanner_utils.h"
 #endif
@@ -2358,7 +2360,8 @@ static void HideNonMediaPhotos(int32_t hiddenState, const std::vector<std::strin
     AccurateRefresh::AssetAccurateRefresh &assetRefresh, int32_t &changedRows)
 {
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
-    HideOpInFlightGuard hideOpGuard;
+    Task::TaskGuard guard(Task::TaskType::LAKE_HIDE);
+    ConsistencyCheckManager::GetInstance().Interrupt();
     if (hiddenState == 0) {
         int32_t lakeRows = LakeFileOperations::MoveAssetsToLake(assetRefresh, fileIds,
             HiddenStateInfo{HiddenState::NOT_HIDDEN});

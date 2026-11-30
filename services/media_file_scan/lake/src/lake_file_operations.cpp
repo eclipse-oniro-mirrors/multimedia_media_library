@@ -27,6 +27,7 @@
 #include "media_column.h"
 #include "media_file_utils.h"
 #include "media_log.h"
+#include "media_path_utils.h"
 #include "media_pure_file_utils.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_tracer.h"
@@ -48,27 +49,6 @@ namespace OHOS::Media {
 constexpr uint32_t RENAME_MAX_RETRY_COUNT = 10000;
 constexpr int32_t ERRNO_FILE_NOT_EXIST = 2;
 constexpr int64_t LAKE_MODIFY_TIME_THRESHOLD_MS = 5000;
-std::atomic<int32_t> LakeFileOperations::hideOpInFlightCount_{0};
-
-// LCOV_EXCL_START
-bool LakeFileOperations::IsHideOpInFlight()
-{
-    return hideOpInFlightCount_.load() > 0;
-}
-
-void LakeFileOperations::IncrementHideOpInFlight()
-{
-    hideOpInFlightCount_.fetch_add(1);
-}
-
-void LakeFileOperations::DecrementHideOpInFlight()
-{
-    int32_t prev = hideOpInFlightCount_.fetch_sub(1);
-    if (prev <= 0) {
-        hideOpInFlightCount_.store(0);
-        MEDIA_WARN_LOG("DecrementHideOpInFlight underflow, reset to 0");
-    }
-}
 
 static void UpdateModifyTime(const string &path, int64_t localMtime)
 {
@@ -90,20 +70,30 @@ int32_t LakeFileOperations::MoveLakeFile(const std::string &srcPath, const std::
 {
     MEDIA_INFO_LOG("MoveLakeFile from %{public}s to %{public}s", DfxUtils::GetSafePath(srcPath).c_str(),
         DfxUtils::GetSafePath(destPath).c_str());
-    int64_t originalDataModified = 0;
-    bool isDateModifiedValid = MediaFileUtils::GetDateModified(srcPath, originalDataModified);
     size_t destPos = destPath.find_last_of('/');
-    CHECK_AND_RETURN_RET_LOG(destPos != std::string::npos, 0, "destPath not contain '/'");
+    CHECK_AND_RETURN_RET_LOG(destPos != std::string::npos, E_ERR, "destPath not contain '/'");
     std::string parentDir = destPath.substr(0, destPos);
     if (!MediaPureFileUtils::IsFileExists(parentDir) && !MediaPureFileUtils::CreateDirectory(parentDir)) {
         MEDIA_ERR_LOG("create dir %{private}s error, the file path is %{public}s",
             DfxUtils::GetSafePath(parentDir).c_str(), DfxUtils::GetSafePath(destPath).c_str());
     }
-    int32_t ret = MediaFileUtils::CopyFileAndDelSrc(srcPath, destPath) ? E_OK : E_ERR;
-    if (isDateModifiedValid) {
-        UpdateModifyTime(destPath, originalDataModified);
+    std::string tempPath = MediaPathUtils::GetTempFilePath(destPath);
+    if (!MediaFileUtils::CopyFileUtil(srcPath, tempPath)) {
+        MEDIA_ERR_LOG("copy to temp path failed, srcPath: %{public}s", DfxUtils::GetSafePath(srcPath).c_str());
+        return E_ERR;
     }
-    return ret;
+    int64_t srcMtime = 0;
+    if (MediaFileUtils::GetDateModified(srcPath, srcMtime)) {
+        MediaFileUtils::UpdateModifyTimeInMsec(tempPath, srcMtime);
+    }
+    if (rename(tempPath.c_str(), destPath.c_str()) != 0) {
+        MEDIA_ERR_LOG("rename failed, tempPath: %{public}s, destPath: %{public}s, errno: %{public}d",
+            DfxUtils::GetSafePath(tempPath).c_str(), DfxUtils::GetSafePath(destPath).c_str(), errno);
+        MediaFileUtils::DeleteFile(tempPath);
+        return E_ERR;
+    }
+    MediaFileUtils::DeleteFile(srcPath);
+    return E_OK;
 }
 
 static bool IsAlbumHasSameNameAsset(const int32_t &fileId, const std::string &displayName)

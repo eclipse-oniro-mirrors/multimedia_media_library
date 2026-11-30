@@ -231,6 +231,8 @@ public:
      */
     EXPORT static bool IsTranscodeFile(const std::string &filePath);
 
+    EXPORT static std::string GetTempFilePath(const std::string &path);
+
 private:
     /**
      * @brief Check if the preference path starts with "/data/storage/el2/base/preferences/"
