@@ -655,7 +655,7 @@ string MediaFileUri::GetPathWithOrgSubFixFromUri(const string &uri, bool isPhoto
     int32_t bucketNum = 0;
     CreateAssetBucket(fileUniqueId, bucketNum);
  
-    string ext = MediaFileUtils::SplitByChar(uri, '.');
+    string ext = MediaFileUtils::GetExtensionFromPath(uri);
     if (ext.empty()) {
         MEDIA_ERR_LOG("invalid ext %{private}s", uri.c_str());
         return "";
@@ -668,10 +668,6 @@ string MediaFileUri::GetPathWithOrgSubFixFromUri(const string &uri, bool isPhoto
     } else {
         path = MediaPathUtils::GetDir(MediaPathType::CLOUD_AUDIO, AdaptAccount::YES)
                + to_string(bucketNum) + "/" + realTitle + "." + ext;
-    }
-    if (!MediaPureFileUtils::IsFileExists(path)) {
-        MEDIA_ERR_LOG("file not exist, path=%{private}s", path.c_str());
-        return "";
     }
     return path;
 }
