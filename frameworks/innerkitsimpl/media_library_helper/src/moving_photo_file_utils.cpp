@@ -394,7 +394,11 @@ int32_t MovingPhotoFileUtils::CreateExtraData(const MovingPhotoExtraDataParams &
         MEDIA_ERR_LOG("Failed to create file, path:%{private}s, errno:%{public}d", extraPath.c_str(), errno);
         return E_HAS_FS_ERROR;
     }
-    UniqueFd extraDataFd(open(extraPath.c_str(), O_WRONLY | O_TRUNC));
+    string absextraPath;
+        CHECK_AND_RETURN_RET_LOG(
+        SingleFileMovingPhotoUtils::NormalizeExistingFile(extraPath, absextraPath) == E_OK,
+        E_HAS_FS_ERROR, "Invalid extra data path of moving photo");
+    UniqueFd extraDataFd(open(absextraPath.c_str(), O_WRONLY | O_TRUNC));
     if (extraDataFd.Get() == E_ERR) {
         MEDIA_ERR_LOG("failed to open extra data, errno:%{public}d", errno);
         return E_ERR;

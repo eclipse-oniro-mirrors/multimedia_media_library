@@ -30,6 +30,8 @@ group("mtp") {
 }
 
 ohos_shared_library("media_mtp") {
+  stack_protector_ret = true
+  branch_protector_ret = "pac_ret"
   install_enable = true
 
   sources = [
