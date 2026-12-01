@@ -671,6 +671,7 @@ struct MediaAssetCopyInfo {
     int64_t shareDateDay {0};
     int64_t shareGroup {0};
     bool keepBurstSubtype {false};
+    bool checkVisibleOnly {false};
     MediaAssetCopyInfo(const std::string& targetPath, bool isCopyThumbnail, int32_t ownerAlbumId,
         const std::string& displayName = "", bool isCopyDateAdded = true, bool isCopyCeAvailable = false,
         bool isCopyPackageName = true, bool isCopyOwnerPackage = true, bool isCopyFileManger = false,
@@ -815,6 +816,7 @@ static int32_t HandleAssteCopyOperation(const std::shared_ptr<MediaLibraryRdbSto
     op->SetTargetPhotoInfo(resultSet)
         .SetTargetAlbumId(copyInfo.ownerAlbumId)
         .SetDisplayName(copyInfo.displayName)
+        .SetCheckVisibleOnly(copyInfo.checkVisibleOnly)
         .CopyPhotoAsset(rdbStore, values);
     if (op->CheckDisplayNameRenamed() && !copyInfo.supportRename) {
         MEDIA_ERR_LOG("not support rename, failed to copy asset");
@@ -1316,6 +1318,7 @@ static int32_t PrepareCloneTargetAndPending(ClonePrepareContext &context, CloneP
         context.targetAssetInfo.supportRename, context.targetAssetInfo.isShareAlbumTarget,
         context.targetAssetInfo.shareOwnerInfo, context.targetAssetInfo.shareAlbumOwner,
         context.targetAssetInfo.shareDateDay, context.targetAssetInfo.shareGroup);
+    copyInfo.checkVisibleOnly = context.targetAssetInfo.checkVisibleOnly;
     SetCopyInfoForFileManage(copyInfo, context.targetAssetInfo.cloneCallbackType);
     int32_t err = InsertAssetCopy(context.assetRefresh, context.upgradeStore,
         copyInfo, context.resultSet, context.targetAssetInfo);
@@ -1431,6 +1434,7 @@ int32_t MediaLibraryAlbumFusionUtils::CopyCloudSingleFile(const std::shared_ptr<
 
     MediaAssetCopyInfo copyInfo(targetPath, true, param.ownerAlbumId, "", true, false, true, true, false, "", true,
         false, "", "", 0, 0, param.keepBurstSubtype);
+    copyInfo.checkVisibleOnly = param.checkVisibleOnly;
     NativeRdb::ValuesBucket values;
     err = BuildInsertValuesBucket(upgradeStore, values, resultSet, copyInfo);
     if (err != E_OK) {
@@ -3188,6 +3192,7 @@ int32_t MediaLibraryAlbumFusionUtils::CloneProgressAsset(const CloneAssetInfo &c
     targetAssetInfo.shareGroup = cloneAssetInfo.shareGroup;
     targetAssetInfo.position = cloneAssetInfo.position;
     targetAssetInfo.isSupportCloudClone = cloneAssetInfo.isSupportCloudClone;
+    targetAssetInfo.checkVisibleOnly = cloneAssetInfo.checkVisibleOnly;
     err = CopyLocalSingleFileSync(assetRefresh, targetAlbumId, resultSet, targetAssetInfo);
     CHECK_AND_RETURN_RET_LOG(err == E_OK, err,
         "Clone local asset failed, ret = %{public}d, assetId = %{public}" PRId64, err, cloneAssetInfo.fileId);
@@ -3226,6 +3231,7 @@ int32_t MediaLibraryAlbumFusionUtils::CloneCloudAsset(const CloneAssetInfo &clon
     param.assetId = static_cast<int32_t>(cloneAssetInfo.fileId);
     param.ownerAlbumId = cloneAssetInfo.albumId;
     param.keepBurstSubtype = true;
+    param.checkVisibleOnly = cloneAssetInfo.checkVisibleOnly;
     int32_t err = CopyCloudSingleFile(upgradeStore, param, resultSet, assetRefresh);
     newAssetId = param.newAssetId;
     resultSet->Close();

@@ -71,6 +71,7 @@ struct TargetAssetInfo {
     int64_t shareGroup {0};
     int32_t position = -1;
     bool isSupportCloudClone = false;
+    bool checkVisibleOnly = false;
 };
 
 struct CloudCopyParam {
@@ -78,6 +79,7 @@ struct CloudCopyParam {
     int32_t ownerAlbumId = -1;
     int64_t newAssetId = -1;
     bool keepBurstSubtype = false;
+    bool checkVisibleOnly = false;
 };
 
 public:
