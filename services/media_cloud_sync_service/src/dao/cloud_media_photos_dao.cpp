@@ -638,10 +638,9 @@ int32_t CloudMediaPhotosDao::GetSourceAlbumForMerge(const CloudMediaPullDataDto 
         return E_INVALID_VALUES;
     }
     if (isHidden) {
-        MEDIA_INFO_LOG("FixData:ishidden");
         std::string lPath = CloudMediaSyncUtils::GetLpath(pullData);
         std::transform(lPath.begin(), lPath.end(), lPath.begin(), ::tolower);
-        MEDIA_INFO_LOG("FixData:GetLpath %{public}s", MediaPathUtils::DesensitizePath(lPath).c_str());
+        MEDIA_INFO_LOG("FixData: ishidden, GetLpath %{public}s", MediaPathUtils::DesensitizePath(lPath).c_str());
         std::pair<int32_t, std::string> val;
         if (lpathToIdMap.Find(lPath, val)) {
             MEDIA_INFO_LOG("FixData: findlpath %{public}s", (val.second).c_str());
@@ -1002,14 +1001,9 @@ int32_t CloudMediaPhotosDao::GetLocalKeyData(KeyData &localKeyData, std::shared_
     return E_OK;
 }
 
-bool CloudMediaPhotosDao::JudgeConflict(
-    const CloudMediaPullDataDto &pullData, const KeyData &localKeyData, const KeyData &cloudKeyData)
+bool CloudMediaPhotosDao::IsSizeOrRotateMatch(
+    const KeyData &localKeyData, const KeyData &cloudKeyData, const std::string &cloudId)
 {
-    if (localKeyData.displayName != cloudKeyData.displayName) {
-        return false;
-    }
-    MEDIA_INFO_LOG(
-        "Judge duplicate files %{public}s", MediaFileUtils::DesensitizeName(localKeyData.displayName).c_str());
     if ((localKeyData.isize != cloudKeyData.isize) ||
         ((cloudKeyData.mediaType == MediaType::MEDIA_TYPE_IMAGE) &&
             (localKeyData.exifRotateValue != cloudKeyData.exifRotateValue))) {
@@ -1019,6 +1013,21 @@ bool CloudMediaPhotosDao::JudgeConflict(
             (long)cloudKeyData.isize,
             localKeyData.exifRotateValue,
             cloudKeyData.exifRotateValue);
+        HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_MERGE_SKIP", "sizeOrRotate", 1, cloudId);
+        return false;
+    }
+    return true;
+}
+
+bool CloudMediaPhotosDao::JudgeConflict(
+    const CloudMediaPullDataDto &pullData, const KeyData &localKeyData, const KeyData &cloudKeyData)
+{
+    if (localKeyData.displayName != cloudKeyData.displayName) {
+        return false;
+    }
+    MEDIA_INFO_LOG(
+        "Judge duplicate files %{public}s", MediaFileUtils::DesensitizeName(localKeyData.displayName).c_str());
+    if (!IsSizeOrRotateMatch(localKeyData, cloudKeyData, pullData.cloudId)) {
         return false;
     }
     if (localKeyData.sourceAlbum.empty() || pullData.attributesSrcAlbumIds.empty()) {
@@ -1027,12 +1036,17 @@ bool CloudMediaPhotosDao::JudgeConflict(
             localKeyData.sourceAlbum.empty(), pullData.attributesSrcAlbumIds.empty(),
             MediaPathUtils::DesensitizePath(localKeyData.lPath).c_str(),
             MediaPathUtils::DesensitizePath(cloudKeyData.lPath).c_str());
-        return localKeyData.lPath == cloudKeyData.lPath;
+        bool lPathMatch = localKeyData.lPath == cloudKeyData.lPath;
+        if (!lPathMatch) {
+            HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_MERGE_SKIP", "lPath", 1, pullData.cloudId);
+        }
+        return lPathMatch;
     } else {
         SafeMap<std::string, std::pair<int32_t, std::string>> albumLPathToIdMap = GetAlbumLPathToIdMap();
         std::vector<std::string> albumCloudIds;
         if (GetSourceAlbumForMerge(pullData, albumCloudIds, albumLPathToIdMap) != E_OK) {
             MEDIA_INFO_LOG("get source album for merge error");
+            HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_MERGE_SKIP", "noAlbum", 1, pullData.cloudId);
             return false;
         }
         for (const auto &albumCloudId : albumCloudIds) {
@@ -1047,6 +1061,7 @@ bool CloudMediaPhotosDao::JudgeConflict(
         for (const auto &albumCloudId : albumCloudIds) {
             MEDIA_INFO_LOG("album cloud ids %{public}s", albumCloudId.c_str());
         }
+        HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_MERGE_SKIP", "noAlbumOrLPath", 1, pullData.cloudId);
         return false;
     }
     return true;  // never execute

@@ -108,6 +108,25 @@ int32_t CloudMediaCommonDao::QueryPhotoByFilePath(const std::string &filePath,
     return E_OK;
 }
 
+int32_t CloudMediaCommonDao::QueryPhotosByDisplayNameAndAlbum(const std::string &displayName,
+    int32_t ownerAlbumId, std::vector<PhotosPo> &result) const
+{
+    CHECK_AND_RETURN_RET_LOG(!displayName.empty(), E_ERR, "displayName is empty");
+
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_RDB_STORE_NULL, "Failed to get rdbStore.");
+
+    NativeRdb::AbsRdbPredicates predicates = NativeRdb::AbsRdbPredicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(PhotoColumn::MEDIA_NAME, displayName);
+    predicates.EqualTo(PhotoColumn::PHOTO_OWNER_ALBUM_ID, ownerAlbumId);
+
+    auto resultSet = rdbStore->Query(predicates, {});
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_RESULT_SET_NULL, "Failed to query.");
+    int32_t ret = ResultSetReader<PhotosPoWriter, PhotosPo>(resultSet).ReadRecords(result);
+    CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "Failed to read records. ret: %{public}d", ret);
+    return E_OK;
+}
+
 int32_t CloudMediaCommonDao::QueryPhotoAlbumByAlbumId(const int32_t albumId,
                                                       std::optional<PhotoAlbumPo> &photoAlbumInfoOp) const
 {

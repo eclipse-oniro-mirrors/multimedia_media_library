@@ -89,6 +89,7 @@ public:
         NativeRdb::ValuesBucket &valuebucket);
     int32_t GetLocalKeyData(KeyData &localKeyData, std::shared_ptr<NativeRdb::ResultSet> &resultSet);
     bool JudgeConflict(const CloudMediaPullDataDto &pullData, const KeyData &localKeyData, const KeyData &cloudKeyData);
+    bool IsSizeOrRotateMatch(const KeyData &localKeyData, const KeyData &cloudKeyData, const std::string &cloudId);
     void UpdateAlbumInternal(std::set<std::string> &refreshAlbums);
     int32_t GetRetryRecords(std::vector<PhotosPo> &photoInfoList);
     int32_t GetShareDirtyPhotos(std::vector<PhotosPo> &photoList);
