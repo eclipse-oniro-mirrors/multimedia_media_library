@@ -970,6 +970,27 @@ static void handleFilePath(const shared_ptr<FileAsset> &fileAsset, std::string &
     }
 }
 
+static void UpdateCloudAssetPathForPendingOpen(const shared_ptr<FileAsset> &fileAsset, const string &uri,
+    bool isPhoto, const string &pendingStatus)
+{
+    // 仅纯云资产需要用 URI 重建原始后缀大小写的云路径；本地资产以库中 data 路径为准，
+    // 避免把本地资产改写成不存在的云路径导致打开失败。
+    bool isCloudAsset = isPhoto ?
+        (fileAsset->GetPosition() == static_cast<int32_t>(PhotoPositionType::CLOUD)) :
+        (fileAsset->GetPath().compare(0, ROOT_MEDIA_DIR.size(), ROOT_MEDIA_DIR) == 0);
+    if (isCloudAsset) {
+        string path = MediaFileUri::GetPathWithOrgSubFixFromUri(uri, isPhoto);
+        if (!path.empty()) {
+            handleFilePath(fileAsset, path);
+            fileAsset->SetMediaType(MediaFileUtils::GetMediaType(path));
+            if (MediaStringUtils::IsValidInteger(pendingStatus)) {
+                int32_t timePending = stoi(pendingStatus);
+                fileAsset->SetTimePending((timePending > 0) ? MediaFileUtils::UTCTimeSeconds() : timePending);
+            }
+        }
+    }
+}
+
 shared_ptr<FileAsset> MediaLibraryAssetOperations::GetFileAssetByUri(const string &uri, bool isPhoto,
     const std::vector<std::string> &columns, const string &pendingStatus)
 {
@@ -991,25 +1012,13 @@ shared_ptr<FileAsset> MediaLibraryAssetOperations::GetFileAssetByUri(const strin
             fileAsset = GetFileAssetFromDb(MediaColumn::MEDIA_ID, id, OperationObject::FILESYSTEM_AUDIO, columns);
         }
     } else {
-        string path = MediaFileUri::GetPathWithOrgSubFixFromUri(uri, isPhoto);
-        if (path.empty()) {
-            if (isPhoto) {
-                fileAsset = GetFileAssetFromDb(MediaColumn::MEDIA_ID, id, OperationObject::FILESYSTEM_PHOTO, columns);
-            } else {
-                fileAsset = GetFileAssetFromDb(MediaColumn::MEDIA_ID, id, OperationObject::FILESYSTEM_AUDIO, columns);
-            }
+        if (isPhoto) {
+            fileAsset = GetFileAssetFromDb(MediaColumn::MEDIA_ID, id, OperationObject::FILESYSTEM_PHOTO, columns);
         } else {
-            if (isPhoto) {
-                fileAsset = GetFileAssetFromDb(MediaColumn::MEDIA_ID, id, OperationObject::FILESYSTEM_PHOTO, columns);
-            }
-            CHECK_AND_RETURN_RET(fileAsset != nullptr, nullptr);
-            handleFilePath(fileAsset, path);
-            fileAsset->SetMediaType(MediaFileUtils::GetMediaType(path));
-            if (MediaStringUtils::IsValidInteger(pendingStatus)) {
-                int32_t timePending = stoi(pendingStatus);
-                fileAsset->SetTimePending((timePending > 0) ? MediaFileUtils::UTCTimeSeconds() : timePending);
-            }
+            fileAsset = GetFileAssetFromDb(MediaColumn::MEDIA_ID, id, OperationObject::FILESYSTEM_AUDIO, columns);
         }
+        CHECK_AND_RETURN_RET(fileAsset != nullptr, nullptr);
+        UpdateCloudAssetPathForPendingOpen(fileAsset, uri, isPhoto, pendingStatus);
     }
 
     CHECK_AND_RETURN_RET(fileAsset != nullptr, nullptr);
