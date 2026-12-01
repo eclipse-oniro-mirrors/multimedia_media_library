@@ -167,6 +167,7 @@ static void MergeNotifyInfoForSingleType(std::vector<MediaChangeInfo>& changeInf
     MediaLibraryTracer tracer;
     tracer.Start("MergeNotifyInfoForSingleType");
     auto manager = MediaObserverManager::GetObserverManager();
+    CHECK_AND_RETURN_LOG(manager != nullptr, "MergeNotifyInfoForSingleType: manager is null");
     Notification::NotifyUriType sourceUri = isPhotoAsset ?
         NotifyUriType::PHOTO_URI : NotifyUriType::PHOTO_ALBUM_URI;
     Notification::NotifyUriType targetUri = isPhotoAsset ?

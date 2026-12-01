@@ -5948,7 +5948,7 @@ static napi_value ParseArgsCreatePhotoAssetComponent(napi_env env, napi_callback
     string extension;
     NAPI_ASSERT(env, MediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[ARGS_ONE], extension) ==
         napi_ok, "Failed to get extension");
-    CHECK_COND_WITH_MESSAGE(env, mediaType == MediaFileUtils::GetMediaType("." + extension),
+    CHECK_COND_WITH_MESSAGE(env, mediaType == MediaFileUtils::GetMediaTypeFromExtension(extension),
         "The extension does not match the photoType");
     context->valuesBucket.Put(CONST_ASSET_EXTENTION, extension);
 
@@ -8312,12 +8312,12 @@ void ThumbnailBatchGenerateObserver::OnChange(const ChangeInfo &changeInfo)
         std::string requestIdStr = params.substr(0, commaPos);
         std::string pidStr = params.substr(commaPos + 1);
 
-        if (!MediaFileUtils::IsValidInteger(requestIdStr)) {
+        if (!MediaStringUtils::IsValidInteger(requestIdStr)) {
             continue;
         }
         requestIdCallback_ = std::stoi(requestIdStr.c_str());
 
-        if (!MediaFileUtils::IsValidInteger(pidStr)) {
+        if (!MediaStringUtils::IsValidInteger(pidStr)) {
             continue;
         }
         pid_t pid = std::atoi(pidStr.c_str());
@@ -11715,8 +11715,8 @@ static napi_value ParseCreatePhotoAssetComponentArgs(napi_env env, napi_callback
     string extension;
     CHECK_COND_WITH_ERR_MESSAGE(env, MediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[ARGS_ONE], extension) ==
         napi_ok, JS_E_PARAM_INVALID, "The extension does not match the photoType");
-    CHECK_COND_WITH_ERR_MESSAGE(env, mediaType == MediaFileUtils::GetMediaType("." + extension), JS_E_PARAM_INVALID,
-        "The extension does not match the photoType");
+    CHECK_COND_WITH_ERR_MESSAGE(env, mediaType == MediaFileUtils::GetMediaTypeFromExtension(extension),
+        JS_E_PARAM_INVALID, "The extension does not match the photoType");
     context->valuesBucket.Put(CONST_ASSET_EXTENTION, extension);
     /* Parse the third argument into albumUri if exists */
     if (context->argc >= ARGS_THREE) {
@@ -14996,6 +14996,14 @@ static void getPhotoPickerContextRecoveryInfo(napi_env env, napi_status status, 
         NAPI_ERR_LOG("napi_set_named_property albumUri failed");
     }
 
+    napi_value shareAlbumUri = nullptr;
+    const string &jsShareAlbumUri = context->pickerCallBack->shareAlbumUri;
+    napi_create_string_utf8(env, jsShareAlbumUri.c_str(), NAPI_AUTO_LENGTH, &shareAlbumUri);
+    status = napi_set_named_property(env, recoverInfo, "shareAlbumUri", shareAlbumUri);
+    if (status != napi_ok) {
+        NAPI_ERR_LOG("napi_set_named_property shareAlbumUri failed");
+    }
+ 
     napi_value time = nullptr;
     napi_create_int64(env, context->pickerCallBack->time, &time);
     status = napi_set_named_property(env, recoverInfo, "time", time);
@@ -17400,7 +17408,7 @@ napi_value MediaLibraryNapi::JSConvertToAsset(napi_env env, napi_callback_info i
 
 bool CheckFileManagerRealPath(const std::string &path)
 {
-    MEDIA_INFO_LOG("CheckFileManagerRealPath path: %{public}s", MediaFileUtils::DesensitizePath(path).c_str());
+    MEDIA_INFO_LOG("CheckFileManagerRealPath path: %{public}s", MediaPathUtils::DesensitizePath(path).c_str());
     const std::string specialChar = "//";
     CHECK_AND_RETURN_RET(MediaStringUtils::StartsWith(path, DOCS_DIR) || path.find(specialChar) != std::string::npos, false);
     size_t pos = path.find("/", DOCS_DIR.length());

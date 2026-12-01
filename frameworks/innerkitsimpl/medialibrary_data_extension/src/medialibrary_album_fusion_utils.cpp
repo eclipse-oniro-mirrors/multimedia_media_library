@@ -19,6 +19,8 @@
 #include "dfx_reporter.h"
 #include "hi_audit.h"
 #include "map_operation_flag.h"
+#include "media_path_utils.h"
+#include "media_pure_file_utils.h"
 #include "medialibrary_album_operations.h"
 #include "medialibrary_formmap_operations.h"
 #include "medialibrary_notify.h"
@@ -145,6 +147,7 @@ static unordered_map<string, ResultSetDataType> commonColumnTypeMap = {
     {PhotoColumn::MOVING_PHOTO_EFFECT_MODE, ResultSetDataType::TYPE_INT32},
     {PhotoColumn::PHOTO_FRONT_CAMERA, ResultSetDataType::TYPE_STRING},
     {PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, ResultSetDataType::TYPE_STRING},
+    {PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER, ResultSetDataType::TYPE_INT32},
     {PhotoColumn::PHOTO_BURST_COVER_LEVEL, ResultSetDataType::TYPE_INT32},
     {PhotoColumn::SUPPORTED_WATERMARK_TYPE, ResultSetDataType::TYPE_INT32},
     {PhotoColumn::PHOTO_MEDIA_SUFFIX, ResultSetDataType::TYPE_STRING},
@@ -462,11 +465,11 @@ static std::string getThumbnailPathFromOrignalPath(std::string srcPath)
 
 int32_t CopyDirectory(const std::string &srcDir, const std::string &dstDir)
 {
-    if (!MediaFileUtils::CreateDirectory(dstDir)) {
+    if (!MediaPureFileUtils::CreateDirectory(dstDir)) {
         MEDIA_ERR_LOG("Create dstDir %{public}s failed", dstDir.c_str());
         return E_FAIL;
     }
-    if (!MediaFileUtils::IsFileExists(srcDir)) {
+    if (!MediaPureFileUtils::IsFileExists(srcDir)) {
         MEDIA_WARN_LOG("%{public}s doesn't exist, skip.", srcDir.c_str());
         return E_OK;
     }
@@ -474,7 +477,7 @@ int32_t CopyDirectory(const std::string &srcDir, const std::string &dstDir)
         std::string srcFilePath = dirEntry.path();
         std::string tmpFilePath = srcFilePath;
         std::string dstFilePath = tmpFilePath.replace(0, srcDir.length(), dstDir);
-        if (!MediaFileUtils::IsFileExists(srcFilePath) || !MediaFileUtils::IsFileValid(srcFilePath)) {
+        if (!MediaPureFileUtils::IsFileExists(srcFilePath) || !MediaFileUtils::IsFileValid(srcFilePath)) {
             MEDIA_ERR_LOG("Copy file from %{public}s failed , because of thumbnail is invalid", srcFilePath.c_str());
         }
         if (!MediaFileUtils::CopyFileUtil(srcFilePath, dstFilePath)) {
@@ -972,11 +975,17 @@ static int32_t BuildInsertValuesBucket(const std::shared_ptr<MediaLibraryRdbStor
 }
 
 static int32_t copyMetaData(const std::shared_ptr<MediaLibraryRdbStore> rdbStore, int64_t &newAssetId,
-    NativeRdb::ValuesBucket &values)
+    NativeRdb::ValuesBucket &values,
+    std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> assetRefresh = nullptr)
 {
-    int32_t ret = rdbStore->Insert(newAssetId, PhotoColumn::PHOTOS_TABLE, values);
+    int32_t ret = -1;
+    if (assetRefresh != nullptr) {
+        ret = assetRefresh->Insert(newAssetId, PhotoColumn::PHOTOS_TABLE, values);
+    } else {
+        ret = rdbStore->Insert(newAssetId, PhotoColumn::PHOTOS_TABLE, values);
+    }
     if (ret != NativeRdb::E_OK) {
-        MEDIA_ERR_LOG("upgradeStore->Insert failed, ret = %{public}d", ret);
+        MEDIA_ERR_LOG("copy meta data Insert failed, ret = %{public}d", ret);
         return E_HAS_DB_ERROR;
     }
     MEDIA_DEBUG_LOG("Insert copy meta data success, rowId=%{public}" PRId64", ret=%{public}d", newAssetId, ret);
@@ -1112,8 +1121,8 @@ static int32_t CopyLocalFile(shared_ptr<NativeRdb::ResultSet> &resultSet, const 
         return E_INVALID_PATH;
     }
     MEDIA_INFO_LOG("begin copy local file, scrPath is %{public}s, and target path is %{public}s",
-        MediaFileUtils::DesensitizePath(srcPath).c_str(),
-        MediaFileUtils::DesensitizePath(targetPath).c_str());
+        MediaPathUtils::DesensitizePath(srcPath).c_str(),
+        MediaPathUtils::DesensitizePath(targetPath).c_str());
     int32_t err;
     if (targetAssetInfo.isShareAlbumTarget) {
         err = PhotoFileOperation().CopyPhotoForShareAlbum(resultSet, targetPath, targetAssetInfo);
@@ -1416,7 +1425,7 @@ int32_t MediaLibraryAlbumFusionUtils::CopyCloudSingleFile(const std::shared_ptr<
         return E_INVALID_PATH;
     }
     MEDIA_INFO_LOG("Begin copy thumbnail original scrPath is %{public}s, and target path is %{public}s",
-        MediaFileUtils::DesensitizePath(srcPath).c_str(), MediaFileUtils::DesensitizePath(targetPath).c_str());
+        MediaPathUtils::DesensitizePath(srcPath).c_str(), MediaPathUtils::DesensitizePath(targetPath).c_str());
     int32_t err = CopyOriginThumbnail(srcPath, targetPath);
     CHECK_AND_RETURN_RET(err == E_OK, err);
 
@@ -1429,12 +1438,17 @@ int32_t MediaLibraryAlbumFusionUtils::CopyCloudSingleFile(const std::shared_ptr<
         DeleteThumbnail(targetPath);
         return err;
     }
-    err = copyMetaData(upgradeStore, param.newAssetId, values);
+    err = copyMetaData(upgradeStore, param.newAssetId, values, assetRefresh);
     if (err != E_OK) {
         // If insert fails, delete the moved file to avoid wasted space
         MEDIA_ERR_LOG("Build meta data fail and delete migrated file %{public}s ", targetPath.c_str());
         DeleteThumbnail(targetPath);
         return err;
+    }
+    if (assetRefresh != nullptr) {
+        err = UpdateCopyInfo(upgradeStore, {param.assetId, param.newAssetId, param.ownerAlbumId, targetPath, false},
+            static_cast<int32_t>(CloneCallbackType::PHOTOASSET), resultSet, assetRefresh);
+        CHECK_AND_RETURN_RET(err == E_OK, err);
     }
     ThumbnailService::GetInstance()->CreateAstcCloudDownload(to_string(param.newAssetId), true);
     err = UpdateRelationship(upgradeStore, {param.assetId, param.newAssetId, param.ownerAlbumId}, assetRefresh);
@@ -1519,8 +1533,8 @@ int32_t MediaLibraryAlbumFusionUtils::CloneSingleAsset(const int64_t &assetId, c
     GetIntValueFromResultSet(resultSet, PhotoColumn::PHOTO_OWNER_ALBUM_ID, ownerAlbumId);
     std::string targetPath = GetRealPath(rdbStore, ownerAlbumId, targetAssetInfo.displayName);
     if (!targetPath.empty()) {
-        std::string parentDir = MediaFileUtils::GetParentPath(targetPath);
-        CHECK_AND_RETURN_RET_LOG(MediaFileUtils::CreateDirectory(parentDir), E_FAIL,
+        std::string parentDir = MediaPathUtils::GetParentPath(targetPath);
+        CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::CreateDirectory(parentDir), E_FAIL,
             "CloneSingleAsset create dir failed, dir: %{public}s", parentDir.c_str());
     }
     targetAssetInfo.targetRealPath = targetPath;
@@ -1610,7 +1624,7 @@ static void SaveDefaultMetaData(NativeRdb::ValuesBucket &values, shared_ptr<Nati
         values.Put(PhotoColumn::PHOTO_ORIGINAL_SUBTYPE, static_cast<int32_t>(PhotoSubType::DEFAULT));
     }
     if (!sourcePath.empty()) {
-        std::string newSourcePath = MediaFileUtils::GetParentPath(sourcePath) + "/" + displayName;
+        std::string newSourcePath = MediaPathUtils::GetParentPath(sourcePath) + "/" + displayName;
         values.Put(PhotoColumn::PHOTO_SOURCE_PATH, newSourcePath);
     }
 }
@@ -1682,7 +1696,7 @@ static int32_t ConvertFormatFileSync(const std::shared_ptr<MediaLibraryRdbStore>
     MediaLibraryAlbumFusionUtils::BuildTargetFilePath(targetPath, displayName, mediaType);
     std::string extension = MediaFileUtils::GetExtensionFromPath(displayName);
     MEDIA_INFO_LOG("ConvertFormatPhoto failed, displayName: %{public}s, targetPath: %{public}s",
-        MediaFileUtils::DesensitizeName(displayName).c_str(), MediaFileUtils::DesensitizePath(targetPath).c_str());
+        MediaFileUtils::DesensitizeName(displayName).c_str(), MediaPathUtils::DesensitizePath(targetPath).c_str());
     if (!MoveConvertFormatFileToDocRealPath(resultSet, targetPath, displayName)) {
         MEDIA_ERR_LOG("MoveConvertFormatFileToDocRealPath failed");
         DeleteFile(targetPath);
@@ -2005,7 +2019,7 @@ static void QuerySourceAlbumLPath(const std::shared_ptr<MediaLibraryRdbStore> up
     if (lPath.empty()) {
         lPath = "/Pictures/" + album_name;
     }
-    MEDIA_ERR_LOG("Album lPath is %{public}s", MediaFileUtils::DesensitizePath(lPath).c_str());
+    MEDIA_ERR_LOG("Album lPath is %{public}s", MediaPathUtils::DesensitizePath(lPath).c_str());
 }
 
 void MediaLibraryAlbumFusionUtils::BuildAlbumInsertValuesSetName(
@@ -2477,7 +2491,7 @@ int32_t MediaLibraryAlbumFusionUtils::CompensateLpathForLocalAlbum(
             } else {
                 lpath = "/Pictures/Users/" + album_name;
                 MEDIA_INFO_LOG("Album type is user type and lPath is %{public}s!!!",
-                    MediaFileUtils::DesensitizePath(lpath).c_str());
+                    MediaPathUtils::DesensitizePath(lpath).c_str());
             }
         }
 

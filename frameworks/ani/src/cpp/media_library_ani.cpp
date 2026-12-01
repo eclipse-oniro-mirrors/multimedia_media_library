@@ -4252,7 +4252,7 @@ static ani_status ParseArgsCreatePhotoAssetComponent(ani_env* env, ani_enum_item
         AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID, "Failed to get extension");
         return ANI_ERROR;
     }
-    CHECK_COND_WITH_RET_MESSAGE(env, mediaType == MediaFileUtils::GetMediaType("." + extensionStr), ANI_ERROR,
+    CHECK_COND_WITH_RET_MESSAGE(env, mediaType == MediaFileUtils::GetMediaTypeFromExtension(extensionStr), ANI_ERROR,
         "Failed to check extension");
     asyncContext->valuesBucket.Put(CONST_ASSET_EXTENTION, extensionStr);
 
@@ -4294,7 +4294,7 @@ static ani_status ParseArgsCreatePhotoAsset(ani_env* env, ani_enum_item photoTyp
         AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID, "Failed to get extension");
         return ANI_ERROR;
     }
-    CHECK_COND_WITH_RET_MESSAGE(env, mediaType == MediaFileUtils::GetMediaType("." + extensionStr), ANI_ERROR,
+    CHECK_COND_WITH_RET_MESSAGE(env, mediaType == MediaFileUtils::GetMediaTypeFromExtension(extensionStr), ANI_ERROR,
         "Failed to check extension");
     asyncContext->valuesBucket.Put(CONST_ASSET_EXTENTION, extensionStr);
 
@@ -6057,7 +6057,9 @@ static ani_status CreateVerifyPhotoAssetUrisMap(ani_env *env, const std::vector<
         ani_string key {};
         CHECK_STATUS_RET(MediaLibraryAniUtils::ToAniString(env, uri, key), "ToAniString key[%{public}s] fail",
             uri.c_str());
-        ani_boolean value = IsPhotoAssetUri(uri) ? ANI_TRUE : ANI_FALSE;
+        ani_object value {};
+        CHECK_STATUS_RET(MediaLibraryAniUtils::ToAniBooleanObject(env, IsPhotoAssetUri(uri), value),
+            "ToAniBooleanObject fail");
         ani_ref setResult {};
         CHECK_STATUS_RET(env->Object_CallMethod_Ref(aniMap, setMethod, &setResult, key, value),
             "Call method set fail");

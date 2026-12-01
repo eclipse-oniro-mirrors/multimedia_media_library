@@ -32,6 +32,7 @@
 #include "medialibrary_tracer.h"
 #include "mimetype_utils.h"
 #include "scan_camera_file_vo.h"
+#include "fdsan_fd.h"
 #include "thread_qos_utils.h"
 #include "user_inner_ipc_client.h"
 #include "userfilemgr_uri.h"
@@ -113,19 +114,22 @@ PhotoAssetProxy::~PhotoAssetProxy()
         Uri updateUri(uri);
         DataShare::DataSharePredicates predicates;
         DataShare::DataShareValuesBucket valuesBucket;
-        std::string fileId = std::to_string(MediaUriUtils::GetFileId(uri_));
-        if (fileId == "0" || fileId.empty()) {
+        // 析构函数中禁止抛出异常，直接使用 int32_t 判断，避免 std::string 比较抛异常。
+        // GetFileId 在 uri 非法时返回 -1，fileId <= 0 同时覆盖非法 uri 与 fileId 为 0 的场景。
+        int32_t fileId = MediaUriUtils::GetFileId(uri_);
+        if (fileId <= 0) {
             MEDIA_WARN_LOG("%{public}s:{%{public}s:%{public}d} "
-                "Skip degenerate, invalid fileId, uri: %{public}s, original subType: %{public}d",
-                MLOG_TAG, __FUNCTION__, __LINE__, uri_.c_str(), static_cast<int32_t>(subType_));
+                "Skip degenerate, invalid fileId: %{public}d, uri: %{public}s, original subType: %{public}d",
+                MLOG_TAG, __FUNCTION__, __LINE__, fileId, uri_.c_str(), static_cast<int32_t>(subType_));
             return;
         }
-        predicates.EqualTo(MediaColumn::MEDIA_ID, fileId);
+        std::string fileIdStr = std::to_string(fileId);
+        predicates.EqualTo(MediaColumn::MEDIA_ID, fileIdStr);
         valuesBucket.Put(PhotoColumn::PHOTO_SUBTYPE, static_cast<int32_t>(PhotoSubType::DEFAULT));
         int32_t changeRows = dataShareHelper_->Update(updateUri, predicates, valuesBucket);
         MEDIA_WARN_LOG("%{public}s:{%{public}s:%{public}d} "
             "Degenerate moving photo, fileId: %{public}s, original subType: %{public}d, ret: %{public}d",
-            MLOG_TAG, __FUNCTION__, __LINE__, fileId.c_str(), static_cast<int32_t>(subType_), changeRows);
+            MLOG_TAG, __FUNCTION__, __LINE__, fileIdStr.c_str(), static_cast<int32_t>(subType_), changeRows);
     }
 }
 
@@ -690,9 +694,20 @@ int32_t PhotoAssetProxy::GetVideoFd(VideoType videoType)
     OHOS::Media::ThreadQosUtils::SetThreadQos();
     int32_t fd = dataShareHelper_->OpenFile(openVideoUri, MEDIA_FILEMODE_READWRITE);
     OHOS::Media::ThreadQosUtils::ResetThreadQos();
+    FdsanFd::AddTag(fd, MEDIALIBRARY_FDSAN_CLIENT_TAG);
     MEDIA_INFO_LOG("%{public}s:{%{public}s:%{public}d} video path: %{public}s, fd: %{public}d",
         MLOG_TAG, __FUNCTION__, __LINE__, MediaUriUtils::GetSafeUri(videoUri).c_str(), fd);
     return fd;
+}
+
+int32_t PhotoAssetProxy::ReleaseVideoFd(int32_t fd)
+{
+    CHECK_AND_RETURN_RET_LOG(fd > 0, E_ERR, "invalid fd: %{public}d", fd);
+    int32_t ret = FdsanFd::Close(fd, MEDIALIBRARY_FDSAN_CLIENT_TAG);
+    if (ret != E_SUCCESS) {
+        MEDIA_ERR_LOG("Failed to close video fd, errno: %{public}d.", errno);
+    }
+    return ret;
 }
 
 void PhotoAssetProxy::NotifyVideoSaveFinished(VideoType videoType)
