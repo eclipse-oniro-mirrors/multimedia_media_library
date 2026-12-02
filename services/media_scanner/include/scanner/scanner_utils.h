@@ -108,6 +108,7 @@ public:
     EXPORT static bool IsDirHiddenRecursive(const std::string &path, bool skipPhoto = true);
     EXPORT static bool IsDirHidden(const std::string &path, bool skipPhoto = true);
     EXPORT static bool CheckSkipScanList(const std::string &path);
+    EXPORT static bool GetXtStyleTemplateNameFromFile(const std::string &path, std::string &name);
 };
 } // namespace Media
 } // namespace OHOS

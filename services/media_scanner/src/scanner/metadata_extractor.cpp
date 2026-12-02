@@ -370,7 +370,8 @@ static int32_t ParseXtStyleTemplateNumber(const std::string &value)
     return number;
 }
 
-int32_t MetadataExtractor::ExtractImageExif(std::unique_ptr<ImageSource> &imageSource, std::unique_ptr<Metadata> &data)
+int32_t MetadataExtractor::ExtractImageExif(std::unique_ptr<ImageSource> &imageSource, std::unique_ptr<Metadata> &data,
+    bool isFileNotChanged)
 {
     if (imageSource == nullptr) {
         MEDIA_ERR_LOG("Failed to obtain image source");
@@ -396,9 +397,7 @@ int32_t MetadataExtractor::ExtractImageExif(std::unique_ptr<ImageSource> &imageS
 
     err = imageSource->GetImagePropertyString(0, PHOTO_DATA_IMAGE_XT_STYLE_TEMPLATE_NAME, propertyStr);
     data->SetXtStyleTemplateName(err == 0 ? propertyStr : FILE_XT_STYLE_TEMPLATE_NAME_DEFAULT);
-
-    if (data->GetFieldsChanged() ||
-        data->GetXtStyleTemplateNumber() == FILE_XT_STYLE_TEMPLATE_NUMBER_DEFAULT) {
+    if (!isFileNotChanged) {
         data->SetXtStyleTemplateNumber(err == 0 ? ParseXtStyleTemplateNumber(propertyStr) :
             FILE_XT_STYLE_TEMPLATE_NUMBER_INVALID);
     }
@@ -464,7 +463,7 @@ static void ExtractImageExifRotate(
     data->SetExifRotate(exifRotate);
 }
 
-int32_t MetadataExtractor::ExtractImageMetadata(std::unique_ptr<Metadata> &data)
+int32_t MetadataExtractor::ExtractImageMetadata(std::unique_ptr<Metadata> &data, bool isFileNotChanged)
 {
     uint32_t err = 0;
 
@@ -508,7 +507,7 @@ int32_t MetadataExtractor::ExtractImageMetadata(std::unique_ptr<Metadata> &data)
     }
 
     ExtractLocationMetadata(imageSource, data);
-    ExtractImageExif(imageSource, data);
+    ExtractImageExif(imageSource, data, isFileNotChanged);
     return E_OK;
 }
 
@@ -1131,10 +1130,11 @@ int32_t MetadataExtractor::CombineMovingPhotoMetadata(std::unique_ptr<Metadata> 
     return E_OK;
 }
 
-int32_t MetadataExtractor::Extract(std::unique_ptr<Metadata> &data, bool isCameraShotMovingPhoto, int32_t scene)
+int32_t MetadataExtractor::Extract(std::unique_ptr<Metadata> &data, bool isCameraShotMovingPhoto, int32_t scene,
+    bool isFileNotChanged)
 {
     if (data->GetFileMediaType() == MEDIA_TYPE_IMAGE) {
-        int32_t ret = ExtractImageMetadata(data);
+        int32_t ret = ExtractImageMetadata(data, isFileNotChanged);
         CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "Failed to extract image metadata");
         if (IsMovingPhoto(data)) {
             return CombineMovingPhotoMetadata(data, isCameraShotMovingPhoto);

@@ -23,6 +23,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "media_column.h"
@@ -38,11 +39,10 @@
 #include "medialibrary_subscriber.h"
 #include "medialibrary_type_const.h"
 #include "medialibrary_unistore_manager.h"
-#include "metadata.h"
-#include "metadata_extractor.h"
 #include "preferences.h"
 #include "preferences_helper.h"
 #include "result_set_utils.h"
+#include "scanner_utils.h"
 #include "userfile_manager_types.h"
 
 using namespace OHOS::NativeRdb;
@@ -171,9 +171,9 @@ std::vector<XtStyleTemplateAssetInfo> MediaXtStyleTemplateTask::QueryUnprocessed
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, assetInfos, "query by db name asset failed");
     while (MedialibrarySubscriber::IsCurrentStatusOn() && resultSet->GoToNextRow() == NativeRdb::E_OK) {
         XtStyleTemplateAssetInfo assetInfo;
-        assetInfo.fileId = get<int32_t>(
+        assetInfo.fileId = std::get<int32_t>(
             ResultSetUtils::GetValFromColumn(MediaColumn::MEDIA_ID, resultSet, TYPE_INT32));
-        assetInfo.name = get<std::string>(
+        assetInfo.name = std::get<std::string>(
             ResultSetUtils::GetValFromColumn(PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, resultSet, TYPE_STRING));
         assetInfos.push_back(assetInfo);
     }
@@ -192,9 +192,9 @@ std::vector<XtStyleTemplateAssetInfo> MediaXtStyleTemplateTask::QueryUnprocessed
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, assetInfos, "query by file exif asset failed");
     while (MedialibrarySubscriber::IsCurrentStatusOn() && resultSet->GoToNextRow() == NativeRdb::E_OK) {
         XtStyleTemplateAssetInfo assetInfo;
-        assetInfo.fileId = get<int32_t>(
+        assetInfo.fileId = std::get<int32_t>(
             ResultSetUtils::GetValFromColumn(MediaColumn::MEDIA_ID, resultSet, TYPE_INT32));
-        assetInfo.path = get<std::string>(
+        assetInfo.path = std::get<std::string>(
             ResultSetUtils::GetValFromColumn(MediaColumn::MEDIA_FILE_PATH, resultSet, TYPE_STRING));
         assetInfos.push_back(assetInfo);
     }
@@ -213,20 +213,14 @@ bool MediaXtStyleTemplateTask::ExtractNumberFromFile(XtStyleTemplateAssetInfo &a
         assetInfo.name = XT_STYLE_TEMPLATE_NAME_ABSENT;
         return false;
     }
-    std::unique_ptr<Metadata> data = std::make_unique<Metadata>();
-    data->SetFilePath(realPath);
-    data->SetFileName(MediaFileUtils::GetFileName(realPath));
-    data->SetFileMediaType(static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE));
-    int32_t ret = MetadataExtractor::Extract(data);
-    if (ret != E_OK) {
-        MEDIA_ERR_LOG("extract xt style template failed, fileId: %{public}d, ret: %{public}d",
-            assetInfo.fileId, ret);
-        assetInfo.number = static_cast<int32_t>(XtStyleTemplateNumber::INVALID);
-        assetInfo.name = XT_STYLE_TEMPLATE_NAME_ABSENT;
+    std::string name = XT_STYLE_TEMPLATE_NAME_ABSENT;
+    bool ret = ScannerUtils::GetXtStyleTemplateNameFromFile(realPath, name);
+    assetInfo.name = name;
+    assetInfo.number = ConvertNameToNumber(name);
+    if (!ret) {
+        MEDIA_ERR_LOG("extract xt style template failed, fileId: %{public}d", assetInfo.fileId);
         return false;
     }
-    assetInfo.number = data->GetXtStyleTemplateNumber();
-    assetInfo.name = data->GetXtStyleTemplateName();
     MEDIA_INFO_LOG("extract xt style template success, fileId: %{public}d, number: %{public}d, nameLen: %{public}zu",
         assetInfo.fileId, assetInfo.number, assetInfo.name.size());
     return true;

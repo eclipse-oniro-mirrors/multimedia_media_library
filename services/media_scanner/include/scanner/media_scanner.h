@@ -162,6 +162,7 @@ private:
     bool isSkipAlbumUpdate_ = false;
     bool isCameraShotMovingPhoto_ = false;
     int32_t accountId_ = -1;
+    bool isFileNotChanged_ = false;
 };
 
 class ScanErrCallback : public IMediaScannerCallback {
