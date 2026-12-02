@@ -319,8 +319,9 @@ int32_t CloudMediaPhotosService::DoDataMerge(CloudMediaPullDataDto &pullData, co
 {
     set<int32_t> cloudMapIds;
     bool cloudStd = (localKeyData.modifyTime != 0) && (cloudKeyData.modifyTime >= localKeyData.modifyTime);
-    MEDIA_INFO_LOG("cloudStd %{public}d, cloud modifyTime: %{public}" PRId64 ", local modifyTime: %{public}" PRId64,
-        cloudStd, cloudKeyData.modifyTime, localKeyData.modifyTime);
+    MEDIA_INFO_LOG("PullRecordsConflictProc merge record, recordId:%{public}s, cloudStd:%{public}d, "
+        "cloud modifyTime:%{public}" PRId64 ", local modifyTime:%{public}" PRId64,
+        pullData.cloudId.c_str(), cloudStd, cloudKeyData.modifyTime, localKeyData.modifyTime);
     // fetch local data, to make sure the local data is consistent with the cloud data in the following merge process.
     CHECK_AND_EXECUTE(pullData.localPhotosPoOp.has_value(),
                       this->commonDao_.QueryPhotoByFilePath(localKeyData.filePath, pullData.localPhotosPoOp));
@@ -367,7 +368,6 @@ int32_t CloudMediaPhotosService::PullRecordsDataMerge(std::vector<CloudMediaPull
                 "ignore conflict data, recordId:%{public}s",
                 id.c_str());
             // Merge the cloud data into the local.
-            MEDIA_INFO_LOG("PullRecordsConflictProc merge record, recordId:%{public}s", id.c_str());
             mergeResult.mergeCount = 1;
             int32_t ret = DoDataMerge(*mergeData, localKeyData, cloudKeyData, refreshAlbums, photoRefresh);
             CHECK_AND_EXECUTE(ret == E_OK, mergeResult.failCloudId = mergeData->cloudId);
@@ -381,10 +381,9 @@ int32_t CloudMediaPhotosService::PullRecordsDataMerge(std::vector<CloudMediaPull
         std::set<std::string>::iterator it = refreshAlbums.begin();
         mergeResult.refreshAlbumId = *it;
     }
-    if (mergeResult.mergeCount > 0) {
-        std::string status = mergeResult.failCloudId.empty() ? "success" : "fail";
+    if (!mergeResult.failCloudId.empty()) {
         HiAudit::GetInstance().WriteForDataFusion(
-            "PULL_MERGE", status, mergeResult.mergeCount, mergeResult.failCloudId);
+            "CLOUD_SYNC_MERGE", "fail", mergeResult.mergeCount, mergeResult.failCloudId);
     }
     return E_OK;
 }
@@ -393,13 +392,16 @@ int32_t CloudMediaPhotosService::PullRecordsConflictProc(std::vector<CloudMediaP
     std::set<std::string> &refreshAlbums, std::vector<int32_t> &stats, std::vector<std::string> &failedRecords,
     std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh)
 {
-    MEDIA_INFO_LOG("PullRecordsConflictProc enter");
+    MEDIA_DEBUG_LOG("PullRecordsConflictProc enter");
     int32_t rowCount = 0;
     auto resultSet = this->photosDao_.BatchQueryLocal(allPullDatas, PULL_QUERY_COLUMNS, rowCount);
-    CHECK_AND_RETURN_RET_LOG(
-        resultSet != nullptr, E_CLOUDSYNC_RDB_QUERY_FAILED, "PullRecordsConflictProc Failed to query.");
+    if (resultSet == nullptr) {
+        HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_MERGE", "queryFail",
+            static_cast<uint32_t>(allPullDatas.size()), "");
+        MEDIA_ERR_LOG("PullRecordsConflictProc Failed to query.");
+        return E_CLOUDSYNC_RDB_QUERY_FAILED;
+    }
     CHECK_AND_RETURN_RET_INFO_LOG(rowCount != 0, E_OK, "PullRecordsConflictProc Normal download process.");
-    MEDIA_INFO_LOG("PullRecordsConflictProc same displayName files num: %{public}d", rowCount);
 
     std::map<std::string, KeyData> mergeDataMap;  // {cloudId: cloudkeydata}
     GetMergeDataMap(allPullDatas, mergeDataMap);
@@ -414,7 +416,7 @@ int32_t CloudMediaPhotosService::PullRecordsConflictProc(std::vector<CloudMediaP
         CHECK_AND_EXECUTE(mergeResult.failCloudId.empty(), failedRecords.emplace_back(mergeResult.failCloudId));
         CHECK_AND_EXECUTE(mergeResult.refreshAlbumId.empty(), refreshAlbums.emplace(mergeResult.refreshAlbumId));
     }
-    MEDIA_INFO_LOG("PullRecordsConflictProc end");
+    MEDIA_INFO_LOG("PullRecordsConflictProc end, same displayName files num: %{public}d", rowCount);
     return E_OK;
 }
 
@@ -683,12 +685,14 @@ int32_t CloudMediaPhotosService::OnFetchRecords(const std::vector<std::string> &
     std::map<std::string, CloudMediaPullDataDto> &cloudIdRelativeMap, std::vector<PhotosDto> &newData,
     std::vector<PhotosDto> &fdirtyData, std::vector<int32_t> &stats, std::vector<std::string> &failedRecords)
 {
-    MEDIA_INFO_LOG("OnFetchRecords: %{public}d.", static_cast<int32_t>(cloudIds.size()));
+    MEDIA_DEBUG_LOG("OnFetchRecords: %{public}d.", static_cast<int32_t>(cloudIds.size()));
     std::vector<PhotosPo> photos;
     int32_t ret = this->commonDao_.QueryLocalByCloudId(cloudIds, {}, photos);
     if (ret != E_OK) {
         /* 打点 UpdateMetaStat(INDEX_DL_META_ERROR_RDB, recordIds.size());  */
         CloudMediaDfxService::UpdateMetaStat(INDEX_DL_META_ERROR_RDB, cloudIds.size() - photos.size());
+        HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_ERR", "queryFail",
+            static_cast<uint32_t>(cloudIds.size()), "");
         MEDIA_ERR_LOG("OnFetchRecords query error.");
         return E_CLOUDSYNC_RDB_QUERY_FAILED;
     }
@@ -1411,6 +1415,9 @@ bool CloudMediaPhotosService::IsIgnoreMatch(
         mergeData.cloudId.c_str(),
         isIgnoreMatchOfCloudRecycle,
         isIgnoreMatchOfLocalRecycle);
+    if (isIgnoreMatch) {
+        HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_MERGE_SKIP", "trashed", 1, mergeData.cloudId);
+    }
     return isIgnoreMatch;
 }
 
