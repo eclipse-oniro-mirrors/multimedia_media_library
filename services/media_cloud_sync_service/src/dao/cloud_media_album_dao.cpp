@@ -511,6 +511,7 @@ int32_t CloudMediaAlbumDao::OnCreateRecords(const std::vector<PhotoAlbumDto> &al
 
 int32_t CloudMediaAlbumDao::IsEmptyAlbum(std::shared_ptr<MediaLibraryRdbStore> rdbStore, const std::string &cloudId)
 {
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_ERR, "IsEmptyAlbum Failed to get rdbStore.");
     NativeRdb::RdbPredicates predicates = NativeRdb::RdbPredicates(PhotoColumn::PHOTOS_TABLE);
     predicates.InnerJoin(PhotoAlbumColumns::TABLE)
         ->On({PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::PHOTO_OWNER_ALBUM_ID + " = " + PhotoAlbumColumns::TABLE +
