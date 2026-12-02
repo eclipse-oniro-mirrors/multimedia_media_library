@@ -23,14 +23,22 @@ using std::string;
  
 namespace OHOS {
 namespace Media {
- 
+
+struct EditdataOperation {
+    const string editdata;
+    bool isCameraEditData {false};
+};
+
 class MediaChangeEffect {
 public:
-    static int32_t TakeEffect(const string &inputPath, const string &outputPath, string &editdata, int32_t quality);
-    static int32_t TakeEffectForPicture(std::shared_ptr<Media::Picture> &inPicture, string &editdata);
+    static int32_t TakeEffect(const string &inputPath, const string &outputPath,
+        EditdataOperation &operation, int32_t quality);
+    static int32_t TakeEffectForPicture(std::shared_ptr<Media::Picture> &inPicture,
+        EditdataOperation &operation);
     static int32_t TakeEffectRevert(const string &inputPath, const string &outputPath,
-        string &editdata, int32_t quality);
-    static int32_t TakeEffectCloudEnhanceForPicture(std::shared_ptr<Media::Picture> &inPicture, string &editData);
+        EditdataOperation &operation, int32_t quality);
+    static int32_t TakeEffectCloudEnhanceForPicture(std::shared_ptr<Media::Picture> &inPicture,
+        EditdataOperation &operation);
 };
  
 } // end of namespace

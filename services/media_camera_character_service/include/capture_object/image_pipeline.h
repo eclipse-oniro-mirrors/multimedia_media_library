@@ -20,6 +20,7 @@
 #include <string>
 
 #include "camera_asset_pipeline.h"
+#include "media_change_effect.h"
 
 namespace OHOS::Media {
 class ImagePipeline : public CameraAssetPipeline {
@@ -29,7 +30,7 @@ public:
 
 private:
     int32_t AddFiltersToPhoto(const std::string& sourcePath, const std::string& tempFilterPath,
-        const std::string& editData);
+        EditdataOperation &operation);
     int32_t AddFiltersExecute(const std::string& filePath, bool executeForLowImage, std::string& tempSourcePath,
         std::string& tempFiltersPath);
 

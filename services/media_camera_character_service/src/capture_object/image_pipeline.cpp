@@ -23,6 +23,7 @@
 #include "file_utils.h"
 #include "high_quality_scan_file_callback.h"
 #include "media_change_effect.h"
+#include "media_edit_utils.h"
 #include "media_log.h"
 #include "media_pure_file_utils.h"
 #include "media_string_utils.h"
@@ -90,7 +91,7 @@ bool ImagePipeline::UpdateExtValuesForStageInternal(const SaveCameraPhotoDto &dt
 }
 
 int32_t ImagePipeline::AddFiltersToPhoto(const std::string& sourcePath, const std::string& tempFilterPath,
-    const std::string &editData)
+    EditdataOperation &operation)
 {
     CHECK_AND_RETURN_RET_LOG(!sourcePath.empty() && !tempFilterPath.empty(), E_ERR, "path is invalid.");
 
@@ -100,7 +101,6 @@ int32_t ImagePipeline::AddFiltersToPhoto(const std::string& sourcePath, const st
         MediaPathUtils::DesensitizePath(sourcePath).c_str(), MediaPathUtils::DesensitizePath(tempFilterPath).c_str());
 
     auto assetInfo = GetAssetInfo();
-    std::string info = editData;
 
     // 1.创建落盘文件
     int32_t ret = MediaFileUtils::CreateAsset(tempFilterPath);
@@ -110,7 +110,7 @@ int32_t ImagePipeline::AddFiltersToPhoto(const std::string& sourcePath, const st
     // 2.添加水印
     tracer.Start("MediaChangeEffect::TakeEffect");
     int32_t quality = assetInfo.GetMimeType() == MIME_TYPE_HEIF ? PACKOPTION_QUALITY_HEIF : PACKOPTION_QUALITY;
-    ret = MediaChangeEffect::TakeEffect(sourcePath, tempFilterPath, info, quality);
+    ret = MediaChangeEffect::TakeEffect(sourcePath, tempFilterPath, operation, quality);
     auto c2paConfigInfo = assetInfo.GetC2PAConfigInfo();
     if (c2paConfigInfo.enableC2PA) {
         C2paUtils::SignForCreateByFd(tempFilterPath, c2paConfigInfo.authorId, c2paConfigInfo.authorName);
@@ -139,7 +139,8 @@ int32_t ImagePipeline::AddFiltersExecute(const std::string& filePath, bool execu
     CameraPathType tempFiltersPathType = executeForLowImage ? CameraPathType::TEMP_LOW_FILTERS_PATH
                                                             : CameraPathType::TEMP_HIGH_FILTERS_PATH;
     CameraPathUtils::GetCameraPath(tempFiltersPathType, filePath, tempFiltersPath);
-    int32_t ret = AddFiltersToPhoto(tempSourcePath, tempFiltersPath, editData);
+    EditdataOperation operation {editData, true};
+    int32_t ret = AddFiltersToPhoto(tempSourcePath, tempFiltersPath, operation);
     return ret;
 }
 
@@ -404,7 +405,8 @@ int32_t ImagePipeline::SaveTwoImageForOnProcess(const ImageFileMapper& sourceIma
     CameraPathUtils::ReadEditdataCameraFromFile(path, true, editData);
     std::string tempFiltersPath;
     CameraPathUtils::GetCameraPath(CameraPathType::TEMP_HIGH_FILTERS_PATH, path, tempFiltersPath);
-    ret = AddFiltersToPhoto(tempSourcePath, tempFiltersPath, editData);
+    EditdataOperation operation {editData, true};
+    ret = AddFiltersToPhoto(tempSourcePath, tempFiltersPath, operation);
 
     // 3.落盘: high_source.jpg -> source.jpg && high_filters -> photo
     {

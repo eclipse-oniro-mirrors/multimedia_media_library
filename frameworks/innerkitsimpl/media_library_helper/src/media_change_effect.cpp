@@ -33,8 +33,9 @@ int32_t ParseInt(Effect::ErrorCode input)
 #endif
 
 int32_t MediaChangeEffect::TakeEffectRevert(const string &inputPath, const string &outputPath,
-    string &editdata, int32_t quality)
+    EditdataOperation &operation, int32_t quality)
 {
+    MEDIA_DEBUG_LOG("TakeEffectRevert, isCameraEditData:%{public}d", operation.isCameraEditData);
 #ifdef IMAGE_EFFECT_SUPPORT
     Effect::ErrorCode ret = Effect::ErrorCode::ERR_UNKNOWN;
     std::shared_ptr<Effect::ImageEffect> imageEffect = std::make_shared<Effect::ImageEffect>();
@@ -49,7 +50,17 @@ int32_t MediaChangeEffect::TakeEffectRevert(const string &inputPath, const strin
     ret = imageEffect->SetOutputPath(outputPath);
     CHECK_AND_RETURN_RET(ret == Effect::ErrorCode::SUCCESS, ParseInt(ret));
 
-    ret = imageEffect->Load(editdata);
+    string modifiedEditData;
+    if (operation.isCameraEditData) {
+        string tempEditData = operation.editdata;
+        auto handleRet = Effect::ImageEffect::HandleExternalConfig(tempEditData, modifiedEditData);
+        if (handleRet != Effect::ErrorCode::SUCCESS || modifiedEditData.empty()) {
+            modifiedEditData = tempEditData;
+        }
+    } else {
+        modifiedEditData = operation.editdata;
+    }
+    ret = imageEffect->Load(modifiedEditData);
     CHECK_AND_RETURN_RET(ret == Effect::ErrorCode::SUCCESS, ParseInt(ret));
 
     ret = imageEffect->Start();
@@ -59,8 +70,9 @@ int32_t MediaChangeEffect::TakeEffectRevert(const string &inputPath, const strin
 }
 
 int32_t MediaChangeEffect::TakeEffect(const string &inputPath, const string &outputPath,
-    string &editdata, int32_t quality)
+    EditdataOperation &operation, int32_t quality)
 {
+    MEDIA_DEBUG_LOG("TakeEffect, isCameraEditData:%{public}d", operation.isCameraEditData);
 #ifdef IMAGE_EFFECT_SUPPORT
     Effect::ErrorCode ret = Effect::ErrorCode::ERR_UNKNOWN;
     std::shared_ptr<Effect::ImageEffect> imageEffect = std::make_shared<Effect::ImageEffect>();
@@ -75,7 +87,17 @@ int32_t MediaChangeEffect::TakeEffect(const string &inputPath, const string &out
     ret = imageEffect->SetOutputPath(outputPath);
     CHECK_AND_RETURN_RET(ret == Effect::ErrorCode::SUCCESS, ParseInt(ret));
 
-    ret = imageEffect->Load(editdata);
+    string modifiedEditData;
+    if (operation.isCameraEditData) {
+        string tempEditData = operation.editdata;
+        auto handleRet = Effect::ImageEffect::HandleExternalConfig(tempEditData, modifiedEditData);
+        if (handleRet != Effect::ErrorCode::SUCCESS || modifiedEditData.empty()) {
+            modifiedEditData = tempEditData;
+        }
+    } else {
+        modifiedEditData = operation.editdata;
+    }
+    ret = imageEffect->Load(modifiedEditData);
     CHECK_AND_RETURN_RET(ret == Effect::ErrorCode::SUCCESS, ParseInt(ret));
 
     ret = imageEffect->Start();
@@ -84,8 +106,10 @@ int32_t MediaChangeEffect::TakeEffect(const string &inputPath, const string &out
     return 0;
 }
 
-int32_t MediaChangeEffect::TakeEffectForPicture(std::shared_ptr<Media::Picture> &inPicture, string &editData)
+int32_t MediaChangeEffect::TakeEffectForPicture(std::shared_ptr<Media::Picture> &inPicture,
+    EditdataOperation &operation)
 {
+    MEDIA_DEBUG_LOG("TakeEffectForPicture, isCameraEditData:%{public}d", operation.isCameraEditData);
 #ifdef IMAGE_EFFECT_SUPPORT
     Effect::ErrorCode ret = Effect::ErrorCode::ERR_UNKNOWN;
     std::shared_ptr<Effect::ImageEffect> imageEffect = std::make_shared<Effect::ImageEffect>();
@@ -94,7 +118,17 @@ int32_t MediaChangeEffect::TakeEffectForPicture(std::shared_ptr<Media::Picture> 
     ret = imageEffect->SetInputPicture(inPicture.get()); // 原图修改
     CHECK_AND_RETURN_RET(ret == Effect::ErrorCode::SUCCESS, ParseInt(ret));
 
-    ret = imageEffect->Load(editData);
+    string modifiedEditData;
+    if (operation.isCameraEditData) {
+        string tempEditData = operation.editdata;
+        auto handleRet = Effect::ImageEffect::HandleExternalConfig(tempEditData, modifiedEditData);
+        if (handleRet != Effect::ErrorCode::SUCCESS || modifiedEditData.empty()) {
+            modifiedEditData = tempEditData;
+        }
+    } else {
+        modifiedEditData = operation.editdata;
+    }
+    ret = imageEffect->Load(modifiedEditData);
     CHECK_AND_RETURN_RET(ret == Effect::ErrorCode::SUCCESS, ParseInt(ret));
 
     ret = imageEffect->Start();
@@ -104,8 +138,9 @@ int32_t MediaChangeEffect::TakeEffectForPicture(std::shared_ptr<Media::Picture> 
 }
 
 int32_t MediaChangeEffect::TakeEffectCloudEnhanceForPicture(std::shared_ptr<Media::Picture> &inPicture,
-    string &editData)
+    EditdataOperation &operation)
 {
+    MEDIA_DEBUG_LOG("TakeEffectCloudEnhanceForPicture, isCameraEditData:%{public}d", operation.isCameraEditData);
 #ifdef IMAGE_EFFECT_SUPPORT
     Effect::ErrorCode ret = Effect::ErrorCode::ERR_UNKNOWN;
     std::shared_ptr<Effect::ImageEffect> imageEffect = std::make_shared<Effect::ImageEffect>();
@@ -114,7 +149,17 @@ int32_t MediaChangeEffect::TakeEffectCloudEnhanceForPicture(std::shared_ptr<Medi
     ret = imageEffect->SetInputPicture(inPicture.get()); // 原图修改
     CHECK_AND_RETURN_RET(ret == Effect::ErrorCode::SUCCESS, ParseInt(ret));
 
-    ret = imageEffect->Load(editData);
+    string modifiedEditData;
+    if (operation.isCameraEditData) {
+        string tempEditData = operation.editdata;
+        auto handleRet = Effect::ImageEffect::HandleExternalConfig(tempEditData, modifiedEditData);
+        if (handleRet != Effect::ErrorCode::SUCCESS || modifiedEditData.empty()) {
+            modifiedEditData = tempEditData;
+        }
+    } else {
+        modifiedEditData = operation.editdata;
+    }
+    ret = imageEffect->Load(modifiedEditData);
     CHECK_AND_RETURN_RET(ret == Effect::ErrorCode::SUCCESS, ParseInt(ret));
 
     ret = imageEffect->Start();
