@@ -41,6 +41,13 @@ class BaseRestore {
 public:
     BaseRestore() = default;
     virtual ~BaseRestore() = default;
+    std::unordered_map<int32_t, AlbumDuplicateInfo> albumDuplicateInfoMap_;
+
+protected:
+    // 可被重写的虚函数，用于替代 UpdateAllAlbums
+    virtual void DoUpdateAllAlbums();
+    
+public:
     virtual void StartRestore(const std::string &backupRestorePath, const std::string &upgradePath);
     virtual int32_t Init(const std::string &backupRestorePath, const std::string &upgradePath, bool isUpgrade) = 0;
     virtual NativeRdb::ValuesBucket GetInsertValue(const FileInfo &fileInfo, const std::string &newPath,

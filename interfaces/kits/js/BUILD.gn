@@ -79,6 +79,7 @@ config("napi_config") {
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/include/vo",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/include/common_data",
     "${MEDIALIB_THUMBNAIL_PATH}/include",
+    "${MEDIALIB_CLOUD_SYNC_DATA}/include",
     "${MEDIALIB_COMMON_PATH}/utils/include",
     "${MEDIALIB_FACARD_PATH}/include",
     "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/include/dao/table",
@@ -148,6 +149,7 @@ config("napi_config_photoaccesshelpernative") {
     "${MEDIALIB_SERVICES_PATH}/media_cloud_sync/include/media_cloud_asset_download",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/include/common_data",
     "${MEDIALIB_THUMBNAIL_PATH}/include",
+    "${MEDIALIB_CLOUD_SYNC_DATA}/include",
     "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/include/dao/table",
   ]
 
@@ -987,6 +989,7 @@ ohos_shared_library("sendablephotoaccesshelper") {
     "${MEDIALIB_UTILS_PATH}/include",
     "${MEDIALIB_SERVICES_PATH}/media_library/include",
     "${MEDIALIB_THUMBNAIL_PATH}/include",
+    "${MEDIALIB_CLOUD_SYNC_DATA}/include",
     "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/include/dao/table",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/include/rdbstore",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_albums_manager/include/vo",

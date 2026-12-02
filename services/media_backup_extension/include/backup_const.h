@@ -27,6 +27,7 @@
 #include "vision_column.h"
 #include "settings_data_manager.h"
 #include "media_audio_column.h"
+#include "clone_restore_define.h"
 
 namespace OHOS {
 namespace Media {
@@ -563,6 +564,9 @@ struct FileInfo {
     int32_t compositeDisplayStatus {0};
     int32_t effectMode {0};
     int32_t photoRiskStatus {0};
+    int64_t dateTrashedNew {0};
+    int32_t hiddenNew {0};
+    bool isCloneFailed {false};
     std::unordered_map<std::string, std::variant<int32_t, int64_t, double, std::string>> valMap;
     std::unordered_map<std::string, std::unordered_set<int32_t>> tableAlbumSetMap;
     /**
@@ -640,6 +644,7 @@ struct AlbumInfo {
     PhotoAlbumType albumType;
     PhotoAlbumSubType albumSubType;
     std::string lPath;
+    std::string oldAlbumCoverUri;
     std::unordered_map<std::string, std::variant<int32_t, int64_t, double, std::string>> valMap;
     int64_t dateModified {0};
     int32_t uploadStatus {0};
@@ -852,6 +857,44 @@ struct ImageFaceTbl {
 struct AnalysisPhotoMapTbl {
     std::optional<int32_t> mapAlbum;
     std::optional<int32_t> mapAsset;
+};
+
+struct SmartAlbumRelation {
+    int32_t oldFileId;
+    int32_t newFileId;
+    std::vector<AnalysisAlbumTbl> oldAlbums;
+    std::vector<AnalysisAlbumTbl> newAlbums;
+    int32_t oldHidden;
+    int32_t newHidden;
+    int64_t oldDateTrashed;
+    int64_t newDateTrashed;
+    bool isNew {true};
+    bool isCloneFailed {false};
+};
+ 
+struct DuplicateSmartAlbum {
+    int32_t oldAlbumId;
+    int32_t newAlbumId;
+    int32_t albumType;
+    int32_t albumSubtype;
+    std::string albumName;
+    std::string groupTag;
+    std::string tagId;
+    int32_t oldHidden;
+    int32_t newHidden;
+    int64_t oldDateTrashed;
+    int64_t newDateTrashed;
+    int32_t oldAlbumCount;
+    int32_t newAlbumCount;
+    int32_t oldCoverId {0};
+    int32_t newCoverId {0};
+    bool isNew {true};
+    bool isCloneFailed {false};
+    bool isSame {true};
+};
+ 
+struct SmartAlbumCompareResult {
+    std::vector<DuplicateSmartAlbum> duplicateAlbums;
 };
 
 struct AlbumCoverInfo {

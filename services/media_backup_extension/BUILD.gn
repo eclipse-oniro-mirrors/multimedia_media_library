@@ -50,6 +50,7 @@ ohos_shared_library("mediabackup") {
     "./include/utils",
     "${MEDIALIB_CLOUD_SYNC_PATH}/include",
     "${MEDIALIB_CLOUD_SYNC_PATH}/include/dao",
+    "${MEDIALIB_CLOUD_SYNC_DATA}/include",
     "${MEDIALIB_CLOUD_SYNC_PATH}/include/media_cloud_asset_download",
     "${MEDIALIB_INTERFACES_PATH}/inner_api/native/cloud_sync",
     "${MEDIALIB_INTERFACES_PATH}/inner_api/media_library_helper/include",
