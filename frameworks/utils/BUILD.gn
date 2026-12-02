@@ -118,3 +118,44 @@ ohos_static_library("post_event_utils") {
   subsystem_name = "multimedia"
   part_name = "media_library"
 }
+
+# ANS（Advanced Notification Service）通知能力桥接库。
+# 媒体库存在同名头 notification_helper.h（interfaces/inner_api/media_library_helper/include），
+# 业务编译单元中直接 include "notification_helper.h" 会被同名头遮蔽；而构建规范禁止以
+# include_dirs 直接引用其他组件的头文件目录。因此把 ANS 头文件引入隔离到本独立编译单元：
+# 通过 external_deps 引入 ANS 头文件目录（含构建期生成的 ians_operation_callback.h），
+# 对外只暴露 include/ans_notification_helper.h 这一无 ANS 依赖的接口头。
+ohos_static_library("media_ans_notification_helper") {
+  stack_protector_ret = true
+  include_dirs = [ "./include" ]
+  sources = [ "src/ans_notification_helper.cpp" ]
+  defines = []
+
+  external_deps = [
+    "ability_base:base",
+    "ability_base:want",
+    "ability_runtime:wantagent_innerkits",
+    "c_utils:utils",
+    "hilog:libhilog",
+    "image_framework:image_native",
+    "ipc:ipc_core",
+    "samgr:samgr_proxy",
+  ]
+  if (defined(global_parts_info) &&
+      defined(global_parts_info.notification_distributed_notification_service)) {
+    external_deps += [ "distributed_notification_service:ans_innerkits" ]
+    defines += [ "HAS_NOTIFICATION_PART" ]
+  }
+  if (!media_library_link_opt) {
+    sanitize = {
+      cfi = true
+      cfi_cross_dso = true
+      debug = false
+      integer_overflow = true
+      ubsan = true
+      boundary_sanitize = true
+    }
+  }
+  subsystem_name = "multimedia"
+  part_name = "media_library"
+}

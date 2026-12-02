@@ -29,6 +29,7 @@
 #include "medialibrary_notify.h"
 #include "medialibrary_tracer.h"
 #include "medialibrary_unistore_manager.h"
+#include "file_manager_thumbnail_helper.h"
 #include "thumbnail_const.h"
 #include "thumbnail_file_utils.h"
 #include "thumbnail_generate_worker.h"
@@ -247,6 +248,13 @@ void ThumbnailReadyManager::CreateAstcAfterDownloadThumbOnDemand(const std::stri
     CHECK_AND_RETURN_LOG(thumbReadyTaskData->downloadThumbMap.find(path) != thumbReadyTaskData->downloadThumbMap.end(),
         "downloaded thumbnail path not found");
     auto data = thumbReadyTaskData->downloadThumbMap[path];
+    // 端云协同缩略图下载完成后的本地生成（前2000张内）的执行条件：温控<43度；
+    // 超温时仅跳过本轮生成、不写RETRY态，保持READY=0由后续轮次重新触发生成
+    if (!FileManagerThumbnailHelper::CheckTemperatureBatteryConditionForRealtime()) {
+        MEDIA_INFO_LOG("Temperature over 43 degree, skip astc generate after download, path: %{public}s",
+            DfxUtils::GetSafePath(path).c_str());
+        return;
+    }
     ThumbRdbOpt opts = thumbReadyTaskData->opts;
     opts.row = data.id;
     ThumbnailUtils::RecordStartGenerateStats(data.stats, GenerateScene::FOREGROUND, LoadSourceType::LOCAL_PHOTO);
@@ -375,6 +383,11 @@ void ThumbnailReadyManager::ProcessAstcBatchTask(ThumbRdbOpt opts, NativeRdb::Rd
     latestInfo->isCloudTaskFinish = latestInfo->cloudPaths.empty();
     latestInfo->pendingTasks.store(0);
     for (auto& info : latestInfo->localInfos) {
+        // 端云协同按需批量生成缩略图（前2000张内）的执行条件：温控<43度，超温时本轮跳过
+        if (!FileManagerThumbnailHelper::CheckTemperatureBatteryConditionForRealtime()) {
+            MEDIA_INFO_LOG("Temperature over 43 degree, skip remaining local astc tasks this round");
+            break;
+        }
         opts.row = info.id;
         latestInfo->pendingTasks++;
         auto executor = [this, requestId = requestId,

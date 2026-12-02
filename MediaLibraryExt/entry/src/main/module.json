@@ -335,6 +335,18 @@
           ],
           "when": "always"
         }
+      },
+      {
+        "name": "ohos.permission.NOTIFICATION_CONTROLLER",
+        "reason": "$string:permission_notification_controller",
+        "usedScene":{
+          "abilities":[
+            "MainAbility",
+            "DataShareExtAbility",
+            "MediaBackupExtensionAbility"
+          ],
+          "when": "always"
+        }
       }
     ],
     "proxyDatas": [

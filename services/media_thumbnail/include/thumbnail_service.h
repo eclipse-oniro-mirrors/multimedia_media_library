@@ -97,6 +97,7 @@ public:
 #if defined(MEDIALIBRARY_FILE_MGR_SUPPORT) || defined(MEDIALIBRARY_LAKE_SUPPORT)
     EXPORT int32_t CreateThumbnailForFileManager(const ThumbnailInfo &fileInfo);
     EXPORT void RestoreFileManagerThumbnailTasks();
+    EXPORT void RestoreChargingOptimizedThumbnailTasks();
 #endif
 
 private:

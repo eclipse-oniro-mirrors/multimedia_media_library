@@ -14,8 +14,8 @@
         "SystemCapability.FileManagement.UserFileManager.Core",
         "SystemCapability.FileManagement.UserFileManager.DistributedCore",
         "SystemCapability.FileManagement.PhotoAccessHelper.Core",
-        "SystemCapability.FileManagement.UserFileManager.DistributedCore",
-        "SystemCapability.FileManagement.UserFileManager.Core"
+        "SystemCapability.Multimedia.MediaLibrary.DistributedCore",
+        "SystemCapability.Multimedia.MediaLibrary.Core"
       ],
       "features": [
         "media_library_link_opt",
@@ -56,6 +56,7 @@
           "data_share",
           "device_manager",
           "dfs_service",
+          "distributed_notification_service",
           "drivers_interface_display",
           "drivers_interface_usb",
           "e2fsprogs",

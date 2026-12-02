@@ -170,6 +170,9 @@ private:
     void UpdateCurrentStatus();
     void UpdateThumbnailBgGenerationStatus();
     void UpdateFileManagerThumbnailTaskStatus();
+#if defined(MEDIALIBRARY_FILE_MGR_SUPPORT) || defined(MEDIALIBRARY_LAKE_SUPPORT)
+    void UpdateChargingOptimizedThumbnailTaskStatus();
+#endif
 #ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
     bool UpdateCheckCriticalTypeStatus();
 #endif

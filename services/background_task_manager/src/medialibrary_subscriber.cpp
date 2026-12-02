@@ -599,6 +599,9 @@ void MedialibrarySubscriber::UpdateBackgroundOperationStatus(
 #endif
     UpdateThumbnailBgGenerationStatus();
     UpdateFileManagerThumbnailTaskStatus();
+#if defined(MEDIALIBRARY_FILE_MGR_SUPPORT) || defined(MEDIALIBRARY_LAKE_SUPPORT)
+    UpdateChargingOptimizedThumbnailTaskStatus();
+#endif
 #ifdef MEDIALIBRARY_FEATURE_CLOUD_DOWNLOAD
     UpdateBackgroundTimer();
 #endif
@@ -1377,6 +1380,16 @@ void MedialibrarySubscriber::UpdateFileManagerThumbnailTaskStatus()
     // 调用ThumbnailService的恢复接口（内部会检查温度电量恢复条件）
     ThumbnailService::GetInstance()->RestoreFileManagerThumbnailTasks();
 }
+
+// 充电优化模式下，息屏+充电+<43度+电量>20%条件变化时触发/取消任务恢复
+// 条件判断由FileManagerThumbnailHelper内部完成，此处仅转发触发
+#if defined(MEDIALIBRARY_FILE_MGR_SUPPORT) || defined(MEDIALIBRARY_LAKE_SUPPORT)
+void MedialibrarySubscriber::UpdateChargingOptimizedThumbnailTaskStatus()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    ThumbnailService::GetInstance()->RestoreChargingOptimizedThumbnailTasks();
+}
+#endif
 
 #ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
 bool MedialibrarySubscriber::UpdateCheckCriticalTypeStatus()

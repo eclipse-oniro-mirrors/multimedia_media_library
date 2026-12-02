@@ -115,6 +115,10 @@
     {
       "name": "permission_append_sign_content_trust",
       "value": "Allow mediaLibrary to append sign content trust"
+    },
+    {
+      "name": "permission_notification_controller",
+      "value": "Allow mediaLibrary to enable banner slot for thumbnail power notification"
     }
   ]
 }
