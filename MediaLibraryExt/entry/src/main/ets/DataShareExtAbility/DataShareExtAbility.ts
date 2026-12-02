@@ -19,9 +19,7 @@ export default class DataShareExtAbility extends Extension {
   private rdbStore_;
 
   onCreate(want): void {
-    if (want != null) {
-      console.log('[MediaDataShare] <<Provider>> DataShareExtAbility onCreate, want:' + want.abilityName);
-    }
+    console.log('[MediaDataShare] <<Provider>> DataShareExtAbility onCreate, want:' + want?.abilityName);
   }
 
   getFileTypes(uri: string, mimeTypeFilter: string): void {
