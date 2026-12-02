@@ -54,6 +54,8 @@ private:
 class MediaLibraryMockTokenUtils {
 public:
     static constexpr int32_t DEFAULT_API_VERSION = 12;
+    static constexpr int32_t ERROR_PARAM_INVALID = 12100001;
+    static constexpr int32_t ERROR_TOKENID_NOT_EXIST = 12100004;
     static void RestoreShellToken(uint64_t shellTokenId);
     static void ResetToken();
     static uint64_t GetShellToken();
