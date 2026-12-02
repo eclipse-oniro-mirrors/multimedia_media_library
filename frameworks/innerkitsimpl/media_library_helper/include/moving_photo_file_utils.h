@@ -139,6 +139,9 @@ public:
     EXPORT static bool CheckMovingPhotoVideoFormat(const std::string &path);
     EXPORT static int32_t GetMovingPhotoVideoDuration(const std::string &path);
     EXPORT static int32_t GetMovingPhotoVideoDuration(const UniqueFd &uniqueFd);
+    EXPORT static int32_t GetCoverTimeFromVideoMeta(const std::string &videoPath, float &coverTime);
+    EXPORT static int32_t CalculateCoverTimeWithOffset(float oldCoverTimeMs, double offsetMs,
+        int32_t durationMs, float &newCoverTimeMs);
     EXPORT static bool CheckMovingPhotoVideoDuration(int32_t duration);
     EXPORT static int32_t GetExtraDataVersionByFilePath(const std::string &filePath, uint32_t &version);
     EXPORT static void GetLocalAssetSize(const int32_t movingPhotoEffectMode, const std::string& filePath,

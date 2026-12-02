@@ -111,6 +111,9 @@ std::shared_ptr<FileAsset> MultiStagesCaptureDao::QueryForOnProcess(
 
     // todo: 需要新增动态照片的状态修正?
     const std::vector<std::string> QUERY_COLUMNS_FOR_ON_PROCESS_IMAGE = {
+        MediaColumn::MEDIA_ID,
+        MediaColumn::MEDIA_FILE_PATH,       // 动图 covertime 刷新需要图片路径
+        PhotoColumn::PHOTO_SUBTYPE,         // 动图判定
         PhotoColumn::PHOTO_IS_TEMP,         // 一阶段落盘
         MediaColumn::MEDIA_DATE_TRASHED,    // 一阶段删除, 影响二阶段
         PhotoColumn::PHOTO_EDIT_TIME,       // 一阶段编辑, 影响二阶段

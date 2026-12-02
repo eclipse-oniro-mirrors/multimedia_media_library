@@ -32,6 +32,7 @@ ohos_unittest("media_library_camera_service_test") {
     "./src/camera_test_utils.cpp",
     "./src/image_pipeline_test.cpp",
     "./src/local_enhancement_manager_test.cpp",
+    "./src/moving_photo_playback_optimizer_test.cpp",
     "./src/multistages_camera_capture_manager_test.cpp",
     "./src/multistages_capture_deferred_photo_proc_session_callback_test.cpp",
     "./src/new_image_pipeline_test.cpp",

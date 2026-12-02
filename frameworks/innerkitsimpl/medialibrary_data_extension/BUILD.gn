@@ -1220,6 +1220,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/utils/database_adapter.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/utils/exif_utils.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/utils/file_utils.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/utils/moving_photo_playback_optimizer.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/utils/multistages_capture_request_task_manager.cpp",
   ]
 

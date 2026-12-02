@@ -36,6 +36,8 @@ public:
     static int32_t GetExifRotate(const std::shared_ptr<Picture> picture, int32_t &exifRotate);
     static int32_t GetOrientationKey(const std::shared_ptr<Picture> picture, std::string &orientationKey);
     static int32_t GetExifRotate(const std::string &path, int32_t &exifRotate);
+    static int32_t GetCoverOffsetFromImage(const std::string &path, double &offsetMs);
+    static int32_t ParseCoverOffsetValue(const MetadataValue &value, double &offsetMs);
     static bool FlipAndRotatePixelMap(PixelMap &pixelMap, int32_t exifRotate);
     static bool FlipAndRotatePixelMap(PixelMap &pixelMap, const FlipAndRotateInfo &info);
     static HdrMode ConvertImageHdrTypeToHdrMode(ImageHdrType hdrType);
