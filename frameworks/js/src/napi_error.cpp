@@ -194,6 +194,11 @@ void NapiError::HandleError(napi_env env, napi_value &errorObj, bool isIntCode)
 void NapiError::ThrowErrorWithIntCode(napi_env env, int32_t errCode, const std::string &errMsg)
 {
     string message = errMsg;
+    if (errCode == E_CHECK_SYSTEMAPP_FAIL && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode);
+    } else if (!message.empty() && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode) + ":" + message;
+    }
     if (message.empty()) {
         message = "operation not support";
         if (jsErrMap.count(errCode) > 0) {
@@ -216,11 +221,15 @@ void NapiError::ThrowErrorWithIntCode(napi_env env, int32_t errCode, const char 
     const std::string &errMsg)
 {
     string message = errMsg;
-    if (errCode == JS_E_INNER_FAIL || errCode == JS_INNER_FAIL) {
+    if (errCode == E_CHECK_SYSTEMAPP_FAIL && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode);
+    } else if (errCode == JS_E_INNER_FAIL || errCode == JS_INNER_FAIL) {
         std::string combineMsg = jsErrMap.count(errCode) > 0 ? jsErrMap.at(errCode) : "operation not support";
         if (!message.empty()) {
             message = combineMsg + ":" + message;
         }
+    } else if (!message.empty() && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode) + ":" + message;
     }
     if (message.empty()) {
         message = "operation not support";
@@ -244,6 +253,16 @@ void NapiError::ThrowErrorWithIntCode(napi_env env, int32_t errCode, const char 
 void NapiError::ThrowError(napi_env env, int32_t err, const std::string &errMsg)
 {
     string message = errMsg;
+    if (err == E_CHECK_SYSTEMAPP_FAIL && jsErrMap.count(err) > 0) {
+        message = jsErrMap.at(err);
+    } else if (err == JS_E_INNER_FAIL || err == JS_INNER_FAIL) {
+        std::string combineMsg = jsErrMap.count(err) > 0 ? jsErrMap.at(err) : "operation not support";
+        if (!message.empty()) {
+            message = combineMsg + ":" + message;
+        }
+    } else if (!message.empty() && jsErrMap.count(err) > 0) {
+        message = jsErrMap.at(errCode) + ":" + message;
+    }
     if (message.empty()) {
         message = "operation not support";
         if (jsErrMap.count(err) > 0) {

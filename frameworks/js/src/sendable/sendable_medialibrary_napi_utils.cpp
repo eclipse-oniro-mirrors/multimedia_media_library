@@ -572,6 +572,14 @@ napi_status SendableMediaLibraryNapiUtils::ParseArgsOnlyCallBack(napi_env env, n
 void SendableMediaLibraryNapiUtils::CreateNapiErrorObject(napi_env env, napi_value &errorObj, const int32_t errCode,
     const string errMsg, bool isIntCode)
 {
+    string message = errMsg;
+    if (errCode == E_CHECK_SYSTEMAPP_FAIL && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode);
+    } else if (!message.empty() && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode) + ": " + message;
+    } else if (message.empty() && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode);
+    }
     napi_status statusError;
     napi_value napiErrorCode = nullptr;
     napi_value napiErrorMsg = nullptr;
@@ -581,7 +589,7 @@ void SendableMediaLibraryNapiUtils::CreateNapiErrorObject(napi_env env, napi_val
         statusError = napi_create_string_utf8(env, to_string(errCode).c_str(), NAPI_AUTO_LENGTH, &napiErrorCode);
     }
     if (statusError == napi_ok) {
-        statusError = napi_create_string_utf8(env, errMsg.c_str(), NAPI_AUTO_LENGTH, &napiErrorMsg);
+        statusError = napi_create_string_utf8(env, message.c_str(), NAPI_AUTO_LENGTH, &napiErrorMsg);
         if (statusError == napi_ok) {
             statusError = napi_create_error(env, napiErrorCode, napiErrorMsg, &errorObj);
             if (statusError == napi_ok) {

@@ -404,8 +404,8 @@ static bool CheckOperateAttributePermissionForCall(napi_env env)
         return true;
     }
     NapiError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE,
-        "Permission denied : ohos.permission.ACCESS_MEDIALIB_THUMB_DB or "
-        "ohos.permission.WRITE_IMAGEVIDEO required.");
+        "The app lacks permission to access medialib thumb db or image and video assets. (Permission: "
+        + string(PERM_ACCESS_MEDIALIB_THUMB_DB) + " or " + string(PERM_WRITE_IMAGEVIDEO) + ")");
     return false;
 }
 

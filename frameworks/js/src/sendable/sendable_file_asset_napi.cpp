@@ -1331,6 +1331,8 @@ static void PhotoAccessHelperRequestSourceExecute(napi_env env, void *data)
     if (retVal <= 0) {
         if (retVal == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errMsg = "The app lacks permission to open file. (Permission: "
+                + string(PERM_READ_IMAGEVIDE) + ")";
         } else {
             context->SaveError(retVal);
         }

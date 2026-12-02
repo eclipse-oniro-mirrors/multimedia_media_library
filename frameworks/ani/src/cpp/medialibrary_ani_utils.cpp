@@ -2020,19 +2020,24 @@ int MediaLibraryAniUtils::TransErrorCode(const string &Name, int error)
     return error;
 }
 
-void MediaLibraryAniUtils::HandleError(ani_env *env, int error, ani_object &errorObj, const std::string &Name)
+void MediaLibraryAniUtils::HandleError(ani_env *env, int error, ani_object &errorObj, const std::string &Name,
+    int32_t realErr, const std::string &errorMsg)
 {
     if (error == ERR_DEFAULT) {
         return;
     }
 
-    string errMsg = "System inner fail";
+    string errMsg = errorMsg;
     int originalError = error;
-    if (jsErrMap.count(error) > 0) {
-        errMsg = jsErrMap.at(error);
-    } else {
-        error = JS_INNER_FAIL;
+    if (errMsg.empty()) {
+        if (jsErrMap.count(error) == 0) {
+            error = JS_INNER_FAIL;
+            if (realErr != 0 && jsErrMap.count(realErr) > 0) {
+                errMsg = jsErrMap.at(realErr);
+            }
+        }
     }
+    
     CreateAniErrorObject(env, errorObj, error, errMsg);
     errMsg = Name + " " + errMsg;
     ANI_ERR_LOG("Error: %{public}s, js errcode:%{public}d ", errMsg.c_str(), originalError);
@@ -2056,8 +2061,16 @@ ani_status MediaLibraryAniUtils::CreateAniErrorObject(ani_env *env, ani_object &
         return ANI_ERROR;
     }
 
+    string message = errMsg;
+    if (errCode == E_CHECK_SYSTEMAPP_FAIL && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode);
+    } else if (!message.empty() && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode) + ":" + message;
+    } else if (message.empty() && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode);
+    }
     ani_string error_msg {};
-    if (ANI_OK != MediaLibraryAniUtils::ToAniString(env, errMsg, error_msg)) {
+    if (ANI_OK != MediaLibraryAniUtils::ToAniString(env, message, error_msg)) {
         ANI_ERR_LOG("Call ToAniString function failed.");
         return ANI_ERROR;
     }
