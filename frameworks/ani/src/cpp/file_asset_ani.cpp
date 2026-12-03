@@ -2740,7 +2740,7 @@ static void PhotoAccessHelperIsEditedExecute(ani_env *env, unique_ptr<FileAssetC
     if (!GetEditTimeFromResultSet(finalResultSet, editTime)) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errorMsg = "The app lacks permission to get editTime. (Permission: ohos.permission.READ_IMAGEVIDEO)";
+            context->errorMsg = "The app lacks permission to get editTime.(Permission:ohos.permission.READ_IMAGEVIDEO)";
         } else {
             context->SaveError(E_FAIL);
         }
