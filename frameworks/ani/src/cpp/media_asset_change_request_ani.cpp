@@ -1216,7 +1216,7 @@ static ani_object DeleteAssetsByModalUIExtension(ani_env *env, ani_object contex
 {
 #ifdef HAS_ACE_ENGINE_PART
     // Deletion control by ui extension
-    if(!HasWritePermission()) {
+    if (!HasWritePermission()) {
         AniError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE,
             "The app lacks permission to write image and video assets. (Permission: "
             + string(PERM_WRITE_IMAGEVIDEO + ")");
