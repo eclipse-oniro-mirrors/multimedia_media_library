@@ -33,6 +33,7 @@ config("ffi_config") {
     "${MEDIALIB_SERVICES_PATH}/media_library/include",
     "include",
     "${MEDIALIB_THUMBNAIL_PATH}/include",
+    "${MEDIALIB_CLOUD_SYNC_DATA}/include",
     "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/include/dao/table",
   ]
 

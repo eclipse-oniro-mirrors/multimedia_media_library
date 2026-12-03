@@ -18,6 +18,7 @@
 #include "clone_restore.h"
 #include <sys/stat.h>
 #include "backup_const_column.h"
+#include <functional>
 
 #include "application_context.h"
 #include "backup_adapters.h"
@@ -639,6 +640,7 @@ void CloneRestore::StartRestore(const string &backupRestoreDir, const string &up
     if (preprocessErrorCode_ == E_OK) {
         RestoreGallery();
         RestoreMusic();
+        CalculateFromAlbumDuplicateInfo(albumDuplicateInfoMap_);
         UpdateDatabase();
         MEDIA_INFO_LOG("Deleting RdbStore, path: %{public}s.", dbPath_.c_str());
         (void)NativeRdb::RdbHelper::DeleteRdbStore(dbPath_);
@@ -1604,6 +1606,7 @@ bool CloneRestore::ParseAlbumResultSet(const string &tableName, const shared_ptr
     albumInfo.albumType = static_cast<PhotoAlbumType>(GetInt32Val(PhotoAlbumColumns::ALBUM_TYPE, resultSet));
     albumInfo.albumSubType = static_cast<PhotoAlbumSubType>(GetInt32Val(PhotoAlbumColumns::ALBUM_SUBTYPE, resultSet));
     albumInfo.dateModified = GetInt64Val(PhotoAlbumColumns::ALBUM_DATE_MODIFIED, resultSet);
+    albumInfo.oldAlbumCoverUri = GetStringVal(PhotoAlbumColumns::ALBUM_COVER_URI, resultSet);
     if (tableName == PhotoAlbumColumns::TABLE) {
         albumInfo.lPath = GetStringVal(PhotoAlbumColumns::ALBUM_LPATH, resultSet);
         albumInfo.albumBundleName = GetStringVal(PhotoAlbumColumns::ALBUM_BUNDLE_NAME, resultSet);
@@ -2655,6 +2658,9 @@ void CloneRestore::InsertAlbum(vector<AlbumInfo> &albumInfos, const string &tabl
     int32_t errCode = BatchInsertWithRetry(tableName, values, rowNum);
     CHECK_AND_RETURN_LOG(errCode == E_OK, "Batc insert failed");
     migrateDatabaseAlbumNumber_ += rowNum;
+    if (tableName != PhotoAlbumColumns::TABLE) {
+        smartAlbumIds_.insert(smartAlbumIds_.end(), albumIds.begin(), albumIds.end());
+    }
     int64_t startQuery = MediaFileUtils::UTCTimeMilliSeconds();
     BatchQueryAlbum(albumInfos, tableName);
     int64_t end = MediaFileUtils::UTCTimeMilliSeconds();
@@ -2700,6 +2706,9 @@ vector<NativeRdb::ValuesBucket> CloneRestore::GetInsertValues(vector<AlbumInfo> 
             if (!isUinque && albumInfos[i].albumType == PhotoAlbumType::SOURCE) {
                 UpdateSourceAlbumName(isUinque, albumInfos, repetedAlbumName, i);
             }
+            int32_t fileIdOld = atoi(MediaLibraryDataManagerUtils::GetFileIdFromPhotoUri(
+                albumInfos[i].oldAlbumCoverUri).c_str());
+            onlyOldAlbums_[albumInfos[i].albumIdOld] = fileIdOld;
         }
         NativeRdb::ValuesBucket value = GetInsertValue(albumInfos[i], tableName);
         values.emplace_back(value);
@@ -2719,7 +2728,8 @@ bool CloneRestore::HasSameAlbum(AlbumInfo &albumInfo, const string &tableName)
     // check if the album already exists
     CHECK_AND_RETURN_RET(tableName != PhotoAlbumColumns::TABLE,
         this->photoAlbumClone_.HasSameAlbum(albumInfo.lPath, albumInfo.albumIdNew));
-    string querySql = string("SELECT ") + CONST_MEDIA_COLUMN_COUNT_1 + " FROM " + tableName + " WHERE " +
+    string querySql = string("SELECT ") + CONST_MEDIA_COLUMN_COUNT_1 + ", " + PhotoAlbumColumns::ALBUM_ID +
+        " FROM " + tableName + " WHERE " +
         PhotoAlbumColumns::ALBUM_TYPE + " = " + to_string(albumInfo.albumType) + " AND " +
         PhotoAlbumColumns::ALBUM_SUBTYPE + " = " + to_string(albumInfo.albumSubType) + " AND " +
         PhotoAlbumColumns::ALBUM_NAME + " = '" + albumInfo.albumName + "'";
@@ -2731,6 +2741,9 @@ bool CloneRestore::HasSameAlbum(AlbumInfo &albumInfo, const string &tableName)
         return false;
     }
     int32_t count = GetInt32Val(CONST_MEDIA_COLUMN_COUNT_1, resultSet);
+    if (count > 0) {
+        albumInfo.albumIdNew = GetInt32Val(PhotoAlbumColumns::ALBUM_ID, resultSet);
+    }
     resultSet->Close();
     return count > 0;
 }
@@ -3332,6 +3345,7 @@ bool CloneRestore::ParseResultSet(const string &tableName, const shared_ptr<Nati
     fileInfo.cloudVersion = GetInt32Val(PhotoColumn::PHOTO_CLOUD_VERSION, resultSet);
     fileInfo.cloudUniqueId = GetStringVal(PhotoColumn::PHOTO_CLOUD_ID, resultSet);
     fileInfo.oldAstcDateKey = to_string(fileInfo.dateTaken);
+    fileInfo.dateTrashed = GetInt64Val(MediaColumn::MEDIA_DATE_TRASHED, resultSet);
     SetSpecialAttributes(tableName, resultSet, fileInfo);
     PrintCinematicCloneSize(fileInfo);
 
@@ -3406,20 +3420,45 @@ string CloneRestore::GetBackupInfo()
 
 void CloneRestore::RestorePhotoBatch(int32_t offset, int32_t isRelatedToPhotoMap)
 {
-    MEDIA_INFO_LOG(
-        "start restore photo, offset: %{public}d, isRelatedToPhotoMap: %{public}d", offset, isRelatedToPhotoMap);
+    MEDIA_INFO_LOG("start restore photo, offset: %{public}d, isRelatedToPhotoMap: %{public}d",
+        offset, isRelatedToPhotoMap);
     vector<FileInfo> fileInfos = QueryFileInfos(offset, isRelatedToPhotoMap);
-    CHECK_AND_EXECUTE(InsertPhoto(fileInfos) == E_OK, AddToPhotosFailedOffsets(offset));
+    int32_t insertRet = InsertPhoto(fileInfos);
+    if (insertRet != E_OK) {
+        if (needReportFailed_) {
+            for (auto& fileInfo : fileInfos) {
+                fileInfo.isCloneFailed = true;
+            }
+        }
+        AddToPhotosFailedOffsets(offset);
+    }
+    if (!fileInfos.empty()) {
+        auto relations = GetSmartAlbumRelations(fileInfos);
+        auto compareResult = FilterDuplicateSmartAlbums(relations);
+        ProcessDuplicateSmartAlbums(compareResult, relations);
+    }
     MEDIA_INFO_LOG("end restore photo, offset: %{public}d", offset);
 }
 
 void CloneRestore::RestoreBatchForCloud(int32_t offset, int32_t isRelatedToPhotoMap)
 {
-    MEDIA_INFO_LOG(
-        "singlCloud restore photo, offset: %{public}d, isRelated: %{public}d", offset, isRelatedToPhotoMap);
+    MEDIA_INFO_LOG("singlCloud restore photo, offset: %{public}d, isRelated: %{public}d",
+        offset, isRelatedToPhotoMap);
     vector<FileInfo> fileInfos = QueryCloudFileInfos(offset, isRelatedToPhotoMap);
-    CHECK_AND_EXECUTE(InsertCloudPhoto(sceneCode_, fileInfos, SourceType::PHOTOS) == E_OK,
-        AddToPhotosFailedOffsets(offset));
+    int32_t insertRet = InsertCloudPhoto(sceneCode_, fileInfos, SourceType::PHOTOS);
+    if (insertRet != E_OK) {
+        if (needReportFailed_) {
+            for (auto& fileInfo : fileInfos) {
+                fileInfo.isCloneFailed = true;
+            }
+        }
+        AddToPhotosFailedOffsets(offset);
+    }
+    if (!fileInfos.empty()) {
+        auto relations = GetSmartAlbumRelations(fileInfos);
+        auto compareResult = FilterDuplicateSmartAlbums(relations);
+        ProcessDuplicateSmartAlbums(compareResult, relations);
+    }
 
     MEDIA_INFO_LOG("singleCloud end restore photo, offset: %{public}d", offset);
 }
@@ -4395,6 +4434,516 @@ void CloneRestore::SetAttachmentSizeForCloudDuplicate(const FileInfo &fileInfo, 
             values.PutLong(PhotoColumn::ATTACHMENT_SIZE, attachmentSize);
         }
     }
+}
+
+std::vector<SmartAlbumRelation> CloneRestore::GetSmartAlbumRelations(const std::vector<FileInfo> &fileInfos)
+{
+    if (fileInfos.empty()) {
+        return {};
+    }
+ 
+    // 构建旧机和新机fileId集合
+    // 旧机：所有 fileIdOld > 0 的资产
+    // 新机：仅 fileIdNew > 0 的重复资产（仅旧机资产 fileIdNew=0，新机上无对应记录，无需查询新机）
+    std::unordered_set<int32_t> oldFileIds;
+    std::unordered_set<int32_t> newFileIds;
+ 
+    for (const auto& fileInfo : fileInfos) {
+        if (fileInfo.fileIdOld > 0) {
+            oldFileIds.insert(fileInfo.fileIdOld);
+        }
+        if (fileInfo.fileIdNew > 0) {
+            newFileIds.insert(fileInfo.fileIdNew);
+        }
+    }
+ 
+    // 查询旧机和新机的智慧相册关系
+    auto oldFileIdToAlbumsMap = QuerySmartAlbumRelations(mediaRdb_, oldFileIds);
+    auto newFileIdToAlbumsMap = QuerySmartAlbumRelations(mediaLibraryRdb_, newFileIds);
+ 
+    // 构建返回结果
+    return BuildSmartAlbumRelations(fileInfos, oldFileIdToAlbumsMap, newFileIdToAlbumsMap);
+}
+ 
+std::string CloneRestore::BuildPlaceholders(size_t count)
+{
+    std::string placeholders;
+    for (size_t i = 0; i < count; i++) {
+        if (i > 0) {
+            placeholders += ",";
+        }
+        placeholders += "?";
+    }
+    return placeholders;
+}
+ 
+std::unordered_map<int32_t, std::vector<AnalysisAlbumTbl>> CloneRestore::QuerySmartAlbumRelations(
+    std::shared_ptr<NativeRdb::RdbStore> rdbStore, const std::unordered_set<int32_t> &fileIds)
+{
+    std::unordered_map<int32_t, std::vector<AnalysisAlbumTbl>> fileIdToAlbumsMap;
+ 
+    if (fileIds.empty()) {
+        return fileIdToAlbumsMap;
+    }
+ 
+    std::string placeholders = BuildPlaceholders(fileIds.size());
+    std::string querySql = std::string(
+        "SELECT apm.map_asset, aa.album_id, aa.album_type, aa.album_subtype, aa.album_name, aa.group_tag, aa.tag_id "
+        "FROM AnalysisPhotoMap AS apm "
+        "INNER JOIN AnalysisAlbum AS aa ON apm.map_album = aa.album_id "
+        "WHERE apm.map_asset IN (") + placeholders + ")";
+ 
+    std::vector<NativeRdb::ValueObject> params(fileIds.begin(), fileIds.end());
+    auto resultSet = BackupDatabaseUtils::QuerySql(rdbStore, querySql, params);
+    if (resultSet != nullptr) {
+        while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
+            int32_t fileId = GetInt32Val("map_asset", resultSet);
+            AnalysisAlbumTbl albumInfo;
+            albumInfo.albumId = GetInt32Val("album_id", resultSet);
+            albumInfo.albumType = GetInt32Val("album_type", resultSet);
+            albumInfo.albumSubtype = GetInt32Val("album_subtype", resultSet);
+            albumInfo.albumName = GetStringVal("album_name", resultSet);
+            albumInfo.groupTag = GetStringVal("group_tag", resultSet);
+            albumInfo.tagId = GetStringVal("tag_id", resultSet);
+            fileIdToAlbumsMap[fileId].push_back(albumInfo);
+        }
+        resultSet->Close();
+    }
+ 
+    return fileIdToAlbumsMap;
+}
+ 
+std::vector<SmartAlbumRelation> CloneRestore::BuildSmartAlbumRelations(
+    const std::vector<FileInfo> &fileInfos,
+    const std::unordered_map<int32_t, std::vector<AnalysisAlbumTbl>> &oldFileIdToAlbumsMap,
+    const std::unordered_map<int32_t, std::vector<AnalysisAlbumTbl>> &newFileIdToAlbumsMap)
+{
+    std::vector<SmartAlbumRelation> relations;
+ 
+    for (const auto& fileInfo : fileInfos) {
+        if (fileInfo.fileIdOld <= 0) {
+            continue;
+        }
+ 
+        SmartAlbumRelation relation;
+        relation.oldFileId = fileInfo.fileIdOld;
+        relation.newFileId = fileInfo.fileIdNew;
+        relation.oldHidden = fileInfo.hidden;
+        relation.newHidden = fileInfo.hiddenNew;
+        relation.oldDateTrashed = fileInfo.dateTrashed;
+        relation.newDateTrashed = fileInfo.dateTrashedNew;
+        relation.isNew = fileInfo.isNew;
+        relation.isCloneFailed = fileInfo.isCloneFailed;
+ 
+        auto oldIt = oldFileIdToAlbumsMap.find(fileInfo.fileIdOld);
+        if (oldIt != oldFileIdToAlbumsMap.end()) {
+            relation.oldAlbums = oldIt->second;
+        }
+ 
+        if (fileInfo.fileIdNew > 0) {
+            auto newIt = newFileIdToAlbumsMap.find(fileInfo.fileIdNew);
+            if (newIt != newFileIdToAlbumsMap.end()) {
+                relation.newAlbums = newIt->second;
+            }
+        }
+ 
+        relations.push_back(relation);
+    }
+ 
+    return relations;
+}
+ 
+SmartAlbumCompareResult CloneRestore::FilterDuplicateSmartAlbums(
+    const std::vector<SmartAlbumRelation> &relations)
+{
+    SmartAlbumCompareResult result;
+ 
+    if (relations.empty()) {
+        return result;
+    }
+ 
+    // 使用哈希表存储新机相册信息，用于快速查找
+    struct NewAlbumInfo {
+        int32_t albumId;
+        int32_t count;
+    };
+    std::unordered_map<std::string, NewAlbumInfo> newAlbumKeyToInfoMap;
+ 
+    for (const auto& relation : relations) {
+        for (const auto& albumInfo : relation.newAlbums) {
+            if (!albumInfo.albumType.has_value() || !albumInfo.albumSubtype.has_value() ||
+                !albumInfo.albumName.has_value() || !albumInfo.albumId.has_value()) {
+                continue;
+            }
+            std::string groupTag = albumInfo.groupTag.has_value() ? albumInfo.groupTag.value() : "";
+            std::string key = std::to_string(albumInfo.albumType.value()) + "_" +
+                std::to_string(albumInfo.albumSubtype.value()) + "_" +
+                albumInfo.albumName.value() + "_" + groupTag;
+            int32_t count = albumInfo.count.has_value() ? albumInfo.count.value() : 0;
+            newAlbumKeyToInfoMap[key] = {albumInfo.albumId.value(), count};
+        }
+    }
+ 
+    // 遍历旧机相册，在新机中查找相同的相册
+    for (const auto& relation : relations) {
+        for (const auto& oldAlbumInfo : relation.oldAlbums) {
+            if (!oldAlbumInfo.albumType.has_value() || !oldAlbumInfo.albumSubtype.has_value() ||
+                !oldAlbumInfo.albumName.has_value() || !oldAlbumInfo.albumId.has_value()) {
+                continue;
+            }
+ 
+            std::string groupTag = oldAlbumInfo.groupTag.has_value() ? oldAlbumInfo.groupTag.value() : "";
+            std::string key = std::to_string(oldAlbumInfo.albumType.value()) + "_" +
+                std::to_string(oldAlbumInfo.albumSubtype.value()) + "_" +
+                oldAlbumInfo.albumName.value() + "_" + groupTag;
+ 
+            auto it = newAlbumKeyToInfoMap.find(key);
+            DuplicateSmartAlbum duplicate;
+            // 公共字段：新旧机相册都填充
+            duplicate.oldAlbumId = oldAlbumInfo.albumId.value();
+            duplicate.albumType = oldAlbumInfo.albumType.value();
+            duplicate.albumSubtype = oldAlbumInfo.albumSubtype.value();
+            duplicate.albumName = oldAlbumInfo.albumName.value();
+            duplicate.oldHidden = relation.oldHidden;
+            duplicate.newHidden = relation.newHidden;
+            duplicate.oldDateTrashed = relation.oldDateTrashed;
+            duplicate.newDateTrashed = relation.newDateTrashed;
+            duplicate.isNew = relation.isNew;
+            duplicate.isCloneFailed = relation.isCloneFailed;
+            duplicate.groupTag = oldAlbumInfo.groupTag.value();
+            duplicate.tagId = oldAlbumInfo.tagId.value();
+            if (it != newAlbumKeyToInfoMap.end()) {
+                // 找到重复的相册
+                std::string newAlbumIdStr = std::to_string(it->second.albumId);
+                duplicate.isSame = std::find(smartAlbumIds_.begin(), smartAlbumIds_.end(), newAlbumIdStr)
+                    != smartAlbumIds_.end();
+                duplicate.newAlbumId = it->second.albumId;
+                auto oldIt = onlyOldAlbums_.find(duplicate.oldAlbumId);
+                if (oldIt != onlyOldAlbums_.end() && oldIt->second == relation.oldFileId) {
+                    duplicate.oldCoverId = relation.oldFileId;
+                    duplicate.newCoverId = relation.newFileId;
+                }
+            } else {
+                duplicate.isSame = false;
+            }
+            result.duplicateAlbums.push_back(duplicate);
+        }
+    }
+    return result;
+}
+ 
+void CloneRestore::ProcessDuplicateSmartAlbums(const SmartAlbumCompareResult &compareResult,
+    const std::vector<SmartAlbumRelation> &relations)
+{
+    if (compareResult.duplicateAlbums.empty()) {
+        return;
+    }
+ 
+    // delta 计算仅依赖入参，无共享状态，可在锁外完成
+    std::unordered_map<int32_t, int32_t> deltaMap;
+    for (const auto& album : compareResult.duplicateAlbums) {
+        int32_t delta = 0;
+
+        bool oldVisible = !(album.oldHidden || album.oldDateTrashed);
+        bool newVisible = !(album.newHidden || album.newDateTrashed);
+        if (album.isNew) {
+            // 新机相册：仅在"克隆失败 && 旧机可见"时扣减（旧机资产丢失）
+            if (album.isCloneFailed && oldVisible) {
+                delta = -1;
+            }
+        } else if (album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT) ||
+                   album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO) ||
+                   album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubtype::HIGHLIGHT) ||
+                   album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubtype::HIGHLIGHT_SUGGESTIONS)) {
+            // 人像/合照：克隆失败导致旧机可见资产丢失
+            if ((oldVisible && album.isCloneFailed) || (oldVisible && !newVisible)) {
+                delta = -1;
+            } else if (!oldVisible && newVisible) {
+                delta = 1;
+            }
+        } else if (album.isSame) {
+            // 新旧机重复相册：旧机可见资产被去重，扣减
+            if (oldVisible) {
+                delta = -1;
+            }
+        } else {
+            // 仅旧机有相册：按可见性变化计算
+            delta = static_cast<int32_t>(newVisible) - static_cast<int32_t>(oldVisible);
+        }
+        deltaMap[album.oldAlbumId] += delta;
+    }
+ 
+    // 仅对共享 map 的读写加锁
+    std::lock_guard<std::mutex> lock(albumDuplicateMutex_);
+    for (const auto& album : compareResult.duplicateAlbums) {
+        newAlbumIdToDiffMap_[album.oldAlbumId] += deltaMap[album.oldAlbumId];
+ 
+        if (albumDuplicateInfoMap_.count(album.oldAlbumId) == 0) {
+            AlbumDuplicateInfo info;
+            info.oldAlbumId = album.oldAlbumId;
+            info.newAlbumId = album.newAlbumId;
+            info.albumType = album.albumType;
+            info.albumSubtype = album.albumSubtype;
+            info.albumName = album.albumName;
+            info.isSame = album.isSame;
+            info.groupTag = album.groupTag;
+            info.tagId = album.tagId;
+            albumDuplicateInfoMap_[album.oldAlbumId] = info;
+        }
+        if (album.oldCoverId != 0) {
+            albumDuplicateInfoMap_[album.oldAlbumId].oldCoverId = album.oldCoverId;
+        }
+        if (album.newCoverId != 0) {
+            albumDuplicateInfoMap_[album.oldAlbumId].newCoverId = album.newCoverId;
+        }
+    }
+ 
+    for (auto& pair : albumDuplicateInfoMap_) {
+        pair.second.delta += deltaMap[pair.first];
+    }
+}
+ 
+static std::string BuildInClause(const std::vector<int32_t> &ids)
+{
+    std::string clause;
+    for (size_t i = 0; i < ids.size(); i++) {
+        if (i > 0) {
+            clause += ",";
+        }
+        clause += std::to_string(ids[i]);
+    }
+    return clause;
+}
+
+static void QueryCloudCountByAlbumId(const std::shared_ptr<NativeRdb::RdbStore> &rdbStore,
+    const std::string &idClause, bool useOldAlbumId,
+    std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap)
+{
+    if (rdbStore == nullptr || idClause.empty()) {
+        return;
+    }
+    std::string countClause = MediaLibraryRdbUtils::GetAnalysisPhotoCountClause();
+    std::string sql = "SELECT apm." + PhotoMap::ALBUM_ID + " AS album_id, COUNT(1) AS cnt FROM " +
+        ANALYSIS_PHOTO_MAP_TABLE + " AS apm INNER JOIN " + PhotoColumn::PHOTOS_TABLE + " ON apm." +
+        PhotoMap::ASSET_ID + " = " + PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_ID +
+        " WHERE apm." + PhotoMap::ALBUM_ID + " IN (" + idClause + ") AND " + countClause +
+        " AND " + PhotoColumn::PHOTO_POSITION + " = 2 GROUP BY apm." + PhotoMap::ALBUM_ID;
+    auto result = BackupDatabaseUtils::QuerySql(rdbStore, sql, {});
+    if (result == nullptr) {
+        return;
+    }
+    while (result->GoToNextRow() == NativeRdb::E_OK) {
+        int32_t albumId = GetInt32Val("album_id", result);
+        int32_t cnt = GetInt32Val("cnt", result);
+        for (auto& pair : albumDuplicateInfoMap) {
+            int32_t targetId = useOldAlbumId ? pair.second.oldAlbumId : pair.second.newAlbumId;
+            if (targetId != albumId) {
+                continue;
+            }
+            if (useOldAlbumId) {
+                pair.second.oldCloudCount = cnt;
+            } else {
+                pair.second.newCloudCount = cnt;
+            }
+            break;
+        }
+    }
+    result->Close();
+}
+ 
+static void QueryAndUpdateAlbumCounts(const std::shared_ptr<NativeRdb::RdbStore> &rdbStore,
+    const std::string &idClause, const std::vector<int32_t> &targetIds,
+    std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap,
+    const std::function<void(AlbumDuplicateInfo &info, int32_t count, bool isCoverSatisfied,
+        int32_t isCoverSatisfiedVal, const std::string &coverUri)> &updateFunc,
+    bool useOldAlbumId)
+{
+    if (idClause.empty() || targetIds.empty()) {
+        return;
+    }
+    std::string sql = "SELECT " + ANALYSIS_COL_ALBUM_ID + ", " + ANALYSIS_COL_COUNT + ", " +
+        ANALYSIS_COL_IS_COVER_SATISFIED + ", " + ANALYSIS_COL_COVER_URI +
+        " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " + ANALYSIS_COL_ALBUM_ID + " IN (" + idClause + ")";
+    auto result = BackupDatabaseUtils::QuerySql(rdbStore, sql, {});
+    if (result == nullptr) {
+        return;
+    }
+    while (result->GoToNextRow() == NativeRdb::E_OK) {
+        int32_t albumId = GetInt32Val(ANALYSIS_COL_ALBUM_ID, result);
+        int32_t count = GetInt32Val(ANALYSIS_COL_COUNT, result);
+        int32_t isCoverSatisfiedVal = GetInt32Val(ANALYSIS_COL_IS_COVER_SATISFIED, result);
+        // 只有 USER_SETTING (=2) 才是用户手工设置的封面
+        bool isCoverSatisfied = (isCoverSatisfiedVal == static_cast<int32_t>(CoverSatisfiedType::USER_SETTING) ||
+            isCoverSatisfiedVal == static_cast<int32_t>(CoverSatisfiedType::USER_SETTING_EDITE));
+        std::string coverUri = GetStringVal(ANALYSIS_COL_COVER_URI, result);
+        for (auto& pair : albumDuplicateInfoMap) {
+            if (useOldAlbumId) {
+                if (pair.second.oldAlbumId == albumId) {
+                    updateFunc(pair.second, count, isCoverSatisfied, isCoverSatisfiedVal, coverUri);
+                    break;
+                }
+            } else {
+                if (pair.second.newAlbumId == albumId) {
+                    updateFunc(pair.second, count, isCoverSatisfied, isCoverSatisfiedVal, coverUri);
+                    break;
+                }
+            }
+        }
+    }
+    result->Close();
+}
+ 
+void CloneRestore::ReResolveRebuiltAlbumNewIds(
+    std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap)
+{
+    // 人像(PORTRAIT=4102)和合影(GROUP_PHOTO=4103)相册在 RestoreAnalysisPortrait/RestoreGroupPhoto
+    // 阶段被删除并重建，批处理阶段记录的 newAlbumId 已失效。此处按 (album_type, album_subtype, group_tag)
+    // 重新从新机库解析最新的 album_id。group_tag 是人像/合影相册的稳定唯一标识；album_name 在旧机可能为空、
+    // 重建后可能被聚类流程改写，因此不作为匹配条件，否则旧机 album_name 为空的人像相册会因新机 album_name 非空
+    // 而匹配失败，导致 newAlbumId 保持失效值、后续相册不显示。
+    for (auto& pair : albumDuplicateInfoMap) {
+        auto& info = pair.second;
+        if (info.albumSubtype != static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT) &&
+            info.albumSubtype != static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO)) {
+            continue;
+        }
+        if (info.tagId.empty()) {
+            MEDIA_WARN_LOG("Skip re-resolve newAlbumId for oldAlbumId %{public}d, groupTag is empty "
+                "(subtype %{public}d, name %{public}s)",
+                info.oldAlbumId, info.albumSubtype, info.albumName.c_str());
+            continue;
+        }
+        std::string querySql = "SELECT " + ANALYSIS_COL_ALBUM_ID + " FROM " + ANALYSIS_ALBUM_TABLE +
+            " WHERE " + ANALYSIS_COL_ALBUM_TYPE + " = ? AND " + ANALYSIS_COL_ALBUM_SUBTYPE + " = ? AND " +
+            ANALYSIS_COL_TAG_ID + " = ?";
+        std::vector<NativeRdb::ValueObject> params = {
+            NativeRdb::ValueObject(info.albumType),
+            NativeRdb::ValueObject(info.albumSubtype),
+            NativeRdb::ValueObject(info.tagId)
+        };
+        auto result = BackupDatabaseUtils::QuerySql(mediaLibraryRdb_, querySql, params);
+        if (result == nullptr) {
+            MEDIA_WARN_LOG("Re-resolve newAlbumId query failed for oldAlbumId %{public}d", info.oldAlbumId);
+            continue;
+        }
+        if (result->GoToNextRow() == NativeRdb::E_OK) {
+            int32_t newAlbumId = GetInt32Val(ANALYSIS_COL_ALBUM_ID, result);
+            MEDIA_INFO_LOG("Re-resolve newAlbumId: oldAlbumId %{public}d, old newAlbumId %{public}d -> %{public}d "
+                "(subtype %{public}d, name %{public}s, groupTag %{public}s)",
+                info.oldAlbumId, info.newAlbumId, newAlbumId, info.albumSubtype, info.albumName.c_str(),
+                info.groupTag.c_str());
+            info.newAlbumId = newAlbumId;
+        } else {
+            MEDIA_WARN_LOG("Re-resolve newAlbumId: no matching album on new device for oldAlbumId %{public}d "
+                "(subtype %{public}d, name %{public}s, groupTag %{public}s), keep old newAlbumId %{public}d",
+                info.oldAlbumId, info.albumSubtype, info.albumName.c_str(), info.groupTag.c_str(), info.newAlbumId);
+        }
+        result->Close();
+    }
+}
+
+void CloneRestore::ReResolveHighlightAlbumNewIds(
+    std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap)
+{
+    auto albumIdMapIt = tableAlbumIdMap_.find(ANALYSIS_ALBUM_TABLE);
+    if (albumIdMapIt == tableAlbumIdMap_.end()) {
+        MEDIA_WARN_LOG("Re-resolve highlight newAlbumId: no album id map for table %{public}s",
+            ANALYSIS_ALBUM_TABLE.c_str());
+        return;
+    }
+    const auto &albumIdMap = albumIdMapIt->second;
+    for (auto& pair : albumDuplicateInfoMap) {
+        auto& info = pair.second;
+        if (info.albumSubtype != static_cast<int32_t>(PhotoAlbumSubType::HIGHLIGHT) &&
+            info.albumSubtype != static_cast<int32_t>(PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS)) {
+            continue;
+        }
+        auto it = albumIdMap.find(info.oldAlbumId);
+        if (it != albumIdMap.end() && it->second > 0) {
+            MEDIA_INFO_LOG("Re-solve highlight newAlbumId: oldAlbumId %{public}d, "
+                "old newAlbumId %{public}d -> %{public}d (subtype %{public}d)",
+                info.oldAlbumId, info.newAlbumId, it->second, info.albumSubtype);
+            info.newAlbumId = it->second;
+        } else {
+            MEDIA_WARN_LOG("Re-solve highlight newAlbumId: no mapping for oldAlbumId %{public}d "
+                "(subtype %{public}d), keep old newAlbumId %{public}d",
+                info.oldAlbumId, info.albumSubtype, info.newAlbumId);
+        }
+    }
+}
+
+void CloneRestore::CalculateFromAlbumDuplicateInfo(
+    std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap)
+{
+    if (albumDuplicateInfoMap.empty()) {
+        return;
+    }
+
+    // 人像(PORTRAIT)和合影(GROUP_PHOTO)相册在 RestoreAnalysisPortrait/RestoreGroupPhoto 阶段
+    // 被删除并重建，批处理阶段记录的 newAlbumId 已失效，需按 (album_type, album_subtype, album_name)
+    // 重新从新机库解析最新的 album_id
+    ReResolveRebuiltAlbumNewIds(albumDuplicateInfoMap);
+
+    ReResolveHighlightAlbumNewIds(albumDuplicateInfoMap);
+
+    std::vector<int32_t> oldAlbumIds;
+    std::vector<int32_t> newAlbumIds;
+    for (const auto& pair : albumDuplicateInfoMap) {
+        oldAlbumIds.push_back(pair.second.oldAlbumId);
+        newAlbumIds.push_back(pair.second.newAlbumId);
+    }
+ 
+    std::string oldAlbumIdClause = BuildInClause(oldAlbumIds);
+    std::string newAlbumIdClause = BuildInClause(newAlbumIds);
+ 
+    // 查询旧机相册的 count 和封面（旧机数据库 mediaRdb_，用 oldAlbumId 匹配）
+    QueryAndUpdateAlbumCounts(mediaRdb_, oldAlbumIdClause, oldAlbumIds, albumDuplicateInfoMap,
+        [this](AlbumDuplicateInfo &info, int32_t count, bool isCoverSatisfied, int32_t isCoverSatisfiedVal,
+            const std::string &coverUri) {
+            info.oldAlbumCount = count;
+            info.oldIsCoverSatisfied = isCoverSatisfied;
+            info.oldIsCoverSatisfiedVal = isCoverSatisfiedVal;
+            if (!coverUri.empty()) {
+                int32_t oldCoverId = atoi(MediaLibraryDataManagerUtils::GetFileIdFromPhotoUri(coverUri).c_str());
+                if (oldCoverId > 0) {
+                    info.oldCoverId = oldCoverId;
+                    auto photoIt = photoInfoMap_.find(oldCoverId);
+                    if (photoIt != photoInfoMap_.end() && photoIt->second.fileIdNew > 0) {
+                        info.newCoverId = photoIt->second.fileIdNew;
+                    }
+                }
+            }
+        }, true);
+
+    // 查询新机相册的 count（新机数据库 mediaLibraryRdb_，用 newAlbumId 匹配）
+    QueryAndUpdateAlbumCounts(mediaLibraryRdb_, newAlbumIdClause, newAlbumIds, albumDuplicateInfoMap,
+        [](AlbumDuplicateInfo &info, int32_t count, bool isCoverSatisfied, int32_t isCoverSatisfiedVal,
+            const std::string &coverUri) {
+            if (info.isSame) {
+                info.newAlbumCount = count;
+            } else {
+                info.newAlbumCount = 0;
+            }
+            info.newIsCoverSatisfied = isCoverSatisfied;
+        }, false);
+
+    // 不满足云图恢复条件时，纯云图资产(position=2)不会克隆到新机，但 AnalysisAlbum.count 含纯云图。
+    // 查询新旧机各相册的纯云图资产数，供 UpdateAlbumCountFromDuplicateInfo 扣减 totalCount。
+    if (!IsCloudRestoreSatisfied()) {
+        QueryCloudCountByAlbumId(mediaRdb_, oldAlbumIdClause, true, albumDuplicateInfoMap);
+        QueryCloudCountByAlbumId(mediaLibraryRdb_, newAlbumIdClause, false, albumDuplicateInfoMap);
+    }
+}
+ 
+void CloneRestore::DoUpdateAllAlbums()
+{
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    // 跳过 UpdateAnalysisAlbumByUri，执行其他 UpdateAllAlbums 逻辑
+    MediaLibraryRdbUtils::UpdateAllAlbums(rdbStore, {}, UpdateAllAlbumsData(), true);
+    // 用户可以在这里添加自己的 UpdateAnalysisAlbumByUri 替代逻辑
+    MediaLibraryRdbUtils::UpdateAlbumCountFromDuplicateInfo(rdbStore, albumDuplicateInfoMap_);
+    MediaLibraryRdbUtils::UpdateAnalysisAlbumCoverFromDuplicateInfo(rdbStore, albumDuplicateInfoMap_);
+    MediaLibraryRdbUtils::QueryShootingModeAlbumIds(rdbStore);
 }
 } // namespace Media
 } // namespace OHOS

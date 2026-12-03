@@ -1142,26 +1142,35 @@ static void GetPortraitAlbumCountPredicates(const string &albumId, RdbPredicates
     predicates.Distinct();
 }
 
+static void SetAnalysisCoverPredicates(const string &albumId, const string &fileId, PhotoAlbumSubType albumSubtype,
+    RdbPredicates &predicates)
+{
+    const bool grouped = albumSubtype == PhotoAlbumSubType::PORTRAIT ||
+        albumSubtype == PhotoAlbumSubType::GROUP_PHOTO;
+    predicates.InnerJoin(ANALYSIS_PHOTO_MAP_TABLE)->On({ "AnalysisPhotoMap.map_asset = Photos.file_id" });
+    predicates.InnerJoin(ANALYSIS_ALBUM_TABLE)->On({ "AnalysisAlbum.album_id = AnalysisPhotoMap.map_album" });
+
+    const string membership = grouped ?
+        "AnalysisAlbum.group_tag = (SELECT group_tag FROM AnalysisAlbum WHERE album_id = ?)" :
+        "Photo.file_id IN (SELECT map_asset FROM AnalysisPhotoMap WHERE map_album = ?)";
+    predicates.SetWhereClause("Photo.file_id = ? AND " + MediaLibraryRdbUtils::GetAnalysisPhotoCountClause() +
+        " AND " + membership);
+    predicates.SetWhereArgs({ fileId, albumId });
+}
+
 static bool IsCoverValid(const shared_ptr<MediaLibraryRdbStore>& rdbStore, const string &albumId, const string &fileId,
-    bool *complete = nullptr)
+    PhotoAlbumSubType albumSubtype, bool *complete = nullptr)
 {
     CHECK_AND_RETURN_RET_DEBUG_LOG(!fileId.empty(), false, "Invalid cover: empty file_id");
+    //Shooting-mode membership is based on photo attributes.
+    if (albumSubtype == PhotoAlbumSubType::SHOOTING_MODE) {
+        CHECK_AND_EXECUTE(complete == nullptr, *complete = false);
+        return false;
+    }
     RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
 
-    string anaPhotoMapAsset = ANALYSIS_PHOTO_MAP_TABLE + "." + MAP_ASSET;
-    string photosFileId = PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::MEDIA_ID;
-    string clause = anaPhotoMapAsset + " = " + photosFileId;
-    predicates.InnerJoin(ANALYSIS_PHOTO_MAP_TABLE)->On({ clause });
+    SetAnalysisCoverPredicates(albumId, fileId, albumSubtype, predicates);
 
-    string anaAlbumId = ANALYSIS_ALBUM_TABLE + "." + ALBUM_ID;
-    string anaPhotoMapAlbum = ANALYSIS_PHOTO_MAP_TABLE + "." + MAP_ALBUM;
-    clause = anaAlbumId + " = " + anaPhotoMapAlbum;
-    predicates.InnerJoin(ANALYSIS_ALBUM_TABLE)->On({ clause });
-
-    string whereClause = "group_tag = (SELECT group_tag FROM AnalysisAlbum WHERE album_id = " + albumId + ") AND " +
-        photosFileId + " = " + fileId + " AND " + MediaLibraryRdbUtils::GetAnalysisPhotoCountClause();
-
-    predicates.SetWhereClause(whereClause);
     predicates.Limit(1);
     vector<string> columns;
     auto resultSet = rdbStore->Query(predicates, columns);
@@ -1305,8 +1314,9 @@ static int32_t SetPortraitCoverUpdateValues(const shared_ptr<MediaLibraryRdbStor
     const string albumId = to_string(data.albumId);
     const string coverId = GetPhotoId(data.albumCoverUri);
     bool complete = true;
+    const auto subtype = static_cast<PhotoAlbumSubType>(data.albumSubtype);
     const bool updateCover = data.isCoverSatisfied == static_cast<uint8_t>(CoverSatisfiedType::NO_SETTING) ||
-        !IsCoverValid(rdbStore, albumId, coverId, checkResult ? &complete : nullptr);
+        !IsCoverValid(rdbStore, albumId, coverId, subtype, checkResult ? &complete : nullptr);
     CHECK_AND_RETURN_RET(complete, E_HAS_DB_ERROR);
     if (!updateCover) {
         return E_SUCCESS;
@@ -2717,6 +2727,27 @@ int32_t MediaLibraryRdbUtils::UpdateAnalysisAlbumInternalWithResult(
     return RefreshAnalysisAlbums(rdbStore, anaAlbumAlbumIds, true, changedAlbumIds);
 }
 
+void MediaLibraryRdbUtils::QueryShootingModeAlbumIds(shared_ptr<MediaLibraryRdbStore>& rdbStore)
+{
+    if (rdbStore == nullptr) {
+        MEDIA_ERR_LOG("Failed to get rdbstore, try again!");
+        rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+        CHECK_AND_RETURN_LOG(rdbStore != nullptr,
+            "Fatal error! Failed to get rdbstore, QueryShootingModeAlbumIds aborted!!");
+    }
+    vector<string> albumIds;
+    const string querySql = "SELECT " + ALBUM_ID + " FROM " + ANALYSIS_ALBUM_TABLE +
+        " WHERE " + ALBUM_SUBTYPE + " = " + to_string(static_cast<int32_t>(PhotoAlbumSubType::SHOOTING_MODE));
+    auto resultSet = rdbStore->QuerySql(querySql);
+    CHECK_AND_RETURN_LOG(resultSet != nullptr, "Failed to query shooting mode albums");
+    while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
+        albumIds.push_back(to_string(GetInt32Val(ALBUM_ID, resultSet)));
+    }
+    resultSet->Close();
+    MEDIA_INFO_LOG("QueryShootingModeAlbumIds: %{public}zu albums", albumIds.size());
+    UpdateAnalysisAlbumInternal(rdbStore, albumIds);
+}
+
 void MediaLibraryRdbUtils::UpdateAnalysisAlbumByFile(const shared_ptr<MediaLibraryRdbStore> rdbStore,
     const vector<string> &fileIds, const vector<int32_t> &albumTypes)
 {
@@ -3094,7 +3125,7 @@ void MediaLibraryRdbUtils::UpdateSystemAlbumsByUris(const shared_ptr<MediaLibrar
 }
 
 void MediaLibraryRdbUtils::UpdateAllAlbums(shared_ptr<MediaLibraryRdbStore> rdbStore, const vector<string> &uris,
-    const UpdateAllAlbumsData &updateAlbumsData)
+    const UpdateAllAlbumsData &updateAlbumsData, bool skipAnalysisAlbum)
 {
     MediaLibraryTracer tracer;
     tracer.Start("UpdateAllAlbums");
@@ -3112,6 +3143,9 @@ void MediaLibraryRdbUtils::UpdateAllAlbums(shared_ptr<MediaLibraryRdbStore> rdbS
     // 共享相册全量刷新
     MediaLibraryRdbUtils::UpdateShareAlbumByUri(rdbStore, uris, false,
         updateAlbumsData.shouldUpdateDateModified);
+    if (skipAnalysisAlbum) {
+        return;
+    }
     if (!updateAlbumsData.isBackUpAndRestore) {
         std::thread([rdbStore, uris]() { MediaLibraryRdbUtils::UpdateAnalysisAlbumByUri(rdbStore, uris); }).detach();
     } else {
@@ -4203,6 +4237,329 @@ void MediaLibraryRdbUtils::UpdateCommonAlbumCover(const shared_ptr<MediaLibraryR
     albumResult->Close();
 
     ForEachRow(rdbStore, datas, false, UpdateCommonAlbumCoverIfNeeded);
+}
+
+// 合并相同 groupTag 的人像/合影相册的 delta 与 oldAlbumCount：
+// delta 按 groupTag 聚合后回填一致；同一 groupTag 下旧机各相册 count 是分片统计，需累加后统一赋值，
+// 保证最终写入新机库时各相册 count 一致。
+static void MergeMergedPortraitAlbumDelta(std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap)
+{
+    auto isMergedPortrait = [](const AlbumDuplicateInfo &info) {
+        return (info.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT) ||
+                info.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO)) &&
+               !info.groupTag.empty();
+    };
+    // 按 groupTag 聚合所有人像/合影相册的 delta 与 oldAlbumCount
+    std::unordered_map<std::string, int32_t> mergedDeltaByGroupTag;
+    std::unordered_map<std::string, int32_t> mergedOldCloudCountByGroupTag;
+    std::unordered_map<std::string, int32_t> mergedNewCloudCountByGroupTag;
+    for (const auto &pair : albumDuplicateInfoMap) {
+        if (isMergedPortrait(pair.second)) {
+            mergedDeltaByGroupTag[pair.second.groupTag] += pair.second.delta;
+            mergedOldCloudCountByGroupTag[pair.second.groupTag] += pair.second.oldCloudCount;
+            mergedNewCloudCountByGroupTag[pair.second.groupTag] += pair.second.newCloudCount;
+        }
+    }
+    // 将聚合后的 delta 与 oldAlbumCount 回填到同一 groupTag 下的各相册，保证一致
+    for (auto &pair : albumDuplicateInfoMap) {
+        if (!isMergedPortrait(pair.second)) {
+            continue;
+        }
+        auto deltaIt = mergedDeltaByGroupTag.find(pair.second.groupTag);
+        auto oldCountIt = mergedOldCloudCountByGroupTag.find(pair.second.groupTag);
+        auto newCountIt = mergedNewCloudCountByGroupTag.find(pair.second.groupTag);
+        if (deltaIt == mergedDeltaByGroupTag.end() || oldCountIt == mergedOldCloudCountByGroupTag.end() ||
+            newCountIt == mergedNewCloudCountByGroupTag.end()) {
+            continue;
+        }
+        pair.second.delta = deltaIt->second;
+        pair.second.oldCloudCount = oldCountIt->second;
+        pair.second.newCloudCount = newCountIt->second;
+    }
+}
+
+void MediaLibraryRdbUtils::UpdateAlbumCountFromDuplicateInfo(
+    std::shared_ptr<MediaLibraryRdbStore> rdbStore,
+    std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap)
+{
+    if (rdbStore == nullptr) {
+        MEDIA_ERR_LOG("Failed to get rdbstore, try again!");
+        rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+        CHECK_AND_RETURN_LOG(rdbStore != nullptr,
+            "Fatal error! Failed to get rdbstore, new cloud data is not processed!!");
+    }
+ 
+    if (albumDuplicateInfoMap.empty()) {
+        return;
+    }
+    // 合并相同 groupTag 的人像/合影相册 delta，确保同一 groupTag 下各相册 delta 一致
+    MergeMergedPortraitAlbumDelta(albumDuplicateInfoMap);
+ 
+    // 构建批量更新数据：newAlbumId -> (oldAlbumCount + newAlbumCount + delta)
+    // 注意：albumDuplicateInfoMap 的 key 是 oldAlbumId，更新新机库需使用 albumInfo.newAlbumId
+    std::vector<std::pair<int32_t, int32_t>> albumCountPairs;
+    for (const auto &pair : albumDuplicateInfoMap) {
+        int32_t totalCount = pair.second.oldAlbumCount + pair.second.newAlbumCount +
+            pair.second.delta - pair.second.oldCloudCount;
+        albumCountPairs.push_back({pair.second.newAlbumId, totalCount});
+    }
+ 
+    if (albumCountPairs.empty()) {
+        return;
+    }
+
+    // 使用 CASE WHEN 批量更新SQL，每批处理1000条记录
+    const int32_t BATCH_SIZE = 1000;
+    for (size_t i = 0; i < albumCountPairs.size(); i += BATCH_SIZE) {
+        auto batchBegin = albumCountPairs.begin() + i;
+        auto batchEnd = (i + BATCH_SIZE < albumCountPairs.size()) ?
+                        (albumCountPairs.begin() + i + BATCH_SIZE) : albumCountPairs.end();
+ 
+        // 构建 CASE WHEN 批量更新SQL，更新 AnalysisAlbum 表
+        std::string updateSql = "UPDATE AnalysisAlbum SET count = CASE album_id ";
+        std::string albumIdsStr;
+        for (auto it = batchBegin; it != batchEnd; ++it) {
+            updateSql += "WHEN " + std::to_string(it->first) + " THEN " + std::to_string(it->second) + " ";
+            if (it != batchBegin) {
+                albumIdsStr += ",";
+            }
+            albumIdsStr += std::to_string(it->first);
+        }
+        updateSql += "END WHERE album_id IN (" + albumIdsStr + ")";
+ 
+        int32_t ret = rdbStore->ExecuteSql(updateSql);
+        if (ret != NativeRdb::E_OK) {
+            MEDIA_ERR_LOG("Failed to update album count, ret: %{public}d", ret);
+        }
+    }
+    MEDIA_INFO_LOG("UpdateAlbumCountFromDuplicateInfo updated %{public}zu albums",
+        albumCountPairs.size());
+}
+ 
+// 根据 fileId 查询新机 Photos 表，构建该资产的 coverUri
+static std::string QueryPhotoUriById(const std::shared_ptr<MediaLibraryRdbStore> &rdbStore,
+    const std::string &fileId)
+{
+    if (fileId.empty()) {
+        return "";
+    }
+    RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_ID, fileId);
+    auto resultSet = rdbStore->Query(predicates, {
+        MediaColumn::MEDIA_FILE_PATH, MediaColumn::MEDIA_NAME
+    });
+    if (resultSet == nullptr || resultSet->GoToNextRow() != NativeRdb::E_OK) {
+        if (resultSet != nullptr) {
+            resultSet->Close();
+        }
+        return "";
+    }
+    std::string filePath = GetStringValFromColumn(resultSet, MediaColumn::MEDIA_FILE_PATH);
+    std::string displayName = GetStringValFromColumn(resultSet, MediaColumn::MEDIA_NAME);
+    resultSet->Close();
+    std::string extraUri = MediaFileUtils::GetExtraUri(displayName, filePath);
+    return MediaFileUtils::GetUriByExtrConditions(PhotoColumn::PHOTO_URI_PREFIX, fileId, extraUri);
+}
+ 
+// 针对单个相册重新选择封面的简化实现，只复用封面查询逻辑
+static void UpdateOneAnalysisAlbumCover(const std::shared_ptr<MediaLibraryRdbStore> &rdbStore,
+    int32_t albumId)
+{
+    // 查询相册信息和 subtype
+    RdbPredicates predicates(ANALYSIS_ALBUM_TABLE);
+    predicates.EqualTo(PhotoAlbumColumns::ALBUM_ID, std::to_string(albumId));
+    auto resultSet = rdbStore->Query(predicates, {
+        PhotoAlbumColumns::ALBUM_ID,
+        PhotoAlbumColumns::ALBUM_SUBTYPE,
+        PhotoAlbumColumns::ALBUM_NAME,
+        PhotoAlbumColumns::ALBUM_COVER_URI
+    });
+ 
+    if (resultSet == nullptr) {
+        MEDIA_ERR_LOG("Failed to query album %{public}d for cover re-select", albumId);
+        return;
+    }
+ 
+    if (resultSet->GoToNextRow() != NativeRdb::E_OK) {
+        resultSet->Close();
+        return;
+    }
+ 
+    int32_t albumSubtype = GetIntValFromColumn(resultSet, PhotoAlbumColumns::ALBUM_SUBTYPE);
+    std::string albumName = GetStringValFromColumn(resultSet, PhotoAlbumColumns::ALBUM_NAME);
+    std::string oldCoverUri = GetStringValFromColumn(resultSet, PhotoAlbumColumns::ALBUM_COVER_URI);
+    resultSet->Close();
+ 
+    // 根据 subtype 选择不同的封面查询函数
+    std::string newCoverUri;
+    auto subtype = static_cast<PhotoAlbumSubType>(albumSubtype);
+ 
+    if (subtype == PhotoAlbumSubType::PORTRAIT || subtype == PhotoAlbumSubType::GROUP_PHOTO) {
+        // PORTRAIT 和 GROUP_PHOTO 使用 QueryPortraitAlbumCover 查询封面
+        auto coverResult = MediaLibraryRdbUtils::QueryPortraitAlbumCover(rdbStore, std::to_string(albumId));
+        if (coverResult != nullptr) {
+            newCoverUri = MediaLibraryRdbUtils::GetCover(coverResult);
+            coverResult->Close();
+        }
+    } else {
+        // 其他智慧相册（地理位置、拍摄时间等）使用通用的封面查询逻辑
+        UpdateAlbumData data;
+        data.albumId = albumId;
+        data.albumSubtype = albumSubtype;
+        data.albumName = albumName;
+        data.hasChanged = false;
+ 
+        std::vector<std::string> columns = {
+            CONST_MEDIA_COLUMN_COUNT_1, PhotoColumn::MEDIA_ID,
+            PhotoColumn::MEDIA_FILE_PATH, PhotoColumn::MEDIA_NAME,
+            PhotoColumn::PHOTO_HIDDEN_TIME,
+            PhotoColumn::MEDIA_DATE_ADDED,
+            PhotoColumn::MEDIA_DATE_TAKEN
+        };
+ 
+        RdbPredicates coverPredicates(PhotoColumn::PHOTOS_TABLE);
+        MediaLibraryRdbUtils::GetAlbumCountAndCoverPredicates(data, coverPredicates, false, true);
+        MediaLibraryRdbUtils::DetermineQueryOrder(coverPredicates, data, false, columns);
+        coverPredicates.Limit(1);
+ 
+        auto coverResult = QueryGoToFirst(rdbStore, coverPredicates, columns);
+        if (coverResult != nullptr) {
+            newCoverUri = MediaLibraryRdbUtils::GetCover(coverResult);
+            coverResult->Close();
+        }
+    }
+ 
+    // 如果获取到新封面，更新到数据库
+    if (!newCoverUri.empty()) {
+        const std::string updateSql = "UPDATE AnalysisAlbum SET cover_uri = '" + newCoverUri +
+            "' WHERE album_id = " + std::to_string(albumId);
+        int32_t ret = rdbStore->ExecuteSql(updateSql);
+        if (ret != NativeRdb::E_OK) {
+            MEDIA_ERR_LOG("Failed to update cover for album %{public}d, ret: %{public}d", albumId, ret);
+        } else {
+            MEDIA_INFO_LOG("Successfully re-selected cover for album %{public}d, new cover: %{public}s",
+                albumId, newCoverUri.c_str());
+        }
+    } else {
+        MEDIA_WARN_LOG("Failed to get new cover for album %{public}d", albumId);
+    }
+}
+ 
+void MediaLibraryRdbUtils::UpdateAnalysisAlbumCoverFromDuplicateInfo(
+    std::shared_ptr<MediaLibraryRdbStore> rdbStore,
+    const std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap)
+{
+    if (rdbStore == nullptr) {
+        MEDIA_ERR_LOG("Failed to get rdbstore, try again!");
+        rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+        CHECK_AND_RETURN_LOG(rdbStore != nullptr,
+            "Fatal error! Failed to get rdbstore, new cloud data is not processed!!");
+    }
+ 
+    if (albumDuplicateInfoMap.empty()) {
+        return;
+    }
+ 
+    // 构建需要刷新封面的相册列表：newAlbumId -> oldCoverUri
+    // 刷新条件：isSame == true && 旧机封面是用户手工设置的 && 新机封面不是用户手工设置的
+    std::vector<std::tuple<int32_t, std::string, int32_t>> albumsToUpdate;
+    std::vector<int32_t> albumsNeedReSelect; // 需要重新选择封面的相册 ID 列表
+ 
+    // 注意：albumDuplicateInfoMap 的 key 是 oldAlbumId，刷新新机库需使用 albumInfo.newAlbumId
+    for (const auto &pair : albumDuplicateInfoMap) {
+        const auto &albumInfo = pair.second;
+        int32_t newAlbumId = albumInfo.newAlbumId;
+        const auto subtype = static_cast<PhotoAlbumSubType>(pair.second.albumSubtype);
+        // 检查新机封面资产 fileId 是否有效
+        if (albumInfo.newCoverId == 0) {
+            // 新机封面 fileId 无效（克隆失败或未匹配），需要重新选择
+            albumsNeedReSelect.push_back(newAlbumId);
+            continue;
+        }
+
+        std::string coverId = std::to_string(albumInfo.newCoverId);
+        bool isCoverValid = IsCoverValid(rdbStore, std::to_string(newAlbumId), coverId, subtype);
+
+        if (albumInfo.isSame) {
+            // 新旧机重复相册：判断刷新条件是旧机封面是用户手工设置的 && 新机封面不是
+            if ((albumInfo.oldIsCoverSatisfied && !albumInfo.newIsCoverSatisfied) || albumInfo.newAlbumCount == 0) {
+                if (isCoverValid) {
+                    // 封面可用，用新机 fileId 构建新 coverUri
+                    std::string newCoverUri = QueryPhotoUriById(rdbStore, coverId);
+                    if (!newCoverUri.empty()) {
+                        albumsToUpdate.push_back({newAlbumId, newCoverUri, albumInfo.oldIsCoverSatisfiedVal});
+                    } else {
+                        MEDIA_WARN_LOG("Failed to query new cover uri for album %{public}d, need re-select",
+                            newAlbumId);
+                        albumsNeedReSelect.push_back(newAlbumId);
+                    }
+                } else {
+                    // 封面不可用（重复资产在新机不可见，或克隆失败），需要重新选择
+                    MEDIA_INFO_LOG("Cover asset %{public}s is not valid for album %{public}d, need re-select",
+                        coverId.c_str(), newAlbumId);
+                    albumsNeedReSelect.push_back(newAlbumId);
+                }
+            }
+        } else {
+            // 仅旧机有相册（非重复）：用旧机封面 fileId 映射到新机后设置封面
+            if (isCoverValid) {
+                std::string newCoverUri = QueryPhotoUriById(rdbStore, coverId);
+                if (!newCoverUri.empty()) {
+                    albumsToUpdate.push_back({newAlbumId, newCoverUri, albumInfo.oldIsCoverSatisfiedVal});
+                } else {
+                    MEDIA_WARN_LOG("Failed to query new cover uri for only-old album %{public}d, need re-select",
+                        newAlbumId);
+                    albumsNeedReSelect.push_back(newAlbumId);
+                }
+            } else {
+                MEDIA_INFO_LOG("Cover asset %{public}s is not valid for only-old album %{public}d, need re-select",
+                    coverId.c_str(), newAlbumId);
+                albumsNeedReSelect.push_back(newAlbumId);
+            }
+        }
+    }
+ 
+    // 批量更新可直接使用旧封面的相册
+    if (!albumsToUpdate.empty()) {
+        const int32_t BATCH_SIZE = 100;
+        for (size_t i = 0; i < albumsToUpdate.size(); i += BATCH_SIZE) {
+            auto batchBegin = albumsToUpdate.begin() + i;
+            auto batchEnd = (i + BATCH_SIZE < albumsToUpdate.size()) ?
+                            (albumsToUpdate.begin() + i + BATCH_SIZE) : albumsToUpdate.end();
+ 
+            std::string updateSql = "UPDATE AnalysisAlbum SET cover_uri = CASE album_id ";
+            std::string isCoverSatisfiedSql = ", is_cover_satisfied = CASE album_id ";
+            std::string albumIdsStr;
+            for (auto it = batchBegin; it != batchEnd; ++it) {
+                updateSql += "WHEN " + std::to_string(std::get<0>(*it)) + " THEN '" + std::get<1>(*it) + "' ";
+                isCoverSatisfiedSql += "WHEN " + std::to_string(std::get<0>(*it)) + " THEN " +
+                    std::to_string(std::get<2>(*it)) + " ";
+                if (it != batchBegin) {
+                    albumIdsStr += ",";
+                }
+                albumIdsStr += std::to_string(std::get<0>(*it));
+            }
+            updateSql += "END" + isCoverSatisfiedSql + "END WHERE album_id IN (" + albumIdsStr + ")";
+ 
+            int32_t ret = rdbStore->ExecuteSql(updateSql);
+            if (ret != NativeRdb::E_OK) {
+                MEDIA_ERR_LOG("Failed to update album cover, ret: %{public}d", ret);
+            }
+        }
+        MEDIA_INFO_LOG("UpdateAnalysisAlbumCoverFromDuplicateInfo directly updated %{public}zu albums",
+            albumsToUpdate.size());
+    }
+ 
+    // 对于需要重新选择封面的相册，调用现有刷新逻辑
+    if (!albumsNeedReSelect.empty()) {
+        MEDIA_INFO_LOG("UpdateAnalysisAlbumCoverFromDuplicateInfo need re-select cover for %{public}zu albums",
+            albumsNeedReSelect.size());
+        // 调用现有的 UpdateAnalysisAlbumInternal 逻辑重新选择封面
+        // 这里复用已有的刷新逻辑，根据 subtype 调用不同的处理函数
+        for (int32_t albumId : albumsNeedReSelect) {
+            UpdateOneAnalysisAlbumCover(rdbStore, albumId);
+        }
+    }
 }
 } // namespace OHOS::Media
 // LCOV_EXCL_STOP

@@ -52,6 +52,9 @@
 #include "clone_status_notify_vo.h"
 #include "thumbnail_utils.h"
 #include "userfile_manager_types.h"
+#include "backup_const_column.h"
+#include "result_set_utils.h"
+#include <functional>
 
 #ifdef CLOUD_SYNC_MANAGER
 #include "cloud_sync_manager.h"
@@ -2417,8 +2420,7 @@ void BaseRestore::UpdateDatabase()
     GetUpdateTotalCount();
     MEDIA_INFO_LOG("Start update all albums");
     ExecuteAnalyzeInDatabase(mediaLibraryRdb_);
-    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-    MediaLibraryRdbUtils::UpdateAllAlbums(rdbStore);
+    DoUpdateAllAlbums();
     MEDIA_INFO_LOG("Start update unique number");
     BackupDatabaseUtils::UpdateUniqueNumber(mediaLibraryRdb_, imageNumber_, CONST_IMAGE_ASSET_TYPE);
     BackupDatabaseUtils::UpdateUniqueNumber(mediaLibraryRdb_, videoNumber_, CONST_VIDEO_ASSET_TYPE);
@@ -2428,6 +2430,12 @@ void BaseRestore::UpdateDatabase()
     updateProcessStatus_ = ProcessStatus::STOP;
     int64_t endUpdateDatabase = MediaFileUtils::UTCTimeMilliSeconds();
     MEDIA_INFO_LOG("TimeCost: UpdateDatabase cost: %{public}" PRId64, endUpdateDatabase - startUpdateDatabase);
+}
+
+void BaseRestore::DoUpdateAllAlbums()
+{
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    MediaLibraryRdbUtils::UpdateAllAlbums(rdbStore, {}, UpdateAllAlbumsData(), false);
 }
 
 void BaseRestore::UpdatePhotoAlbumDateModified(const vector<string> &albumIds, const string &tableName)
@@ -2569,6 +2577,8 @@ bool BaseRestore::ExtraCheckForCloneSameFile(FileInfo &fileInfo, PhotosDao::Phot
     fileInfo.fileIdNew = rowData.fileId;
     fileInfo.cloudPath = rowData.data;
     fileInfo.needMove = false;
+    fileInfo.dateTrashedNew = rowData.dateTrashed;
+    fileInfo.hiddenNew = rowData.hidden;
     return true;
 }
 

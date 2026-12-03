@@ -107,6 +107,7 @@ public:
     using CoverUriInfo = std::pair<std::string, std::pair<std::string, int32_t>>;
     void InheritManualCover();
     void UpdatePhotoAlbumCoverUri(vector<AlbumCoverInfo>& albumCoverInfos);
+    std::vector<FileInfo> GetRestoredFileInfos();
 protected:
     void MoveMigrateCloudFile(std::vector<FileInfo> &fileInfos, int32_t &fileMoveCount, int32_t &videoFileMoveCount,
         int32_t sceneCode) override;
@@ -379,6 +380,23 @@ protected:
     std::unordered_map<int32_t, uint32_t> scoreMaskMap_;
     int32_t preprocessErrorCode_ {E_OK};
     int32_t oldDbVersion_ {0}; // 旧机数据库的版本号
+    static constexpr size_t BATCH_SIZE = 200;
+    std::mutex albumDuplicateMutex_;
+    std::unordered_map<int32_t, int32_t> newAlbumIdToDiffMap_;
+    std::vector<std::string> smartAlbumIds_;
+    std::unordered_map<int32_t, int32_t> onlyOldAlbums_;  // albumIdOld -> albumIdNew
+ 
+    void CalculateFromAlbumDuplicateInfo(
+        std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap);
+    void ReResolveRebuiltAlbumNewIds(
+        std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap);
+    void ReResolveHighlightAlbumNewIds(
+        std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap);
+    void DoUpdateAllAlbums() override;
+    std::vector<SmartAlbumRelation> GetSmartAlbumRelations(const std::vector<FileInfo> &fileInfos);
+    SmartAlbumCompareResult FilterDuplicateSmartAlbums(const std::vector<SmartAlbumRelation> &relations);
+    void ProcessDuplicateSmartAlbums(const SmartAlbumCompareResult &compareResult,
+    const std::vector<SmartAlbumRelation> &relations);
 
 private:
     const std::string SQL_QUERY_CLASSIFY_ALBUM_EXIST = " \
@@ -389,6 +407,13 @@ private:
             album_type = ? \
         AND \
             album_subtype = ?;";
+    std::string BuildPlaceholders(size_t count);
+    std::unordered_map<int32_t, std::vector<AnalysisAlbumTbl>> QuerySmartAlbumRelations(
+    std::shared_ptr<NativeRdb::RdbStore> rdbStore, const std::unordered_set<int32_t> &fileIds);
+    std::vector<SmartAlbumRelation> BuildSmartAlbumRelations(
+        const std::vector<FileInfo> &fileInfos,
+        const std::unordered_map<int32_t, std::vector<AnalysisAlbumTbl>> &oldFileIdToAlbumsMap,
+        const std::unordered_map<int32_t, std::vector<AnalysisAlbumTbl>> &newFileIdToAlbumsMap);
 };
 
 template<typename T>
