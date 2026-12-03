@@ -9065,9 +9065,8 @@ static napi_value ParseArgsStopActiveAnalysis(
     constexpr size_t maxArgs = ARGS_ONE;
     CHECK_NULLPTR_RET(ParseActiveAnalysisCommonArgs(env, info, context, minArgs, maxArgs));
     CHECK_COND_WITH_ERR_MESSAGE(env, CheckNapiCallerPermission(PERM_WRITE_IMAGEVIDEO),
-        OHOS_PERMISSION_DENIED_CODE,
-        "The app lacks permission to write imagevideo permission. (Permission: "
-            + string(PERM_WRITE_IMAGEVIDEO + ")");
+        OHOS_PERMISSION_DENIED_CODE, "The app lacks permission to write imagevideo permission. (Permission: "
+        + string(PERM_WRITE_IMAGEVIDEO) + ")");
     CHECK_NULLPTR_RET(ParseActiveAnalysisConfig(env, context->argv[ARGS_ZERO], *context));
 
     napi_value result = nullptr;
@@ -12156,7 +12155,7 @@ napi_value MediaLibraryNapi::PhotoAccessHelperAgentCreateAssetsWithMode(napi_env
     if (ret != E_SUCCESS) {
         NapiError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE,
             "The app lacks permission to write image and video assets. (Permission: "
-            + string(PERM_SHORT_TERM_WRITE_IMAGEVIDEO + ")");
+            + string(PERM_SHORT_TERM_WRITE_IMAGEVIDEO) + ")");
         return nullptr;
     }
 
@@ -13524,7 +13523,7 @@ napi_value MediaLibraryNapi::AvailabilityUnregisterCallback(napi_env env, napi_c
         NAPI_ERR_LOG("CheckDbAvailability fail, result: %{public}d.", result);
         NapiError::ThrowErrorWithIntCode(env, OHOS_PERMISSION_DENIED_CODE,
             "The app lacks permission to access the media database. (Permission: "
-            + string(PERM_WRITE_IMAGEVIDEO + ")");
+            + string(PERM_WRITE_IMAGEVIDEO) + ")");
         return undefinedResult;
     }
 
@@ -15419,7 +15418,7 @@ napi_value MediaLibraryNapi::PhotoAccessGetSharedPhotoAssets(napi_env env, napi_
     if (access(CONST_MEDIA_DB_DIR, E_OK) != 0) {
         NapiError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE,
             "The app lacks permission to access the media database directory. (Permission: "
-            + string(PERM_WRITE_IMAGEVIDEO + ")");
+            + string(PERM_WRITE_IMAGEVIDEO) + ")");
         return nullptr;
     }
     unique_ptr<MediaLibraryAsyncContext> asyncContext =
@@ -18883,7 +18882,7 @@ napi_value MediaLibraryNapi::PhotoAccessInvokeAnalysisTool(napi_env env, napi_ca
     if (!CheckNapiCallerPermission(CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION)) {
         NapiError::ThrowErrorWithIntCode(env, OHOS_PERMISSION_DENIED_CODE,
             "The app lacks permission to control image and video analysis. (Permission: "
-            + string(CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION + ")");
+            + string(CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION) + ")");
         return nullptr;
     }
 
@@ -18907,7 +18906,7 @@ napi_value MediaLibraryNapi::PhotoAccessCancelAnalysisTool(napi_env env, napi_ca
     if (!CheckNapiCallerPermission(CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION)) {
         NapiError::ThrowErrorWithIntCode(env, OHOS_PERMISSION_DENIED_CODE,
             "The app lacks permission to control image and video analysis. (Permission: "
-            + string(CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION + ")");
+            + string(CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION) + ")");
         return nullptr;
     }
     CHECK_NULLPTR_RET(ParseArgsCancelAnalysisTool(env, info, asyncContext));

@@ -1063,7 +1063,7 @@ bool MediaAssetManagerNapi::ParseAndValidateCompositeAuxiliaryArgs(napi_env env,
         NAPI_ERR_LOG("requestCompositeAuxiliaryImageData no read permission");
         NapiError::ThrowErrorWithIntCode(env, OHOS_PERMISSION_DENIED_CODE,
             "The app lacks permission to read image and video assets. (Permission: "
-            + string(PERM_READ_IMAGEVIDEO + ")");
+            + string(PERM_READ_IMAGEVIDEO) + ")");
         return false;
     }
     asyncContext->hasReadPermission = true;

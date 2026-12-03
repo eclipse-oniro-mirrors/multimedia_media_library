@@ -131,7 +131,7 @@ napi_value MediaShareAlbumChangeRequestNapi::Constructor(napi_env env, napi_call
         OHOS_INVALID_PARAM_CODE, "Failed to parse album");
     CHECK_COND_WITH_ERR_MESSAGE(env, CheckShareAlbumCallerPermission(PERM_MANAGE_SHARE_PHOTO),
         OHOS_PERMISSION_DENIED_CODE, "The app lacks permission to manage shared photo. (Permission: "
-            + string(PERM_MANAGE_SHARE_PHOTO + ")");
+            + string(PERM_MANAGE_SHARE_PHOTO) + ")");
 
     unique_ptr<MediaShareAlbumChangeRequestNapi> obj = make_unique<MediaShareAlbumChangeRequestNapi>();
     CHECK_COND(env, obj != nullptr, JS_INNER_FAIL);

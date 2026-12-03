@@ -1299,7 +1299,7 @@ static void PhotoAccessHelperGetFaceIdExec(ani_env *env, unique_ptr<PhotoAlbumAn
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
             context->errorMsg = "The app lacks permission to get face id. (Permission: "
-            + string(PERM_READ_IMAGEVIDEO + ")";
+            + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(E_FAIL);
         }
@@ -1639,7 +1639,7 @@ static bool CheckGetAttributePermission(ani_env *env)
     if (!CheckAniCallerPermission(PERM_READ_IMAGEVIDEO)) {
         AniError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE,
             "The app lacks permission to read image and video assets. (Permission: "
-            + string(PERM_READ_IMAGEVIDEO + ")");
+            + string(PERM_READ_IMAGEVIDEO) + ")");
         return false;
     }
     return true;
