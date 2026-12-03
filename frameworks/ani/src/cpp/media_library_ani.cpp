@@ -5396,7 +5396,7 @@ ani_object MediaLibraryAni::PhotoAccessHelperAgentCreateAssetsWithMode(ani_env *
     if (ret != E_SUCCESS) {
         AniError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE, 
             "The app lacks short-term permission to write image and video assets. (Permission: "
-                + string(PERM_SHORT_TERM_WRITE_IMAGEVIDEO + ")");
+                + string(PERM_SHORT_TERM_WRITE_IMAGEVIDEO) + ")");
         return nullptr;
     }
 
