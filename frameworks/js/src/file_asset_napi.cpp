@@ -5360,7 +5360,7 @@ static void PhotoAccessHelperSetPendingExecute(napi_env env, void *data)
     if (changedRows < 0) {
         if (changedRows == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to update asset. (Permission: "
+            context->errorMsg = "The app lacks permission to update asset. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(changedRows);
@@ -5685,7 +5685,7 @@ static void PhotoAccessHelperIsEditedExecute(napi_env env, void *data)
     if (!GetEditTimeFromResultSet(finalResultSet, editTime)) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to get edit time. (Permission: "
+            context->errorMsg = "The app lacks permission to get edit time. (Permission: "
                 + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(E_FAIL);
@@ -5855,7 +5855,7 @@ static void PhotoAccessHelperRequestEditDataExecute(napi_env env, void *data)
     if (uniqueFd.Get() <= 0) {
         if (uniqueFd.Get() == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to request edit data. (Permission: "
+            context->errorMsg = "The app lacks permission to request edit data. (Permission: "
                 + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(uniqueFd.Get());
@@ -5896,7 +5896,7 @@ static void PhotoAccessHelperGetEditDataExecute(napi_env env, void *data)
     if (uniqueFd.Get() <= 0) {
         if (uniqueFd.Get() == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to request edit data. (Permission: "
+            context->errorMsg = "The app lacks permission to request edit data. (Permission: "
                 + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(uniqueFd.Get());
@@ -6080,7 +6080,7 @@ static void PhotoAccessHelperRequestSourceExecute(napi_env env, void *data)
     if (retVal <= 0) {
         if (retVal == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to request edit data. (Permission: "
+            context->errorMsg = "The app lacks permission to request edit data. (Permission: "
                 + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(retVal);
@@ -6163,7 +6163,7 @@ static void CommitEditSetError(FileAssetAsyncContext *context, int32_t ret)
     if (ret != E_SUCCESS) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to commit edit. (Permission: "
+            context->errorMsg = "The app lacks permission to commit edit. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(ret);
@@ -6212,7 +6212,7 @@ static void PhotoAccessHelperCommitEditExecute(napi_env env, void *data)
         context->SaveRealErr(realErr);
         if (fd.Get() == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to open file. (Permission: "
+            context->errorMsg = "The app lacks permission to open file. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(fd.Get());
@@ -6331,7 +6331,7 @@ static void PhotoAccessHelperRevertToOriginalExecute(napi_env env, void *data)
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to revert to original. (Permission: "
+            context->errorMsg = "The app lacks permission to revert to original. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(ret);

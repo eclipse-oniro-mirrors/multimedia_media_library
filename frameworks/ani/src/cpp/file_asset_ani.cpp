@@ -1563,7 +1563,7 @@ static void PhotoAccessHelperGetEditDataExecute(ani_env *env, std::unique_ptr<Fi
     string fileUri = context->valuesBucket.Get(CONST_MEDIA_DATA_DB_URI, isValid);
     if (!isValid) {
         context->error = OHOS_INVALID_PARAM_CODE;
-        context->errMsg = "The app lacks permission to request edit data. (Permission: "
+        context->errorMsg = "The app lacks permission to request edit data. (Permission: "
                 "ohos.permission.READ_IMAGEVIDEO)";
         return;
     }
@@ -1573,7 +1573,7 @@ static void PhotoAccessHelperGetEditDataExecute(ani_env *env, std::unique_ptr<Fi
     if (uniqueFd.Get() <= 0) {
         if (uniqueFd.Get() == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to request edit data. (Permission: "
+            context->errorMsg = "The app lacks permission to request edit data. (Permission: "
                 "ohos.permission.READ_IMAGEVIDEO)";
         } else {
             context->SaveError(uniqueFd.Get());
@@ -1989,7 +1989,7 @@ static void PhotoAccessHelperRequestSourceExecute(ani_env *env, unique_ptr<FileA
     if (retVal <= 0) {
         if (retVal == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to request edit data. (Permission: "
+            context->errorMsg = "The app lacks permission to request edit data. (Permission: "
                 "ohos.permission.READ_IMAGEVIDEO)";
         } else {
             context->SaveError(retVal);
@@ -2073,7 +2073,7 @@ static void CommitEditSetError(std::unique_ptr<FileAssetContext> &context, int32
     if (ret != E_SUCCESS) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to commit edit. (Permission: "
+            context->errorMsg = "The app lacks permission to commit edit. (Permission: "
                 "ohos.permission.WRITE_IMAGEVIDEO)";
         } else {
             context->SaveError(ret);
@@ -2120,7 +2120,7 @@ static void PhotoAccessHelperCommitEditExecute(ani_env *env, unique_ptr<FileAsse
     if (fd.Get() <= 0) {
         if (fd.Get() == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to commit edit. (Permission: "
+            context->errorMsg = "The app lacks permission to commit edit. (Permission: "
                 "ohos.permission.WRITE_IMAGEVIDEO)";
         } else {
             context->SaveError(fd.Get());
@@ -2236,7 +2236,7 @@ static void PhotoAccessHelperRevertToOriginalExecute(ani_env *env, unique_ptr<Fi
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to revert to orignial. (Permission: "
+            context->errorMsg = "The app lacks permission to revert to orignial. (Permission: "
                 "ohos.permission.WRITE_IMAGEVIDEO)";
         } else {
             context->SaveError(ret);
@@ -2740,7 +2740,7 @@ static void PhotoAccessHelperIsEditedExecute(ani_env *env, unique_ptr<FileAssetC
     if (!GetEditTimeFromResultSet(finalResultSet, editTime)) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to get editTime. (Permission: ohos.permission.READ_IMAGEVIDEO)";
+            context->errorMsg = "The app lacks permission to get editTime. (Permission: ohos.permission.READ_IMAGEVIDEO)";
         } else {
             context->SaveError(E_FAIL);
         }
@@ -2972,7 +2972,7 @@ static void PhotoAccessHelperSetPendingExecute(ani_env *env, std::unique_ptr<Fil
     if (changedRows < 0) {
         if (changedRows == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to update asset. (Permission: "
+            context->errorMsg = "The app lacks permission to update asset. (Permission: "
                 "ohos.permission.WRITE_IMAGEVIDEO)";
         } else {
             context->SaveError(changedRows);

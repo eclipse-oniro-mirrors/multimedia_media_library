@@ -7662,7 +7662,7 @@ static void SaveGalleryFormInfoExec(napi_env env, void *data, ResultNapiType typ
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to save gallery form info. (Permission: "
+            context->errorMsg = "The app lacks permission to save gallery form info. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDE) + ")";
         } else if (ret == E_GET_PRAMS_FAIL) {
             context->error = OHOS_INVALID_PARAM_CODE;
@@ -7688,7 +7688,7 @@ static void SaveFormInfoExec(napi_env env, void *data, ResultNapiType type)
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to save form info. (Permission: "
+            context->errorMsg = "The app lacks permission to save form info. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDE) + ")";
         } else if (ret == E_GET_PRAMS_FAIL) {
             context->error = OHOS_INVALID_PARAM_CODE;
@@ -7855,7 +7855,7 @@ static void UpdateGalleryFormInfoExec(napi_env env, void *data, ResultNapiType t
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to update gallery form info. (Permission: "
+            context->errorMsg = "The app lacks permission to update gallery form info. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDE) + ")";
         } else if (ret == E_GET_PRAMS_FAIL) {
             context->error = OHOS_INVALID_PARAM_CODE;
@@ -7885,7 +7885,7 @@ static void RemoveGalleryFormInfoExec(napi_env env, void *data, ResultNapiType t
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to remove form info. (Permission: "
+            context->errorMsg = "The app lacks permission to remove form info. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDE) + ")";
         } else {
             context->SaveError(ret);
@@ -7913,7 +7913,7 @@ static void RemoveFormInfoExec(napi_env env, void *data, ResultNapiType type)
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to remove form info. (Permission: "
+            context->errorMsg = "The app lacks permission to remove form info. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDE) + ")";
         } else {
             context->SaveError(ret);
@@ -8443,7 +8443,7 @@ static void GetMediaAnalysisServiceProgress(nlohmann::json& jsonObj, unordered_m
     if (errCode != E_OK) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to get label analysis process. (Permission: "
+            context->errorMsg = "The app lacks permission to get label analysis process. (Permission: "
                 + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
@@ -8479,7 +8479,7 @@ static void GetAnalysisProgress(MediaLibraryAsyncContext* context)
     if (errCode != E_OK) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to get analysis process. (Permission: "
+            context->errorMsg = "The app lacks permission to get analysis process. (Permission: "
                 + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
@@ -8605,7 +8605,7 @@ static void GetFaceAnalysisProgress(MediaLibraryAsyncContext* context)
     if (errCode != E_OK) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to get face analysis process. (Permission: "
+            context->errorMsg = "The app lacks permission to get face analysis process. (Permission: "
                 + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
@@ -8646,7 +8646,7 @@ static void GetHighlightAnalysisProgress(MediaLibraryAsyncContext* context)
     if (errCode != E_OK) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to get highlight analysis process. (Permission: "
+            context->errorMsg = "The app lacks permission to get highlight analysis process. (Permission: "
                 + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
@@ -12074,7 +12074,7 @@ static void JSStartAssetAnalysisExecute(napi_env env, void *data)
     if (errCode != E_OK) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to query media assets. (Permission: "
+            context->errorMsg = "The app lacks permission to query media assets. (Permission: "
                 + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);

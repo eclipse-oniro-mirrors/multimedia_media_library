@@ -1029,7 +1029,7 @@ static void GetShareAlbumMemberExecute(napi_env env, void *data)
         NAPI_ERR_LOG("UnifiedIPCClient().Call failed, ret=%{public}d", ret);
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to get share album member. (Permission: "
+            context->errorMsg = "The app lacks permission to get share album member. (Permission: "
                 + string(PERM_MANAGE_SHARE_PHOTO) + ")";
         } else if (ret == MEDIA_LIBRARY_INVALID_PARAMETER_ERROR) {
             context->error = MEDIA_LIBRARY_INVALID_PARAMETER_ERROR;

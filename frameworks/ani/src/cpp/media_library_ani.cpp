@@ -1042,7 +1042,7 @@ static void RemoveGalleryFormInfoExec(ani_env *env, unique_ptr<MediaLibraryAsync
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to remove gallery from info. (Permission: "
+            context->errorMsg = "The app lacks permission to remove gallery from info. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(ret);
@@ -1147,7 +1147,7 @@ static void RemoveFormInfoExec(ani_env *env, unique_ptr<MediaLibraryAsyncContext
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to remove gallery from info. (Permission: "
+            context->errorMsg = "The app lacks permission to remove gallery from info. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(ret);
@@ -4540,7 +4540,7 @@ static void PhotoAccessCreatePhotoAssetExecute(unique_ptr<MediaLibraryAsyncConte
         context->uri = outUri;
     } else if (index == E_PERMISSION_DENIED) {
         context->error = OHOS_PERMISSION_DENIED_CODE;
-        context->errMsg = "The app lacks permission to insert ext. (Permission: "
+        context->errorMsg = "The app lacks permission to insert ext. (Permission: "
             + string(PERM_WRITE_IMAGEVIDEO) + ")";
     } else {
         ANI_ERR_LOG("InsertExt fail, index: %{public}d.", index);
@@ -4847,7 +4847,7 @@ static void SaveFormInfoExec(ani_env *env, unique_ptr<MediaLibraryAsyncContext> 
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to save form info. (Permission: "
+            context->errorMsg = "The app lacks permission to save form info. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else if (ret == E_GET_PRAMS_FAIL) {
             context->error = OHOS_INVALID_PARAM_CODE;
@@ -4949,7 +4949,7 @@ static void SaveGalleryFormInfoExec(ani_env *env, unique_ptr<MediaLibraryAsyncCo
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to store form photo. (Permission: "
+            context->errorMsg = "The app lacks permission to store form photo. (Permission: "
                 + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else if (ret == E_GET_PRAMS_FAIL) {
             context->error = OHOS_INVALID_PARAM_CODE;
@@ -9868,7 +9868,7 @@ static void CanPerformDeepOptimizeSpaceExecute(ani_env *env, unique_ptr<MediaLib
         ANI_ERR_LOG("UserDefineIPCClient().Call failed, ret: %{public}d", ret);
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to query deep optimize space. (Permission: "
+            context->errorMsg = "The app lacks permission to query deep optimize space. (Permission: "
                 + string(PERM_READ_IMAGEVIDEO) + ")";
             return;
         } else {
@@ -9935,7 +9935,7 @@ static void GetDeepOptimizeSpaceExecute(ani_env *env, unique_ptr<MediaLibraryAsy
         ANI_ERR_LOG("UserDefineIPCClient().Call failed, ret: %{public}d", ret);
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to query deep optimize space. (Permission: "
+            context->errorMsg = "The app lacks permission to query deep optimize space. (Permission: "
                 + string(PERM_READ_IMAGEVIDEO) + ")";
             return;
         } else {
