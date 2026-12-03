@@ -18,6 +18,7 @@ import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { AsyncCallback, BusinessError } from '@kit.BasicServicesKit';
 import { bundleManager } from '@kit.AbilityKit';
 import { LengthMetrics, LengthUnit } from '@kit.ArkUI';
+import { deviceInfo } from 'deviceInfo';
 import { display } from @ohos.display;
 import { image } from '@multimedia.image'
 const cooperation_multi_name = ['Cooperation-multi', 'Cooperation'];
@@ -61,7 +62,8 @@ const CAPABILITY_NOT_SUPPORTED_CODE = 801;
 const PERMISSION_DENNIED = 401;
 
 function checkCarDeviceUnsupported() {
-    if (deviceinfo.deviceType === 'car') {
+    if (!deviceInfo.isPhoneOrTablet()) {
+        // 手机和平板之外的设备：PC(2in1)、TV、车机(car)等
         throw new BusinessError(CAPABILITY_NOT_SUPPORTED_MESSAGE, CAPABILITY_NOT_SUPPORTED_CODE);
     }
 }

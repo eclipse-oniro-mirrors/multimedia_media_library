@@ -29,6 +29,7 @@ let __decorate = this && this.__decorate || function (e, o, t, i) {
 const fs = requireNapi('file.fs');
 const fileUri = requireNapi('file.fileuri');
 const bundleManager = requireNapi('bundle.bundleManager');
+const deviceInfo = requireNapi('deviceInfo');
 const LengthMetrics = requireNapi('arkui.node').LengthMetrics;
 const LengthUnit = requireNapi('arkui.node').LengthUnit;
 const photoAccessHelper = requireNapi('file.photoAccessHelper');
@@ -139,7 +140,7 @@ const CAPABILITY_NOT_SUPPORTED_CODE = 801;
 const PERMISSION_DENNIED = 401;
 
 function checkCarDeviceUnsupported() {
-    if (!DeviceInfo.isPhoneOrTablet()) {
+    if (!deviceInfo.isPhoneOrTablet()) {
         // 手机和平板之外的设备：PC(2in1)、TV、车机(car)等
         throw new BusinessError(CAPABILITY_NOT_SUPPORTED_MESSAGE, CAPABILITY_NOT_SUPPORTED_CODE);
     }
