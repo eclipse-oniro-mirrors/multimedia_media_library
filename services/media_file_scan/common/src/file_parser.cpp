@@ -703,6 +703,22 @@ int32_t FileParser::UpdateAssetInDatabase()
         MEDIA_INFO_LOG("skip update shooting mode fields for cinematic video v2, fileId: %{public}d",
             fileInfo_.fileId);
     }
+    NativeRdb::ValueObject shootingModeObject;
+    if (values.GetObject(PhotoColumn::PHOTO_SHOOTING_MODE, shootingModeObject)) {
+        std::string shootingMode;
+        shootingModeObject.GetString(shootingMode);
+        NativeRdb::ValueObject shootingModeTagObject;
+        std::string shootingModeTag;
+        if (values.GetObject(PhotoColumn::PHOTO_SHOOTING_MODE_TAG, shootingModeTagObject)) {
+            shootingModeTagObject.GetString(shootingModeTag);
+        }
+        if (shootingMode.empty() && shootingModeTag.empty()) {
+            values.Delete(PhotoColumn::PHOTO_SHOOTING_MODE);
+            values.Delete(PhotoColumn::PHOTO_SHOOTING_MODE_TAG);
+            MEDIA_WARN_LOG("scanned shooting_mode is empty, skip updating shooting mode fields, fileId: %{public}d",
+                fileInfo_.fileId);
+        }
+    }
     NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
     predicates.EqualTo(MediaColumn::MEDIA_ID, fileInfo_.fileId);
     int32_t changedRows = 0;
