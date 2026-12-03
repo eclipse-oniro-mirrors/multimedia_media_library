@@ -63,6 +63,12 @@ struct CloneAssetInfo {
     bool isShareAlbumTarget {false};
     int32_t burstCoverLevel {0};
     bool isSupportCloudClone {false};
+    bool checkVisibleOnly {false};
+};
+
+struct QueryAssetsOptions {
+    bool isShareAlbumTarget {false};
+    bool checkVisibleOnly {false};
 };
 
 enum CloneCallbackType {
@@ -131,7 +137,7 @@ private:
         const CloneToAlbumReqBody &reqBody, bool isTargetShareAlbum);
     int32_t QueryAllAssetsInfo(const CloneToAlbumReqBody &reqBody,
         CloneTaskInfo &assets, uint64_t &displayTotalSize, uint64_t &actualTotalSize,
-        bool isShareAlbumTarget = false);
+        const QueryAssetsOptions &options = {});
     int32_t QueryBurstAssetInfo(CloneAssetInfo &cloneAssetInfo, uint64_t &displayTotalSize,
         uint64_t &actualTotalSize, bool isShareAlbumTarget = false);
     int32_t HandleAssetClone(const CloneAssetInfo &asset, std::string &newFileId,

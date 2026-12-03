@@ -222,6 +222,7 @@ int32_t CloneToAlbumService::QueryBurstAssetInfo(CloneAssetInfo &cloneAssetInfo,
         displayTotalSize += static_cast<uint64_t>(burstCloneAssetInfo.size);
         burstCloneAssetInfo.albumId = cloneAssetInfo.albumId;
         burstCloneAssetInfo.targetDisplayName = burstCloneAssetInfo.displayName;
+        burstCloneAssetInfo.checkVisibleOnly = cloneAssetInfo.checkVisibleOnly;
         cloneAssetInfo.burstCloneAssetList.push_back(burstCloneAssetInfo);
     } while (!resultSet->GoToNextRow());
     resultSet->Close();
@@ -249,7 +250,7 @@ static void AddEditDataSize(const CloneAssetInfo &info, bool isShareAlbumTarget,
 }
 
 int32_t CloneToAlbumService::QueryAllAssetsInfo(const CloneToAlbumReqBody &reqBody,
-    CloneTaskInfo &assets, uint64_t &displayTotalSize, uint64_t &actualTotalSize, bool isShareAlbumTarget)
+    CloneTaskInfo &assets, uint64_t &displayTotalSize, uint64_t &actualTotalSize, const QueryAssetsOptions &options)
 {
     std::unordered_set<std::string> occupiedPaths;
     for (const auto &id : reqBody.assetsArray) {
@@ -267,6 +268,7 @@ int32_t CloneToAlbumService::QueryAllAssetsInfo(const CloneToAlbumReqBody &reqBo
         info.albumSubType = reqBody.albumSubType;
         info.albumType = reqBody.albumType;
         info.requestId = reqBody.requestId;
+        info.checkVisibleOnly = options.checkVisibleOnly;
         ret = CheckFileName(info, occupiedPaths);
         if (ret != E_OK) {
             MEDIA_ERR_LOG("check name error");
@@ -274,13 +276,13 @@ int32_t CloneToAlbumService::QueryAllAssetsInfo(const CloneToAlbumReqBody &reqBo
         }
         actualTotalSize += static_cast<uint64_t>(info.size);
         displayTotalSize += static_cast<uint64_t>(info.size);
-        AddEditDataSize(info, isShareAlbumTarget, actualTotalSize);
+        AddEditDataSize(info, options.isShareAlbumTarget, actualTotalSize);
         std::string thumbnailPath = GetThumbnailPathFromOrignalPath(info.filePath);
         if (stat(thumbnailPath.c_str(), &thumStatInfo) == E_OK) {
             actualTotalSize += static_cast<uint64_t>(thumStatInfo.st_size);
         }
         if (!info.burstKey.empty()) {
-            ret = QueryBurstAssetInfo(info, displayTotalSize, actualTotalSize, isShareAlbumTarget);
+            ret = QueryBurstAssetInfo(info, displayTotalSize, actualTotalSize, options.isShareAlbumTarget);
             if (ret != E_OK) {
                 MEDIA_ERR_LOG("QueryBurstAssetInfo failed, id=%{public}" PRId64, info.fileId);
                 return ret;
@@ -507,7 +509,7 @@ int32_t CloneToAlbumService::CloneToAlbum(CloneToAlbumReqBody &reqBody)
     CloneTaskInfo cloneTaskInfo;
     uint64_t totalSize = 0;
     uint64_t actualTotalSize = 0;
-    ret = QueryAllAssetsInfo(reqBody, cloneTaskInfo, totalSize, actualTotalSize);
+    ret = QueryAllAssetsInfo(reqBody, cloneTaskInfo, totalSize, actualTotalSize, {false, true});
     if (ret != E_OK) {
         CHECK_AND_RETURN_RET_LOG(ret != E_SCENE_HAS_RENAMED, E_SCENE_HAS_RENAMED, "not support rename");
         return E_SCENE_PARAM_INVALID;
@@ -1084,7 +1086,7 @@ int32_t CloneToAlbumService::CloneWithShareAlbum(CloneToAlbumReqBody &reqBody)
     CloneTaskInfo cloneTaskInfo;
     uint64_t totalSize = 0;
     uint64_t actualTotalSize = 0;
-    ret = QueryAllAssetsInfo(reqBody, cloneTaskInfo, totalSize, actualTotalSize, isTargetShareAlbum);
+    ret = QueryAllAssetsInfo(reqBody, cloneTaskInfo, totalSize, actualTotalSize, {isTargetShareAlbum, true});
     CHECK_AND_RETURN_RET_LOG(ret == E_OK || ret == E_SCENE_HAS_RENAMED, ret, "QueryAllAssetsInfo failed");
     if (ret == E_SCENE_HAS_RENAMED) {
         return E_SCENE_HAS_RENAMED;
