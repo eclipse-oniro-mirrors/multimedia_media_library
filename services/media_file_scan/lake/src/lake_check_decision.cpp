@@ -16,6 +16,7 @@
 
 #include "media_file_utils.h"
 #include "media_log.h"
+#include "medialibrary_db_const.h"
 #include "moving_photo_file_utils.h"
 #include "userfile_manager_types.h"
 
@@ -59,6 +60,11 @@ LakeRepairAction DecideLakeAction(LakeFileStatus dataPathStatus, LakeFileStatus 
     bool dataPathExists = (normalizedDataStatus != LakeFileStatus::NOT_EXIST);
     bool storagePathExists = (normalizedStoragePathStatus != LakeFileStatus::NOT_EXIST);
 
+    if (dataPathMatch && storagePathMatch) {
+        return (record.fileSourceType == static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE))
+            ? LakeRepairAction::DEDUP_KEEP_STORAGE
+            : LakeRepairAction::DEDUP_KEEP_DATA;
+    }
     if (dataPathMatch) {
         return LakeRepairAction::DEDUP_KEEP_DATA;
     }

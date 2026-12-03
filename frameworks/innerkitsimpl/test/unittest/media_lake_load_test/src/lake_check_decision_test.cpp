@@ -19,6 +19,7 @@
 
 #include "consistency_check_data_types.h"
 #include "lake_check_decision.h"
+#include "medialibrary_db_const.h"
 #include "userfile_manager_types.h"
 
 namespace OHOS {
@@ -92,11 +93,11 @@ HWTEST_F(LakeCheckDecisionTest, IsFileComplete_OthersFalse_001, TestSize.Level1)
     EXPECT_FALSE(IsFileComplete(LakeFileStatus::SIZE_MISMATCH));
 }
 
-// DecideLakeAction — dataPath priority
+// DecideLakeAction — file_source_type based
 
 /**
  * @tc.name: DecideLakeAction_DataPathMatch_KeepData_001
- * @tc.desc: dataPathMatch returns DEDUP_KEEP_DATA regardless of storagePathStatus
+ * @tc.desc: dataPathMatch (without storagePathMatch) returns DEDUP_KEEP_DATA
  * @tc.type: FUNC
  */
 HWTEST_F(LakeCheckDecisionTest, DecideLakeAction_DataPathMatch_KeepData_001, TestSize.Level1)
@@ -106,10 +107,35 @@ HWTEST_F(LakeCheckDecisionTest, DecideLakeAction_DataPathMatch_KeepData_001, Tes
         LakeFileStatus::NOT_EXIST, record)),
         static_cast<int32_t>(LakeRepairAction::DEDUP_KEEP_DATA));
     EXPECT_EQ(static_cast<int32_t>(DecideLakeAction(LakeFileStatus::SIZE_MATCH,
-        LakeFileStatus::SIZE_MATCH, record)),
-        static_cast<int32_t>(LakeRepairAction::DEDUP_KEEP_DATA));
-    EXPECT_EQ(static_cast<int32_t>(DecideLakeAction(LakeFileStatus::SIZE_MATCH,
         LakeFileStatus::SIZE_MISMATCH, record)),
+        static_cast<int32_t>(LakeRepairAction::DEDUP_KEEP_DATA));
+}
+
+/**
+ * @tc.name: DecideLakeAction_BothMatch_FstLake_KeepStorage_001
+ * @tc.desc: both match + file_source_type=MEDIA_HO_LAKE → DEDUP_KEEP_STORAGE
+ * @tc.type: FUNC
+ */
+HWTEST_F(LakeCheckDecisionTest, DecideLakeAction_BothMatch_FstLake_KeepStorage_001, TestSize.Level1)
+{
+    auto record = MakeRecord(1, "");
+    record.fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE);
+    EXPECT_EQ(static_cast<int32_t>(DecideLakeAction(LakeFileStatus::SIZE_MATCH,
+        LakeFileStatus::SIZE_MATCH, record)),
+        static_cast<int32_t>(LakeRepairAction::DEDUP_KEEP_STORAGE));
+}
+
+/**
+ * @tc.name: DecideLakeAction_BothMatch_FstMedia_KeepData_001
+ * @tc.desc: both match + file_source_type=MEDIA → DEDUP_KEEP_DATA
+ * @tc.type: FUNC
+ */
+HWTEST_F(LakeCheckDecisionTest, DecideLakeAction_BothMatch_FstMedia_KeepData_001, TestSize.Level1)
+{
+    auto record = MakeRecord(1, "");
+    record.fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA);
+    EXPECT_EQ(static_cast<int32_t>(DecideLakeAction(LakeFileStatus::SIZE_MATCH,
+        LakeFileStatus::SIZE_MATCH, record)),
         static_cast<int32_t>(LakeRepairAction::DEDUP_KEEP_DATA));
 }
 

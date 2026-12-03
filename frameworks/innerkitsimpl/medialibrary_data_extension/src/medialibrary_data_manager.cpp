@@ -111,9 +111,6 @@
 #include "medialibrary_facard_operations.h"
 #endif
 #include "medialibrary_type_const.h"
-#ifdef MEDIALIBRARY_LAKE_SUPPORT
-#include "asset_accurate_refresh.h"
-#endif
 #include "vision_db_sqls_more.h"
 #include "uuid.h"
 #include "parameters.h"
@@ -149,6 +146,7 @@
 #include "dfx_anco_manager.h"
 #include "global_scanner.h"
 #include "file_scan_utils.h"
+#include "media_lake_check.h"
 #endif
 #include "media_upgrade.h"
 #include <functional>
@@ -4428,22 +4426,12 @@ void MediaLibraryDataManager::HandleSpecialOpen(Uri &uri)
 // LCOV_EXCL_STOP
 
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
-static void ResetHideReservedPendingTask(AsyncTaskData *data)
+static void RepairHidePendingTask(AsyncTaskData *data)
 {
-    AccurateRefresh::AssetAccurateRefresh refresh;
-    RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
-    predicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, static_cast<int32_t>(TIME_PENDING_HIDE_RESERVED));
-    ValuesBucket values;
-    values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
-    int32_t changedRows = 0;
-    int32_t ret = refresh.Update(changedRows, values, predicates);
-    CHECK_AND_RETURN_LOG(ret == E_OK, "fail to reset hide reserved pending, ret: %{public}d", ret);
-    refresh.RefreshAlbum();
-    refresh.Notify();
-    MEDIA_INFO_LOG("ResetHideReservedPending, %{public}d rows updated", changedRows);
+    RepairHidePendingPhotos();
 }
 
-int32_t MediaLibraryDataManager::ResetHideReservedPending()
+int32_t MediaLibraryDataManager::RepairHidenPending()
 {
     shared_ptr<MediaLibraryAsyncWorker> asyncWorker = MediaLibraryAsyncWorker::GetInstance();
     CHECK_AND_RETURN_RET_LOG(asyncWorker != nullptr, NativeRdb::E_ERROR, "Can not get asyncWorker");
@@ -4451,12 +4439,11 @@ int32_t MediaLibraryDataManager::ResetHideReservedPending()
     AsyncTaskData* taskData = new (std::nothrow) AsyncTaskData();
     CHECK_AND_RETURN_RET_LOG(taskData != nullptr, NativeRdb::E_ERROR, "Failed to allocate new taskData");
 
-    shared_ptr<MediaLibraryAsyncTask> resetHideReservedTask = \
-        make_shared<MediaLibraryAsyncTask>(ResetHideReservedPendingTask, taskData);
-    CHECK_AND_RETURN_RET_LOG(resetHideReservedTask, NativeRdb::E_ERROR, "fail to create medialibrary async task");
-    int32_t ret = asyncWorker->AddTask(resetHideReservedTask, false);
+    shared_ptr<MediaLibraryAsyncTask> repairTask = make_shared<MediaLibraryAsyncTask>(RepairHidePendingTask, taskData);
+    CHECK_AND_RETURN_RET_LOG(repairTask, NativeRdb::E_ERROR, "fail to create medialibrary async task");
+    int32_t ret = asyncWorker->AddTask(repairTask, false);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, NativeRdb::E_ERROR,
-        "fail to add reset-hide-reserved-task to asyncWorker, ret %{public}d", ret);
+        "fail to add repair-hide-pending-task to asyncWorker, ret %{public}d", ret);
     return NativeRdb::E_OK;
 }
 #endif

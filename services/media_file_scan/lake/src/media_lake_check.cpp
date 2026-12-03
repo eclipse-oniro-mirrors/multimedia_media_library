@@ -388,23 +388,33 @@ void ClearLakeAlbum()
     MEDIA_INFO_LOG("ClearLakeAlbum succeeded, deletedRows: %{public}d", deletedRows);
 }
 
-std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileId, int32_t batchSize)
+std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileId, int32_t batchSize,
+    const std::vector<int64_t> &timePendings)
 {
     std::vector<ConsistencyCheck::PhotoRecord> records;
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, records, "GetLakePhotoRecords failed. rdbStore is nullptr");
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, records, "rdbStore is nullptr");
 
+    static const std::vector<int64_t> DEFAULT_TIME_PENDINGS = {TIME_PENDING_HIDE_IN_PROGRESS,
+        TIME_PENDING_HIDE_RESERVED, TIME_PENDING_HIDE_PROCESSING};
+    std::vector<int64_t> pendings = timePendings.empty() ? DEFAULT_TIME_PENDINGS : timePendings;
+    std::string placeholders;
+    for (size_t i = 0; i < pendings.size(); i++) {
+        placeholders += (i == 0) ? "?" : ", ?";
+    }
     std::string querySql = "SELECT file_id, storage_path, data, position, display_name, "
         "file_source_type, cloud_id, date_modified, date_taken, subtype, moving_photo_effect_mode, "
         "original_subtype, hidden, hidden_time, date_trashed, time_pending, size "
         "FROM Photos WHERE file_id > ? AND file_source_type IN (?, ?) AND storage_path IS NOT NULL AND "
-        "storage_path <> '' AND position IN (?, ?) AND time_pending IN (?, ?) AND sync_status = 0 AND "
-        "clean_flag = 0 AND is_temp = 0 ORDER BY file_id LIMIT ?";
+        "storage_path <> '' AND position IN (?, ?) AND time_pending IN (" + placeholders +
+        ") AND sync_status = 0 AND clean_flag = 0 AND is_temp = 0 ORDER BY file_id LIMIT ?";
     std::vector<NativeRdb::ValueObject> args = {lastFileId,
         static_cast<int32_t>(FileSourceType::MEDIA), static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE),
-        static_cast<int32_t>(PhotoPositionType::LOCAL), static_cast<int32_t>(PhotoPositionType::LOCAL_AND_CLOUD),
-        static_cast<int32_t>(TIME_PENDING_HIDE_IN_PROGRESS), static_cast<int32_t>(TIME_PENDING_HIDE_RESERVED),
-        batchSize};
+        static_cast<int32_t>(PhotoPositionType::LOCAL), static_cast<int32_t>(PhotoPositionType::LOCAL_AND_CLOUD)};
+    for (auto tp : pendings) {
+        args.push_back(NativeRdb::ValueObject(static_cast<int32_t>(tp)));
+    }
+    args.push_back(batchSize);
     auto resultSet = rdbStore->QueryByStep(querySql, args);
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, records, "GetLakePhotoRecords failed. resultSet is nullptr");
     while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
@@ -601,5 +611,41 @@ int32_t RepairLakePhoto(AssetAccurateRefresh &assetRefresh, const ConsistencyChe
     CHECK_AND_RETURN_RET(ret == E_OK && action != LakeRepairAction::NONE, ret);
     AuditLakePhotoAction(record, action);
     return ret;
+}
+
+void RepairLakePhotos(AssetAccurateRefresh &assetRefresh, const std::vector<int64_t> &timePendings)
+{
+    constexpr int32_t BATCH_SIZE = 100;
+    int32_t lastFileId = 0;
+    std::vector<ConsistencyCheck::PhotoRecord> records;
+    do {
+        records = GetLakePhotoRecords(lastFileId, BATCH_SIZE, timePendings);
+        for (const auto &record : records) {
+            lastFileId = record.fileId;
+            RepairLakePhoto(assetRefresh, record);
+        }
+        assetRefresh.RefreshAlbum();
+        assetRefresh.Notify();
+    } while (records.size() == BATCH_SIZE);
+}
+
+void ResetLakeHideReservedPhotos(AssetAccurateRefresh &assetRefresh)
+{
+    NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, static_cast<int32_t>(TIME_PENDING_HIDE_RESERVED));
+    NativeRdb::ValuesBucket values;
+    values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
+    int32_t changedRows = 0;
+    int32_t ret = assetRefresh.Update(changedRows, values, predicates);
+    MEDIA_INFO_LOG("ResetLakeHideReservedPhotos, ret: %{public}d, changedRows: %{public}d", ret, changedRows);
+    assetRefresh.RefreshAlbum();
+    assetRefresh.Notify();
+}
+
+void RepairHidePendingPhotos()
+{
+    AssetAccurateRefresh refresh;
+    ResetLakeHideReservedPhotos(refresh);
+    RepairLakePhotos(refresh, {static_cast<int64_t>(TIME_PENDING_HIDE_PROCESSING)});
 }
 }

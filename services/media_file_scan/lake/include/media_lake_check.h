@@ -34,8 +34,13 @@ void ClearLakeAlbum();
 bool MediaInLakeNeedCheck();
 void MediaInLakeSetCheckFinish();
 
-std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileId, int32_t batchSize);
+std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileId, int32_t batchSize,
+    const std::vector<int64_t> &timePendings = {});
 int32_t RepairLakePhoto(AccurateRefresh::AssetAccurateRefresh &assetRefresh,
     const ConsistencyCheck::PhotoRecord &record);
+void RepairLakePhotos(AccurateRefresh::AssetAccurateRefresh &assetRefresh,
+    const std::vector<int64_t> &timePendings = {});
+void ResetLakeHideReservedPhotos(AccurateRefresh::AssetAccurateRefresh &assetRefresh);
+void RepairHidePendingPhotos();
 }
 #endif // MEDIA_LAKE_CHECK_H
