@@ -80,10 +80,6 @@ int32_t ReadCoverTime(const std::string &videoPath, float &coverTime)
 
 void RefreshVideoIfNeeded(const std::string &videoPath, double offsetMs)
 {
-    if (!MediaPureFileUtils::IsFileExists(videoPath)) {
-        MEDIA_INFO_LOG("Moving photo video not exist, skip: %{private}s", videoPath.c_str());
-        return;
-    }
     float oldCoverTime = 0.0f;
     int32_t ret = ReadCoverTime(videoPath, oldCoverTime);
     if (ret != E_OK) {

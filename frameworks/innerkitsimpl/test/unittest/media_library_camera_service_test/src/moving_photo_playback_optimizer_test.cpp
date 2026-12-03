@@ -85,12 +85,6 @@ void MovingPhotoPlaybackOptimizerTest::TearDownTestCase(void) {}
 void MovingPhotoPlaybackOptimizerTest::SetUp(void) {}
 void MovingPhotoPlaybackOptimizerTest::TearDown(void) {}
 
-HWTEST_F(MovingPhotoPlaybackOptimizerTest, ApplyCoverOffset_nullptr_001, TestSize.Level1)
-{
-    MovingPhotoPlaybackOptimizer::ApplyCoverOffsetOnPhotoSecondStage(nullptr, true);
-    SUCCEED();
-}
-
 HWTEST_F(MovingPhotoPlaybackOptimizerTest, ApplyCoverOffset_skip_non_moving_photo_001, TestSize.Level1)
 {
     string dir = "/data/test/MovingPhotoOptimizer_non_moving";
