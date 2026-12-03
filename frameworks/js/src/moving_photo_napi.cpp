@@ -1271,7 +1271,7 @@ static void IsMovingPhotoVideoReady(MovingPhotoAsyncContext *context)
     if (errCode == E_PERMISSION_DENIED) {
         context->error = OHOS_PERMISSION_DENIED_CODE;
         context->errMsg = "The app lacks permission to query moving photo video ready. (Permission: "
-            + string(PERM_READ_IMAGEVIDE) + ")";
+            + string(PERM_READ_IMAGEVIDEO) + ")";
         return;
     }
     if ((resultSet == nullptr) || (resultSet->GoToFirstRow() != NativeRdb::E_OK)) {

@@ -942,7 +942,7 @@ static void PhotoAccessHelperGetFaceIdExec(napi_env env, void *data)
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
             context->errMsg = "The app lacks permission to query photo album. (Permission: "
-                + string(PERM_READ_IMAGEVIDE) + ")";
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(E_FAIL);
         }

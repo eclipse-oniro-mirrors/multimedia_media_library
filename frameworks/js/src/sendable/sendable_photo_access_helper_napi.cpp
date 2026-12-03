@@ -687,7 +687,7 @@ static void JSGetPhotoAlbumsExecute(napi_env env, void *data)
             if (context->hiddenOnly || context->hiddenAlbumFetchMode == ASSETS_MODE) {
                 context->error = OHOS_PERMISSION_DENIED_CODE;
                 context->errMsg = "The app lacks permission to query photo access helper. (Permission: "
-                    + string(PERM_READ_IMAGEVIDE) + ")";
+                    + string(PERM_READ_IMAGEVIDEO) + ")";
             } else {
                 context->SaveError(E_HAS_DB_ERROR);
             }

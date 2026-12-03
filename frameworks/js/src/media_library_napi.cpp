@@ -8444,7 +8444,7 @@ static void GetMediaAnalysisServiceProgress(nlohmann::json& jsonObj, unordered_m
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
             context->errMsg = "The app lacks permission to get label analysis process. (Permission: "
-                + string(PERM_READ_IMAGEVIDE) + ")";
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
         }
@@ -8480,7 +8480,7 @@ static void GetAnalysisProgress(MediaLibraryAsyncContext* context)
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
             context->errMsg = "The app lacks permission to get analysis process. (Permission: "
-                + string(PERM_READ_IMAGEVIDE) + ")";
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
         }
@@ -8606,7 +8606,7 @@ static void GetFaceAnalysisProgress(MediaLibraryAsyncContext* context)
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
             context->errMsg = "The app lacks permission to get face analysis process. (Permission: "
-                + string(PERM_READ_IMAGEVIDE) + ")";
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
         }
@@ -8647,7 +8647,7 @@ static void GetHighlightAnalysisProgress(MediaLibraryAsyncContext* context)
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
             context->errMsg = "The app lacks permission to get highlight analysis process. (Permission: "
-                + string(PERM_READ_IMAGEVIDE) + ")";
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
         }
@@ -12075,7 +12075,7 @@ static void JSStartAssetAnalysisExecute(napi_env env, void *data)
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
             context->errMsg = "The app lacks permission to query media assets. (Permission: "
-                + string(PERM_READ_IMAGEVIDE) + ")";
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
         }
@@ -12462,7 +12462,7 @@ static void PhotoAccessQueryExecute(napi_env env, void *data)
     if (context->queryRet == nullptr) {
         context->error = OHOS_PERMISSION_DENIED_CODE;
         context->errorMsg = "The app lacks permission to query media assets. (Permission: "
-                + string(PERM_READ_IMAGEVIDE) + ")";
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         return;
     }
     int count = -1;

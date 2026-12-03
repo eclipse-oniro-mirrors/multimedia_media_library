@@ -1966,8 +1966,8 @@ static void PhotoAccessHelperGetFaceIdExec(napi_env env, void *data)
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to get face id. (Permission: "
-                + string(PERM_READ_IMAGEVIDE) + ")";
+            context->errorMsg = "The app lacks permission to get face id. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(E_FAIL);
         }
@@ -2137,8 +2137,8 @@ static void JSPhotoAccessGetSelectedPhotoAssetsExecute(napi_env env, void *data)
     if (errCode < 0) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to query fusion assets info. (Permission: "
-                + string(PERM_READ_IMAGEVIDE) + ")";
+            context->errorMsg = "The app lacks permission to query fusion assets info. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->error = MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR;
         }
@@ -2195,8 +2195,8 @@ static void PhotoAccessGetFusionAssetsInfoExec(napi_env env, void *data)
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
-            context->errMsg = "The app lacks permission to get selected assets. (Permission: "
-                + string(PERM_READ_IMAGEVIDE) + ")";
+            context->errorMsg = "The app lacks permission to get selected assets. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->error = MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR;
         }
@@ -2429,7 +2429,7 @@ static bool CheckGetAttributePermission(napi_env env)
     if (!CheckAlbumChangeRequestCallerPermission(PERM_READ_IMAGEVIDEO)) {
         NapiError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE,
             "The app lacks permission to read image and video assets. (Permission: "
-            + string(PERM_READ_IMAGEVIDE) + ")");
+            + string(PERM_READ_IMAGEVIDEO) + ")");
         return false;
     }
     return true;
