@@ -37,6 +37,7 @@ ohos_unittest("media_lake_file_monitor_test") {
   cflags = [ "-fno-access-control" ]
  
   media_lake_scanner_source = [
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_check_decision.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_check_scenario.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_file_operations.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_file_parser.cpp",

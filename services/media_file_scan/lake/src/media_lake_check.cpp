@@ -29,6 +29,7 @@
 #include "check_scene.h"
 #include "dfx_utils.h"
 #include "file_scan_utils.h"
+#include "lake_check_decision.h"
 #include "media_column.h"
 #include "media_log.h"
 #include "media_file_utils.h"

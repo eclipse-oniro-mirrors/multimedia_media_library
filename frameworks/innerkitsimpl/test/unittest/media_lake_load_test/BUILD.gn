@@ -30,6 +30,7 @@ ohos_unittest("media_lake_load_test") {
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/task_coordinator",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/file_manager/include",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/include",
+    "${MEDIALIB_INTERFACES_PATH}/inner_api/media_library_helper/include", // TODO NECESSARY?
   ]
 
   cflags = [ "-fno-access-control" ]
@@ -76,6 +77,7 @@ ohos_unittest("media_lake_load_test") {
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/file_manager_scan_rule_config.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/lake_scan_rule_config.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/dir_scan_anomaly_helper.cpp",
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/task_coordinator.cpp",
   ]
   media_file_monitor_source = [
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_monitor/common/src/file_monitor_wrapper.cpp",
@@ -112,6 +114,7 @@ ohos_unittest("media_lake_load_test") {
     "./src/consistency_check_data_types_test.cpp",
     "./src/folder_scanner_utils_test.cpp",
     "./src/scan_rule_config_test.cpp",
+    "./src/task_coordinator_test.cpp",
     "../medialibrary_unittest_utils/src/medialibrary_unittest_utils.cpp",
     "${MEDIALIB_SERVICES_PATH}/media_dfx/src/dfx_anco_manager.cpp",
     "${MEDIALIB_SERVICES_PATH}/media_dfx/src/dfx_reporter.cpp",

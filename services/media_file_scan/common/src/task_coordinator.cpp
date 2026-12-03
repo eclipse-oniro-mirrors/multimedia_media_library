@@ -14,6 +14,8 @@
  */
 #include "task_coordinator.h"
 
+#include <cinttypes>
+
 #include "media_log.h"
 #include "media_time_utils.h"
 

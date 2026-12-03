@@ -19,6 +19,7 @@
 
 #include "consistency_check_data_types.h"
 #include "lake_check_decision.h"
+#include "userfile_manager_types.h"
 
 namespace OHOS {
 namespace Media {
