@@ -28,6 +28,8 @@ import application from '@ohos.app.ability.application'
 import { Context, UIContext } from '@ohos.arkui.UIContext';
 import { resourceManager } from '@kit.LocalizationKit';
 import { RecordData } from '@ohos.base';
+import deviceInfo from '@ohos.deviceInfo';
+import image from '@ohos.multimedia.image';
 
 const PHOTO_VIEW_MIME_TYPE_MAP = new Map<string, string>([
     ['*/*', 'FILTER_MEDIA_TYPE_ALL'],
@@ -44,14 +46,68 @@ const ILLEGAL_SCENARIO_CALL_ERROR_MESSAGE =
   'Invalid call context. Possible causes:' +
   '  1. The API is called outside the photo browsing scenario.' +
   '  2. The API is called when isMovingPhotoBadgeShown is already set to true.';
+const ENTER_SEARCH_INVALID_CALL_CONTEXT_MESSAGE =
+  'Invalid call context. That is, one of the following conditions is met:' +
+  '     1. The picker is not ready (onPickerControllerReady has not been invoked).' +
+  '     2. The search UI is rendered by the picker itself (that is, `isSearchSupported` is set to `true`).' +
+  '     3. The picker is in the photo browsing view.';
+const SEARCH_EMPTY_INFO_MESSAGE =
+  'Scene parameter check failed: empty search info or invalid entity id.';
+const SEARCH_NOT_IN_SEARCH_STATE_MESSAGE = 'Invalid call context: the picker is not in the search state.';
+const CAPABILITY_NOT_SUPPORTED_MESSAGE =
+  'Capability not supported. Possible causes:' +
+  ' 1. The hardware does not support the capability.' +
+  ' 2. The chip does not support the capability.' +
+  ' 3. A dependent service feature is not supported.';
 const PARAMETERS_VALIDATE_FAILED_CODE = 23800151;
 const ILLEGAL_SCENARIO_CALL_ERROR_CODE = 23800202;
+const CAPABILITY_NOT_SUPPORTED_CODE = 801;
 const MAX_BADGE_CONFIG_SIZE = 200000;
 const BATCH_BADGE_CONFIG_SIZE = 1000;
 const BATCH_PRESELECTED_INFOS = 200;
 
 function checkValueRetUndefined<T>(value: Object | undefined | null): T | undefined {
   return (value !== undefined && value !== null) ? (value as T) : undefined;
+}
+
+function checkCarDeviceUnsupported(): void {
+  if (deviceInfo.deviceType !== 'phone' && deviceInfo.deviceType !== 'tablet') {
+    // 手机和平板之外的设备：PC(2in1)、TV、车机(car)等
+    throw new BusinessError(CAPABILITY_NOT_SUPPORTED_CODE, CAPABILITY_NOT_SUPPORTED_MESSAGE);
+  }
+}
+
+function isValidSearchInfo(searchInfo: Object | undefined | null, validSmartEntityIds?: Set<number>): boolean {
+  if (searchInfo === undefined || searchInfo === null) {
+    return false;
+  }
+  if (typeof searchInfo === 'object') {
+    let searchInfoObj: SearchInfo = searchInfo as SearchInfo;
+    const text: string | undefined = searchInfoObj.text;
+    const ids: number[] | undefined = searchInfoObj.smartEntityIds;
+    const hasText: boolean = typeof text === 'string' && text.trim().length > 0;
+    const idsProvided: boolean = ids !== undefined && ids !== null;
+    const idsValid: boolean = Array.isArray(ids) && ids.length > 0;
+    if (idsProvided && !idsValid) {
+      return false;
+    }
+    if (!hasText && !idsValid) {
+      return false;
+    }
+    if (hasText && /[\x00-\x1f\x7f]/.test(text!)) {
+      return false;
+    }
+    if (idsValid) {
+      if (ids!.some((id: number) => typeof id !== 'number' || !Number.isInteger(id))) {
+        return false;
+      }
+      if (validSmartEntityIds && ids!.some((id: number) => !validSmartEntityIds.has(id))) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
 }
 
 class LengthUnitUtils {
@@ -114,6 +170,7 @@ export class PickerController {
   private saveCallbackPromises: Map<number, Object> = new Map<number, Object>();
   private completedPromises: Map<number, Object> = new Map<number, Object>();
   public browserPropsRegistry?: () => BrowserProps;
+  public pickerStateContextRegistry?: () => PickerStateContext;
 
   setData(type: DataType, data: Object): void {
     if (data === undefined) {
@@ -360,6 +417,53 @@ export class PickerController {
     });
   }
 
+  async enterSearchPage(): Promise<void> {
+    checkCarDeviceUnsupported();
+    let ctx: PickerStateContext = this.pickerStateContextRegistry ? this.pickerStateContextRegistry!() :
+      new PickerStateContext();
+    if (ctx.pickerState === PickerState.SEARCH || !ctx.isPickerReady || ctx.isPhotoBrowserShow) {
+      throw new BusinessError(ILLEGAL_SCENARIO_CALL_ERROR_CODE, ENTER_SEARCH_INVALID_CALL_CONTEXT_MESSAGE);
+    }
+    this.data = new Map<string, Object>([['ENTER_SEARCH', '']]);
+    console.info('PhotoPickerComponent ENTER_SEARCH');
+  }
+
+  async exitSearchPage(): Promise<void> {
+    checkCarDeviceUnsupported();
+    let ctx: PickerStateContext = this.pickerStateContextRegistry ? this.pickerStateContextRegistry!() :
+      new PickerStateContext();
+    if (ctx.pickerState !== PickerState.SEARCH) {
+      throw new BusinessError(ILLEGAL_SCENARIO_CALL_ERROR_CODE, SEARCH_NOT_IN_SEARCH_STATE_MESSAGE);
+    }
+    this.data = new Map<string, Object>([['EXIT_SEARCH', '']]);
+    console.info('PhotoPickerComponent EXIT_SEARCH');
+  }
+
+  async navigateBackInSearchPage(): Promise<void> {
+    checkCarDeviceUnsupported();
+    let ctx: PickerStateContext = this.pickerStateContextRegistry ? this.pickerStateContextRegistry!() :
+      new PickerStateContext();
+    if (ctx.pickerState !== PickerState.SEARCH) {
+      throw new BusinessError(ILLEGAL_SCENARIO_CALL_ERROR_CODE, SEARCH_NOT_IN_SEARCH_STATE_MESSAGE);
+    }
+    this.data = new Map<string, Object>([['BACK_IN_SEARCH', '']]);
+    console.info('PhotoPickerComponent BACK_IN_SEARCH');
+  }
+
+  async search(searchInfo: SearchInfo): Promise<void> {
+    checkCarDeviceUnsupported();
+    let ctx: PickerStateContext = this.pickerStateContextRegistry ? this.pickerStateContextRegistry!() :
+      new PickerStateContext();
+    if (ctx.pickerState !== PickerState.SEARCH) {
+      throw new BusinessError(ILLEGAL_SCENARIO_CALL_ERROR_CODE, SEARCH_NOT_IN_SEARCH_STATE_MESSAGE);
+    }
+    if (!isValidSearchInfo(searchInfo, ctx.validSmartEntityIds)) {
+      throw new BusinessError(PARAMETERS_VALIDATE_FAILED_CODE, SEARCH_EMPTY_INFO_MESSAGE);
+    }
+    this.data = new Map<string, Object>([['SEARCH', searchInfo]]);
+    console.info('PhotoPickerComponent SEARCH');
+  }
+
   actionCreateCallback(grantUri: string, date: number, code: int, message: string): void {
     if (this.createCallbackMap.has(date)) {
       let callback = this.createCallbackMap.get(date) as ((grantUri: string, code: int, message: string) => void);
@@ -514,6 +618,13 @@ export class BrowserProps {
   public isMovingPhotoBadgeShownValid: boolean = false;
 }
 
+export class PickerStateContext {
+  public pickerState: PickerState = PickerState.DEFAULT;
+  public isPhotoBrowserShow: boolean = false;
+  public isPickerReady: boolean = false;
+  public validSmartEntityIds: Set<number> = new Set<number>();
+}
+
 export class PreselectedInfo {
   public uri: string = '';
   public preselectablePickerIndex?: int;
@@ -539,6 +650,21 @@ export class CompletedResult {
   public photoUris: string[] = [];
   public contextRecoveryInfo?: photoAccessHelper.ContextRecoveryInfo;
   public movingPhotoBadgeStates: photoAccessHelper.MovingPhotoBadgeStateType[] = [];
+}
+
+export class SearchInfo {
+  public text?: string;
+  public smartEntityIds?: number[];
+}
+
+export class SmartEntity {
+  public id?: number;
+  public name?: string;
+  public thumbnail?: image.PixelMap;
+}
+
+export class RecommendedLabel {
+  public smartEntity?: SmartEntity;
 }
 
 export class UpdatablePickerConfigs {
@@ -649,6 +775,11 @@ export enum ItemDisplayRatio {
   ORIGINAL_SIZE_RATIO = 1
 }
 
+export enum PickerState {
+  DEFAULT = 0,
+  SEARCH = 1
+}
+
 export type SelectCallback = (uri: string) => void;
 export type DeSelectCallback = (uri: string) => void;
 export type ItemClickedCallback = (itemInfo: ItemInfo, clickType: ClickType) => boolean;
@@ -665,6 +796,8 @@ export type PinchGridSwitchedCallback = (gridLevel: photoAccessHelper.GridLevel)
 export type PhotoBrowserChangeStartCallback = (targetPhotoInfo: BaseItemInfo) => void;
 export type ErrorCallback = (pickerError: PickerError) => void;
 export type PhotoBrowserZoomCallback = (scale: double) => void;
+export type RecommendedLabelClickedCallback = (recommendedLabel: RecommendedLabel) => void;
+export type PickerStateChangedCallback = (pickerState: PickerState) => void;
 
 @Component
 export struct PhotoPickerComponent {
@@ -688,12 +821,17 @@ export struct PhotoPickerComponent {
   onPinchGridSwitched?: PinchGridSwitchedCallback;
   onError?: ErrorCallback;
   onPhotoBrowserZoom?: PhotoBrowserZoomCallback;
+  onRecommendedLabelClicked?: RecommendedLabelClickedCallback;
+  onPickerStateChanged?: PickerStateChangedCallback;
   @ObjectLink @Watch('onChanged') pickerController: PickerController = new PickerController();
   private proxy: SecurityUIExtensionProxy | undefined;
   @State revokeIndex: int = 0;
   private badgeConfigIsSending: boolean = false;
   private isPhotoBrowserShow: boolean = false;
   private isMovingPhotoBadgeShownValid: boolean = false;
+  private isPickerReady: boolean = false;
+  private pickerState: PickerState = PickerState.DEFAULT;
+  private validSmartEntityIds: Set<number> = new Set<number>();
   private badgeConfig?: BadgeConfig;
   private preselectedInfos?: PreselectedInfo[];
 
@@ -703,6 +841,14 @@ export struct PhotoPickerComponent {
       props.isPhotoBrowserShow = this.isPhotoBrowserShow;
       props.isMovingPhotoBadgeShownValid = this.isMovingPhotoBadgeShownValid;
       return props;
+    };
+    this.pickerController.pickerStateContextRegistry = (): PickerStateContext => {
+      let ctx: PickerStateContext = new PickerStateContext();
+      ctx.pickerState = this.pickerState;
+      ctx.isPhotoBrowserShow = this.isPhotoBrowserShow;
+      ctx.isPickerReady = this.isPickerReady;
+      ctx.validSmartEntityIds = this.validSmartEntityIds;
+      return ctx;
     };
     this.badgeConfig = this.pickerOptions?.badgeConfig;
     this.preselectedInfos = this.pickerOptions?.preselectedInfos;
@@ -755,6 +901,18 @@ export struct PhotoPickerComponent {
       this.onChangeItemClickResult(data);
     } else if (data?.has('COMPLETED')) {
       this.onComplete(data);
+    } else if (data?.has('ENTER_SEARCH')) {
+      this.proxy?.send({ 'enterSearch': '' } as Record<string, RecordData>);
+      console.info('PhotoPickerComponent onChanged: ENTER_SEARCH');
+    } else if (data?.has('EXIT_SEARCH')) {
+      this.proxy?.send({ 'exitSearch': '' } as Record<string, RecordData>);
+      console.info('PhotoPickerComponent onChanged: EXIT_SEARCH');
+    } else if (data?.has('BACK_IN_SEARCH')) {
+      this.proxy?.send({ 'goBackInSearch': '' } as Record<string, RecordData>);
+      console.info('PhotoPickerComponent onChanged: BACK_IN_SEARCH');
+    } else if (data?.has('SEARCH')) {
+      this.proxy?.send({ 'searchInfo': data?.get('SEARCH') as SearchInfo } as Record<string, RecordData>);
+      console.info('PhotoPickerComponent onChanged: SEARCH');
     } else {
       console.info('PhotoPickerComponent onChanged: other case');
     }
@@ -922,12 +1080,23 @@ export struct PhotoPickerComponent {
     itemInfo.height = checkValueRetUndefined<int>(wantParam['height']);
     itemInfo.size = checkValueRetUndefined<int>(wantParam['size']);
     itemInfo.duration = checkValueRetUndefined<int>(wantParam['duration']);
-    itemInfo.photoSubType = checkValueRetUndefined<photoAccessHelper.PhotoSubtype>(wantParam['subtype']);
-    itemInfo.dynamicRangeType = checkValueRetUndefined<photoAccessHelper.DynamicRangeType>(wantParam['dynamicRangeType']);
+    let val = checkValueRetUndefined<int>(wantParam['subtype']);
+    if (val !== undefined) {
+      itemInfo.photoSubType = photoAccessHelper.PhotoSubtype.fromValue(val);
+    }
+    let dynamicRangeVal = checkValueRetUndefined<int>(wantParam['dynamicRangeType']);
+    if (dynamicRangeVal !== undefined) {
+      itemInfo.dynamicRangeType = photoAccessHelper.DynamicRangeType.fromValue(dynamicRangeVal);
+    }
     itemInfo.orientation = checkValueRetUndefined<int>(wantParam['imageOrientation']);
-    itemInfo.movingPhotoBadgeState =
-      checkValueRetUndefined<photoAccessHelper.MovingPhotoBadgeStateType>(wantParam['movingPhotoBadgeState']);
-    itemInfo.videoMode = checkValueRetUndefined<photoAccessHelper.VideoMode>(wantParam['videoMode']);
+    val = checkValueRetUndefined<int>(wantParam['movingPhotoBadgeState']);
+    if (val !== undefined) {
+      itemInfo.movingPhotoBadgeState = photoAccessHelper.MovingPhotoBadgeStateType.fromValue(val);
+    }
+    let videoModeVal = checkValueRetUndefined<int>(wantParam['videoMode']);
+    if (videoModeVal !== undefined) {
+      itemInfo.videoMode = photoAccessHelper.VideoMode.fromValue(videoModeVal);
+    }
     return itemInfo;
   }
 
@@ -1004,15 +1173,62 @@ export struct PhotoPickerComponent {
       }
     } else if (dataType === 'onPreselectedInfo') {
       this.handlePreselectedInfoSend(wantParam);
+    } else if (dataType === 'onRecommendedLabelClicked') {
+      this.handleRecommendedLabelClicked(wantParam);
+    } else if (dataType === 'onPickerStateChanged') {
+      this.handlePickerStateChanged(wantParam);
     } else {
       console.info('PhotoPickerComponent onReceive: other case');
     }
   }
 
+  private handleRecommendedLabelClicked(wantParam: Record<string, RecordData>): void {
+    if (!this.onRecommendedLabelClicked) {
+      return;
+    }
+    let id: number = wantParam['id'] as number;
+    let recommendedLabel: RecommendedLabel = new RecommendedLabel();
+    let smartEntity: SmartEntity = new SmartEntity();
+    smartEntity.id = id;
+    let thumbnail: string | undefined = checkValueRetUndefined<string>(wantParam['thumbnail']);
+    if (thumbnail) {
+      this.assignThumbnailFromBase64(smartEntity, thumbnail);
+    } else {
+      smartEntity.name = checkValueRetUndefined<string>(wantParam['name']);
+    }
+    this.validSmartEntityIds.add(id);
+    recommendedLabel.smartEntity = smartEntity;
+    this.onRecommendedLabelClicked!(recommendedLabel);
+    console.info('PhotoPickerComponent onReceive: onRecommendedLabelClicked');
+  }
+
+  private assignThumbnailFromBase64(smartEntity: SmartEntity, base64: string): void {
+    try {
+      let imageSource: image.ImageSource = image.createImageSource(base64);
+      smartEntity.thumbnail = imageSource.createPixelMapSync();
+      imageSource.release();
+    } catch (err) {
+      console.error('PhotoPickerComponent onRecommendedLabelClicked: base64 to pixelMap failed: ' +
+        (err && err.message ? err.message : err));
+    }
+  }
+
+  private handlePickerStateChanged(wantParam: Record<string, RecordData>): void {
+    let pickerState: PickerState = wantParam['pickerState'] as PickerState;
+    this.pickerState = pickerState;
+    if (this.onPickerStateChanged) {
+      this.onPickerStateChanged!(pickerState);
+    }
+    console.info('PhotoPickerComponent onReceive: onPickerStateChanged = ' + pickerState);
+  }
+
   private handlePhotoBrowserChange(wantParam: Record<string, RecordData>): void {
     let browserItemInfo: BaseItemInfo = new BaseItemInfo();
     browserItemInfo.uri = wantParam['uri'] as string;
-    browserItemInfo.photoSubType = checkValueRetUndefined<photoAccessHelper.PhotoSubtype>(wantParam['photoSubType']);
+    let val = checkValueRetUndefined<int>(wantParam['photoSubType']);
+    if (val !== undefined) {
+      browserItemInfo.photoSubType = photoAccessHelper.PhotoSubtype.fromValue(val);
+    }
     browserItemInfo.mimeType = checkValueRetUndefined<string>(wantParam['mimeType']);
     if (this.onPhotoBrowserChanged) {
       this.onPhotoBrowserChanged!(browserItemInfo);
@@ -1114,9 +1330,12 @@ export struct PhotoPickerComponent {
 
   private onMovingPhotoBadgeStateChangeSend(wantParam: Record<string, RecordData>): void {
     let uri: string = wantParam['uri'] as string;
-    let state: photoAccessHelper.MovingPhotoBadgeStateType =
-      wantParam['enabledMovingPhotoBadge'] as photoAccessHelper.MovingPhotoBadgeStateType;
-    if (uri && this.onMovingPhotoBadgeStateChanged) {
+    let state: photoAccessHelper.MovingPhotoBadgeStateType | undefined = undefined;
+    let stateVal = checkValueRetUndefined<int>(wantParam['enabledMovingPhotoBadge']);
+    if (stateVal !== undefined) {
+      state = photoAccessHelper.MovingPhotoBadgeStateType.fromValue(stateVal);
+    }
+    if (uri && state !== undefined  && this.onMovingPhotoBadgeStateChanged) {
       this.onMovingPhotoBadgeStateChanged!(uri, state);
     }
     console.info('PhotoPickerComponent onReceive: onMovingPhotoBadgeStateChange');
@@ -1139,9 +1358,15 @@ export struct PhotoPickerComponent {
   private handleOnPhotoBrowserChangeStart(wantParam: Record<string, RecordData>): void {
     let targetPhotoInfo: BaseItemInfo = new BaseItemInfo();
     targetPhotoInfo.uri = checkValueRetUndefined<string>(wantParam['uri']);
-    targetPhotoInfo.photoSubType = checkValueRetUndefined<photoAccessHelper.PhotoSubtype>(wantParam['photoSubType']);
-    targetPhotoInfo.movingPhotoBadgeState =
-      checkValueRetUndefined<photoAccessHelper.MovingPhotoBadgeStateType>(wantParam['movingPhotoBadgeState']);
+    let val = checkValueRetUndefined<int>(wantParam['photoSubType']);
+    if (val !== undefined) {
+      targetPhotoInfo.photoSubType = photoAccessHelper.PhotoSubtype.fromValue(val);
+    }
+    val = checkValueRetUndefined<int>(wantParam['movingPhotoBadgeState']);
+    if (val !== undefined) {
+      targetPhotoInfo.movingPhotoBadgeState =
+        photoAccessHelper.MovingPhotoBadgeStateType.fromValue(val);
+    }
     if (this.onPhotoBrowserChangeStart) {
       this.onPhotoBrowserChangeStart!(targetPhotoInfo);
     }
@@ -1172,6 +1397,7 @@ export struct PhotoPickerComponent {
     } else if (dataType === 'onPhotoBrowserStateChanged') {
       this.handleEnterOrExitPhotoBrowser(wantParam);
     } else if (dataType === 'remoteReady') {
+      this.isPickerReady = true;
       if (this.onPickerControllerReady) {
         this.onPickerControllerReady!();
         console.info('PhotoPickerComponent onReceive: onPickerControllerReady');
@@ -1391,6 +1617,7 @@ export struct PhotoPickerComponent {
             'isOnItemClickedNotifySet': this.onItemClickedNotify ? true : false,
             'isOnScrollStopAtStartSet': this.onScrollStopAtStart ? true : false,
             'isOnScrollStopAtEndSet': this.onScrollStopAtEnd ? true : false,
+            'isOnRecommendedLabelClickedSet': this.onRecommendedLabelClicked ? true : false,
           } as Record<string, RecordData>
         })
           .height('100%')

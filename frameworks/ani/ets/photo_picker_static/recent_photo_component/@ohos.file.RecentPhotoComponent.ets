@@ -15,7 +15,7 @@
 
 import { Component, Row, Column, Builder, SecurityUIExtensionComponent } from '@ohos.arkui.component';
 import photoAccessHelper from '@ohos.file.photoAccessHelper';
-import { BaseItemInfo, PickerColorMode } from '@ohos.file.PhotoPickerComponent';
+import { BaseItemInfo, PickerColorMode, PickerError, ErrorCallback } from '@ohos.file.PhotoPickerComponent';
 import { RecordData } from '@ohos.base';
 
 const FILTER_MEDIA_TYPE_ALL = 'FILTER_MEDIA_TYPE_ALL';
@@ -40,6 +40,9 @@ export class RecentPhotoOptions {
   public photoSource?: PhotoSource;
   public isAutoRefreshSupported?: boolean;
   public colorMode?: PickerColorMode;
+  public assetFilter?: Array<photoAccessHelper.OperationItem>;
+  public isPersistAfterClick?: boolean;
+  public isShowBadge?: boolean;
 }
 
 export type RecentPhotoCheckResultCallback = (recentPhotoExists: boolean) => void;
@@ -58,6 +61,64 @@ export struct RecentPhotoComponent {
   public onRecentPhotoCheckResult?: RecentPhotoCheckResultCallback;
   public onRecentPhotoClick?: RecentPhotoClickCallback;
   public onRecentPhotoCheckInfo?: RecentPhotoCheckInfoCallback;
+  public onError?: ErrorCallback;
+
+  private handleOnError(wantParam: Record<string, RecordData>): void {
+    let pickerError: PickerError = new PickerError();
+    pickerError.functionName = checkValueRetUndefined<string>(wantParam['functionName']) ?? '';
+    pickerError.errorCode = checkValueRetUndefined<int>(wantParam['errorCode']) ?? 0;
+    pickerError.message = checkValueRetUndefined<string>(wantParam['errorMessage']) ?? '';
+    if (this.onError) {
+      this.onError!(pickerError);
+    }
+    console.info('RecentPhotoComponent onReceive: onError = ' + pickerError.errorCode);
+  }
+
+  private reportInvalidAssetFilter(): void {
+    let pickerError: PickerError = new PickerError();
+    pickerError.functionName = 'recentPhotoOptions.assetFilter';
+    pickerError.errorCode = 401;
+    pickerError.message = 'Invalid assetFilter: invalid operationType';
+    if (this.onError) {
+      this.onError!(pickerError);
+    }
+    console.info('RecentPhotoComponent onError: ' + pickerError.errorCode);
+  }
+
+  private validateAssetFilter(): void {
+    let assetFilter: Array<photoAccessHelper.OperationItem> | undefined = this.recentPhotoOptions?.assetFilter;
+    if (assetFilter === undefined) {
+      return;
+    }
+    let isInvalid: boolean = false;
+    for (let item of assetFilter) {
+      if (item === undefined || item === null) {
+        isInvalid = true;
+        break;
+      }
+      try {
+        // Reading an uninitialized required field (e.g. operationType) throws NullPointerError
+        if (item.operationType < photoAccessHelper.OperationType.EQUAL_TO ||
+          item.operationType > photoAccessHelper.OperationType.NOT_BETWEEN) {
+          isInvalid = true;
+        }
+      } catch (err) {
+        isInvalid = true;
+      }
+      if (isInvalid) {
+        break;
+      }
+    }
+    if (isInvalid) {
+      this.reportInvalidAssetFilter();
+      // Strip the invalid filter to prevent uninitialized fields from breaking the build serialization
+      this.recentPhotoOptions!.assetFilter = undefined;
+    }
+  }
+
+  aboutToAppear(): void {
+    this.validateAssetFilter();
+  }
 
   private handleOnReceive(wantParam: Record<string, RecordData>): void {
     console.info('RecentPhotoComponent OnReceive:' + this.encrypt(JSON.stringify(wantParam)));
@@ -94,6 +155,8 @@ export struct RecentPhotoComponent {
         }
         this.onRecentPhotoCheckInfo!(wantParam['isExist'] as boolean, info);
       }
+    } else if (dataType === 'onError') {
+      this.handleOnError(wantParam);
     }
   }
 
@@ -125,7 +188,7 @@ export struct RecentPhotoComponent {
     Row() {
       Column() {
         SecurityUIExtensionComponent({
-          bundleName: 'com.ohos.photos',
+          bundleName: 'com.huawei.hmos.photos',
           abilityName: 'RecentUIExtensionAbility',
           parameters: {
             'ability.want.params.uiExtensionType': 'recentPhoto',
@@ -134,6 +197,9 @@ export struct RecentPhotoComponent {
             'photoSource': this.recentPhotoOptions?.photoSource,
             'isAutoRefreshSupported': this.recentPhotoOptions?.isAutoRefreshSupported,
             'colorMode': this.recentPhotoOptions?.colorMode,
+            'assetFilter': this.recentPhotoOptions?.assetFilter,
+            'isPersistAfterClick': this.recentPhotoOptions?.isPersistAfterClick,
+            'isShowBadge': this.recentPhotoOptions?.isShowBadge,
             'isFromPickerView': true,
             'isRecentPhotoCheckResultSet': this.onRecentPhotoCheckResult ? true : false
           } as Record<string, RecordData>
