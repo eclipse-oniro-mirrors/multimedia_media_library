@@ -2029,8 +2029,13 @@ int32_t MediaAssetsService::GetUrisByOldUrisInner(GetUrisByOldUrisInnerDto& getU
     int ret = BuildPredicates(getUrisByOldUrisInnerDto.uris, predicates);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_ERR, "MediaAssetsService::GetUrisByOldUrisInner build predicates failed");
 
-    std::vector<std::string> columns = getUrisByOldUrisInnerDto.columns;
-    
+    std::vector<std::string> columns = {
+        PhotoColumn::PHOTOS_TABLE + "." + COLUMN_FILE_ID + " AS " + COLUMN_FILE_ID,
+        PhotoColumn::PHOTOS_TABLE + "." + COLUMN_DATA + " AS " + COLUMN_DATA,
+        PhotoColumn::PHOTOS_TABLE + "." + COLUMN_DISPLAY_NAME + " AS " + COLUMN_DISPLAY_NAME,
+        TabOldPhotosColumn::OLD_PHOTOS_TABLE + "." + COLUMN_OLD_FILE_ID + " AS " + COLUMN_OLD_FILE_ID,
+        TabOldPhotosColumn::OLD_PHOTOS_TABLE + "." + COLUMN_OLD_DATA + " AS " + COLUMN_OLD_DATA
+    };
     string uri = "datashare:///media/tab_old_photos_operation/query";
     Uri getUri(uri);
     MediaLibraryCommand getUrisByOldCmd(getUri);
