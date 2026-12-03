@@ -261,7 +261,7 @@ void NapiError::ThrowError(napi_env env, int32_t err, const std::string &errMsg)
             message = combineMsg + ":" + message;
         }
     } else if (!message.empty() && jsErrMap.count(err) > 0) {
-        message = jsErrMap.at(errCode) + ":" + message;
+        message = jsErrMap.at(err) + ":" + message;
     }
     if (message.empty()) {
         message = "operation not support";
