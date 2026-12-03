@@ -41,6 +41,7 @@
 #include "sendable_medialibrary_napi_utils.h"
 #include "file_asset_napi.h"
 #include "ipc_skeleton.h"
+#include "permission_utils.h"
 
 using OHOS::HiviewDFX::HiLog;
 using OHOS::HiviewDFX::HiLogLabel;

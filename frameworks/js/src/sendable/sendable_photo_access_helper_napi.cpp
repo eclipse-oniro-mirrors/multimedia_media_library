@@ -33,6 +33,7 @@
 #include "query_albums_vo.h"
 #include "medialibrary_business_code.h"
 #include "user_define_ipc_client.h"
+#include "permission_utils.h"
 
 using namespace std;
 using namespace OHOS::AppExecFwk;
