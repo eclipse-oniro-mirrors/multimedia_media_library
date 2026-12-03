@@ -559,7 +559,9 @@ static bool CheckNapiCallerPermission(napi_env env)
         return false;
     }
     if (!HasReadPermission()) {
-        NapiError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE, "Have no read permission");
+        NapiError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE,
+            "The app lacks permission to read cloud image and video asset. (Permission: "
+            + string(PERM_READ_IMAGEVIDEO) + ")");
         return false;
     }
     return true;

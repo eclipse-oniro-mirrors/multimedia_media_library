@@ -446,7 +446,8 @@ public:
 
     static int TransErrorCode(const std::string &Name, int error);
 
-    static void HandleError(ani_env *env, int error, ani_object &errorObj, const std::string &Name);
+    static void HandleError(ani_env *env, int error, ani_object &errorObj, const std::string &Name,
+        int32_t realErr = 0, const std::string &errorMsg = "");
 
     static ani_status CreateAniErrorObject(ani_env *env, ani_object &errorObj, const int32_t errCode,
         const std::string &errMsg);

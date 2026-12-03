@@ -33,6 +33,7 @@
 #include "query_albums_vo.h"
 #include "medialibrary_business_code.h"
 #include "user_define_ipc_client.h"
+#include "permission_utils.h"
 
 using namespace std;
 using namespace OHOS::AppExecFwk;
@@ -686,6 +687,8 @@ static void JSGetPhotoAlbumsExecute(napi_env env, void *data)
         if (errCode == E_PERMISSION_DENIED) {
             if (context->hiddenOnly || context->hiddenAlbumFetchMode == ASSETS_MODE) {
                 context->error = OHOS_PERMISSION_DENIED_CODE;
+                context->errorMsg = "The app lacks permission to query photo access helper. (Permission: "
+                    + string(PERM_READ_IMAGEVIDEO) + ")";
             } else {
                 context->SaveError(E_HAS_DB_ERROR);
             }

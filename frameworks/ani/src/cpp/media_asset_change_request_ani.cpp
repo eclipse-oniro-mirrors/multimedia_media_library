@@ -1216,6 +1216,12 @@ static ani_object DeleteAssetsByModalUIExtension(ani_env *env, ani_object contex
 {
 #ifdef HAS_ACE_ENGINE_PART
     // Deletion control by ui extension
+    if (!HasWritePermission()) {
+        AniError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE,
+            "The app lacks permission to write image and video assets. (Permission: "
+            + string(PERM_WRITE_IMAGEVIDEO) + ")");
+        return nullptr;
+    }
     CHECK_COND(env, HasWritePermission(), OHOS_PERMISSION_DENIED_CODE);
     CHECK_COND_WITH_MESSAGE(
         env, aniContext->uris.size() <= MAX_DELETE_NUMBER, "No more than 300 assets can be deleted at one time");

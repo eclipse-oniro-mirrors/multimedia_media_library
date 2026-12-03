@@ -31,6 +31,7 @@
 #include "album_get_assets_vo.h"
 #include "medialibrary_business_code.h"
 #include "user_define_ipc_client.h"
+#include "permission_utils.h"
 
 using namespace std;
 using namespace OHOS::DataShare;
@@ -941,6 +942,8 @@ static void PhotoAccessHelperGetFaceIdExec(napi_env env, void *data)
     if (resultSet == nullptr || resultSet->GoToFirstRow() != 0) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to query photo album. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(E_FAIL);
         }

@@ -1257,7 +1257,8 @@ napi_value MediaAssetChangeRequestNapi::JSDeleteAssets(napi_env env, napi_callba
 #ifdef HAS_ACE_ENGINE_PART
     // Deletion control by ui extension
     CHECK_COND_WITH_ERR_MESSAGE(env, HasWritePermission(), OHOS_PERMISSION_DENIED_CODE,
-        "Permission verification failed. The application does not have permission required to call the API");
+        "The app lacks permission to write image and video assets. (Permission: "
+        + string(PERM_WRITE_IMAGEVIDEO) + ")");
     CHECK_COND_WITH_MESSAGE(
         env, asyncContext->uris.size() <= MAX_DELETE_NUMBER, "No more than 300 assets can be deleted at one time");
     auto context = OHOS::AbilityRuntime::GetStageModeContext(env, asyncContext->argv[PARAM0]);
@@ -2416,7 +2417,9 @@ napi_value MediaAssetChangeRequestNapi::JSAddResourceForPicker(napi_env env, nap
         NapiError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system apps");
         RETURN_NAPI_UNDEFINED(env);
     }
-    CHECK_COND(env, HasAccessMedialibThumbDbPermission(), OHOS_PERMISSION_DENIED_CODE);
+    CHECK_COND_WITH_ERR_MESSAGE(env, HasAccessMedialibThumbDbPermission(), OHOS_PERMISSION_DENIED_CODE,
+        "The app lacks permission to write image and video assets. (Permission: "
+        + string(PERM_WRITE_IMAGEVIDEO) + ")");
     CHECK_COND_WITH_ERR_MESSAGE(env, fileAsset->GetIsShared() == static_cast<int32_t>(PhotoSharedType::NOT_SHARED),
         JS_E_PARAM_INVALID, "This operation is not supported for assets in shared albums");
 

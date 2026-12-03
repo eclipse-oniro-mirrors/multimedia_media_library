@@ -129,7 +129,9 @@ napi_value MediaShareAlbumChangeRequestNapi::Constructor(napi_env env, napi_call
     CHECK_WITH_INT_ERR_MESSAGE(env, argc == ARGS_ONE, OHOS_INVALID_PARAM_CODE, "Number of args is invalid");
     CHECK_WITH_INT_ERR_MESSAGE(env, ParsePhotoAlbum(env, argv[PARAM0], photoAlbum),
         OHOS_INVALID_PARAM_CODE, "Failed to parse album");
-    CHECK_COND(env, CheckShareAlbumCallerPermission(PERM_MANAGE_SHARE_PHOTO), OHOS_PERMISSION_DENIED_CODE);
+    CHECK_COND_WITH_ERR_MESSAGE(env, CheckShareAlbumCallerPermission(PERM_MANAGE_SHARE_PHOTO),
+        OHOS_PERMISSION_DENIED_CODE, "The app lacks permission to manage shared photo. (Permission: "
+        + string(PERM_MANAGE_SHARE_PHOTO) + ")");
 
     unique_ptr<MediaShareAlbumChangeRequestNapi> obj = make_unique<MediaShareAlbumChangeRequestNapi>();
     CHECK_COND(env, obj != nullptr, JS_INNER_FAIL);
@@ -1027,6 +1029,8 @@ static void GetShareAlbumMemberExecute(napi_env env, void *data)
         NAPI_ERR_LOG("UnifiedIPCClient().Call failed, ret=%{public}d", ret);
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to get share album member. (Permission: "
+                + string(PERM_MANAGE_SHARE_PHOTO) + ")";
         } else if (ret == MEDIA_LIBRARY_INVALID_PARAMETER_ERROR) {
             context->error = MEDIA_LIBRARY_INVALID_PARAMETER_ERROR;
             context->errorMsg = "The owner is not the creator or member of the share album";

@@ -1687,7 +1687,8 @@ bool MediaAssetManagerAni::ParseAndValidateCompositeAuxiliaryArgs(ani_env *env, 
     if (!HasReadPermission()) {
         ANI_ERR_LOG("requestCompositeAuxiliaryImageData no read permission");
         AniError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE,
-            "The application does not have the READ_IMAGEVIDEO permission");
+            "The app lacks permission to read image and video assets. (Permission: "
+            + string(PERM_WRITE_IMAGEVIDEO) + ")");
         return false;
     }
     aniContext->hasReadPermission = true;
