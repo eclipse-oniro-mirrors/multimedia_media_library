@@ -17,6 +17,8 @@
 #include "media_string_utils.h"
 #include "photo_asset_helper.h"
 
+extern "C" int64_t FfiOHOSAceFrameworkViewContextGetHostContext();
+
 using namespace OHOS::FFI;
 
 namespace OHOS {
@@ -502,6 +504,19 @@ extern "C" {
     FFI_EXPORT PhotoSelectResult FfiPhotoAccessHelperStartPhotoPickerV2(
         int64_t context, PhotoSelectOptions option, int32_t* errCode)
     {
+        return PhotoAccessHelperImpl::StartPhotoPickerV2(context, option, *errCode);
+    }
+
+    FFI_EXPORT PhotoSelectResult FfiPhotoAccessHelperStartPhotoPickerV3(
+        PhotoSelectOptions option, int32_t* errCode)
+    {
+        int64_t context = FfiOHOSAceFrameworkViewContextGetHostContext();
+        if (context == 0) {
+            LOGE("get host ui ability context failed");
+            *errCode = JS_INNER_FAIL;
+            PhotoSelectResult emptyResult = { .photoUris = { .head = nullptr, .size = 0 }, .isOriginalPhoto = false };
+            return emptyResult;
+        }
         return PhotoAccessHelperImpl::StartPhotoPickerV2(context, option, *errCode);
     }
 
