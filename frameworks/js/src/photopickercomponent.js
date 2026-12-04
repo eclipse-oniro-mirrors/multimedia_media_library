@@ -668,7 +668,6 @@ export class PhotoPickerComponent extends ViewPU {
                     contextRecoveryInfo: null === (recovery = this.pickerOptions) || void 0 === recovery ? void 0 : recovery.contextRecoveryInfo,
                     textColor: null === (s = this.pickerOptions) || void 0 === s ? void 0 : s.textColor,
                     isShareAlbumSupported: null === (s = this.pickerOptions) || void 0 === s ? void 0 : s.isShareAlbumSupported,
-                    isDateGroupView: null === (s = this.pickerOptions) || void 0 === s ? void 0 : s.isDateGroupView,
                 }
             }
             , {
