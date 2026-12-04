@@ -722,7 +722,7 @@ HWTEST_F(LakeFileOperationsTest, DeleteFileSafe_EmptyPath_001, TestSize.Level1)
  */
 HWTEST_F(LakeFileOperationsTest, DeleteFileSafe_NotExist_001, TestSize.Level1)
 {
-    EXPECT_EQ(MediaFileUtils::DeleteFileSafe("/data/test/nonexistent_file.jpg"), E_OK);
+    EXPECT_EQ(MediaFileUtils::DeleteFileSafe("/data/test/nonexistent_file.jpg"), E_NO_SUCH_FILE);
 }
 
 /**

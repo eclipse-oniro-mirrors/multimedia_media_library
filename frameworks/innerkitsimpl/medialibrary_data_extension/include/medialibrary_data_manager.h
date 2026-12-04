@@ -159,7 +159,7 @@ public:
 
     EXPORT void HandleSpecialOpen(Uri &uri);
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
-    EXPORT int32_t RepairHidenPending();
+    EXPORT int32_t RepairHidePending();
 #endif
 
 #ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE

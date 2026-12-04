@@ -71,13 +71,6 @@ LakeRepairAction DecideLakeAction(LakeFileStatus dataPathStatus, LakeFileStatus 
     if (storagePathMatch) {
         return LakeRepairAction::DEDUP_KEEP_STORAGE;
     }
-    if (!dataPathExists && !storagePathExists) {
-        if (record.position == static_cast<int32_t>(PhotoPositionType::LOCAL_AND_CLOUD) &&
-            !record.cloudId.empty()) {
-            return LakeRepairAction::DEMOTE_TO_CLOUD;
-        }
-        return LakeRepairAction::DELETE_ROW;
-    }
     return LakeRepairAction::SKIP_MESSY;
 }
 } // namespace OHOS::Media

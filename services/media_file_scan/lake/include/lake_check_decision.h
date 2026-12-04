@@ -35,8 +35,6 @@ enum class LakeRepairAction {
     NORMALIZE_TO_DATA,
     DEDUP_KEEP_STORAGE,
     DEDUP_KEEP_DATA,
-    DEMOTE_TO_CLOUD,
-    DELETE_ROW,
     SKIP_MESSY,
 };
 

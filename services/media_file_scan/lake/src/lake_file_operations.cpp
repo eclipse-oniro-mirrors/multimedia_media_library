@@ -907,8 +907,8 @@ int32_t LakeFileOperations::RenamePhoto(AccurateRefreshBase &refresh, const int3
 int32_t LakeFileOperations::UpdateTimePendingAsHideInProgress(const AbsRdbPredicates &predicates,
     const HiddenStateInfo &hiddenInfo)
 {
-    int64_t startTime = MediaFileUtils::UTCTimeMilliSeconds();
     CHECK_AND_RETURN_RET(hiddenInfo.NeedUpdate(), E_OK);
+    int64_t startTime = MediaFileUtils::UTCTimeMilliSeconds();
     ValuesBucket values;
     values.PutLong(PhotoColumn::MEDIA_TIME_PENDING, static_cast<int32_t>(TIME_PENDING_HIDE_RESERVED));
 

@@ -2959,7 +2959,7 @@ bool MediaFileUtils::GetFileStat(const std::string &path, FileStatInfo &out)
 int32_t MediaFileUtils::DeleteFileSafe(const std::string &path)
 {
     CHECK_AND_RETURN_RET(!path.empty(), E_INVALID_PATH);
-    CHECK_AND_RETURN_RET(access(path.c_str(), F_OK) == 0, E_OK);
+    CHECK_AND_RETURN_RET(access(path.c_str(), F_OK) == 0, E_NO_SUCH_FILE);
     CHECK_AND_RETURN_RET(unlink(path.c_str()) == 0, errno);
     return E_OK;
 }

@@ -450,8 +450,6 @@ static void AuditLakePhotoAction(const ConsistencyCheck::PhotoRecord &record, La
         {LakeRepairAction::NORMALIZE_TO_DATA, {"NORMALIZE_TO_DATA", "file at data path, normalize to hidden/trashed"}},
         {LakeRepairAction::DEDUP_KEEP_STORAGE, {"DEDUP_KEEP_STORAGE", "keep storage_path, delete data file + temp"}},
         {LakeRepairAction::DEDUP_KEEP_DATA, {"DEDUP_KEEP_DATA", "keep data path, delete storagePath file + temp"}},
-        {LakeRepairAction::DEMOTE_TO_CLOUD, {"DEMOTE_TO_CLOUD", "file missing, demote to cloud"}},
-        {LakeRepairAction::DELETE_ROW, {"DELETE_ROW", "file missing, delete row"}},
     };
     auto it = actionInfoMap.find(action);
     CHECK_AND_RETURN_LOG(it != actionInfoMap.end(), "unknown action: %{public}d", static_cast<int32_t>(action));
@@ -500,35 +498,16 @@ static int32_t NormalizeToData(AssetAccurateRefresh &assetRefresh, const Consist
     return E_OK;
 }
 
-static int32_t DeletePhotoRow(AssetAccurateRefresh &assetRefresh, const ConsistencyCheck::PhotoRecord &record)
-{
-    NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
-    predicates.EqualTo(MediaColumn::MEDIA_ID, record.fileId);
-    int32_t deletedRows = 0;
-    int32_t ret = assetRefresh.LogicalDeleteReplaceByUpdate(predicates, deletedRows);
-    CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_ERR, "DeletePhotoRow failed, ret: %{public}d", ret);
-    return E_OK;
-}
-
-static int32_t DemoteToCloud(AssetAccurateRefresh &assetRefresh, const ConsistencyCheck::PhotoRecord &record)
-{
-    NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
-    predicates.EqualTo(MediaColumn::MEDIA_ID, record.fileId);
-    NativeRdb::ValuesBucket values;
-    values.PutInt(PhotoColumn::PHOTO_POSITION, static_cast<int32_t>(PhotoPositionType::CLOUD));
-    values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
-    int32_t changedRows = 0;
-    int32_t ret = assetRefresh.Update(changedRows, values, predicates);
-    CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_ERR, "DemoteToCloud update failed, ret: %{public}d", ret);
-    return E_OK;
-}
-
 static int32_t DedupKeepStorage(AssetAccurateRefresh &assetRefresh, const ConsistencyCheck::PhotoRecord &record)
 {
     int32_t ret = NormalizeToLake(assetRefresh, record);
     CHECK_AND_RETURN_RET(ret == E_OK, ret);
+    std::string tempDataPath = MediaPathUtils::GetTempFilePath(record.data);
+    if (MediaFileUtils::DeleteFileSafe(tempDataPath) == E_OK) {
+        MEDIA_INFO_LOG("temp data file deleted, skip final path, id: %{public}d", record.fileId);
+        return E_OK;
+    }
     MediaFileUtils::DeleteFileSafe(record.data);
-    MediaFileUtils::DeleteFileSafe(MediaPathUtils::GetTempFilePath(record.data));
     return E_OK;
 }
 
@@ -554,7 +533,11 @@ static int32_t DedupKeepData(AssetAccurateRefresh &assetRefresh, const Consisten
 {
     int32_t ret = NormalizeToData(assetRefresh, record);
     CHECK_AND_RETURN_RET(ret == E_OK, ret);
-    MediaFileUtils::DeleteFileSafe(MediaPathUtils::GetTempFilePath(record.storagePath));
+    std::string tempStoragePath = MediaPathUtils::GetTempFilePath(record.storagePath);
+    if (MediaFileUtils::DeleteFileSafe(tempStoragePath) == E_OK) {
+        MEDIA_INFO_LOG("temp storagePath file deleted, skip final path, id: %{public}d", record.fileId);
+        return E_OK;
+    }
     if (!IsStoragePathReferenced(record)) {
         MediaFileUtils::DeleteFileSafe(record.storagePath);
     }
@@ -599,12 +582,6 @@ int32_t RepairLakePhoto(AssetAccurateRefresh &assetRefresh, const ConsistencyChe
         case LakeRepairAction::DEDUP_KEEP_DATA:
             ret = DedupKeepData(assetRefresh, record);
             break;
-        case LakeRepairAction::DEMOTE_TO_CLOUD:
-            ret = DemoteToCloud(assetRefresh, record);
-            break;
-        case LakeRepairAction::DELETE_ROW:
-            ret = DeletePhotoRow(assetRefresh, record);
-            break;
         default:
             break;
     }
@@ -617,16 +594,30 @@ void RepairLakePhotos(AssetAccurateRefresh &assetRefresh, const std::vector<int6
 {
     constexpr int32_t BATCH_SIZE = 100;
     int32_t lastFileId = 0;
+    int32_t totalRepaired = 0;
+    int32_t batchCount = 0;
+    int64_t totalTimeStart = MediaFileUtils::UTCTimeMilliSeconds();
     std::vector<ConsistencyCheck::PhotoRecord> records;
     do {
+        int64_t batchStart = MediaFileUtils::UTCTimeMilliSeconds();
+        int32_t repairedCount = 0;
         records = GetLakePhotoRecords(lastFileId, BATCH_SIZE, timePendings);
         for (const auto &record : records) {
             lastFileId = record.fileId;
-            RepairLakePhoto(assetRefresh, record);
+            int32_t ret = RepairLakePhoto(assetRefresh, record);
+            repairedCount += (ret == E_OK);
         }
         assetRefresh.RefreshAlbum();
         assetRefresh.Notify();
+        batchCount++;
+        totalRepaired += repairedCount;
+        int64_t batchEnd = MediaFileUtils::UTCTimeMilliSeconds();
+        MEDIA_INFO_LOG("batch %{public}d: records=%{public}zu, repaired=%{public}d, timeCostInMs=%{public}" PRId64,
+            batchCount, records.size(), repairedCount, batchEnd - batchStart);
     } while (records.size() == BATCH_SIZE);
+    int64_t totalTimeEnd = MediaFileUtils::UTCTimeMilliSeconds();
+    MEDIA_INFO_LOG("repair done: timePendings=%{public}zu, batches=%{public}d, totalRepaired=%{public}d, "
+        "totalTimeInMs=%{public}" PRId64, batchCount, totalRepaired, totalTimeEnd - totalTimeStart);
 }
 
 void ResetLakeHideReservedPhotos(AssetAccurateRefresh &assetRefresh)
@@ -638,8 +629,6 @@ void ResetLakeHideReservedPhotos(AssetAccurateRefresh &assetRefresh)
     int32_t changedRows = 0;
     int32_t ret = assetRefresh.Update(changedRows, values, predicates);
     MEDIA_INFO_LOG("ResetLakeHideReservedPhotos, ret: %{public}d, changedRows: %{public}d", ret, changedRows);
-    assetRefresh.RefreshAlbum();
-    assetRefresh.Notify();
 }
 
 void RepairHidePendingPhotos()
@@ -648,4 +637,5 @@ void RepairHidePendingPhotos()
     ResetLakeHideReservedPhotos(refresh);
     RepairLakePhotos(refresh, {static_cast<int64_t>(TIME_PENDING_HIDE_PROCESSING)});
 }
+// LCOV_EXCL_STOP
 }

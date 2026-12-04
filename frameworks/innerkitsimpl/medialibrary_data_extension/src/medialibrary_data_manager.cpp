@@ -4431,7 +4431,7 @@ static void RepairHidePendingTask(AsyncTaskData *data)
     RepairHidePendingPhotos();
 }
 
-int32_t MediaLibraryDataManager::RepairHidenPending()
+int32_t MediaLibraryDataManager::RepairHidePending()
 {
     shared_ptr<MediaLibraryAsyncWorker> asyncWorker = MediaLibraryAsyncWorker::GetInstance();
     CHECK_AND_RETURN_RET_LOG(asyncWorker != nullptr, NativeRdb::E_ERROR, "Can not get asyncWorker");

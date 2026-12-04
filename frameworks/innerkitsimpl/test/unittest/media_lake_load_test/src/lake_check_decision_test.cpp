@@ -156,29 +156,16 @@ HWTEST_F(LakeCheckDecisionTest, DecideLakeAction_StoragePathMatch_KeepStorage_00
 }
 
 /**
- * @tc.name: DecideLakeAction_BothNotExist_DemoteCloud_001
- * @tc.desc: neither match, both not exist, position=LOCAL_AND_CLOUD + cloudId → DEMOTE_TO_CLOUD
+ * @tc.name: DecideLakeAction_BothNotExist_SkipMessy_001
+ * @tc.desc: neither match, both not exist → SKIP_MESSY
  * @tc.type: FUNC
  */
-HWTEST_F(LakeCheckDecisionTest, DecideLakeAction_BothNotExist_DemoteCloud_001, TestSize.Level1)
-{
-    auto record = MakeRecord(static_cast<int32_t>(PhotoPositionType::LOCAL_AND_CLOUD), "cloud-123");
-    EXPECT_EQ(static_cast<int32_t>(DecideLakeAction(LakeFileStatus::NOT_EXIST,
-        LakeFileStatus::NOT_EXIST, record)),
-        static_cast<int32_t>(LakeRepairAction::DEMOTE_TO_CLOUD));
-}
-
-/**
- * @tc.name: DecideLakeAction_BothNotExist_DeleteRow_001
- * @tc.desc: neither match, both not exist, no cloudId → DELETE_ROW
- * @tc.type: FUNC
- */
-HWTEST_F(LakeCheckDecisionTest, DecideLakeAction_BothNotExist_DeleteRow_001, TestSize.Level1)
+HWTEST_F(LakeCheckDecisionTest, DecideLakeAction_BothNotExist_SkipMessy_001, TestSize.Level1)
 {
     auto record = MakeRecord(static_cast<int32_t>(PhotoPositionType::LOCAL), "");
     EXPECT_EQ(static_cast<int32_t>(DecideLakeAction(LakeFileStatus::NOT_EXIST,
         LakeFileStatus::NOT_EXIST, record)),
-        static_cast<int32_t>(LakeRepairAction::DELETE_ROW));
+        static_cast<int32_t>(LakeRepairAction::SKIP_MESSY));
 }
 
 /**
@@ -191,7 +178,7 @@ HWTEST_F(LakeCheckDecisionTest, DecideLakeAction_SizeZeroTreatedAsNotExist_001, 
     auto record = MakeRecord(static_cast<int32_t>(PhotoPositionType::LOCAL), "");
     EXPECT_EQ(static_cast<int32_t>(DecideLakeAction(LakeFileStatus::SIZE_ZERO,
         LakeFileStatus::SIZE_ZERO, record)),
-        static_cast<int32_t>(LakeRepairAction::DELETE_ROW));
+        static_cast<int32_t>(LakeRepairAction::SKIP_MESSY));
 }
 
 /**
