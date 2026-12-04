@@ -6570,6 +6570,27 @@ static int32_t AddFiltersToPhotoByTakeEffect(const std::string &inputPath, const
     return ret;
 }
 
+int32_t MediaLibraryPhotoOperations::ApplyCameraEditDataToFile(const std::string &assetPath,
+    const std::string &filePath)
+{
+    CHECK_AND_RETURN_RET_LOG(!assetPath.empty() && !filePath.empty(), E_INVALID_VALUES,
+        "assetPath or filePath is empty");
+    std::string editDataCameraPath = MediaEditUtils::GetEditDataCameraPath(assetPath);
+    CHECK_AND_RETURN_RET_LOG(!editDataCameraPath.empty(), E_OK, "get editdata camera path failed");
+    if (!MediaPureFileUtils::IsFileExists(editDataCameraPath)) {
+        MEDIA_INFO_LOG("ApplyCameraEditDataToFile no camera editdata, skip, path: %{public}s",
+            MediaPathUtils::DesensitizePath(editDataCameraPath).c_str());
+        return E_OK;
+    }
+    std::string editData;
+    CHECK_AND_RETURN_RET_LOG(ReadEditdataFromFile(editDataCameraPath, editData) == E_OK, E_HAS_FS_ERROR,
+        "Failed to read editdata camera, path: %{public}s",
+        MediaPathUtils::DesensitizePath(editDataCameraPath).c_str());
+    MEDIA_INFO_LOG("ApplyCameraEditDataToFile apply camera editdata, assetPath: %{public}s, filePath: %{public}s",
+        MediaPathUtils::DesensitizePath(assetPath).c_str(), MediaPathUtils::DesensitizePath(filePath).c_str());
+    return AddFiltersToPhoto(filePath, filePath, editData);
+}
+
 int32_t MediaLibraryPhotoOperations::AddFiltersToPhoto(const std::string &inputPath,
     const std::string &outputPath, const std::string &editdata, const std::string &photoStatus, bool isRevert)
 {
