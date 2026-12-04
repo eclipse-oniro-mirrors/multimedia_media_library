@@ -125,7 +125,7 @@ int32_t PhotoFileOperation::CopyPhoto(const std::shared_ptr<NativeRdb::ResultSet
  */
 int32_t PhotoFileOperation::CopyThumbnail(
     const std::shared_ptr<NativeRdb::ResultSet> &resultSet, const std::string &targetPath, int64_t &newAssetId,
-    bool skipYearMonthAstc)
+    bool skipYearMonthAstc, bool useLocalSourcePath)
 {
     bool cond = (resultSet == nullptr || targetPath.empty());
     CHECK_AND_RETURN_RET_LOG(!cond, E_FAIL,
@@ -134,6 +134,9 @@ int32_t PhotoFileOperation::CopyThumbnail(
     // Build the Original Photo Asset Info
     PhotoFileOperation::PhotoAssetInfo sourcePhotoInfo;
     sourcePhotoInfo.filePath = GetStringVal(MediaColumn::MEDIA_FILE_PATH, resultSet);
+    if (useLocalSourcePath) {
+        sourcePhotoInfo.filePath = MediaPathUtils::ConvertCloudPathToLocalPath(sourcePhotoInfo.filePath);
+    }
     sourcePhotoInfo.thumbnailFolder = this->FindThumbnailFolder(sourcePhotoInfo);
     if (sourcePhotoInfo.thumbnailFolder.empty()) {
         MEDIA_INFO_LOG("Source thumbnail is empty, skip copy. thumbnailFolder:%{public}s",

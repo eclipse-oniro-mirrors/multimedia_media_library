@@ -1342,10 +1342,17 @@ static void BindClonePendingTouchUpdater(MediaLibraryAlbumFusionUtils::TargetAss
     };
 }
 
+struct CloneThumbnailOptions {
+    bool isShareAlbumTarget = false;
+    bool useLocalSourcePath = false;
+};
+
 static int32_t CopyCloneThumbnail(shared_ptr<NativeRdb::ResultSet> &resultSet, const std::string &targetPath,
-    int64_t &newAssetId, const std::shared_ptr<MediaLibraryRdbStore> &upgradeStore)
+    int64_t &newAssetId, const std::shared_ptr<MediaLibraryRdbStore> &upgradeStore,
+    const CloneThumbnailOptions &options)
 {
-    int32_t err = PhotoFileOperation().CopyThumbnail(resultSet, targetPath, newAssetId, false);
+    int32_t err = PhotoFileOperation().CopyThumbnail(resultSet, targetPath, newAssetId,
+        options.isShareAlbumTarget, options.useLocalSourcePath);
     if (err != E_OK && GenerateThumbnail(newAssetId, targetPath, resultSet, true) != E_SUCCESS) {
         MediaLibraryRdbUtils::UpdateThumbnailRelatedDataToDefault(upgradeStore, newAssetId);
         MEDIA_ERR_LOG("Copy thumbnail failed, targetPath = %{public}s, ret = %{public}d, newAssetId = %{public}" PRId64,
@@ -1390,7 +1397,12 @@ static int32_t CopyLocalSingleFileSync(shared_ptr<AccurateRefresh::AssetAccurate
         "ownerAlbumId: %{public}d, ret = %{public}d", prepareResult.assetId, targetAssetInfo.newAssetId,
         ownerAlbumId, err);
 
-    err = CopyCloneThumbnail(resultSet, prepareResult.targetPath, targetAssetInfo.newAssetId, upgradeStore);
+    CloneThumbnailOptions options;
+    options.isShareAlbumTarget = targetAssetInfo.isShareAlbumTarget;
+    options.useLocalSourcePath = targetAssetInfo.cloneCallbackType ==
+        static_cast<int32_t>(CloneCallbackType::PHOTOASSET);
+    err = CopyCloneThumbnail(resultSet, prepareResult.targetPath, targetAssetInfo.newAssetId, upgradeStore,
+        options);
     CHECK_AND_RETURN_RET(err == E_OK,
         FinishCloneWithCleanup(upgradeStore, prepareResult.pendingFileId, err));
 
@@ -1406,7 +1418,7 @@ void MediaLibraryAlbumFusionUtils::SetRefreshAlbum(bool needRefresh)
 
 int32_t MediaLibraryAlbumFusionUtils::CopyCloudSingleFile(const std::shared_ptr<MediaLibraryRdbStore> upgradeStore,
     CloudCopyParam &param, shared_ptr<NativeRdb::ResultSet> &resultSet,
-    shared_ptr<AccurateRefresh::AssetAccurateRefresh> assetRefresh)
+    shared_ptr<AccurateRefresh::AssetAccurateRefresh> assetRefresh, bool useLocalSourcePath)
 {
     if (upgradeStore == nullptr) {
         MEDIA_INFO_LOG("fail to get rdbstore");
@@ -1417,6 +1429,9 @@ int32_t MediaLibraryAlbumFusionUtils::CopyCloudSingleFile(const std::shared_ptr<
     std::string srcPath = "";
     std::string targetPath = "";
     GetSourceFilePath(srcPath, resultSet);
+    if (useLocalSourcePath) {
+        srcPath = MediaPathUtils::ConvertCloudPathToLocalPath(srcPath);
+    }
 
     std::string displayName;
     int32_t mediaType;
@@ -3232,7 +3247,7 @@ int32_t MediaLibraryAlbumFusionUtils::CloneCloudAsset(const CloneAssetInfo &clon
     param.ownerAlbumId = cloneAssetInfo.albumId;
     param.keepBurstSubtype = true;
     param.checkVisibleOnly = cloneAssetInfo.checkVisibleOnly;
-    int32_t err = CopyCloudSingleFile(upgradeStore, param, resultSet, assetRefresh);
+    int32_t err = CopyCloudSingleFile(upgradeStore, param, resultSet, assetRefresh, true);
     newAssetId = param.newAssetId;
     resultSet->Close();
     CHECK_AND_RETURN_RET_LOG(err == E_OK, err, "Copy cloud single file failed, ret = %{public}d", err);
