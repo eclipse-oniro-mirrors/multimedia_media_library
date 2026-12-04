@@ -15,6 +15,7 @@
 #ifndef MEDIA_LAKE_CHECK_H
 #define MEDIA_LAKE_CHECK_H
 
+#include <memory>
 #include <vector>
 #include <functional>
 
@@ -26,6 +27,9 @@ namespace OHOS::Media {
 namespace AccurateRefresh {
 class AssetAccurateRefresh;
 }
+namespace NativeRdb {
+class RdbStore;
+}
 
 void CheckAndIfNeedDeleteAssets(int32_t albumId, const std::vector<int32_t>& scannerFileIds, int32_t& deleteNum);
 bool CheckAndIfNeedDeletePhotoAlbum(int32_t& deletePhotoAlbumNum, std::function<bool()> isInterrupted);
@@ -35,11 +39,12 @@ bool MediaInLakeNeedCheck();
 void MediaInLakeSetCheckFinish();
 
 std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileId, int32_t batchSize,
-    const std::vector<int64_t> &timePendings = {});
+    const std::vector<int64_t> &timePendings = {}, std::shared_ptr<NativeRdb::RdbStore> rdbStore = nullptr);
 int32_t RepairLakePhoto(AccurateRefresh::AssetAccurateRefresh &assetRefresh,
     const ConsistencyCheck::PhotoRecord &record);
 void RepairLakePhotos(AccurateRefresh::AssetAccurateRefresh &assetRefresh,
     const std::vector<int64_t> &timePendings = {});
+void RepairLakePhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore, const std::vector<int64_t> &timePendings = {});
 void ResetLakeHideReservedPhotos(AccurateRefresh::AssetAccurateRefresh &assetRefresh);
 void RepairHidePendingPhotos();
 }
