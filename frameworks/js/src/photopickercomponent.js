@@ -140,7 +140,7 @@ const CAPABILITY_NOT_SUPPORTED_CODE = 801;
 const PERMISSION_DENNIED = 401;
 
 function checkCarDeviceUnsupported() {
-    if (!deviceInfo.isPhoneOrTablet()) {
+    if (deviceInfo.deviceType !== 'phone' &&  deviceInfo.deviceType !== 'tablet') {
         // 手机和平板之外的设备：PC(2in1)、TV、车机(car)等
         throw new BusinessError(CAPABILITY_NOT_SUPPORTED_MESSAGE, CAPABILITY_NOT_SUPPORTED_CODE);
     }
