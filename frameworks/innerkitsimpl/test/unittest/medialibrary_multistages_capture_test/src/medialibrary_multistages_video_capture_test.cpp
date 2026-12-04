@@ -33,6 +33,9 @@
 #include "result_set_utils.h"
 #include "process_video_dto.h"
 #include "media_edit_utils.h"
+#include "media_path_utils.h"
+#include "preferences.h"
+#include "preferences_helper.h"
 
 #define private public
 #define protected public
@@ -1065,6 +1068,186 @@ HWTEST_F(MediaLibraryMultiStagesVideoCaptureTest, callback_on_process_video_done
     EXPECT_EQ(GetDirtyByFileId(fileId), static_cast<int32_t>(DirtyType::TYPE_NEW));
 
     MEDIA_INFO_LOG("callback_on_process_video_done_cinematic_v2_001 End");
+}
+
+// 新增分支: SetSupportLuminanceTransfer 常规赋值 + GetSupportLuminanceTransfer 读取
+HWTEST_F(MediaLibraryMultiStagesVideoCaptureTest, manager_support_luminance_transfer_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("manager_support_luminance_transfer_001 Start");
+    MultiStagesVideoCaptureManager &instance = MultiStagesVideoCaptureManager::GetInstance();
+    instance.supportLuminanceTransfer_ = 0;
+    instance.SaveSupportLuminanceTransferToXml(0);
+    EXPECT_EQ(instance.GetSupportLuminanceTransfer(), 0);
+
+    instance.SetSupportLuminanceTransfer(0);
+    EXPECT_EQ(instance.GetSupportLuminanceTransfer(), 0);
+
+    instance.SetSupportLuminanceTransfer(1);
+    EXPECT_EQ(instance.GetSupportLuminanceTransfer(), 1);
+
+    instance.supportLuminanceTransfer_ = 0;
+    instance.SaveSupportLuminanceTransferToXml(0);
+    MEDIA_INFO_LOG("manager_support_luminance_transfer_001 End");
+}
+
+// 新增分支: supportLuminanceTransfer_ 已锁定为 1 时忽略后续写入
+HWTEST_F(MediaLibraryMultiStagesVideoCaptureTest, manager_support_luminance_transfer_lock_002, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("manager_support_luminance_transfer_lock_002 Start");
+    MultiStagesVideoCaptureManager &instance = MultiStagesVideoCaptureManager::GetInstance();
+    instance.supportLuminanceTransfer_ = 0;
+    instance.SaveSupportLuminanceTransferToXml(0);
+
+    // 已锁定: 写入 0 或 1 都保持 1
+    instance.supportLuminanceTransfer_ = 1;
+    instance.SetSupportLuminanceTransfer(0);
+    EXPECT_EQ(instance.GetSupportLuminanceTransfer(), 1);
+    instance.SetSupportLuminanceTransfer(1);
+    EXPECT_EQ(instance.GetSupportLuminanceTransfer(), 1);
+
+    // 未锁定: 正常改写
+    instance.supportLuminanceTransfer_ = 0;
+    instance.SetSupportLuminanceTransfer(0);
+    EXPECT_EQ(instance.GetSupportLuminanceTransfer(), 0);
+    instance.SetSupportLuminanceTransfer(1);
+    EXPECT_EQ(instance.GetSupportLuminanceTransfer(), 1);
+
+    instance.supportLuminanceTransfer_ = 0;
+    instance.SaveSupportLuminanceTransferToXml(0);
+    MEDIA_INFO_LOG("manager_support_luminance_transfer_lock_002 End");
+}
+
+// 新增分支: SaveSupportLuminanceTransferToXml / LoadSupportLuminanceTransferFromXml
+// prefs 可用时验证 xml 往返, prefs 为 nullptr 时验证内存值保持不变
+HWTEST_F(MediaLibraryMultiStagesVideoCaptureTest, manager_support_luminance_transfer_xml_003, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("manager_support_luminance_transfer_xml_003 Start");
+    string xmlPath = MediaPathUtils::AdaptPreferencesPathForAllDevice(
+        "/data/storage/el2/base/preferences/support_luminance_transfer.xml", true);
+    MultiStagesVideoCaptureManager &instance = MultiStagesVideoCaptureManager::GetInstance();
+    instance.supportLuminanceTransfer_ = 0;
+    instance.SaveSupportLuminanceTransferToXml(0);
+
+    instance.SaveSupportLuminanceTransferToXml(1);
+    int32_t errCode = E_OK;
+    shared_ptr<NativePreferences::Preferences> prefs =
+        NativePreferences::PreferencesHelper::GetPreferences(xmlPath, errCode);
+    if (prefs == nullptr) {
+        // prefs == nullptr 分支: Load 不修改内存值
+        instance.supportLuminanceTransfer_ = 0;
+        instance.LoadSupportLuminanceTransferFromXml();
+        EXPECT_EQ(instance.GetSupportLuminanceTransfer(), 0);
+    } else {
+        EXPECT_EQ(prefs->GetInt("support_luminance_transfer", 0), 1);
+        instance.supportLuminanceTransfer_ = 0;
+        instance.LoadSupportLuminanceTransferFromXml();
+        EXPECT_EQ(instance.GetSupportLuminanceTransfer(), 1);
+    }
+
+    instance.supportLuminanceTransfer_ = 0;
+    instance.SaveSupportLuminanceTransferToXml(0);
+    MEDIA_INFO_LOG("manager_support_luminance_transfer_xml_003 End");
+}
+
+// 新增分支: AddSingleVideo isMovingPhoto=true, 图片路径转换为 mp4 并按 mp4 派生临时文件
+HWTEST_F(MediaLibraryMultiStagesVideoCaptureTest, manager_add_single_video_moving_photo_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("manager_add_single_video_moving_photo_001 Start");
+    int32_t fileId = CreatePhotoApi10(MediaType::MEDIA_TYPE_IMAGE, "MultiStagesMovingPhotoImage.jpg");
+    ASSERT_GT(fileId, 0);
+    string imagePath = GetFilePath(fileId);
+    ASSERT_FALSE(imagePath.empty());
+    PrepareBaseVideoFile(imagePath);
+
+    string videoId = "202607010001";
+    VideoInfo videoInfo = {fileId, VideoCount::SINGLE, imagePath, "", ""};
+    MultiStagesVideoCaptureManager &instance = MultiStagesVideoCaptureManager::GetInstance();
+    instance.AddVideoInternal(videoId, videoInfo, false, true);
+
+    // isMovingPhoto 分支将图片路径转换为同名 mp4 作为视频路径
+    string expectedVideoPath = GetMovingPhotoVideoPath(imagePath);
+    ASSERT_FALSE(expectedVideoPath.empty());
+    EXPECT_EQ(videoInfo.videoPath, expectedVideoPath);
+
+    // isMovingPhoto 分支下临时文件按转换后的 mp4 路径派生
+    string temp1Path = GetTempFilePath(expectedVideoPath);
+    string temp2Path = temp1Path;
+    size_t tmp1Index = temp2Path.rfind("_tmp1");
+    ASSERT_NE(tmp1Index, string::npos);
+    temp2Path.replace(tmp1Index, string("_tmp1").size(), "_tmp2");
+    string absTempPath;
+    EXPECT_TRUE(PathToRealPath(temp1Path, absTempPath));
+    EXPECT_TRUE(PathToRealPath(temp2Path, absTempPath));
+
+    EXPECT_EQ(MultiStagesCaptureRequestTaskManager::fileId2PhotoId_.count(fileId), 1);
+    EXPECT_EQ(MultiStagesCaptureRequestTaskManager::photoIdInProcess_.count(videoId), 1);
+    EXPECT_EQ(MultiStagesVideoCaptureManager::videoInfoMap_.count(videoId), 1);
+
+    MEDIA_INFO_LOG("manager_add_single_video_moving_photo_001 End");
+}
+
+// 新增分支: AddSingleVideo isMovingPhoto=false, 保持原视频路径并走原 4 参 AddVideo 流程
+HWTEST_F(MediaLibraryMultiStagesVideoCaptureTest, manager_add_single_video_not_moving_photo_002, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("manager_add_single_video_not_moving_photo_002 Start");
+    int32_t fileId = PrepareVideoData();
+    string filePath = GetFilePath(fileId);
+    ASSERT_FALSE(filePath.empty());
+    PrepareBaseVideoFile(filePath);
+
+    string videoId = "202607010002";
+    VideoInfo videoInfo = {fileId, VideoCount::SINGLE, filePath, "", ""};
+    MultiStagesVideoCaptureManager &instance = MultiStagesVideoCaptureManager::GetInstance();
+    instance.AddVideoInternal(videoId, videoInfo, false, false);
+
+    // else 分支保持原视频路径
+    EXPECT_EQ(videoInfo.videoPath, filePath);
+    string absTempPath;
+    EXPECT_TRUE(PathToRealPath(GetTempFilePath(filePath), absTempPath));
+
+    MEDIA_INFO_LOG("manager_add_single_video_not_moving_photo_002 End");
+}
+
+// 新增分支: SetSupportLuminanceTransferFromCmd 从 ValuesBucket 取到亮度迁移标记
+HWTEST_F(MediaLibraryMultiStagesVideoCaptureTest, manager_create_photo_luminance_transfer_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("manager_create_photo_luminance_transfer_001 Start");
+    MultiStagesVideoCaptureManager &instance = MultiStagesVideoCaptureManager::GetInstance();
+    instance.supportLuminanceTransfer_ = 0;
+    instance.SaveSupportLuminanceTransferToXml(0);
+    EXPECT_EQ(instance.GetSupportLuminanceTransfer(), 0);
+
+    // SetFileAssetFromCmd 在 FillAssetInfo 重建落库 ValuesBucket 之前执行, 此处校验进程级标记
+    MediaLibraryCommand cmd(OperationObject::FILESYSTEM_PHOTO, OperationType::CREATE, MediaLibraryApi::API_10);
+    NativeRdb::ValuesBucket values;
+    values.PutString(MediaColumn::MEDIA_NAME, "MultiStagesLuminanceTransfer.mp4");
+    values.PutInt(MediaColumn::MEDIA_TYPE, MediaType::MEDIA_TYPE_VIDEO);
+    values.PutInt("support_luminance_transfer", 1);
+    cmd.SetValueBucket(values);
+    EXPECT_GT(MediaLibraryPhotoOperations::Create(cmd), 0);
+    EXPECT_EQ(instance.GetSupportLuminanceTransfer(), 1);
+
+    instance.supportLuminanceTransfer_ = 0;
+    instance.SaveSupportLuminanceTransferToXml(0);
+    MEDIA_INFO_LOG("manager_create_photo_luminance_transfer_001 End");
+}
+
+// 新增分支: SetSupportLuminanceTransferFromCmd 未取到亮度迁移标记时按 0 处理
+HWTEST_F(MediaLibraryMultiStagesVideoCaptureTest, manager_create_photo_luminance_transfer_002, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("manager_create_photo_luminance_transfer_002 Start");
+    MultiStagesVideoCaptureManager &instance = MultiStagesVideoCaptureManager::GetInstance();
+    instance.supportLuminanceTransfer_ = 0;
+    instance.SaveSupportLuminanceTransferToXml(0);
+    // 非锁定值用于区分"未取到字段按 0 处理"与"保留旧值"
+    instance.supportLuminanceTransfer_ = 2;
+
+    EXPECT_GT(CreatePhotoApi10(MediaType::MEDIA_TYPE_VIDEO, "MultiStagesLuminanceTransferNoKey.mp4"), 0);
+    EXPECT_EQ(instance.GetSupportLuminanceTransfer(), 0);
+
+    instance.supportLuminanceTransfer_ = 0;
+    instance.SaveSupportLuminanceTransferToXml(0);
+    MEDIA_INFO_LOG("manager_create_photo_luminance_transfer_002 End");
 }
 } // Media
 } // OHOS

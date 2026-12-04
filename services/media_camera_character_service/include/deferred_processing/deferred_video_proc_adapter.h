@@ -21,6 +21,7 @@
 
 #ifdef ABILITY_CAMERA_SUPPORT
 #include "deferred_proc_session/deferred_video_proc_session.h"
+#include "dps_metadata_info.h"
 #endif
 
 namespace OHOS {
@@ -41,6 +42,11 @@ public:
         const std::string &sharedTemp1Path, const std::string &sharedTemp2Path, const std::string &moviePath);
     void AddVideo(const std::string &videoId, const std::vector<std::string> &srcPath,
         const std::string &sharedTemp1Path, const std::string &sharedTemp2Path);
+#ifdef ABILITY_CAMERA_SUPPORT
+    void AddVideo(const std::string &videoId, const std::vector<std::string> &srcPaths,
+        const std::vector<std::string> &srcImagePaths, const std::vector<std::string> &tempPaths,
+        const CameraStandard::DpsMetadata &metadata);
+#endif
     EXPORT virtual void RemoveVideo(const std::string &videoId, const bool isRestorable = true);
     EXPORT void RestoreVideo(const std::string &videoId);
     EXPORT void ProcessVideo(const std::string &appName, const std::string &videoId);

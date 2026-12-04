@@ -144,6 +144,8 @@ void PhotoAssetProxy::UpdateValuesForExtInfo(const sptr<PhotoProxy> &photoProxy,
     if (cameraShotType_ == CameraShotType::MOVING_PHOTO) {
         values.Put(PhotoColumn::PHOTO_SUBTYPE, static_cast<int32_t>(PhotoSubType::MOVING_PHOTO));
         values.Put(PhotoColumn::STAGE_VIDEO_TASK_STATUS, photoProxy->GetStageVideoTaskStatus());
+        values.Put(PhotoColumn::SUPPORT_LUMINANCE_TRANSFER,
+            static_cast<int32_t>(photoProxy->GetMovingPhotoOperation().supportLuminanceTransfer));
     } else if (cameraShotType_ == CameraShotType::BURST) {
         values.Put(PhotoColumn::PHOTO_SUBTYPE, static_cast<int32_t>(PhotoSubType::BURST));
         values.Put(PhotoColumn::PHOTO_BURST_KEY, photoProxy->GetBurstKey());

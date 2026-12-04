@@ -40,6 +40,10 @@ enum FdIndex {
     SRC_FD_COPY_INDEX = 3  // 源文件描述符副本索引
 };
 
+constexpr size_t MAX_SRC_PATH_COUNT = 2;   // edit and photo org path
+constexpr size_t MAX_TEMP_PATH_COUNT = 2;  // temp1 and temp2 path
+constexpr size_t MAX_SRC_IMAGE_PATH_COUNT = 2;
+
 DeferredVideoProcessingAdapter::DeferredVideoProcessingAdapter()
 {
 #ifdef ABILITY_CAMERA_SUPPORT
@@ -89,8 +93,23 @@ void DeferredVideoProcessingAdapter::AddVideo(const std::string &videoId, const 
     MEDIA_INFO_LOG("SingleSrcFd, videoId: %{public}s", videoId.c_str());
     CHECK_AND_RETURN_LOG(deferredVideoProcSession_ != nullptr,
         "AddVideo deferredVideoProcSession_ is nullptr");
-    CHECK_AND_RETURN_LOG(srcPath.size() >= 2, "srcPath size is invalid"); // 2 edit and photo org path
+    CHECK_AND_RETURN_LOG(srcPath.size() >= MAX_SRC_PATH_COUNT, "srcPath size is invalid");
     deferredVideoProcSession_->AddVideo(videoId, srcPath, sharedTemp1Path, sharedTemp2Path);
+#endif
+}
+
+void DeferredVideoProcessingAdapter::AddVideo(const std::string &videoId,
+    const std::vector<std::string> &srcPaths, const std::vector<std::string> &srcImagePaths,
+    const std::vector<std::string> &tempPaths, const CameraStandard::DpsMetadata &metadata)
+{
+#ifdef ABILITY_CAMERA_SUPPORT
+    MEDIA_INFO_LOG("MovingPhotoVideo second stage proc, videoId: %{public}s", videoId.c_str());
+    CHECK_AND_RETURN_LOG(deferredVideoProcSession_ != nullptr,
+        "AddVideo deferredVideoProcSession_ is nullptr");
+    CHECK_AND_RETURN_LOG(srcPaths.size() >= MAX_SRC_PATH_COUNT, "srcPaths size is invalid");
+    CHECK_AND_RETURN_LOG(srcImagePaths.size() >= MAX_SRC_IMAGE_PATH_COUNT, "srcImagePaths size is invalid");
+    CHECK_AND_RETURN_LOG(tempPaths.size() >= MAX_TEMP_PATH_COUNT, "tempPaths size is invalid");
+    deferredVideoProcSession_->AddVideo(videoId, srcPaths, srcImagePaths, tempPaths, metadata);
 #endif
 }
 
@@ -101,7 +120,7 @@ void DeferredVideoProcessingAdapter::AddVideo(const std::string &videoId, const 
     MEDIA_INFO_LOG("DoubleSrcFd, videoId: %{public}s", videoId.c_str());
     CHECK_AND_RETURN_LOG(deferredVideoProcSession_ != nullptr,
         "AddVideo deferredVideoProcSession_ is nullptr");
-    CHECK_AND_RETURN_LOG(srcPath.size() >= 2, "srcPath size is invalid"); // 2 edit and photo org path
+    CHECK_AND_RETURN_LOG(srcPath.size() >= MAX_SRC_PATH_COUNT, "srcPath size is invalid");
     deferredVideoProcSession_->AddVideo(videoId, srcPath, sharedTemp1Path, sharedTemp2Path, moviePath);
 #endif
 }

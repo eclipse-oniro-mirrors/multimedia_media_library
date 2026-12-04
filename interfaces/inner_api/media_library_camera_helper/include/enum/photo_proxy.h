@@ -73,6 +73,10 @@ struct C2PAConfigInfo {
     std::string authorName{""};
 };
 
+struct MovingPhotoOperation {
+    int32_t supportLuminanceTransfer{0};
+};
+
 enum class LocalEnhancementAbilityType : int32_t {
     NOT_SUPPORT = 0,            // 不支持
     SUPPORT_MANUAL = 1,         // 仅支持手动
@@ -122,6 +126,11 @@ public:
     virtual int32_t GetCompressionQuality()
     {
         return 0;
+    }
+
+    virtual MovingPhotoOperation GetMovingPhotoOperation()
+    {
+        return MovingPhotoOperation{};
     }
 
     virtual LocalEnhancementAbilityType GetLocalEnhancementType()

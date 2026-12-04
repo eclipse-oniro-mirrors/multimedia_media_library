@@ -64,6 +64,7 @@
           "file_api",
           "graphic_2d",
           "graphic_surface",
+          "hdf_core",
           "hicollie",
           "hilog",
           "hisysevent",
