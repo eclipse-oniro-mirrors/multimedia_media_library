@@ -666,8 +666,9 @@ export class PhotoPickerComponent extends ViewPU {
                     showDateOnScrollbar:  null === (i = this.pickerOptions) || void 0 === i ? void 0 : i.showDateOnScrollbar,
                     backgroundOpacity:  null === (N = this.pickerOptions) || void 0 === N ? void 0 : N.backgroundOpacity,
                     contextRecoveryInfo: null === (recovery = this.pickerOptions) || void 0 === recovery ? void 0 : recovery.contextRecoveryInfo,
-                    textColor: null === (s = this.pickerOptions) || void 0 === s ? void 0 : s.textColor,
-                    isShareAlbumSupported: null === (s = this.pickerOptions) || void 0 === s ? void 0 : s.isShareAlbumSupported,
+                    textColor: null === (n = this.pickerOptions) || void 0 === n ? void 0 : n.textColor,
+                    isShareAlbumSupported: null === (n = this.pickerOptions) || void 0 === n ? void 0 : n.isShareAlbumSupported,
+                    isDateGroupView: null === (n = this.pickerOptions) || void 0 === n ? void 0 : n.isDateGroupView,
                 }
             }
             , {
