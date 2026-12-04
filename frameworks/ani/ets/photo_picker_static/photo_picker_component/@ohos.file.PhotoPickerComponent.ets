@@ -429,6 +429,7 @@ export class PickerOptions extends photoAccessHelper.BaseSelectOptions {
   public checkBoxColor?: string;
   public backgroundColor?: string;
   public isRepeatSelectSupported?: boolean;
+  public isDateGroupView?: boolean;
   public checkboxTextColor?: string;
   public photoBrowserBackgroundColorMode?: PickerColorMode;
   public maxSelectedReminderMode?: ReminderMode;
@@ -550,6 +551,7 @@ export class UpdatablePickerConfigs {
   public selectMode?: SelectMode;
   public singleSelectionMode?: photoAccessHelper.SingleSelectionMode;
   public isRepeatSelectSupported?: boolean;
+  public isDateGroupView?: boolean;
   public preselectedUris?: string[];
   public checkBoxColor?: string;
   public checkboxTextColor?: string;
@@ -1389,6 +1391,7 @@ export struct PhotoPickerComponent {
             'checkboxTextColor': this.pickerOptions?.checkboxTextColor,
             'photoBrowserBackgroundColorMode': this.pickerOptions?.photoBrowserBackgroundColorMode,
             'isRepeatSelectSupported': this.pickerOptions?.isRepeatSelectSupported,
+            'isDateGroupView': this.pickerOptions?.isDateGroupView,
             'maxSelectedReminderMode': this.pickerOptions?.maxSelectedReminderMode,
             'orientation': this.pickerOptions?.orientation,
             'selectMode': this.pickerOptions?.selectMode,

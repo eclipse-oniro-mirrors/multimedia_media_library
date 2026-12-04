@@ -1502,6 +1502,7 @@ export class PickerOptions extends photoAccessHelper.BaseSelectOptions {
   pickerIndex?: number;
   preselectedInfos?: Array<PreselectedInfo>;
   backgroundOpacity?: number;
+  isDateGroupView?: boolean;
 }
 
 export class UpdatablePickerConfigs {
@@ -1522,6 +1523,7 @@ export class UpdatablePickerConfigs {
   uiComponentColorMode?: PickerColorMode;
   appAlbumFilters?: Array<string>;
   backgroundOpacity?: number;
+  isDateGroupView?: boolean;
 }
 
 export class GridPinchMode {
