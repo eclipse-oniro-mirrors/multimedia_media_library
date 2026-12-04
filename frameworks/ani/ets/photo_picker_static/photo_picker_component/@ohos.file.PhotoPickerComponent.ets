@@ -77,6 +77,16 @@ function checkCarDeviceUnsupported(): void {
   }
 }
 
+function hasControlCharacter(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    let code: number = text.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isValidSearchInfo(searchInfo: Object | undefined | null, validSmartEntityIds?: Set<number>): boolean {
   if (searchInfo === undefined || searchInfo === null) {
     return false;
@@ -85,27 +95,32 @@ function isValidSearchInfo(searchInfo: Object | undefined | null, validSmartEnti
     let searchInfoObj: SearchInfo = searchInfo as SearchInfo;
     const text: string | undefined = searchInfoObj.text;
     const ids: number[] | undefined = searchInfoObj.smartEntityIds;
-    const hasText: boolean = typeof text === 'string' && text.trim().length > 0;
-    const idsProvided: boolean = ids !== undefined && ids !== null;
-    const idsValid: boolean = Array.isArray(ids) && ids.length > 0;
-    if (idsProvided && !idsValid) {
-      return false;
-    }
-    if (!hasText && !idsValid) {
-      return false;
-    }
-    if (hasText && /[\x00-\x1f\x7f]/.test(text!)) {
-      return false;
-    }
-    if (idsValid) {
-      if (ids!.some((id: number) => typeof id !== 'number' || !Number.isInteger(id))) {
-        return false;
-      }
-      if (validSmartEntityIds && ids!.some((id: number) => !validSmartEntityIds.has(id))) {
+    let hasText: boolean = false;
+    if (text !== undefined) {
+      hasText = text.trim().length > 0;
+      if (hasText && hasControlCharacter(text)) {
         return false;
       }
     }
-    return true;
+    let idsValid: boolean = false;
+    if (ids !== undefined) {
+      if (ids.length === 0) {
+        return false;
+      }
+      idsValid = true;
+      for (let i = 0; i < ids.length; i++) {
+        let id: number = ids[i];
+        if (!Number.isInteger(id)) {
+          return false;
+        }
+        if (validSmartEntityIds !== undefined) {
+          if (!validSmartEntityIds.has(id)) {
+            return false;
+          }
+        }
+      }
+    }
+    return hasText || idsValid;
   }
   return false;
 }
@@ -1204,7 +1219,11 @@ export struct PhotoPickerComponent {
 
   private assignThumbnailFromBase64(smartEntity: SmartEntity, base64: string): void {
     try {
-      let imageSource: image.ImageSource = image.createImageSource(base64);
+      let imageSource: image.ImageSource | undefined = image.createImageSource(base64);
+      if (imageSource === undefined) {
+        console.error('PhotoPickerComponent onRecommendedLabelClicked: createImageSource returned undefined');
+        return;
+      }
       smartEntity.thumbnail = imageSource.createPixelMapSync();
       imageSource.release();
     } catch (err) {
