@@ -88,7 +88,7 @@ std::string GetSafePathStr(const std::string &path)
 }
  
 // encode pixel map to temp path by format, clean temp file when encode failed
-bool EncodePixelMapToTempFile(std::shared_ptr<PixelMap> &pixelMap, const std::string &format,
+bool EncodePixelMapToTempFile(const std::shared_ptr<PixelMap> &pixelMap, const std::string &format,
     const std::string &tempPath)
 {
     CHECK_AND_RETURN_RET_LOG(pixelMap != nullptr, false, "pixelMap is nullptr");
@@ -104,7 +104,8 @@ bool EncodePixelMapToTempFile(std::shared_ptr<PixelMap> &pixelMap, const std::st
     uint32_t packRet = imagePacker.StartPacking(tempFd.Get(), packOption);
     CHECK_AND_RETURN_RET_LOG(packRet == 0, false, "start packing failed, ret: %{public}u", packRet);
  
-    std::shared_ptr<Media::Picture> picture = Media::Picture::Create(pixelMap);
+    std::shared_ptr<PixelMap> auxPixelMap = pixelMap;
+    std::unique_ptr<Media::Picture> picture = Media::Picture::Create(auxPixelMap);
     CHECK_AND_RETURN_RET_LOG(picture != nullptr, false, "create picture from pixel map failed");
  
     if (format == "image/heif") {
@@ -163,7 +164,7 @@ std::shared_ptr<PixelMap> FetchDecodeFrame(const std::shared_ptr<AVMetadataHelpe
     return pixelMap;
 }
  
-bool ResizeFrame(std::shared_ptr<PixelMap> &pixelMap)
+bool ResizeFrame(const std::shared_ptr<PixelMap> &pixelMap)
 {
     int32_t frameWidth = pixelMap->GetWidth();
     int32_t frameHeight = pixelMap->GetHeight();
