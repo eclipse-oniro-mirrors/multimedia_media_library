@@ -188,7 +188,7 @@ export struct RecentPhotoComponent {
     Row() {
       Column() {
         SecurityUIExtensionComponent({
-          bundleName: 'com.huawei.hmos.photos',
+          bundleName: 'com.ohos.photos',,
           abilityName: 'RecentUIExtensionAbility',
           parameters: {
             'ability.want.params.uiExtensionType': 'recentPhoto',
