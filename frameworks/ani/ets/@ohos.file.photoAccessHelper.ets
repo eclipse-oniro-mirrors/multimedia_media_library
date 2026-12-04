@@ -2990,7 +2990,7 @@ export class ContextRecoveryInfo {
     showSingleAssetCreationDialogEx(srcFileUri: string, creationSetting: CreationSetting,
       isImageFullyDisplayed: boolean): Promise<string>;
     requestPhotoUrisReadPermission(srcFileUris: Array<string>): Promise<Array<string>>;
- 	  getRecentPhotoInfo(options?: RecentPhotoInfo): Promise<RecentPhotoInfo>;
+ 	  getRecentPhotoInfo(options?: RecentPhotoOptions): Promise<RecentPhotoInfo>;
     moveAssetsToDir(assets: string[], target: string, option?: BatchOperationOptions): Promise<string[]>;
     moveAssetsByPath(assets: string[], target: Album, options?: BatchOperationOptions): Promise<string[]>;
     getAlbumIdByLpath(lpath: string): Promise<int>;
