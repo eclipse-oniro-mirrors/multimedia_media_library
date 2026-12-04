@@ -619,8 +619,8 @@ void RepairLakePhotos(AccurateRefresh::AssetAccurateRefresh &assetRefresh, const
             batchCount, records.size(), repairedCount, batchEnd - batchStart);
     } while (records.size() == BATCH_SIZE);
     int64_t totalTimeEnd = MediaFileUtils::UTCTimeMilliSeconds();
-    MEDIA_INFO_LOG("repair done: timePendings=%{public}zu, batches=%{public}d, totalRepaired=%{public}d, "
-        "totalTimeInMs=%{public}" PRId64, batchCount, totalRepaired, totalTimeEnd - totalTimeStart);
+    MEDIA_INFO_LOG("repair done: timePendings=%{public}zu, batches=%{public}d, totalRepaired=%{public}d, totalTimeInMs"
+        "=%{public}" PRId64, timePendings.size(), batchCount, totalRepaired, totalTimeEnd - totalTimeStart);
 }
 
 void RepairLakePhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore, const std::vector<int64_t> &timePendings)
@@ -647,8 +647,8 @@ void RepairLakePhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore, const std::
             batchCount, records.size(), repairedCount, batchEnd - batchStart);
     } while (records.size() == BATCH_SIZE);
     int64_t totalTimeEnd = MediaFileUtils::UTCTimeMilliSeconds();
-    MEDIA_INFO_LOG("repair done: timePendings=%{public}zu, batches=%{public}d, totalRepaired=%{public}d, "
-        "totalTimeInMs=%{public}" PRId64, batchCount, totalRepaired, totalTimeEnd - totalTimeStart);
+    MEDIA_INFO_LOG("repair done: timePendings=%{public}zu, batches=%{public}d, totalRepaired=%{public}d, totalTimeInMs"
+        "=%{public}" PRId64, timePendings.size(), batchCount, totalRepaired, totalTimeEnd - totalTimeStart);
 }
 
 void ResetLakeHideReservedPhotos(AccurateRefresh::AssetAccurateRefresh &assetRefresh)
@@ -664,7 +664,7 @@ void ResetLakeHideReservedPhotos(AccurateRefresh::AssetAccurateRefresh &assetRef
 
 void RepairHidePendingPhotos()
 {
-    AssetAccurateRefresh refresh;
+    AccurateRefresh::AssetAccurateRefresh refresh;
     ResetLakeHideReservedPhotos(refresh);
     RepairLakePhotos(refresh, {static_cast<int64_t>(TIME_PENDING_HIDE_PROCESSING)});
 }

@@ -21,14 +21,16 @@
 
 #include "consistency_check_data_types.h"
 #include "file_const.h"
-#include "lake_check_decision.h"
 
-namespace OHOS::Media {
-namespace AccurateRefresh {
-class AssetAccurateRefresh;
-}
+#define EXPORT __attribute__ ((visibility ("default")))
+
+namespace OHOS {
 namespace NativeRdb {
 class RdbStore;
+}
+namespace Media {
+namespace AccurateRefresh {
+class AssetAccurateRefresh;
 }
 
 void CheckAndIfNeedDeleteAssets(int32_t albumId, const std::vector<int32_t>& scannerFileIds, int32_t& deleteNum);
@@ -44,8 +46,10 @@ int32_t RepairLakePhoto(AccurateRefresh::AssetAccurateRefresh &assetRefresh,
     const ConsistencyCheck::PhotoRecord &record);
 void RepairLakePhotos(AccurateRefresh::AssetAccurateRefresh &assetRefresh,
     const std::vector<int64_t> &timePendings = {});
-void RepairLakePhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore, const std::vector<int64_t> &timePendings = {});
+EXPORT void RepairLakePhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
+    const std::vector<int64_t> &timePendings = {});
 void ResetLakeHideReservedPhotos(AccurateRefresh::AssetAccurateRefresh &assetRefresh);
 void RepairHidePendingPhotos();
+}
 }
 #endif // MEDIA_LAKE_CHECK_H

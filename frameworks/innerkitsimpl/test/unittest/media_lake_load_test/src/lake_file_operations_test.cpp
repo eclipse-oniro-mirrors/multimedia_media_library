@@ -817,12 +817,12 @@ HWTEST_F(LakeFileOperationsTest, GetTempFilePath_NoSlash_001, TestSize.Level1)
 
 /**
  * @tc.name: GetTempFilePath_RootSlash_001
- * @tc.desc: /photo.jpg (root only) → .temp_photo.jpg
+ * @tc.desc: /photo.jpg (root only) → /.temp_photo.jpg
  * @tc.type: FUNC
  */
 HWTEST_F(LakeFileOperationsTest, GetTempFilePath_RootSlash_001, TestSize.Level1)
 {
-    EXPECT_EQ(MediaPathUtils::GetTempFilePath("/photo.jpg"), ".temp_photo.jpg");
+    EXPECT_EQ(MediaPathUtils::GetTempFilePath("/photo.jpg"), "/.temp_photo.jpg");
 }
 
 } // namespace Media

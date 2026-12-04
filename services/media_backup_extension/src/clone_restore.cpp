@@ -77,6 +77,9 @@
 #include "user_define_ipc_client.h"
 #include "field_config/clone_field_query.h"
 #include "field_config/clone_field_registry.h"
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+#include "media_lake_check.h"
+#endif
 
 using namespace std;
 namespace OHOS {
@@ -712,6 +715,7 @@ int32_t CloneRestore::Init(const string &backupRestoreDir, const string &upgrade
     CheckSrcDstSwitchStatusMatch();
     ParseDstDevFileTransferConfig();
     InitThumbnailStatus();
+    PreprocessPhotos(mediaLibraryRdb_);
     this->photoAlbumClone_.OnStart(this->mediaRdb_, this->mediaLibraryRdb_, IsCloudRestoreSatisfied());
     this->photosClone_.OnStart(this->mediaLibraryRdb_, this->mediaRdb_);
     this->photosClone_.SetRestoreInfo(this->sceneCode_, this->taskId_);
@@ -3857,6 +3861,7 @@ void CloneRestore::StartBackup()
     SetParameterForBackup();
     srcCloneRestoreConfigInfo_ = GetCurrentDeviceCloneConfigInfo();
     CHECK_AND_PRINT_LOG(BackupPreprocess(), "backup preprocess failed");
+    PreprocessPhotos(mediaLibraryRdb_);
     CreateCloneFileInfoDb();
     if (!UpdateConfigInfo()) {
         MEDIA_ERR_LOG("update configInfo failed when start backup");
@@ -4947,6 +4952,13 @@ void CloneRestore::DoUpdateAllAlbums()
     MediaLibraryRdbUtils::UpdateAlbumCountFromDuplicateInfo(rdbStore, albumDuplicateInfoMap_);
     MediaLibraryRdbUtils::UpdateAnalysisAlbumCoverFromDuplicateInfo(rdbStore, albumDuplicateInfoMap_);
     MediaLibraryRdbUtils::QueryShootingModeAlbumIds(rdbStore);
+}
+
+void CloneRestore::PreprocessPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore)
+{
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+    RepairLakePhotos(rdbStore, {});
+#endif
 }
 } // namespace Media
 } // namespace OHOS
