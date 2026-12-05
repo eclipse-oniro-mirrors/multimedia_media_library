@@ -3620,7 +3620,6 @@ void ReverseCloneRestore::StopParametersForResume()
     StopParameterForClone();
 }
 
-
 bool ReverseCloneRestore::PrepareReverseDbBeforeAbsorb(const std::string &backupRestorePath,
     const std::string &upgradePath, std::vector<ReverseCloneKvStoreTask> &retainedOldPhotoKvStoreTasks)
 {
