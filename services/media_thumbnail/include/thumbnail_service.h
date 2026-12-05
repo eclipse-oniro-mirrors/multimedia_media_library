@@ -112,6 +112,7 @@ private:
     static std::mutex instanceLock_;
     std::shared_ptr<OHOS::AbilityRuntime::Context> context_;
     std::unique_ptr<BackgroundGenerateManager> bgGenerateManager_;
+    std::shared_ptr<MediaLibraryRdbStore> rdbStorePtr_;
     std::shared_ptr<NativeRdb::RdbPredicates> rdbPredicatePtr_;
     Size screenSize_;
     int32_t currentRequestId_ = 0;

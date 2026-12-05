@@ -369,6 +369,7 @@ const std::string PhotoExtColumn::LCD_FILE_MODIFY_TIME = "lcd_file_modify_time";
 const std::string PhotoExtColumn::LCD_USING_STATUS = "lcd_using_status";
 const std::string PhotoExtColumn::LCD_DOWNLOAD_RETRY_COUNTS = "lcd_download_retry_counts";
 const std::string PhotoExtColumn::LCD_DOWNLOAD_RETRY_TIME = "lcd_download_retry_time";
+const std::string PhotoExtColumn::THUMB_ASTC = "thumb_astc";
 
 }  // namespace Media
 }  // namespace OHOS

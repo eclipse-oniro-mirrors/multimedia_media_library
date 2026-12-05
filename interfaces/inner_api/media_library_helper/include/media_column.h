@@ -345,6 +345,7 @@ public:
     static const std::string LCD_USING_STATUS;
     static const std::string LCD_DOWNLOAD_RETRY_COUNTS;
     static const std::string LCD_DOWNLOAD_RETRY_TIME;
+    static const std::string THUMB_ASTC;
 };
 
 } // namespace OHOS::Media

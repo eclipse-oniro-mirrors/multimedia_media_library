@@ -27,6 +27,8 @@
 #include "media_column.h"
 #include "media_file_utils.h"
 #include "media_func_timer.h"
+#include "encoder.h"
+#include "thumbnail_helper_encoder.h"
 #include "folder_scanner.h"
 #include "medialibrary_async_worker.h"
 #include "medialibrary_db_const.h"
@@ -122,6 +124,7 @@ bool ThumbnailService::CheckSizeValid()
 void ThumbnailService::Init(const shared_ptr<Context> &context)
 {
     context_ = context;
+    rdbStorePtr_ = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
 
     if (!GetDefaultWindowSize(screenSize_)) {
         MEDIA_ERR_LOG("GetDefaultWindowSize failed");
@@ -131,8 +134,9 @@ void ThumbnailService::Init(const shared_ptr<Context> &context)
 
     ThumbnailDoubleUpgradeConfigManager::GetInstance().Init();
     bgGenerateManager_ = std::make_unique<BackgroundGenerateManager>();
-    auto rdbstore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-    bgGenerateManager_->Init(rdbstore);
+    bgGenerateManager_->Init(rdbStorePtr_);
+    auto thumbnailEncoder = make_shared<ThumbnailEncoder>();
+    CHECK_AND_PRINT_LOG(IThumbnailHelper::SetEncoder(thumbnailEncoder), "SetEncoder failed");
 }
 
 void ThumbnailService::ReleaseService()

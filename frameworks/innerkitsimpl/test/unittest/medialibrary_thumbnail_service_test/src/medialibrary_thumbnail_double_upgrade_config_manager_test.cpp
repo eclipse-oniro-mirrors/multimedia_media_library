@@ -15,6 +15,7 @@
 
 #include "medialibrary_thumbnail_double_upgrade_config_manager_test.h"
 
+#include <cstdlib>
 #include <memory>
 
 #include "thumbnail_double_upgrade_config_manager.h"
@@ -31,7 +32,10 @@ constexpr int64_t TEST_TIME_3S_MS = 3000;
 constexpr int64_t TEST_TIME_4S_MS = 4000;
 constexpr int64_t TEST_TIME_5S_MS = 5000;
 
-void MedialibraryThumbnailDoubleUpgradeConfigManagerTest::SetUpTestCase(void) {}
+void MedialibraryThumbnailDoubleUpgradeConfigManagerTest::SetUpTestCase(void)
+{
+    (void)system("mkdir -p /data/storage/el2/base/preferences");
+}
 
 void MedialibraryThumbnailDoubleUpgradeConfigManagerTest::TearDownTestCase(void) {}
 

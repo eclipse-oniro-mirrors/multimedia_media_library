@@ -55,6 +55,8 @@ public:
     EXPORT static void HandleLocalThumbnailUnavailable(ThumbnailData& data, ThumbRdbOpt &opts, ThumbnailType thumbType);
     // Exposed for the background generate manager's windowed loop.
     EXPORT static void CreateAstcBackgroundTask(std::shared_ptr<ThumbnailTaskData> &data);
+    // 后台 astc 6*6 静默升级任务：仅重编码 astc 纹理文件，不写数据库、不发通知
+    EXPORT static void SilentUpgradeAstcTask(std::shared_ptr<ThumbnailTaskData> &data);
     EXPORT static bool NeedGenerateLocalLcd(ThumbnailData &data);
     EXPORT static void CheckMonthAndYearKvStoreValid(ThumbRdbOpt &opts);
 

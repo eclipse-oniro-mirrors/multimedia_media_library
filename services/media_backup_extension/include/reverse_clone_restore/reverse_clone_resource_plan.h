@@ -78,6 +78,7 @@ struct ReverseCloneAssetResource {
     int32_t compositeDisplayStatus {0};
     int32_t ceAvailable {0};
     int32_t lcdUsingStatus {0};
+    int32_t thumbAstc {0};
     int32_t position {static_cast<int32_t>(PhotoPositionType::LOCAL)};
     bool isPureCloud {false};
     std::string uniqueId;

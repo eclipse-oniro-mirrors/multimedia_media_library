@@ -56,7 +56,7 @@ public:
     EXPORT static bool BatchDeleteThumbnailDirAndAstc(const ThumbRdbOpt &opts, const ThumbnailDataBatch &dataBatch);
     // Steps
     EXPORT static bool LoadSourceImage(ThumbnailData &data);
-    EXPORT static bool GenTargetPixelmap(ThumbnailData &data, const Size &desiredSize);
+    EXPORT static bool GenTargetPixelmap(std::shared_ptr<PixelMap> &pixelMap, const Size &desiredSize);
 
     EXPORT static bool SaveAfterPacking(ThumbnailData &data, const bool isSourceEx, const std::string &tempOutputPath);
     EXPORT static void CancelAfterPacking(const std::string &tempOutputPath);
@@ -83,6 +83,12 @@ public:
     EXPORT static bool QueryLocalNoThumbnailInfos(ThumbRdbOpt &opts, std::vector<ThumbnailData> &infos, int &err);
     EXPORT static bool QueryNoAstcInfos(ThumbRdbOpt &opts, std::vector<ThumbnailData> &infos, int &err,
         uint32_t limit = 0);
+    EXPORT static bool QueryAstcUpgradeInfos(ThumbRdbOpt &opts, std::vector<ThumbnailData> &infos, int &err,
+        uint32_t limit = 0);
+    // 单条 upsert 同写 thumbnail_size（本地缩略图目录实测）与 thumb_astc 状态：
+    // 4*4 生成成功写 1（待静默升级 6*6）；6*6 升级终态写 2/-1（顺带刷新替换 4*4 后变化的 size）
+    EXPORT static void StoreThumbnailSizeWithThumbAstc(const ThumbRdbOpt &opts, const ThumbnailData &data,
+        const ThumbAstcState state = ThumbAstcState::THUMB_4X4_GENERATED);
     EXPORT static bool QueryNewThumbnailCount(ThumbRdbOpt &opts, const int64_t &time, int &count, int &err);
     EXPORT static bool QueryNoHighlightInfos(ThumbRdbOpt &opts, std::vector<ThumbnailData> &infos, int &err);
     EXPORT static bool QueryNoHighlightPath(ThumbRdbOpt &opts, ThumbnailData &data, int &err);
@@ -102,8 +108,7 @@ public:
     EXPORT static bool ScaleThumbnailFromSource(ThumbnailData &data, const bool isSourceEx);
     EXPORT static bool ScaleTargetPixelMap(std::shared_ptr<PixelMap> &dataSource, const Size &targetSize,
         const AntiAliasingOption &option);
-    EXPORT static bool CenterScaleEx(std::shared_ptr<PixelMap> &dataSource, const Size &desiredSize,
-        const std::string path);
+    EXPORT static bool CenterScaleEx(std::shared_ptr<PixelMap> &dataSource, const Size &desiredSize);
 
     EXPORT static void RecordStartGenerateStats(ThumbnailData::GenerateStats &stats, GenerateScene scene,
         LoadSourceType sourceType);
@@ -152,9 +157,6 @@ private:
     EXPORT static bool ConvertStrToInt32(const std::string &str, int32_t &ret);
     EXPORT static bool ParseVideoSize(std::shared_ptr<AVMetadataHelper> &avMetadataHelper,
         int32_t &videoWidth, int32_t &videoHeight);
-
-    // scale
-    EXPORT static bool ScaleFastThumb(ThumbnailData &data, const Size &size);
 
     EXPORT static int SaveAstcDataToKvStore(ThumbnailData &data, const ThumbnailType &type);
     EXPORT static bool UpdateAstcDateTakenFromKvStore(ThumbRdbOpt &opts, const ThumbnailData &data);

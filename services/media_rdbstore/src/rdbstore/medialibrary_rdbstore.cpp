@@ -5657,6 +5657,21 @@ static int32_t AddLcdFileModifyTimeColumn(RdbStore &store)
 }
 REGISTER_SYNC_UPGRADE_TASK(VERSION_ADD_LCD_AGING, "Photos", AddLcdFileModifyTimeColumn);
 
+// 缩略图 astc 6*6 静默升级状态列（tab_photos_ext）：0 默认/未生成 4*4；1 生成 4*4 待升级；
+// 2 生成 6*6 成功；-1 生成 6*6 失败。状态枚举见 thumbnail_const.h ThumbAstcState。
+static int32_t AddThumbAstcColumn(RdbStore &store)
+{
+    const vector<string> sqls = {
+        "ALTER TABLE " + PhotoExtColumn::PHOTOS_EXT_TABLE + " ADD COLUMN " +
+        PhotoExtColumn::THUMB_ASTC + " INT NOT NULL DEFAULT 0",
+    };
+    MEDIA_INFO_LOG("Add thumb astc column start");
+    int32_t ret = ExecSqls(sqls, store);
+    MEDIA_INFO_LOG("Add thumb astc column end");
+    return ret;
+}
+REGISTER_SYNC_UPGRADE_TASK(VERSION_ADD_THUMB_ASTC, "Photos", AddThumbAstcColumn)
+
 static int32_t AddTableAnalysisDedupSelection(RdbStore &store)
 {
     MEDIA_INFO_LOG("AddTableAnalysisDedupSelection start");
