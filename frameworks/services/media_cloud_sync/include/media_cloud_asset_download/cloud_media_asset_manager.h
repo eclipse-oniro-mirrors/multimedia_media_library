@@ -16,10 +16,15 @@
 #ifndef OHOS_CLOUD_MEDIA_ASSET_MANAGER_H
 #define OHOS_CLOUD_MEDIA_ASSET_MANAGER_H
 
+#include <unordered_set>
 #include <iostream>
 #include <memory>
 #include <chrono>
 #include <mutex>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
 
 #include "cloud_media_asset_download_operation.h"
 #include "cloud_media_asset_types.h"
@@ -46,6 +51,53 @@ enum class TaskDeleteState : int32_t {
     BACKGROUND_DELETE = 2
 };
 
+constexpr int32_t CLOUD_MEDIA_DELETE_BATCH_LIMIT = 300;
+
+struct CloudMediaAssetDeleteItem {
+    std::string fileId;
+    std::string path;
+    std::string dateTaken;
+    int64_t lcdVisitTime {0};
+    int32_t subType {0};
+    int32_t southDevice {0};
+    int32_t effectMode {0};
+};
+
+struct CloudMediaAssetDeleteData {
+    void Clear()
+    {
+        items_.clear();
+    }
+
+    bool Empty() const
+    {
+        return items_.empty();
+    }
+
+    std::size_t Size() const
+    {
+        return items_.size();
+    }
+
+    void Reserve(std::size_t count)
+    {
+        items_.reserve(count);
+    }
+
+    void Add(const CloudMediaAssetDeleteItem &item)
+    {
+        items_.emplace_back(item);
+    }
+
+    const std::vector<CloudMediaAssetDeleteItem> &Items() const
+    {
+        return items_;
+    }
+
+private:
+    std::vector<CloudMediaAssetDeleteItem> items_;
+};
+
 class CloudMediaAssetManager {
 public:
     EXPORT static CloudMediaAssetManager& GetInstance();
@@ -67,6 +119,9 @@ public:
     EXPORT static void DeleteAllCloudMediaAssetsAsync();
     EXPORT static void StartDeleteCloudMediaAssets();
     EXPORT static void StopDeleteCloudMediaAssets();
+    EXPORT static void WaitDeleteCloudMediaAssetsIdleOrTimeout();
+    EXPORT static std::unique_lock<std::mutex> AcquireDeleteCloudMediaAssetsLock();
+    EXPORT static void WaitDeleteCloudMediaAssetsOperationFinish();
     EXPORT void RestartForceRetainCloudAssets();
     EXPORT int32_t UpdateAddTaskStatus(const std::vector<std::string> &fileIds,
         const CloudMediaTaskDownloadCloudAssetCode &status, std::map<std::string, int32_t> &uriStatusMap);
@@ -87,6 +142,9 @@ public:
     EXPORT void CleanDownloadTasksTable();
 #endif
     EXPORT static int32_t DeleteEditdata(const std::string &path);
+    EXPORT static bool CleanupRetiredCloudMediaAssets(const CloudMediaAssetDeleteData &data,
+        const std::unordered_set<std::string> &referencedIds,
+        const std::unordered_set<std::string> &referencedPaths);
 private:
     CloudMediaAssetManager() {}
     ~CloudMediaAssetManager() {}
