@@ -3484,55 +3484,49 @@ int32_t ReverseCloneRestore::QueryActiveDeleteDataFromSourceRdb(int32_t lastFile
     return E_OK;
 }
 
-int32_t ReverseCloneRestore::ApplyActiveDeleteDbActionToSourceRdb(const CloudMediaAssetDeleteDbAction &action)
+int32_t ReverseCloneRestore::QueryFinalAssetReferences(std::unordered_set<std::string> &fileIds,
+    std::unordered_set<std::string> &paths)
 {
-    CHECK_AND_RETURN_RET_LOG(mediaRdb_ != nullptr, E_ERR,
-        "ApplyActiveDeleteDbActionToSourceRdb failed, mediaRdb_ is null");
-    if (action.deleteFileIds.empty() && action.updateFileIds.empty()) {
-        return E_OK;
+    CHECK_AND_RETURN_RET_LOG(mediaLibraryRdb_ != nullptr, E_ERR, "Final database is null");
+    // Include hidden, pending-clean and lake assets: any current reference protects the path.
+    auto resultSet = mediaLibraryRdb_->QuerySql(
+        "SELECT file_id, COALESCE(data, '') AS data, "
+        "COALESCE(storage_path, '') AS storage_path FROM Photos");
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_ERR, "Query final asset references failed");
+    int32_t count = 0;
+    CHECK_AND_RETURN_RET_LOG(resultSet->GetRowCount(count) == NativeRdb::E_OK && count >= 0,
+        E_ERR, "Read final asset reference count failed");
+    int32_t fileIdColumnIndex = -1;
+    int32_t dataColumnIndex = -1;
+    int32_t storagePathColumnIndex = -1;
+    CHECK_AND_RETURN_RET_LOG(resultSet->GetColumnIndex(MediaColumn::MEDIA_ID, fileIdColumnIndex) == NativeRdb::E_OK &&
+        resultSet->GetColumnIndex(MediaColumn::MEDIA_FILE_PATH, dataColumnIndex) == NativeRdb::E_OK &&
+        resultSet->GetColumnIndex(PhotoColumn::PHOTO_STORAGE_PATH, storagePathColumnIndex) == NativeRdb::E_OK,
+        E_ERR, "Get final asset reference column indices failed");
+    for (int32_t i = 0; i < count; ++i) {
+        int32_t fileId = 0;
+        std::string path;
+        std::string storagePath;
+        CHECK_AND_RETURN_RET_LOG(resultSet->GoToNextRow() == NativeRdb::E_OK &&
+            resultSet->GetInt(fileIdColumnIndex, fileId) == NativeRdb::E_OK &&
+            resultSet->GetString(dataColumnIndex, path) == NativeRdb::E_OK &&
+            resultSet->GetString(storagePathColumnIndex, storagePath) == NativeRdb::E_OK,
+            E_ERR, "Read final asset reference failed");
+        fileIds.emplace(std::to_string(fileId));
+        paths.emplace(path);
+        paths.emplace(storagePath);
     }
-
-    auto [errCode, transaction] = mediaRdb_->CreateTransaction(OHOS::NativeRdb::Transaction::DEFERRED);
-    CHECK_AND_RETURN_RET_LOG(errCode == NativeRdb::E_OK && transaction != nullptr, E_ERR,
-        "ApplyActiveDeleteDbActionToSourceRdb create transaction failed, err=%{public}d", errCode);
-    if (!action.deleteFileIds.empty()) {
-        NativeRdb::AbsRdbPredicates deletePredicates(PhotoColumn::PHOTOS_TABLE);
-        deletePredicates.In(MediaColumn::MEDIA_ID, action.deleteFileIds);
-        auto res = transaction->Delete(deletePredicates);
-        if (res.first != NativeRdb::E_OK || res.second <= 0) {
-            MEDIA_ERR_LOG("ApplyActiveDeleteDbActionToSourceRdb delete failed, ret=%{public}d, rows=%{public}d",
-                res.first, static_cast<int32_t>(res.second));
-            transaction->Rollback();
-            return E_ERR;
-        }
-    }
-
-    if (!action.updateFileIds.empty()) {
-        NativeRdb::AbsRdbPredicates updatePredicates(PhotoColumn::PHOTOS_TABLE);
-        updatePredicates.In(MediaColumn::MEDIA_ID, action.updateFileIds);
-        NativeRdb::ValuesBucket values;
-        values.PutLong(PhotoColumn::PHOTO_REAL_LCD_VISIT_TIME, REAL_LCD_VISIT_TIME_DELETED);
-        auto res = transaction->Update(values, updatePredicates);
-        if (res.first != NativeRdb::E_OK || res.second <= 0) {
-            MEDIA_ERR_LOG("ApplyActiveDeleteDbActionToSourceRdb update failed, ret=%{public}d, rows=%{public}d",
-                res.first, static_cast<int32_t>(res.second));
-            transaction->Rollback();
-            return E_ERR;
-        }
-    }
-
-    int32_t ret = transaction->Commit();
-    if (ret != NativeRdb::E_OK) {
-        MEDIA_ERR_LOG("ApplyActiveDeleteDbActionToSourceRdb commit failed, ret=%{public}d", ret);
-        transaction->Rollback();
-        return E_ERR;
-    }
+    resultSet->Close();
     return E_OK;
 }
 
 int32_t ReverseCloneRestore::CompensateActiveDeleteCloudMediaAssetsLocked()
 {
     MEDIA_INFO_LOG("CompensateActiveDeleteCloudMediaAssetsLocked start");
+    std::unordered_set<std::string> referencedIds;
+    std::unordered_set<std::string> referencedPaths;
+    int32_t queryRet = QueryFinalAssetReferences(referencedIds, referencedPaths);
+    CHECK_AND_RETURN_RET_LOG(queryRet == E_OK, queryRet, "Query final asset references failed");
     int32_t lastFileId = 0;
     bool completed = false;
     while (!completed) {
@@ -3552,12 +3546,9 @@ int32_t ReverseCloneRestore::CompensateActiveDeleteCloudMediaAssetsLocked()
         CHECK_AND_RETURN_RET_LOG(nextFileId > lastFileId, E_ERR,
             "CompensateActiveDeleteCloudMediaAssetsLocked no progress, lastFileId=%{public}d", lastFileId);
 
-        CloudMediaAssetDeleteDbAction action;
-        CloudMediaAssetManager::BuildDbActionAndCleanFiles(data, action);
-        ret = ApplyActiveDeleteDbActionToSourceRdb(action);
-        CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret,
-            "CompensateActiveDeleteCloudMediaAssetsLocked apply db action failed, ret=%{public}d", ret);
-        CloudMediaAssetManager::FinishDeleteBatch(data);
+        // The source DB and isolated directories are discarded as a whole. Only clean external state.
+        CHECK_AND_PRINT_LOG(CloudMediaAssetManager::CleanupRetiredCloudMediaAssets(
+            data, referencedIds, referencedPaths), "Cleanup retired cloud media assets failed");
         MEDIA_INFO_LOG("CompensateActiveDeleteCloudMediaAssetsLocked processed batch, "
             "count=%{public}zu, lastFileId=%{public}d", data.Size(), nextFileId);
         lastFileId = nextFileId;
@@ -3628,6 +3619,7 @@ void ReverseCloneRestore::StopParametersForResume()
     StopParameterForRestore();
     StopParameterForClone();
 }
+
 
 bool ReverseCloneRestore::PrepareReverseDbBeforeAbsorb(const std::string &backupRestorePath,
     const std::string &upgradePath, std::vector<ReverseCloneKvStoreTask> &retainedOldPhotoKvStoreTasks)

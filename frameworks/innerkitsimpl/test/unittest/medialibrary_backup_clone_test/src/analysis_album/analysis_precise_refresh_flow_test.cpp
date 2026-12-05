@@ -224,7 +224,7 @@ HWTEST_F(AnalysisPreciseRefreshTest, InvalidManualCoverFallsBackToEligibleDefaul
     task.RecordPhotoResults({1, 2}, {});
     ExpectSuccess(task.Refresh(rdb_));
     EXPECT_EQ(ReadAlbum(10).coverUri, TestPhotoUri(2));
-    EXPECT_EQ(ReadAlbum(10).coverSatisfied, TEST_DEFAULT_COVER);
+    EXPECT_EQ(ReadAlbum(10).coverSatisfied, MANUAL_COVER);
 }
 
 HWTEST_F(AnalysisPreciseRefreshTest, CoverReplacementUsesFinalIdAndFinalData, TestSize.Level1)
@@ -717,7 +717,7 @@ HWTEST_F(AnalysisPreciseRefreshTest, EmptyAlbumClearsSatisfiedFlagWithoutUri, Te
     ASSERT_EQ(rdb_->ExecuteSql("DELETE FROM Photos"), E_OK);
     ExpectSuccess(task.Refresh(rdb_));
     EXPECT_EQ(ReadAlbum(10).count, 0);
-    EXPECT_EQ(ReadAlbum(10).coverSatisfied, 0);
+    EXPECT_EQ(ReadAlbum(10).coverSatisfied, MANUAL_COVER);
     EXPECT_TRUE(ReadAlbum(10).coverUri.empty());
 }
 

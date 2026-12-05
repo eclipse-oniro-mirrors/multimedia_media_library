@@ -20,6 +20,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <fcntl.h>
 #include <unistd.h>
@@ -55,7 +56,6 @@ class FileIdMigrator;
 #endif
 
 struct CloudMediaAssetDeleteData;
-struct CloudMediaAssetDeleteDbAction;
 
 class EXPORT ReverseCloneRestore : public CloneRestore {
 public:
@@ -520,7 +520,8 @@ private:
     int32_t CompensateActiveDeleteCloudMediaAssetsLocked();
     int32_t QueryActiveDeleteDataFromSourceRdb(int32_t lastFileId, CloudMediaAssetDeleteData &data,
         int32_t &nextFileId);
-    int32_t ApplyActiveDeleteDbActionToSourceRdb(const CloudMediaAssetDeleteDbAction &action);
+    int32_t QueryFinalAssetReferences(std::unordered_set<std::string> &fileIds,
+        std::unordered_set<std::string> &paths);
     bool PrepareReverseDbBeforeAbsorb(const std::string &backupRestorePath, const std::string &upgradePath,
         std::vector<ReverseCloneKvStoreTask> &retainedOldPhotoKvStoreTasks);
 
