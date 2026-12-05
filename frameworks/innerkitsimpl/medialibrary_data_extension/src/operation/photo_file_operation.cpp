@@ -45,6 +45,13 @@
 #include "media_path_utils.h"
 
 namespace OHOS::Media {
+static void UpdatePhotoFileTimestamps(const std::string &path, int64_t dateModified)
+{
+    // Preserve the legacy lower bound of one second.
+    CHECK_AND_RETURN_LOG(dateModified >= MSEC_TO_SEC, "ModifyTime error!");
+    (void)MediaFileUtils::UpdateModifyTimeInMsec(path, dateModified);
+}
+
 // LCOV_EXCL_START
 std::string PhotoFileOperation::ToString(const PhotoAssetInfo &photoInfo)
 {
@@ -359,7 +366,7 @@ int32_t PhotoFileOperation::ConvertAndCopyLivePhoto(const PhotoFileOperation::Ph
         } else {
             (void)MediaFileUtils::DeleteFile(livePhotoPath);
         }
-        MediaFileUtils::ModifyFile(targetPath, dateModified / MSEC_TO_SEC);
+        UpdatePhotoFileTimestamps(targetPath, dateModified);
         MEDIA_INFO_LOG("CopyLivePhotoFile success, srcPath: %{public}s, targetPath: %{public}s",
             MediaPathUtils::DesensitizePath(livePhotoPath).c_str(),
             MediaPathUtils::DesensitizePath(targetPath).c_str());
@@ -573,7 +580,7 @@ int32_t PhotoFileOperation::CopyPhotoFile(const PhotoFileOperation::PhotoAssetIn
             targetPath.c_str());
         return opRet;
     }
-    MediaFileUtils::ModifyFile(targetPath, dateModified / MSEC_TO_SEC);
+    UpdatePhotoFileTimestamps(targetPath, dateModified);
     MEDIA_INFO_LOG("CopyPhotoFile success, srcPath: %{public}s, targetPath: %{public}s",
         MediaPathUtils::DesensitizePath(srcPath).c_str(),
         MediaPathUtils::DesensitizePath(targetPath).c_str());
@@ -604,7 +611,7 @@ int32_t PhotoFileOperation::CopyPhotoRelatedVideoFile(const PhotoFileOperation::
     CHECK_AND_RETURN_RET_LOG(opRet == E_OK, opRet,
         "CopyPhoto Video failed, srcPath: %{public}s, targetPath: %{public}s", srcVideoPath.c_str(),
         targetVideoPath.c_str());
-    MediaFileUtils::ModifyFile(targetVideoPath, dateModified / MSEC_TO_SEC);
+    UpdatePhotoFileTimestamps(targetVideoPath, dateModified);
     MEDIA_INFO_LOG("CopyPhotoRelatedVideoFile success, srcPath: %{public}s, targetPath: %{public}s",
         MediaPathUtils::DesensitizePath(srcVideoPath).c_str(),
         MediaPathUtils::DesensitizePath(targetVideoPath).c_str());
@@ -839,7 +846,7 @@ int32_t PhotoFileOperation::ConvertFormatFile(const std::string &srcFilePath, co
         return E_FILE_OPER_FAIL;
     }
 
-    MediaFileUtils::ModifyFile(dstFilePath, dateModified / MSEC_TO_SEC);
+    UpdatePhotoFileTimestamps(dstFilePath, dateModified);
     return E_OK;
 }
 
@@ -1087,7 +1094,7 @@ int32_t PhotoFileOperation::MovePhotoFile(const PhotoFileOperation::PhotoAssetIn
         "MovePhotoFile failed, srcPath: %{public}s, targetPath: %{public}s",
         srcPath.c_str(),
         targetPath.c_str());
-    MediaFileUtils::ModifyFile(targetPath, dateModified / MSEC_TO_SEC);
+    UpdatePhotoFileTimestamps(targetPath, dateModified);
     MEDIA_INFO_LOG("MovePhotoFile success, srcPath: %{public}s, targetPath: %{public}s",
         MediaPathUtils::DesensitizePath(srcPath).c_str(),
         MediaPathUtils::DesensitizePath(targetPath).c_str());
@@ -1118,7 +1125,7 @@ int32_t PhotoFileOperation::MovePhotoRelatedVideoFile(const PhotoFileOperation::
         "MovePhoto Video failed, srcPath: %{public}s, targetPath: %{public}s",
         srcVideoPath.c_str(),
         targetVideoPath.c_str());
-    MediaFileUtils::ModifyFile(targetVideoPath, dateModified / MSEC_TO_SEC);
+    UpdatePhotoFileTimestamps(targetVideoPath, dateModified);
     MEDIA_INFO_LOG("MovePhotoRelatedVideoFile success, srcPath: %{public}s, targetPath: %{public}s",
         MediaPathUtils::DesensitizePath(srcVideoPath).c_str(),
         MediaPathUtils::DesensitizePath(targetVideoPath).c_str());
