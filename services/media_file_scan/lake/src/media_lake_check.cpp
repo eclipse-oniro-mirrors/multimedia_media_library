@@ -401,7 +401,7 @@ std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileI
     std::vector<int64_t> pendings = timePendings.empty() ? DEFAULT_TIME_PENDINGS : timePendings;
     std::string placeholders;
     for (size_t i = 0; i < pendings.size(); i++) {
-        placeholders += (i == 0) ? "?" : ", ?";
+        placeholders += (i == 0) ? std::to_string(pendings[i]) : ", " + std::to_string(pendings[i]);
     }
     std::string querySql = "SELECT file_id, storage_path, data, position, display_name, "
         "file_source_type, cloud_id, date_modified, date_taken, subtype, moving_photo_effect_mode, "
@@ -411,11 +411,8 @@ std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileI
         ") AND sync_status = 0 AND clean_flag = 0 AND is_temp = 0 ORDER BY file_id LIMIT ?";
     std::vector<NativeRdb::ValueObject> args = {lastFileId,
         static_cast<int32_t>(FileSourceType::MEDIA), static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE),
-        static_cast<int32_t>(PhotoPositionType::LOCAL), static_cast<int32_t>(PhotoPositionType::LOCAL_AND_CLOUD)};
-    for (auto tp : pendings) {
-        args.push_back(NativeRdb::ValueObject(static_cast<int32_t>(tp)));
-    }
-    args.push_back(batchSize);
+        static_cast<int32_t>(PhotoPositionType::LOCAL), static_cast<int32_t>(PhotoPositionType::LOCAL_AND_CLOUD),
+        batchSize};
     auto resultSet = rdbStore->QuerySql(querySql, args);
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, records, "GetLakePhotoRecords failed. resultSet is nullptr");
     while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
