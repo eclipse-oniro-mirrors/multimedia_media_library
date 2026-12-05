@@ -22,7 +22,7 @@ using namespace std;
 
 namespace OHOS {
 namespace Media {
-ModalUICallback::ModalUICallback(Ace::UIContent* uiContent, PickerCallBack* pickerCallBack)
+ModalUICallback::ModalUICallback(Ace::UIContent* uiContent, std::shared_ptr<PickerCallBack> pickerCallBack)
 {
     this->uiContent = uiContent;
     this->pickerCallBack_ = pickerCallBack;
@@ -85,6 +85,7 @@ void ModalUICallback::OnReceive(const OHOS::AAFwk::WantParams &request)
 void ModalUICallback::OnDestroy()
 {
     NAPI_INFO_LOG("OnDestroy enter.");
+    pickerCallBack_->ready = true;
 }
 } // namespace Media
 } // namespace OHOS

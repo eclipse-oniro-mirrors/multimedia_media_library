@@ -14969,9 +14969,11 @@ static void StartPhotoPickerExecute(napi_env env, void *data)
     auto *context = static_cast<MediaLibraryAsyncContext*>(data);
     CHECK_NULL_PTR_RETURN_VOID(context, "Async context is null");
     CHECK_NULL_PTR_RETURN_VOID(context->pickerCallBack, "pickerCallBack is null");
+    NAPI_INFO_LOG("StartPhotoPickerExecute begin, ready=%{public}d", context->pickerCallBack->ready);
     while (!context->pickerCallBack->ready) {
         std::this_thread::sleep_for(std::chrono::milliseconds(SLEEP_TIME));
     }
+    NAPI_INFO_LOG("StartPhotoPickerExecute end, ready=%{public}d", context->pickerCallBack->ready);
 }
 
 static void getPhotoPickerContextRecoveryInfoExtend(napi_env env, napi_status status, MediaLibraryAsyncContext* context, napi_value recoverInfo) {
@@ -15264,13 +15266,15 @@ static napi_value StartPickerExtension(napi_env env, napi_callback_info info,
     std::string targetType = "photoPicker";
     request.SetParam(ABILITY_WANT_PARAMS_UIEXTENSIONTARGETTYPE, targetType);
     AsyncContext->pickerCallBack = make_shared<PickerCallBack>();
-    auto callback = std::make_shared<ModalUICallback>(uiContent, AsyncContext->pickerCallBack.get());
+    auto callback = std::make_shared<ModalUICallback>(uiContent, AsyncContext->pickerCallBack);
     Ace::ModalUIExtensionCallbacks extensionCallback = {
         ([callback](auto arg) { callback->OnRelease(arg); }),
         ([callback](auto arg1, auto arg2) { callback->OnResultForModal(arg1, arg2); }),
         ([callback](auto arg) { callback->OnReceive(arg); }),
         ([callback](auto arg1, auto arg2, auto arg3) { callback->OnError(arg1, arg2, arg3); }),
+        nullptr,
         std::bind(&ModalUICallback::OnDestroy, callback),
+        nullptr,
     };
     Ace::ModalUIExtensionConfig config;
     config.isWindowModeFollowHost = true;
