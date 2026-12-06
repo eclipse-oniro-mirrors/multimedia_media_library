@@ -19,6 +19,8 @@
 
 #include <cinttypes>
 #include <thread>
+#include <algorithm>
+#include <utility>
 
 #include "analysis_album_accurate_refresh.h"
 #include "album_accurate_refresh.h"
@@ -68,6 +70,8 @@ using namespace OHOS::RdbDataShareAdapter;
 static const std::string UNKNOWN_VALUE = "NA";
 // batch limit count of update cloud data
 constexpr int32_t BATCH_UPDATE_LIMIT_COUNT = 500;
+// batch limit count of delete empty cloud albums
+constexpr int32_t BATCH_DELETE_ALBUM_LIMIT_COUNT = 50;
 static const int32_t CYCLE_NUMBER = 5000;
 static const int32_t SLEEP_FOR_DELETE = 600;
 static const int32_t BATCH_NOTIFY_CLOUD_FILE = 2000;
@@ -749,6 +753,37 @@ int32_t CloudMediaAssetManager::UpdateCloudMediaAssets(CloudMediaRetainType reta
     return actualRet;
 }
 
+static void ParseAlbumRowForOrderBackup(const std::shared_ptr<NativeRdb::ResultSet> &resultSet,
+    NativeRdb::ValuesBucket &value, int32_t &albumId, int32_t &albumOrder)
+{
+    std::string lpath = get<std::string>(
+        ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ALBUM_LPATH, resultSet, TYPE_STRING));
+    int32_t order = get<int32_t>(
+        ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ALBUMS_ORDER, resultSet, TYPE_INT32));
+    int32_t type = get<int32_t>(
+        ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ORDER_TYPE, resultSet, TYPE_INT32));
+    int32_t section = get<int32_t>(
+        ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ORDER_SECTION, resultSet, TYPE_INT32));
+    int32_t order2 = get<int32_t>(
+        ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::STYLE2_ALBUMS_ORDER, resultSet, TYPE_INT32));
+    int32_t type2 = get<int32_t>(
+        ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::STYLE2_ORDER_TYPE, resultSet, TYPE_INT32));
+    int32_t section2 = get<int32_t>(
+        ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::STYLE2_ORDER_SECTION, resultSet, TYPE_INT32));
+    albumId = get<int32_t>(
+        ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ALBUM_ID, resultSet, TYPE_INT32));
+    albumOrder = get<int32_t>(
+        ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ALBUM_ORDER, resultSet, TYPE_INT32));
+
+    value.PutString("lpath", lpath);
+    value.PutInt("albums_order", order);
+    value.PutInt("order_type", type);
+    value.PutInt("order_section", section);
+    value.PutInt("style2_albums_order", order2);
+    value.PutInt("style2_order_type", type2);
+    value.PutInt("style2_order_section", section2);
+}
+
 std::vector<int32_t> CloudMediaAssetManager::QueryEmptyAlbumsAndBackup()
 {
     std::vector<int32_t> albumIds;
@@ -759,42 +794,18 @@ std::vector<int32_t> CloudMediaAssetManager::QueryEmptyAlbumsAndBackup()
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, albumIds, "QueryEmptyAlbumsAndBackup failed. resultSet is null.");
 
     std::vector<NativeRdb::ValuesBucket> values;
-    int32_t rowCount = 0;
+    std::vector<std::pair<int32_t, int32_t>> albumIdWithOrder;
     while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
         ValuesBucket value;
-
-        std::string lpath = get<std::string>(
-            ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ALBUM_LPATH, resultSet, TYPE_STRING));
-        int32_t order = get<int32_t>(
-            ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ALBUMS_ORDER, resultSet, TYPE_INT32));
-        int32_t type = get<int32_t>(
-            ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ORDER_TYPE, resultSet, TYPE_INT32));
-        int32_t section = get<int32_t>(
-            ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ORDER_SECTION, resultSet, TYPE_INT32));
-        int32_t order2 = get<int32_t>(
-            ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::STYLE2_ALBUMS_ORDER, resultSet, TYPE_INT32));
-        int32_t type2 = get<int32_t>(
-            ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::STYLE2_ORDER_TYPE, resultSet, TYPE_INT32));
-        int32_t section2 = get<int32_t>(
-            ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::STYLE2_ORDER_SECTION, resultSet, TYPE_INT32));
-        int32_t albumId = get<int32_t>(
-            ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ALBUM_ID, resultSet, TYPE_INT32));
-
-        value.PutString("lpath", lpath);
-        value.PutInt("albums_order", order);
-        value.PutInt("order_type", type);
-        value.PutInt("order_section", section);
-        value.PutInt("style2_albums_order", order2);
-        value.PutInt("style2_order_type", type2);
-        value.PutInt("style2_order_section", section2);
-
+        int32_t albumId = 0;
+        int32_t albumOrder = 0;
+        ParseAlbumRowForOrderBackup(resultSet, value, albumId, albumOrder);
         values.emplace_back(value);
-        albumIds.emplace_back(albumId);
-        rowCount++;
+        albumIdWithOrder.emplace_back(albumId, albumOrder);
     }
     resultSet->Close();
 
-    if (rowCount != 0) {
+    if (!values.empty()) {
         int64_t insertNum = 0;
         int32_t ret = rdbStore->ExecuteSql(SQL_DELETE_ALL_ALBUM_ORDER_BACK);
         CHECK_AND_PRINT_LOG(ret == E_OK, "delete album_order_back data failed. ret %{public}d.", ret);
@@ -802,6 +813,15 @@ std::vector<int32_t> CloudMediaAssetManager::QueryEmptyAlbumsAndBackup()
         CHECK_AND_PRINT_LOG(ret == E_OK, "insert album_order_back data failed. ret %{public}d.", ret);
     } else {
         MEDIA_INFO_LOG("No data to backup");
+    }
+
+    std::sort(albumIdWithOrder.begin(), albumIdWithOrder.end(),
+        [](const std::pair<int32_t, int32_t> &a, const std::pair<int32_t, int32_t> &b) {
+            return a.second > b.second;
+        });
+    albumIds.reserve(albumIdWithOrder.size());
+    for (const auto &item : albumIdWithOrder) {
+        albumIds.emplace_back(item.first);
     }
     return albumIds;
 }
@@ -834,12 +854,9 @@ int32_t CloudMediaAssetManager::DeleteEmptyCloudAlbums()
         return E_OK;
     }
 
-    std::string emptyAlbumsWhereClause = BuildEmptyAlbumsWhereClause(albumIds);
     std::string albumCond = PhotoAlbumColumns::ALBUM_SHARE_TYPE + " != " + std::to_string(SHARED_ALBUM_SHARE_TYPE);
     std::string querySql = "SELECT * FROM " + PhotoAlbumColumns::TABLE + " WHERE " +
-        albumCond + " AND " + emptyAlbumsWhereClause;
-    std::string deleteSql = "DELETE FROM " + PhotoAlbumColumns::TABLE + " WHERE " +
-        albumCond + " AND " + emptyAlbumsWhereClause;
+        albumCond + " AND " + BuildEmptyAlbumsWhereClause(albumIds);
 
     std::shared_ptr<AccurateRefresh::AlbumAccurateRefresh> albumRefresh =
         std::make_shared<AccurateRefresh::AlbumAccurateRefresh>();
@@ -847,9 +864,15 @@ int32_t CloudMediaAssetManager::DeleteEmptyCloudAlbums()
     int32_t ret = albumRefresh->Init(querySql, std::vector<NativeRdb::ValueObject>());
     CHECK_AND_PRINT_LOG(ret == AccurateRefresh::ACCURATE_REFRESH_RET_OK, "Failed to init albumRefresh");
 
-    ret = albumRefresh->ExecuteSql(deleteSql, AccurateRefresh::RdbOperation::RDB_OPERATION_REMOVE);
-    CHECK_AND_RETURN_RET_LOG(ret == AccurateRefresh::ACCURATE_REFRESH_RET_OK, E_ERR,
-        "Failed to delete. ret %{public}d.", ret);
+    size_t total = albumIds.size();
+    for (size_t start = 0; start < total; start += BATCH_DELETE_ALBUM_LIMIT_COUNT) {
+        size_t end = std::min(start + static_cast<size_t>(BATCH_DELETE_ALBUM_LIMIT_COUNT), total);
+        std::vector<int32_t> batchIds(albumIds.begin() + start, albumIds.begin() + end);
+        std::string deleteSql = "DELETE FROM " + PhotoAlbumColumns::TABLE + " WHERE " +
+            albumCond + " AND " + BuildEmptyAlbumsWhereClause(batchIds);
+        ret = albumRefresh->ExecuteSql(deleteSql, AccurateRefresh::RdbOperation::RDB_OPERATION_REMOVE);
+        MEDIA_INFO_LOG("DeleteEmptyCloudAlbums batch %{public}zu/%{public}zu done, ret %{public}d.", end, total, ret);
+    }
     albumRefresh->Notify();
     MEDIA_INFO_LOG("end DeleteEmptyCloudAlbums. ret %{public}d.", ret);
     return E_OK;
