@@ -979,7 +979,9 @@ static void UpdateCloudAssetPathForPendingOpen(const shared_ptr<FileAsset> &file
         (fileAsset->GetPosition() == static_cast<int32_t>(PhotoPositionType::CLOUD)) :
         (fileAsset->GetPath().compare(0, ROOT_MEDIA_DIR.size(), ROOT_MEDIA_DIR) == 0);
     if (isCloudAsset) {
-        string path = MediaFileUri::GetPathWithOrgSubFixFromUri(uri, isPhoto);
+        AssetBucketType bucketType = (fileAsset->GetIsShared() == static_cast<int32_t>(PhotoSharedType::SHARED)) ?
+            AssetBucketType::SHARE_ALBUM : AssetBucketType::NORMAL;
+        string path = MediaFileUri::GetPathWithOrgSubFixFromUri(uri, isPhoto, bucketType);
         if (!path.empty()) {
             handleFilePath(fileAsset, path);
             fileAsset->SetMediaType(MediaFileUtils::GetMediaType(path));
