@@ -176,6 +176,7 @@ ohos_unittest("media_assets_controller_service_test") {
     "./src/compatible_info_test.cpp",
     "./src/delete_asset_test.cpp",
     "./src/get_cloned_asset_uris_inner_test.cpp",
+    "./src/get_uris_by_old_uris_inner_test.cpp",
     "./src/delete_assets_permanently_test.cpp",
     "./src/delete_and_recover_assets_get_uris_test.cpp",
     "./src/delete_photos_completed_test.cpp",
