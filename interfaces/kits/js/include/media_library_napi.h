@@ -610,7 +610,7 @@ private:
 struct PickerCallBack {
     bool ready = false;
     bool isOrigin;
-    int32_t resultCode;
+    int32_t resultCode = -1;
     vector<string> uris;
     std::string albumUri;
     std::string shareAlbumUri;
