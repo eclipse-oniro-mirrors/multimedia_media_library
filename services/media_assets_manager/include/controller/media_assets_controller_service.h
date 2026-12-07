@@ -156,6 +156,7 @@ public:
     EXPORT int32_t SetPreferredCompatibleMode(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t GetPreferredCompatibleMode(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t SetCompatibleInfo(MessageParcel &data, MessageParcel &reply);
+    EXPORT int32_t SetCompatibleInfoForPicker(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t GetCompatibleInfo(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t SetMovingPhotoVersion(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t GetTranscodeCheckInfo(MessageParcel &data, MessageParcel &reply);
