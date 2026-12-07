@@ -16925,8 +16925,11 @@ static void JSSetFileCompatibleConfigExecute(napi_env env, void *data)
     reqBody.bundleName = context->bundleName;
     reqBody.supportedHighResolution = context->supportedHighResolution;
     reqBody.supportedMimeTypes = context->supportedMimeTypes;
+    uint32_t businesscode = context->bundleName.empty() ?
+        static_cast<uint32_t>(MediaLibraryBusinessCode::SET_COMPATIBLE_INFO) :
+        static_cast<uint32_t>(MediaLibraryBusinessCode::SET_COMPATIBLE_INFO_FOR_PICKER);
     int32_t ret = IPC::UserDefineIPCClient().Call(
-        static_cast<uint32_t>(MediaLibraryBusinessCode::SET_COMPATIBLE_INFO), reqBody);
+        businesscode, reqBody);
     if (ret != 0) {
         NAPI_ERR_LOG("UserDefineIPCClient().Call failed, ret: %{public}d", ret);
         context->SaveError(ret);

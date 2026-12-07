@@ -721,6 +721,10 @@ const std::map<uint32_t, RequestHandle> HANDLERS = {
         &MediaAssetsControllerService::SetCompatibleInfo
     },
     {
+        static_cast<uint32_t>(MediaLibraryBusinessCode::SET_COMPATIBLE_INFO_FOR_PICKER),
+        &MediaAssetsControllerService::SetCompatibleInfoForPicker
+    },
+    {
         static_cast<uint32_t>(MediaLibraryBusinessCode::GET_COMPATIBLE_INFO),
         &MediaAssetsControllerService::GetCompatibleInfo
     },
@@ -3510,6 +3514,26 @@ int32_t MediaAssetsControllerService::GetPreferredCompatibleMode(MessageParcel &
 }
 
 int32_t MediaAssetsControllerService::SetCompatibleInfo(MessageParcel &data, MessageParcel &reply)
+{
+    MEDIA_INFO_LOG("MediaAssetsControllerService::SetCompatibleInfo start");
+    SetCompatibleInfoReqBody reqBody;
+    int32_t ret = IPC::UserDefineIPC().ReadRequestBody(data, reqBody);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("SetCompatibleInfo Read Request Error");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+    }
+    CompatibleInfo compatibleInfo;
+    compatibleInfo.highResolution = reqBody.supportedHighResolution;
+    compatibleInfo.encodings = reqBody.supportedMimeTypes;
+    ret = MediaAssetsService::GetInstance().SetCompatibleInfo(compatibleInfo);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("MediaAssetsControllerService::SetCompatibleInfo fail, ret: %{public}d", ret);
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_INNER_FAIL);
+    }
+    return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+}
+
+int32_t MediaAssetsControllerService::SetCompatibleInfoForPicker(MessageParcel &data, MessageParcel &reply)
 {
     MEDIA_INFO_LOG("MediaAssetsControllerService::SetCompatibleInfo start");
     SetCompatibleInfoReqBody reqBody;
