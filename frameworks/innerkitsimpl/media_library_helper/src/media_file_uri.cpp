@@ -623,7 +623,7 @@ string MediaFileUri::GetPathFromUri(const string &uri, bool isPhoto)
     return path;
 }
 
-string MediaFileUri::GetPathWithOrgSubFixFromUri(const string &uri, bool isPhoto)
+string MediaFileUri::GetPathWithOrgSubFixFromUri(const string &uri, bool isPhoto, AssetBucketType bucketType)
 {
     size_t index = uri.rfind('/');
     if (index == string::npos) {
@@ -653,8 +653,7 @@ string MediaFileUri::GetPathWithOrgSubFixFromUri(const string &uri, bool isPhoto
         return "";
     }
     int32_t bucketNum = 0;
-    CreateAssetBucket(fileUniqueId, bucketNum);
- 
+    CreateAssetBucket(fileUniqueId, bucketNum, bucketType);
     string ext = MediaFileUtils::GetExtensionFromPath(uri);
     if (ext.empty()) {
         MEDIA_ERR_LOG("invalid ext %{private}s", uri.c_str());
