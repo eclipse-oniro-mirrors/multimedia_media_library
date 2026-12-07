@@ -434,5 +434,47 @@ HWTEST_F(MimeTypeTest, MimeTypeTest_GetMediaType_Test_003, TestSize.Level1)
     auto mediaType = MimeTypeUtils::GetMediaType(filePath);
     ASSERT_EQ(mediaType, MEDIA_TYPE_FILE);
 }
+
+HWTEST_F(MimeTypeTest, MimeTypeTest_GetExtensionFromMimeType_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("MimeTypeTest_GetExtensionFromMimeType_Test_001 start");
+    // 偏好列表命中：image/jpeg 的映射表首位是 jpg，偏好 jpeg 时应优先返回 jpeg
+    string extension;
+    EXPECT_EQ(MimeTypeUtils::GetExtensionFromMimeType("image/jpeg", extension, {"jpeg"}), E_OK);
+    ASSERT_EQ(extension, "jpeg");
+    // 偏好列表命中：偏好 jpg 时返回 jpg
+    EXPECT_EQ(MimeTypeUtils::GetExtensionFromMimeType("image/jpeg", extension, {"jpg"}), E_OK);
+    ASSERT_EQ(extension, "jpg");
+    MEDIA_INFO_LOG("MimeTypeTest_GetExtensionFromMimeType_Test_001 end");
+}
+
+HWTEST_F(MimeTypeTest, MimeTypeTest_GetExtensionFromMimeType_Test_002, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("MimeTypeTest_GetExtensionFromMimeType_Test_002 start");
+    // 偏好列表未命中映射表时回退映射表首位：image/jpeg 首位为 jpg
+    string extension;
+    EXPECT_EQ(MimeTypeUtils::GetExtensionFromMimeType("image/jpeg", extension, {"png"}), E_OK);
+    ASSERT_EQ(extension, "jpg");
+    // 空偏好列表等价于无偏好，直接取映射表首位
+    EXPECT_EQ(MimeTypeUtils::GetExtensionFromMimeType("image/jpeg", extension), E_OK);
+    ASSERT_EQ(extension, "jpg");
+    // video/mp4 映射表首位为 m4v，无偏好时返回 m4v，偏好 mp4 时返回 mp4
+    EXPECT_EQ(MimeTypeUtils::GetExtensionFromMimeType("video/mp4", extension), E_OK);
+    ASSERT_EQ(extension, "m4v");
+    EXPECT_EQ(MimeTypeUtils::GetExtensionFromMimeType("video/mp4", extension, {"mp4"}), E_OK);
+    ASSERT_EQ(extension, "mp4");
+    MEDIA_INFO_LOG("MimeTypeTest_GetExtensionFromMimeType_Test_002 end");
+}
+
+HWTEST_F(MimeTypeTest, MimeTypeTest_GetExtensionFromMimeType_Test_003, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("MimeTypeTest_GetExtensionFromMimeType_Test_003 start");
+    // 未知 MIME 与空 MIME 均返回参数错误
+    string extension;
+    EXPECT_EQ(MimeTypeUtils::GetExtensionFromMimeType("image/unknown", extension, {"jpg"}), E_INVALID_VALUES);
+    EXPECT_EQ(MimeTypeUtils::GetExtensionFromMimeType("", extension, {"jpg"}), E_INVALID_VALUES);
+    ASSERT_TRUE(extension.empty());
+    MEDIA_INFO_LOG("MimeTypeTest_GetExtensionFromMimeType_Test_003 end");
+}
 } // namespace Media
 } // namespace OHOS

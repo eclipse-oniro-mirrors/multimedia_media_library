@@ -235,7 +235,8 @@ string MimeTypeUtils::GetMimeTypeFromExtension(const string &extension,
     return DEFAULT_MIME_TYPE;
 }
 
-int32_t MimeTypeUtils::GetExtensionFromMimeType(const std::string &mimeType, std::string &extension)
+int32_t MimeTypeUtils::GetExtensionFromMimeType(const std::string &mimeType, std::string &extension,
+    const std::vector<std::string> &extensionPreferences)
 {
     extension.clear();
     CHECK_AND_RETURN_RET_LOG(!mimeType.empty(), E_INVALID_VALUES, "Empty mime type");
@@ -243,11 +244,13 @@ int32_t MimeTypeUtils::GetExtensionFromMimeType(const std::string &mimeType, std
     auto iter = mimeTypeMap.find(mimeType);
     CHECK_AND_RETURN_RET_LOG(iter != mimeTypeMap.end() && !iter->second.empty(), E_INVALID_VALUES,
         "Failed to find extension of mime type:%{public}s", mimeType.c_str());
-    // 同一 MIME 可能对应多个扩展名，优先取最常见写法，其余情况取映射表首位
-    for (const auto &ext : iter->second) {
-        if (ext == "jpg" || ext == "mp4") {
-            extension = ext;
-            return E_OK;
+    // 同一 MIME 可能对应多个扩展名，后缀选择策略由调用方通过偏好列表声明，避免在工具类内硬编码
+    for (const auto &preferred : extensionPreferences) {
+        for (const auto &ext : iter->second) {
+            if (ext == preferred) {
+                extension = ext;
+                return E_OK;
+            }
         }
     }
     extension = iter->second.front();

@@ -16,6 +16,7 @@
 #include "moving_photo_ani.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <iostream>
 #include <array>
 #include <fcntl.h>
@@ -950,6 +951,8 @@ static int32_t ReadSingleFileSegmentToBuffer(int32_t srcFd, MovingPhotoAsyncCont
             return E_INVALID_VALUES;
     }
     CHECK_COND_RET(size > 0, E_INVALID_VALUES, "Invalid single-file segment size");
+    CHECK_COND_RET(static_cast<uint64_t>(size) <= static_cast<uint64_t>(SIZE_MAX), E_INVALID_VALUES,
+        "Single-file segment size is too large");
     context->arrayBufferData = malloc(static_cast<size_t>(size));
     CHECK_COND_RET(context->arrayBufferData != nullptr, E_HAS_FS_ERROR, "Failed to allocate array buffer");
     char *buffer = static_cast<char *>(context->arrayBufferData);

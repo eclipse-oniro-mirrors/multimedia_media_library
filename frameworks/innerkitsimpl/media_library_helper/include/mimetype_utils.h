@@ -15,7 +15,9 @@
 #ifndef OHOS_MEDIALIBRARY_MIMETYPE_UTILS_H
 #define OHOS_MEDIALIBRARY_MIMETYPE_UTILS_H
 
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "nlohmann/json.hpp"
 #include "userfile_manager_types.h"
@@ -36,13 +38,18 @@ public:
     EXPORT static std::string GetMimeTypeFromExtension(const std::string &extension,
         const std::unordered_map<std::string, std::vector<std::string>> &mimeTypeMap);
     /**
-     * @brief 按 MIME 反查常见后缀（不带点、已转小写）。
+     * @brief 按 MIME 反查常见后缀（不带点、已转小写），优先返回调用方偏好后缀。
      *
-     * 同一 MIME 可能对应多个扩展名（如 image/jpeg → jpeg/jpg），优先返回 jpg / mp4 等最常见写法，
-     * 否则取映射表中的首个扩展名，保证拆分产物的后缀与内容一致。
+     * 同一 MIME 可能对应多个扩展名（如 image/jpeg → jpg/jpeg/jpe），extensionPreferences 非空时
+     * 按调用方声明的顺序优先返回命中的偏好后缀，否则取映射表中的首个扩展名，
+     * 保证拆分产物的后缀与内容一致。
+     * @param mimeType MIME 类型，如 image/jpeg。
+     * @param extensionPreferences 调用方偏好的后缀优先级列表（不带点、小写），如 {"jpg", "jpeg"}；
+     *        为空表示无偏好，直接取映射表首位。
      * @return 成功返回 E_OK 并回填 extension；MIME 未知或无对应扩展名返回 E_INVALID_VALUES。
      */
-    EXPORT static int32_t GetExtensionFromMimeType(const std::string &mimeType, std::string &extension);
+    EXPORT static int32_t GetExtensionFromMimeType(const std::string &mimeType, std::string &extension,
+        const std::vector<std::string> &extensionPreferences = {});
     EXPORT static MediaType GetMediaTypeFromMimeType(const std::string &mimeType);
     EXPORT static MediaType GetMediaType(const std::string &filePath);
     /**
