@@ -512,11 +512,15 @@ static void SetTranscodeInfo(FetchFileResultAsyncContext* context)
         if (respBody.preferredCompatibleMode == static_cast<int32_t>(PreferredCompatibleMode::CURRENT)) {
             context->objectPtr->fetchFileResult_->supportedHeif = 1;
             context->objectPtr->fetchFileResult_->supportedHighResolution = 1;
+            context->objectPtr->fetchFileResult_->supportedLivePhoto4d =
+                respBody.supportedLivePhoto4d ? 1 : 0;
             return;
         }
         if (respBody.preferredCompatibleMode == static_cast<int32_t>(PreferredCompatibleMode::COMPATIBLE)) {
             context->objectPtr->fetchFileResult_->supportedHeif = 0;
             context->objectPtr->fetchFileResult_->supportedHighResolution = 0;
+            context->objectPtr->fetchFileResult_->supportedLivePhoto4d =
+                respBody.supportedLivePhoto4d ? 1 : 0;
             return;
         }
         auto types = respBody.supportedMimeTypes;
@@ -524,6 +528,8 @@ static void SetTranscodeInfo(FetchFileResultAsyncContext* context)
             (std::find(types.begin(), types.end(), "image/heic") != types.end() ||
             std::find(types.begin(), types.end(), "image/heif") != types.end());
         context->objectPtr->fetchFileResult_->supportedHighResolution = respBody.supportedHighResolution;
+        context->objectPtr->fetchFileResult_->supportedLivePhoto4d =
+            respBody.supportedLivePhoto4d ? 1 : 0;
     }
 }
 

@@ -16,6 +16,7 @@
 #define MLOG_TAG "MediaFuseManager"
 #include "media_fuse_manager.h"
 
+#include <cstdlib>
 #include <fcntl.h>
 #define FUSE_USE_VERSION FUSE_MAKE_VERSION(3, 17)
 #include <fuse.h>
@@ -60,6 +61,7 @@
 #include "medialibrary_photo_operations.h"
 #include "result_set_utils.h"
 #include "medialibrary_transcode_data_aging_operation.h"
+#include "medialibrary_asset_operations.h"
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
 #include "file_const.h"
 #endif
@@ -994,6 +996,11 @@ int32_t MediaFuseManager::DoRelease(const char *path, const int &fd)
         ret = GetFileMtime(filePath, newMtime);
         if (ret == E_SUCCESS && oldMtime != newMtime && !IsFuseTaskCancelled()) {
             MediaLibraryTranscodeDataAgingOperation::DeleteTransCodeInfo(filePath, fileId, __func__);
+            // FUSE 写入导致资产内容变化：子弹时间 4D 兜底视频同步清理（fileId 为字符串）
+            int32_t fourDFileId = atoi(fileId.c_str());
+            if (fourDFileId > 0) {
+                MediaLibraryAssetOperations::DeleteLivePhoto4dTranscodeInfo(filePath, fourDFileId, __func__);
+            }
         }
     }
     int ownedFd = fd;

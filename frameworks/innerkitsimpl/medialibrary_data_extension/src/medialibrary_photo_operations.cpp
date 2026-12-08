@@ -40,6 +40,7 @@
 #include "medialibrary_vision_operations.h"
 #endif
 #include "medialibrary_album_operations.h"
+#include "medialibrary_asset_operations.h"
 #include "medialibrary_bundle_manager.h"
 #include "medialibrary_data_manager_utils.h"
 #include "medialibrary_json_operation.h"
@@ -613,6 +614,11 @@ const static vector<string> PHOTO_COLUMN_VECTOR = {
     PhotoColumn::PHOTO_IS_SHARED,
     PhotoColumn::PHOTO_STORAGE_PATH,
     PhotoColumn::PHOTO_SOUTH_DEVICE_TYPE,
+    PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME,
+    PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE,
+    PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE,
+    PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION,
+    PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE,
 };
 
 bool CheckOpenMovingPhoto(int32_t photoSubType, int32_t effectMode, const string& request)
@@ -934,6 +940,9 @@ int32_t MediaLibraryPhotoOperations::Open(MediaLibraryCommand &cmd, const string
         (cmd.GetQuerySetParam(CONST_MEDIA_MOVING_PHOTO_OPRN_KEYWORD) == CONST_SHARE_MOVING_PHOTO) &&
         (fileSourceType == FileSourceType::FILE_MANAGER || fileSourceType == FileSourceType::MEDIA_HO_LAKE);
     bool isMovingPhotoVideo = false;
+    // 保存照片原始路径：ProcessMovingPhotoOprnKey 可能将 fileAsset path 改写为动图视频子路径，
+    // 子弹时间 4D 兜底目录需基于照片原始路径派生，故在改写前保存
+    string originPhotoPath = fileAsset->GetPath();
     errCode = ProcessMovingPhotoOprnKey(cmd, fileAsset, id, isMovingPhotoVideo);
     CHECK_AND_RETURN_RET(errCode == E_OK, errCode);
     UpdateLastVisitTime(cmd, id);
@@ -943,7 +952,7 @@ int32_t MediaLibraryPhotoOperations::Open(MediaLibraryCommand &cmd, const string
     MEDIA_DEBUG_LOG("After spliting, uri is %{public}s, type is %{public}d", uri.c_str(), type);
     bool noNeedWatchNotify = cmd.GetQuerySetParam(CONST_MEDIA_WHETHER_NEED_WATCH_NOTIFY) == CONST_NO_NEED_WATCH_NOTIFY;
     int32_t err = MediaLibraryTranscodeDataAgingOperation::SetTranscodeUriToFileAsset(
-        fileAsset, mode, isHeif, uriString);
+        fileAsset, mode, isHeif, uriString, isMovingPhotoVideo, originPhotoPath);
     int32_t ret = E_ERR;
     if (uriString.find(PhotoColumn::PHOTO_URI_PREFIX) != string::npos) {
         ret = OpenAsset(fileAsset, mode, MediaLibraryApi::API_10, isMovingPhotoVideo, type, noNeedWatchNotify);
@@ -4329,6 +4338,11 @@ int32_t MediaLibraryPhotoOperations::CommitEditInsertExecute(const shared_ptr<Fi
         MediaLibraryTranscodeDataAgingOperation::DeleteTransCodeInfo(fileAsset->GetFilePath(),
             to_string(fileAsset->GetId()), __func__);
     }
+    // 编辑提交后资产内容已变化，子弹时间 4D 兜底视频基于编辑前内容生成，需同步清理
+    if (fileAsset->GetExistLivePhoto4dCompatibleDuplicate() != 0) {
+        MediaLibraryAssetOperations::DeleteLivePhoto4dTranscodeInfo(fileAsset->GetFilePath(),
+            fileAsset->GetId(), __func__);
+    }
     UpdateAlbumDateModified(fileAsset->GetOwnerAlbumId());
     ScanFile(path, false, true, true);
     NotifyFormMap(fileAsset->GetId(), fileAsset->GetFilePath(), false);
@@ -6056,6 +6070,11 @@ int32_t MediaLibraryPhotoOperations::HandleSubmitEditCache(MediaLibraryCommand& 
     if (fileAsset->GetExistCompatibleDuplicate() != 0) {
         MediaLibraryTranscodeDataAgingOperation::DeleteTransCodeInfo(fileAsset->GetFilePath(),
             to_string(fileAsset->GetId()), __func__);
+    }
+    // 编辑提交后资产内容已变化，子弹时间 4D 兜底视频基于编辑前内容生成，需同步清理
+    if (fileAsset->GetExistLivePhoto4dCompatibleDuplicate() != 0) {
+        MediaLibraryAssetOperations::DeleteLivePhoto4dTranscodeInfo(fileAsset->GetFilePath(),
+            fileAsset->GetId(), __func__);
     }
     PhotoEditingRecord::GetInstance()->EndCommitEdit(id);
     return errCode;

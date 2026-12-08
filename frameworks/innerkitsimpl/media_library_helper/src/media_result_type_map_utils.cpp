@@ -120,6 +120,12 @@ const std::unordered_map<std::string, ResultSetDataType> &MediaResultTypeMapUtil
         {PhotoColumn::LOCAL_ASSET_SIZE, TYPE_INT64},
         {PhotoColumn::PHOTO_TRANS_CODE_FILE_SIZE, TYPE_INT64},
         {PhotoColumn::PHOTO_TRANSCODE_TIME, TYPE_INT64},
+        // 子弹时间兜底转码字段类型映射
+        {PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME, TYPE_INT64},
+        {PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE, TYPE_INT64},
+        {PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE, TYPE_INT32},
+        {PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION, TYPE_INT64},
+        {PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE, TYPE_INT32},
         {PhotoColumn::ATTACHMENT_SIZE, TYPE_INT64},
         {PhotoColumn::MUSIC_MASTER_MODE, TYPE_INT32},
         {PhotoColumn::PHOTO_THUMB_STATUS, TYPE_INT32},

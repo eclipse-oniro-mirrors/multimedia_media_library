@@ -58,6 +58,7 @@
 #include "album_operation_uri.h"
 #include "pixel_map_taihe_ani.h"
 #include "commit_edited_asset_vo.h"
+#include "create_tmp_compatible_dup_vo.h"
 #include "user_define_ipc_client.h"
 #include "medialibrary_business_code.h"
 #include "modify_assets_vo.h"
@@ -129,6 +130,8 @@ const std::array fileAssetAniMethods = {
         reinterpret_cast<void *>(FileAssetAni::PhotoAccessHelperSetPending)},
     ani_native_function {"generateUniqueIdSync", nullptr,
         reinterpret_cast<void *>(FileAssetAni::PhotoAccessHelperGenerateUniqueIdSync)},
+    ani_native_function {"createTemporaryCompatibleDuplicateInner", nullptr,
+        reinterpret_cast<void *>(FileAssetAni::PhotoAccessHelperCreateTemporaryCompatibleDuplicate)},
 };
 std::array staticMethods = {
     ani_native_function {"transferToDynamicPhotoAsset", nullptr,
@@ -3065,6 +3068,74 @@ ani_string FileAssetAni::PhotoAccessHelperGenerateUniqueIdSync(ani_env *env, ani
     fileAssetPtr->SetUniqueId(respBody.uniqueId);
     MediaLibraryAniUtils::ToAniString(env, respBody.uniqueId, aniString);
     return aniString;
+}
+
+// ===== 临时兼容性兜底 createTemporaryCompatibleDuplicateInner 实现 =====
+
+void FileAssetAni::PhotoAccessHelperCreateTemporaryCompatibleDuplicate(ani_env *env, ani_object object,
+    ani_object compatibleConfig)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("CreateTemporaryCompatibleDuplicate");
+    CHECK_NULL_PTR_RETURN_VOID(env, "env is nullptr");
+
+    if (!MediaLibraryAniUtils::IsSystemApp()) {
+        AniError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system apps");
+        return;
+    }
+    auto fileAssetAni = Unwrap(env, object);
+    if (fileAssetAni == nullptr || fileAssetAni->fileAssetPtr == nullptr) {
+        ANI_ERR_LOG("fileAssetAni is nullptr");
+        AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID, "Failed to unwrap PhotoAsset");
+        return;
+    }
+    auto fileAssetPtr = fileAssetAni->GetFileAssetInstance();
+    if (fileAssetPtr == nullptr) {
+        AniError::ThrowError(env, JS_E_PARAM_INVALID, "Failed to get file asset instance");
+        return;
+    }
+
+    // 临时兼容性转码配置（与 PhotoAccessHelperCreateTmpCompatibleDup 解析逻辑一致）：
+    // 无参重载（compatibleConfig 为 undefined/null）：hasCompatibleConfig=false，服务端按原 assetCompatible 行为；
+    // 带参重载：compatibleConfig 必选，config 语义=是否需要转码，true=需要转码，false=不需要
+    bool hasCompatibleConfig = false;
+    bool assetCompatible = false;       // 默认 false（不需要 → 不走原兜底），保持向后兼容
+    bool supportedLivePhoto4d = true;   // 默认 true（需要 4D 兜底转码）
+    if (compatibleConfig != nullptr) {
+        hasCompatibleConfig = true;
+        // 读取 assetCompatible 字段（默认 false：不需要 → 不走原兜底，保持向后兼容）
+        ani_boolean assetCompatibleVal = ANI_FALSE;
+        if (env->Object_GetPropertyByName_Boolean(compatibleConfig, "assetCompatible",
+            &assetCompatibleVal) == ANI_OK) {
+            assetCompatible = (assetCompatibleVal == ANI_TRUE);
+        }
+        // 读取 supportedLivePhoto4d 字段（默认 true：需要 4D 兜底转码）
+        ani_boolean supportedLivePhoto4dVal = ANI_TRUE;
+        if (env->Object_GetPropertyByName_Boolean(compatibleConfig, "supportedLivePhoto4d",
+            &supportedLivePhoto4dVal) == ANI_OK) {
+            supportedLivePhoto4d = (supportedLivePhoto4dVal == ANI_TRUE);
+        }
+    }
+
+    CreateTmpCompatibleDupReqBody reqBody;
+    reqBody.fileId = fileAssetPtr->GetId();
+    reqBody.path = fileAssetPtr->GetPath();
+    reqBody.hasCompatibleConfig = hasCompatibleConfig;
+    reqBody.compatibleConfig.assetCompatible = assetCompatible;
+    reqBody.compatibleConfig.supportedLivePhoto4d = supportedLivePhoto4d;
+    uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::CREATE_TMP_DUPLICATE);
+    IPC::UserDefineIPCClient client;
+    std::unordered_map<std::string, std::string> headerMap = {
+        { MediaColumn::MEDIA_ID, std::to_string(reqBody.fileId) },
+        { URI_TYPE, TYPE_PHOTOS },
+    };
+    int32_t ret = client.SetHeader(headerMap).Call(businessCode, reqBody);
+    if (ret != E_OK) {
+        ANI_ERR_LOG("CreateTemporaryCompatibleDuplicate failed, ret: %{public}d", ret);
+        AniError::ThrowError(env, JS_E_INNER_FAIL, "Failed to createTemporaryCompatibleDuplicate");
+        return;
+    }
+    ANI_INFO_LOG("CreateTemporaryCompatibleDuplicate success");
 }
 
 FileAssetAni* GetNativeFileAssetAni(ani_env *env, ani_object object)

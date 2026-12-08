@@ -19,6 +19,9 @@
 #include "dfx_utils.h"
 #include "directory_ex.h"
 #include "heif_transcoding_check_utils.h"
+#include "live_photo_4d_transcode_operations.h"
+#include "live_photo_4d_transcode_record.h"
+#include "live_photo_4d_transcode_service.h"
 #include "map_operation_flag.h"
 #include "media_app_uri_permission_column.h"
 #include "media_exif.h"
@@ -235,6 +238,12 @@ const std::unordered_map<std::string, int> FILEASSET_MEMBER_MAP = {
     { PhotoColumn::LOCAL_ENHANCEMENT_ABILITY, MEMBER_TYPE_INT32 },
     { PhotoColumn::LOCAL_ENHANCEMENT_STATUS, MEMBER_TYPE_INT32 },
     { PhotoColumn::PHOTO_SOUTH_DEVICE_TYPE, MEMBER_TYPE_INT32 },
+    // 子弹时间 4D 兜底转码字段（随 fileAsset 一次查询带出，访问侧免重复查询）
+    { PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME, MEMBER_TYPE_INT64 },
+    { PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE, MEMBER_TYPE_INT64 },
+    { PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE, MEMBER_TYPE_INT32 },
+    { PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION, MEMBER_TYPE_INT64 },
+    { PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE, MEMBER_TYPE_INT32 },
 };
 
 const std::unordered_map<std::string, int>& GetFileAssetMemberMap()
@@ -3790,6 +3799,29 @@ static int32_t DeleteTransCodePhotoPermanently(shared_ptr<FileAsset> &fileAsset)
     return E_OK;
 }
 
+void MediaLibraryAssetOperations::DeleteLivePhoto4dTranscodeInfo(const std::string &filePath, int32_t fileId,
+    const std::string functionName)
+{
+    // 子弹时间 4D 兜底清理：删除兜底视频文件并重置 Photos 表 5 字段，
+    // 与 DeleteTransCodeInfo（HEIF 兜底清理）对称；编辑/删除/还原等资产变更场景调用
+    if (fileId <= 0 || filePath.empty()) {
+        MEDIA_ERR_LOG("DeleteLivePhoto4dTranscodeInfo invalid params, in function: %{public}s",
+            functionName.c_str());
+        return;
+    }
+    int32_t delRet = LivePhoto4dTranscodeOperations::DeleteDuplicateFiles(filePath, -1);
+    CHECK_AND_RETURN_LOG(delRet == E_OK,
+        "Failed to delete live photo 4d duplicate video, ret: %{public}d, in function: %{public}s",
+        delRet, functionName.c_str());
+    int32_t resetRet = LivePhoto4dTranscodeRecordHelper::ResetRecord(fileId);
+    CHECK_AND_RETURN_LOG(resetRet == E_OK,
+        "Failed to reset live photo 4d transcode record, ret: %{public}d, in function: %{public}s",
+        resetRet, functionName.c_str());
+    MEDIA_INFO_LOG("Successfully delete live photo 4d transcode info, fileId: %{public}d, in function: %{public}s",
+        fileId, functionName.c_str());
+    return;
+}
+
 static int32_t DeleteLocalPhotoPermanently(shared_ptr<FileAsset> &fileAsset,
     vector<shared_ptr<FileAsset>> &subFileAssetVector,
     std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> assetRefresh)
@@ -3805,6 +3837,12 @@ static int32_t DeleteLocalPhotoPermanently(shared_ptr<FileAsset> &fileAsset,
 
         CHECK_AND_PRINT_LOG(DeleteTransCodePhotoPermanently(fileAsset) == E_OK,
             "Delete transCode photo file failed id %{public}d", id);
+
+        // 子弹时间 4D 兜底视频随资产永久删除清理，避免 .editData 残留孤儿文件
+        if (fileAsset->GetExistLivePhoto4dCompatibleDuplicate() != 0) {
+            MediaLibraryAssetOperations::DeleteLivePhoto4dTranscodeInfo(fileAsset->GetFilePath(),
+                fileAsset->GetId(), __func__);
+        }
 
         CHECK_AND_PRINT_LOG(DeleteMovingPhotoPermanently(fileAsset) == E_OK,
             "Delete moving photo file failed id %{public}d", id);
@@ -3822,6 +3860,11 @@ static int32_t DeleteLocalPhotoPermanently(shared_ptr<FileAsset> &fileAsset,
         if (fileAsset->GetExistCompatibleDuplicate() != 0) {
             MediaLibraryTranscodeDataAgingOperation::DeleteTransCodeInfo(fileAsset->GetFilePath(),
                 to_string(fileAsset->GetId()), __func__);
+        }
+        // 本地+云端双位置资产本地删除：4D 兜底为纯本地文件，随之清理
+        if (fileAsset->GetExistLivePhoto4dCompatibleDuplicate() != 0) {
+            MediaLibraryAssetOperations::DeleteLivePhoto4dTranscodeInfo(fileAsset->GetFilePath(),
+                fileAsset->GetId(), __func__);
         }
         subFileAssetVector.push_back(fileAsset);
     }

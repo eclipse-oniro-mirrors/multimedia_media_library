@@ -111,6 +111,7 @@
 #include "get_cloned_album_uris_vo.h"
 #include "acquire_debug_database_vo.h"
 #include "compatible_info_vo.h"
+#include "live_photo_4d_capability_vo.h"
 #include "preferred_compatible_mode_vo.h"
 #include "transcode_compatible_info_operations.h"
 #include "media_map_const_utils.h"
@@ -636,6 +637,7 @@ napi_value MediaLibraryNapi::PhotoAccessHelperInit(napi_env env, napi_value expo
             DECLARE_NAPI_FUNCTION("cloneWithShareAlbum", JSCloneWithShareAlbum),
             DECLARE_NAPI_FUNCTION("setAssetCompatibleCapability", PhotoAccessHelperSetFileCompatibleConfig),
             DECLARE_NAPI_FUNCTION("getAssetCompatibleCapability", PhotoAccessHelperGetAssetCompatibleConfig),
+            DECLARE_NAPI_FUNCTION("getLivePhoto4dCapability", PhotoAccessHelperGetLivePhoto4dCapability),
             DECLARE_NAPI_FUNCTION("setPreferredCompatibleMode", PhotoAccessHelperSetPreferredCompatibleMode),
             DECLARE_NAPI_FUNCTION("getPreferredCompatibleMode", PhotoAccessHelperGetPreferredCompatibleMode),
             DECLARE_NAPI_FUNCTION("onMediaLibraryAvailability", AvailabilityRegisterCallback),
@@ -17079,6 +17081,107 @@ napi_value MediaLibraryNapi::PhotoAccessHelperGetAssetCompatibleConfig(napi_env 
         JSGetAssetCompatibleConfigExecute, JSGetAssetCompatibleConfigCompleteCallback);
 }
 
+// ===== 子弹时间 4D 能力查询 getLivePhoto4dCapability 实现 =====
+
+static napi_value ParseArgsGetLivePhoto4dCapability(napi_env env, napi_callback_info info,
+    unique_ptr<MediaLibraryAsyncContext> &context)
+{
+    if (!MediaLibraryNapiUtils::IsSystemApp()) {
+        NapiError::ThrowErrorWithIntCode(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system app");
+        return nullptr;
+    }
+
+    constexpr size_t minArgs = ARGS_ONE;
+    constexpr size_t maxArgs = ARGS_ONE;
+    CHECK_ARGS(env, MediaLibraryNapiUtils::AsyncContextSetObjectInfo(env, info, context, minArgs, maxArgs),
+        JS_E_PARAM_INVALID);
+
+    string bundleName;
+    CHECK_ARGS(env, MediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[ARGS_ZERO], bundleName),
+            JS_E_PARAM_INVALID);
+    CHECK_COND(env, !bundleName.empty(), JS_E_PARAM_INVALID);
+
+    context->bundleName = bundleName;
+
+    napi_value result = nullptr;
+    CHECK_ARGS(env, napi_get_boolean(env, true, &result), JS_INNER_FAIL);
+    return result;
+}
+
+static void JSGetLivePhoto4dCapabilityExecute(napi_env env, void *data)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("JSGetLivePhoto4dCapabilityExecute");
+
+    auto *context = static_cast<MediaLibraryAsyncContext*>(data);
+    GetLivePhoto4dCapabilityReqBody reqBody;
+    GetLivePhoto4dCapabilityRespBody respBody;
+    reqBody.bundleName = context->bundleName;
+    int32_t ret = IPC::UserDefineIPCClient().Call(
+        static_cast<uint32_t>(MediaLibraryBusinessCode::GET_LIVE_PHOTO_4D_CAPABILITY), reqBody, respBody);
+    if (ret != 0) {
+        NAPI_ERR_LOG("GetLivePhoto4dCapability IPC Call failed, ret: %{public}d", ret);
+        context->SaveError(ret);
+        return;
+    }
+
+    // 首次上库 isGlobalActive=false、supportedLivePhoto4d 按配置返回
+    context->isGlobalActive = respBody.isGlobalActive;
+    context->supportedLivePhoto4d = respBody.supportedLivePhoto4d;
+    context->retVal = E_OK;
+}
+
+static void JSGetLivePhoto4dCapabilityCompleteCallback(napi_env env, napi_status status, void *data)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("JSGetLivePhoto4dCapabilityCompleteCallback");
+
+    auto *context = static_cast<MediaLibraryAsyncContext*>(data);
+    unique_ptr<JSAsyncContextOutput> jsContext = make_unique<JSAsyncContextOutput>();
+    jsContext->status = false;
+
+    if (context->error == ERR_DEFAULT) {
+        jsContext->status = true;
+        napi_get_undefined(env, &jsContext->error);
+
+        napi_value capabilityObj = nullptr;
+        napi_create_object(env, &capabilityObj);
+
+        napi_value isGlobalActiveValue = nullptr;
+        napi_get_boolean(env, context->isGlobalActive, &isGlobalActiveValue);
+        napi_set_named_property(env, capabilityObj, "isGlobalActive", isGlobalActiveValue);
+
+        napi_value supportedLivePhoto4dValue = nullptr;
+        napi_get_boolean(env, context->supportedLivePhoto4d, &supportedLivePhoto4dValue);
+        napi_set_named_property(env, capabilityObj, "supportedLivePhoto4d", supportedLivePhoto4dValue);
+
+        jsContext->data = capabilityObj;
+    } else {
+        napi_get_undefined(env, &jsContext->data);
+        context->HandleError(env, jsContext->error);
+    }
+
+    if (context->work != nullptr) {
+        tracer.Finish();
+        MediaLibraryNapiUtils::InvokeJSAsyncMethod(env, context->deferred, context->callbackRef,
+            context->work, *jsContext);
+    }
+    delete context;
+}
+
+napi_value MediaLibraryNapi::PhotoAccessHelperGetLivePhoto4dCapability(napi_env env, napi_callback_info info)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("PhotoAccessHelperGetLivePhoto4dCapability");
+
+    unique_ptr<MediaLibraryAsyncContext> asyncContext = make_unique<MediaLibraryAsyncContext>();
+    CHECK_NULLPTR_RET(ParseArgsGetLivePhoto4dCapability(env, info, asyncContext));
+
+    SetUserIdFromObjectInfo(asyncContext);
+    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "GetLivePhoto4dCapability",
+        JSGetLivePhoto4dCapabilityExecute, JSGetLivePhoto4dCapabilityCompleteCallback);
+}
+
 static napi_value ParseArgsGetAssetCompatibleUris(napi_env env, napi_callback_info info,
     unique_ptr<MediaLibraryAsyncContext> &context)
 {
@@ -19178,6 +19281,13 @@ static void JSTransAssetToCompatibleAssetExecute(napi_env env, void *data)
         int64_t transCodeFileSize = fileAsset->GetInt64Member(PhotoColumn::PHOTO_TRANS_CODE_FILE_SIZE);
         if (transCodeFileSize != 0) {
             fileAsset->SetSize(transCodeFileSize);
+        }
+        // 5f. 动图视频兜底可用（已生成且未被消费）且兜底 size 非 0 时，size 替换为动图兜底大小
+        //     （livephoto_4d_transcode_file_size 含图片+视频+extraData，优先于图片兜底大小）
+        //     file_active==1 即 VALID（枚举定义于 data_extension 模块，此处不跨模块依赖）
+        int64_t livePhoto4dFileSize = fileAsset->GetLivePhoto4dTranscodeFileSize();
+        if (fileAsset->GetLivePhoto4dTranscodeFileActive() == 1 && livePhoto4dFileSize != 0) {
+            fileAsset->SetSize(livePhoto4dFileSize);
         }
     }
     context->retVal = E_OK;

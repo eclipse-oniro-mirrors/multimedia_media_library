@@ -55,6 +55,10 @@ struct CompatibleInfo {
     int32_t highResolution = -1;
     std::vector<std::string> encodings;
     PreferredCompatibleMode preferredCompatibleMode = PreferredCompatibleMode::DEFAULT;
+    /** 子弹时间 4D 全局开关：false 表示图库区分朋友圈/聊天；true 表示全场景生效。首次上库为 false */
+    bool isGlobalActive = false;
+    /** 应用是否支持子弹时间 4D */
+    bool supportedLivePhoto4d = false;
 };
 
 class PreferredCompatibleModeCheckUtils {

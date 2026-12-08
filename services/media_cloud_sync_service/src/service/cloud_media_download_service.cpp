@@ -560,6 +560,8 @@ void CloudMediaDownloadService::HandlePhoto(const ORM::PhotosPo &photo, OnDownlo
     PhotosPo photoInfo = assetData.localPhotosPoOp.value();
     std::string cloudPath = photoInfo.data.value_or("");
     CloudMediaSyncUtils::RemoveTransCodePath(cloudPath);
+    // 子弹时间兜底转码文件不上云：下载资产时清理本地 3 份兜底文件
+    CloudMediaSyncUtils::RemoveLivePhoto4dTranscodeFiles(cloudPath);
     ret = this->dao_.UpdateTransCodeInfo(assetData.path);
     if (ret != E_OK) {
         assetData.errorMsg = "[OnDownloadAsset] UpdateTransCodeInfo failed";

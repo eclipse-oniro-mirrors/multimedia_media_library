@@ -88,6 +88,7 @@
 #include "transcode_compatible_info_operations.h"
 #include "preferred_compatible_mode_vo.h"
 #include "compatible_info_vo.h"
+#include "live_photo_4d_capability_vo.h"
 #include "reserve_photo_uri_permission_vo.h"
 #include "resume_photo_uri_permission_vo.h"
 #include "convert_to_asset_vo.h"
@@ -236,6 +237,15 @@ public:
     int32_t ScanExistFileRecord(int32_t fileId, const std::string &path);
     int32_t SetCompatibleInfo(CompatibleInfo &compatibleInfo);
     int32_t GetCompatibleInfo(const std::string &bundleName, GetCompatibleInfoRespBody &respBody);
+    /**
+     * @brief 查询应用子弹时间 4D 能力配置（综合考虑黑名单/名单配置与数据库）
+     * @param bundleName 应用包名
+     * @param respBody 输出能力配置：
+     *        - isGlobalActive：数据库记录（首次上库 false）与云配置全局开关取或
+     *        - supportedLivePhoto4d：按名单配置（黑白名单+版本）返回，与运行时兜底判据一致
+     * @return 0 成功，其余失败
+     */
+    int32_t GetLivePhoto4dCapability(const std::string &bundleName, GetLivePhoto4dCapabilityRespBody &respBody);
     int32_t ReservePhotoUriPermission(const ReservePhotoUriPermissionReqBody &reqBody,
         ReservePhotoUriPermissionRespBody &respBody);
     int32_t ResumePhotoUriPermission(const ResumePhotoUriPermissionReqBody &reqBody,

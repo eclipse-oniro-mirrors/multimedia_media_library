@@ -427,6 +427,9 @@ int32_t MediaAssetsDeleteService::CleanLocalFileAndCreateDentryFile(
     if (photoInfo.attributes.find(PhotoColumn::PHOTO_EXIST_COMPATIBLE_DUPLICATE) != photoInfo.attributes.end()) {
         MediaLibraryTranscodeDataAgingOperation::DeleteTransCodeInfo(photoInfo.data.value_or(""),
             to_string(photoInfo.fileId.value_or(-1)), __func__);
+        // 子弹时间 4D 兜底为纯本地文件，本地清理转云时一并清理兜底视频并重置记录
+        MediaLibraryAssetOperations::DeleteLivePhoto4dTranscodeInfo(photoInfo.data.value_or(""),
+            photoInfo.fileId.value_or(-1), __func__);
     }
     MEDIA_INFO_LOG("ResetPositionToCloudOnly, "
                    "ret: %{public}d, fileId: %{public}d.",

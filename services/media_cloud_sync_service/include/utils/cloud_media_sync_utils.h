@@ -47,6 +47,11 @@ public:
     static void RemoveEditDataSourcePath(const std::string &localPath);
     static void RemoveEditDataPath(const std::string &localPath);
     static void RemoveTransCodePath(const std::string &localPath);
+    /**
+     * @brief 删除子弹时间兜底转码视频文件，不上云场景下清理本地兜底文件
+     * @param localPath 资产本地路径
+     */
+    static void RemoveLivePhoto4dTranscodeFiles(const std::string &localPath);
     static uint32_t GenerateCloudIdWithHash(PhotoAlbumPo &record);
     static int32_t FillPhotosDto(PhotosDto &photosDto, const std::string &path, const int32_t &orientation,
         const int32_t exifRotate, const int32_t &thumbState);

@@ -296,6 +296,12 @@ public:
     EXPORT int32_t GetExistCompatibleDuplicate() const;
     EXPORT void SetExistCompatibleDuplicate(int32_t existCompatibleDuplicate);
 
+    // 子弹时间 4D 兜底转码字段（Photos 表 5 字段，访问侧随 fileAsset 一次查询带出）
+    EXPORT int64_t GetLivePhoto4dTranscodeTime() const;
+    EXPORT int64_t GetLivePhoto4dTranscodeFileSize() const;
+    EXPORT int32_t GetExistLivePhoto4dCompatibleDuplicate() const;
+    EXPORT int32_t GetLivePhoto4dTranscodeFileActive() const;
+
     EXPORT int32_t GetEditDataExist() const;
     EXPORT void SetEditDataExist(int32_t editDataExist);
 

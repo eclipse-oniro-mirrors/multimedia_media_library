@@ -140,6 +140,8 @@
 #include "media_empty_obj_vo.h"
 #include "generate_unique_id_vo.h"
 #include "validate_latest_pair_vo.h"
+#include "medialibrary_bundle_manager.h"
+#include "live_photo_4d_capability_vo.h"
 
 namespace OHOS::Media {
 using namespace std;
@@ -727,6 +729,10 @@ const std::map<uint32_t, RequestHandle> HANDLERS = {
     {
         static_cast<uint32_t>(MediaLibraryBusinessCode::GET_TRANSCODE_CHECK_INFO),
         &MediaAssetsControllerService::GetTranscodeCheckInfo
+    },
+    {
+        static_cast<uint32_t>(MediaLibraryBusinessCode::GET_LIVE_PHOTO_4D_CAPABILITY),
+        &MediaAssetsControllerService::GetLivePhoto4dCapability
     },
     {
         static_cast<uint32_t>(MediaLibraryBusinessCode::CONVERT_TO_ASSET),
@@ -2036,6 +2042,11 @@ int32_t MediaAssetsControllerService::CheckMimeType(MessageParcel &data, Message
 int32_t MediaAssetsControllerService::CreateTmpCompatibleDup(MessageParcel &data, MessageParcel &reply)
 {
     MEDIA_INFO_LOG("enter CreateTmpCompatibleDup");
+    // 7-2 修复：IPC 入口增加系统应用校验，与 ANI/NAPI 侧 IsSystemApp 对齐，防止非系统应用通过 IPC 绕过
+    if (!PermissionUtils::IsSystemApp()) {
+        MEDIA_ERR_LOG("CreateTmpCompatibleDup caller is not system app");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_CHECK_SYSTEMAPP_FAIL);
+    }
     CreateTmpCompatibleDupReqBody reqBody;
 
     int32_t ret = IPC::UserDefineIPC().ReadRequestBody(data, reqBody);
@@ -2047,6 +2058,10 @@ int32_t MediaAssetsControllerService::CreateTmpCompatibleDup(MessageParcel &data
     CreateTmpCompatibleDupDto createTmpCompatibleDupDto;
     createTmpCompatibleDupDto.fileId = reqBody.fileId;
     createTmpCompatibleDupDto.path = reqBody.path;
+    // 传递可选 TemporaryCompatibleConfig 参数（向后兼容：不传时 hasCompatibleConfig=false）
+    createTmpCompatibleDupDto.hasCompatibleConfig = reqBody.hasCompatibleConfig;
+    createTmpCompatibleDupDto.compatibleConfig.assetCompatible = reqBody.compatibleConfig.assetCompatible;
+    createTmpCompatibleDupDto.compatibleConfig.supportedLivePhoto4d = reqBody.compatibleConfig.supportedLivePhoto4d;
 
     ret = MediaAssetsService::GetInstance().CreateTmpCompatibleDup(createTmpCompatibleDupDto);
     return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
@@ -3622,6 +3637,29 @@ int32_t MediaAssetsControllerService::GetTranscodeCheckInfo(MessageParcel &data,
     ret = MediaAssetsService::GetInstance().GetTranscodeCheckInfo(reqBody.bundleName, respBody);
     if (ret != E_OK) {
         MEDIA_ERR_LOG("GetTranscodeCheckInfo faill %{public}d", ret);
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_INNER_FAIL);
+    }
+    return IPC::UserDefineIPC().WriteResponseBody(reply, respBody, ret);
+}
+
+int32_t MediaAssetsControllerService::GetLivePhoto4dCapability(MessageParcel &data, MessageParcel &reply)
+{
+    MEDIA_INFO_LOG("MediaAssetsControllerService::GetLivePhoto4dCapability start");
+    GetLivePhoto4dCapabilityReqBody reqBody;
+    int32_t ret = IPC::UserDefineIPC().ReadRequestBody(data, reqBody);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("GetLivePhoto4dCapability Read Request Error");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+    }
+
+    if (reqBody.bundleName.empty()) {
+        MEDIA_ERR_LOG("GetLivePhoto4dCapability: invalid bundleName");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_INVALID_ARGUMENTS);
+    }
+    GetLivePhoto4dCapabilityRespBody respBody;
+    ret = MediaAssetsService::GetInstance().GetLivePhoto4dCapability(reqBody.bundleName, respBody);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("GetLivePhoto4dCapability fail, ret=%{public}d", ret);
         return IPC::UserDefineIPC().WriteResponseBody(reply, E_INNER_FAIL);
     }
     return IPC::UserDefineIPC().WriteResponseBody(reply, respBody, ret);

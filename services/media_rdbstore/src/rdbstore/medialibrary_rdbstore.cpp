@@ -6467,7 +6467,7 @@ static int32_t CreateTabComPatibleInfo(RdbStore &store)
 {
     MEDIA_INFO_LOG("create tab_compatible_info starts");
     const vector<string> sqls = {
-        TabCompatibleInfoColumn::CREATE_TABLE
+        TabCompatibleInfoColumn::UPGRAE_CREATE_TABLE
     };
     int32_t ret = ExecSqlsWithDfx(sqls, store, VERSION_CREATE_TAB_COMPATIBLE_INFO);
     MEDIA_INFO_LOG("create tab_compatible_info ends");
@@ -6529,6 +6529,32 @@ static int32_t AddPreferredCompatibleMode(RdbStore &store)
     return ret;
 }
 REGISTER_SYNC_UPGRADE_TASK(VERSION_ADD_PREFERRED_COMPATIBLE_MODE, "OtherTable", AddPreferredCompatibleMode);
+
+// 子弹时间兜底转码：Photos 表新增 5 字段、tab_compatible_info 新增 2 字段，不上云、不克隆
+static int32_t AddLivePhoto4dTranscodeColumns(RdbStore &store)
+{
+    const vector<string> sqls = {
+        "ALTER TABLE " + PhotoColumn::PHOTOS_TABLE + " ADD COLUMN " +
+            PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME + " BIGINT NOT NULL DEFAULT 0",
+        "ALTER TABLE " + PhotoColumn::PHOTOS_TABLE + " ADD COLUMN " +
+            PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE + " BIGINT NOT NULL DEFAULT 0",
+        "ALTER TABLE " + PhotoColumn::PHOTOS_TABLE + " ADD COLUMN " +
+            PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE + " INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE " + PhotoColumn::PHOTOS_TABLE + " ADD COLUMN " +
+            PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION + " BIGINT NOT NULL DEFAULT 0",
+        "ALTER TABLE " + PhotoColumn::PHOTOS_TABLE + " ADD COLUMN " +
+            PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE + " INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE " + TabCompatibleInfoColumn::TABLE + " ADD COLUMN " +
+            TabCompatibleInfoColumn::LIVE_PHOTO_4D_GLOBAL_ACTIVE + " INT NOT NULL DEFAULT 0",
+        "ALTER TABLE " + TabCompatibleInfoColumn::TABLE + " ADD COLUMN " +
+            TabCompatibleInfoColumn::SUPPORTED_LIVE_PHOTO_4D + " INT NOT NULL DEFAULT 0",
+    };
+    MEDIA_INFO_LOG("Add live photo 4d transcode columns start");
+    int32_t ret = ExecSqlsWithDfx(sqls, store, VERSION_ADD_LIVE_PHOTO_4D_TRANSCODE_COLUMNS);
+    MEDIA_INFO_LOG("Add live photo 4d transcode columns end, ret=%{public}d", ret);
+    return ret;
+}
+REGISTER_SYNC_UPGRADE_TASK(VERSION_ADD_LIVE_PHOTO_4D_TRANSCODE_COLUMNS, "OtherTable", AddLivePhoto4dTranscodeColumns);
 
 static int32_t AddLivePhoto4DAlbum(RdbStore& store)
 {

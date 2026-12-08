@@ -3028,6 +3028,10 @@ static void PhotoAccessHelperCreateTmpCompatibleDupExecute(napi_env env, void *d
     CreateTmpCompatibleDupReqBody reqBody;
     reqBody.fileId = context->objectPtr->GetId();
     reqBody.path = context->objectPtr->GetPath();
+    // 传递可选 TemporaryCompatibleConfig 参数（向后兼容：不传时 hasCompatibleConfig=false）
+    reqBody.hasCompatibleConfig = context->hasCompatibleConfig;
+    reqBody.compatibleConfig.assetCompatible = context->assetCompatible;
+    reqBody.compatibleConfig.supportedLivePhoto4d = context->supportedLivePhoto4d;
     uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::CREATE_TMP_DUPLICATE);
     IPC::UserDefineIPCClient client;
     std::unordered_map<std::string, std::string> headerMap = {
@@ -3102,6 +3106,38 @@ napi_value FileAssetNapi::PhotoAccessHelperCreateTmpCompatibleDup(napi_env env, 
     if (fileAsset->GetMediaType() != MediaType::MEDIA_TYPE_IMAGE) {
         NapiError::ThrowError(env, JS_E_PARAM_INVALID, "Only image file type is supported");
         return nullptr;
+    }
+
+    // 解析可选 TemporaryCompatibleConfig 参数（位于 argv[0]，回调在 argv[1]）
+    // 向后兼容：不传参时 hasCompatibleConfig=false，按原 assetCompatible 行为
+    if (asyncContext->argc >= 1 && asyncContext->argv[0] != nullptr) {
+        napi_valuetype valueType = napi_undefined;
+        napi_typeof(env, asyncContext->argv[0], &valueType);
+        if (valueType == napi_object) {
+            asyncContext->hasCompatibleConfig = true;
+            napi_value assetCompatibleVal = nullptr;
+            napi_status status = napi_get_named_property(env, asyncContext->argv[0], "assetCompatible",
+                &assetCompatibleVal);
+            if (status == napi_ok && assetCompatibleVal != nullptr) {
+                napi_valuetype boolType = napi_undefined;
+                napi_typeof(env, assetCompatibleVal, &boolType);
+                if (boolType == napi_boolean) {
+                    napi_get_value_bool(env, assetCompatibleVal, &asyncContext->assetCompatible);
+                }
+            }
+            napi_value supportedLivePhoto4dVal = nullptr;
+            status = napi_get_named_property(env, asyncContext->argv[0], "supportedLivePhoto4d",
+                &supportedLivePhoto4dVal);
+            if (status == napi_ok && supportedLivePhoto4dVal != nullptr) {
+                napi_valuetype boolType = napi_undefined;
+                napi_typeof(env, supportedLivePhoto4dVal, &boolType);
+                if (boolType == napi_boolean) {
+                    napi_get_value_bool(env, supportedLivePhoto4dVal, &asyncContext->supportedLivePhoto4d);
+                }
+            }
+            NAPI_INFO_LOG("CreateTmpCompatibleDup config: assetCompatible=%{public}d, supportedLivePhoto4d=%{public}d",
+                asyncContext->assetCompatible ? 1 : 0, asyncContext->supportedLivePhoto4d ? 1 : 0);
+        }
     }
 
     return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "PhotoAccessHelperCreateTmpCompatibleDup",

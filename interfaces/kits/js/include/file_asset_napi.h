@@ -229,6 +229,11 @@ struct FileAssetAsyncContext : public NapiError {
     napi_ref napiArrayBufferRef;
     uint32_t businessCode = 0;
     std::shared_ptr<FileAsset> fileAsset = nullptr;
+    // 子弹时间 4D 临时兼容性转码配置（createTemporaryCompatibleDuplicate 可选参数/重载，不传时按原兜底行为）
+    // 语义：字段表示是否需要转码，true=需要转码，false=不需要
+    bool hasCompatibleConfig = false;
+    bool assetCompatible = false;       // 默认 false（不需要 → 不走原兜底），保持向后兼容
+    bool supportedLivePhoto4d = true;   // 默认 true（需要 4D 兜底转码）
 };
 } // namespace Media
 } // namespace OHOS

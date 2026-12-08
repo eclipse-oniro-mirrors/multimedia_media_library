@@ -106,6 +106,8 @@ bool GetTranscodeCheckInfoRespBody::Unmarshalling(MessageParcel &parcel)
     CHECK_AND_RETURN_RET(status, status);
     status = parcel.ReadInt32(this->preferredCompatibleMode);
     CHECK_AND_RETURN_RET(status, status);
+    status = parcel.ReadBool(this->supportedLivePhoto4d);
+    CHECK_AND_RETURN_RET(status, status);
     return true;
 }
 
@@ -118,6 +120,8 @@ bool GetTranscodeCheckInfoRespBody::Marshalling(MessageParcel &parcel) const
     status = ITypesUtil::Marshalling(this->supportedMimeTypes, parcel);
     CHECK_AND_RETURN_RET(status, status);
     status = parcel.WriteInt32(this->preferredCompatibleMode);
+    CHECK_AND_RETURN_RET(status, status);
+    status = parcel.WriteBool(this->supportedLivePhoto4d);
     CHECK_AND_RETURN_RET(status, status);
     return true;
 }

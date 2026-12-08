@@ -54,6 +54,9 @@ static const std::unordered_map<std::string, TableProcessType> TABLE_PROCESS_CON
     {"tab_user_photography_info", TableProcessType::DROP_AND_INSERT},
     {"UriPermission", TableProcessType::DROP_AND_INSERT},
     {"UriSensitive", TableProcessType::DROP_AND_INSERT},
+    // tab_compatible_info 反向恢复清空策略：沿用 DROP_AND_INSERT，
+    // 子弹时间 4D 能力字段（live_photo_4d_global_active、supported_live_photo_4d）随表清空，
+    // 满足"新设备元数据不吸收"需求（delta-design §12.2 反向克隆）
     {"tab_compatible_info", TableProcessType::DROP_AND_INSERT},
     {"tab_file_opt", TableProcessType::DROP_AND_INSERT},
     {"tab_operation_log", TableProcessType::DROP_AND_INSERT},

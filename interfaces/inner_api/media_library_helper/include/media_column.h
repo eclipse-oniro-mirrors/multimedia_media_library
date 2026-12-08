@@ -174,6 +174,12 @@ public:
     static const std::string PHOTO_TRANSCODE_TIME;
     static const std::string PHOTO_TRANS_CODE_FILE_SIZE;
     static const std::string PHOTO_EXIST_COMPATIBLE_DUPLICATE;
+    // 子弹时间兜底转码字段（不上云、不克隆；正向不克隆；反向旧设备保留至 24h 清理，新设备不吸收）
+    static const std::string PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME;
+    static const std::string PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE;
+    static const std::string PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE;
+    static const std::string PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION;
+    static const std::string PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE;
     static const std::string PHOTO_XT_STYLE_TEMPLATE_NAME;
     static const std::string PHOTO_XT_STYLE_TEMPLATE_NUMBER;
     static const std::string PHOTO_FILE_SOURCE_TYPE;

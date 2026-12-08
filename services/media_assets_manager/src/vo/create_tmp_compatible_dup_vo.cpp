@@ -23,12 +23,14 @@ namespace OHOS {
 namespace Media {
 bool CreateTmpCompatibleDupReqBody::Unmarshalling(MessageParcel &parcel)
 {
-    return ITypesUtil::Unmarshal(parcel, fileId, path);
+    return ITypesUtil::Unmarshal(parcel, fileId, path, hasCompatibleConfig,
+        compatibleConfig.assetCompatible, compatibleConfig.supportedLivePhoto4d);
 }
 
 bool CreateTmpCompatibleDupReqBody::Marshalling(MessageParcel &parcel) const
 {
-    return ITypesUtil::Marshal(parcel, fileId, path);
+    return ITypesUtil::Marshal(parcel, fileId, path, hasCompatibleConfig,
+        compatibleConfig.assetCompatible, compatibleConfig.supportedLivePhoto4d);
 }
 
 std::string CreateTmpCompatibleDupReqBody::ToString() const
@@ -36,7 +38,10 @@ std::string CreateTmpCompatibleDupReqBody::ToString() const
     std::stringstream ss;
     ss << "{"
         << "\"fileId\": \"" << std::to_string(this->fileId) << "\", "
-        << "\"path\": \"" << this->path << "\""
+        << "\"path\": \"" << this->path << "\", "
+        << "\"hasCompatibleConfig\": \"" << (this->hasCompatibleConfig ? "true" : "false") << "\", "
+        << "\"assetCompatible\": \"" << (this->compatibleConfig.assetCompatible ? "true" : "false") << "\", "
+        << "\"supportedLivePhoto4d\": \"" << (this->compatibleConfig.supportedLivePhoto4d ? "true" : "false") << "\""
         << "}";
     return ss.str();
 }

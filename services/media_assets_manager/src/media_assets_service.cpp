@@ -71,6 +71,7 @@
 #include "medialibrary_asset_operations.h"
 #include "media_file_utils.h"
 #include "media_privacy_manager.h"
+#include "live_photo_4d_transcode_service.h"
 #include "media_column.h"
 #include "media_old_photos_column.h"
 #include "cloud_media_asset_manager.h"
@@ -1425,18 +1426,42 @@ int32_t MediaAssetsService::CreateTmpCompatibleDup(const CreateTmpCompatibleDupD
     TranscodeType transcodeType = TranscodeType::DEFAULT;
     auto dfxManager = DfxManager::GetInstance();
     CHECK_AND_RETURN_RET_LOG(dfxManager != nullptr, E_INVALID_VALUES, "DfxManager::GetInstance() returned nullptr");
-    auto err = MediaLibraryAlbumFusionUtils::CreateTmpCompatibleDup(fileId, path, size, dupExist, transcodeType);
-    if (err == E_OK && dupExist == 0) {
-        err = this->rdbOperation_.UpdateTmpCompatibleDup(fileId, size);
-        if (err == E_OK) {
-            auto endTime = std::chrono::high_resolution_clock::now();
-            std::chrono::duration<uint16_t, std::milli> duration =
-                std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime);
-            MEDIA_INFO_LOG("CreateTmpCompatibleDup duration:%{public}d ms", duration.count());
-            dfxManager->HandleTranscodeCostTime(duration.count(), transcodeType);
-        } else {
-            MEDIA_ERR_LOG("CreateTmpCompatibleDup dfx updata database failed");
-            dfxManager->HandleTranscodeFailed(INNER_FAILED, transcodeType);
+    int32_t err = E_OK;
+    if (createTmpCompatibleDupDto.hasCompatibleConfig) {
+        // TemporaryCompatibleConfig 语义：字段表示是否需要转码，true=需要转码，false=不需要
+        bool assetCompatible = createTmpCompatibleDupDto.compatibleConfig.assetCompatible;
+        bool supportedLivePhoto4d = createTmpCompatibleDupDto.compatibleConfig.supportedLivePhoto4d;
+        if (supportedLivePhoto4d) {
+            // 需要子弹时间视频兜底转码
+            LivePhoto4dTranscodeConfig config;
+            config.assetCompatible = assetCompatible;
+            config.supportedLivePhoto4d = supportedLivePhoto4d;
+            err = LivePhoto4dTranscodeService::GetInstance().TriggerTranscode(
+                fileId, path, -1, config);
+            if (err != E_OK) {
+                MEDIA_ERR_LOG("LivePhoto4dTranscode failed, fileId=%{public}d, ret=%{public}d", fileId, err);
+                return err;
+            }
+        }
+    }
+
+    // assetCompatible=true 表示需要原 HEIF/200M/4K 兜底转码；
+    // 未传 config 时保持原兜底行为（向后兼容）
+    if (!createTmpCompatibleDupDto.hasCompatibleConfig ||
+        (createTmpCompatibleDupDto.hasCompatibleConfig && createTmpCompatibleDupDto.compatibleConfig.assetCompatible)) {
+        err = MediaLibraryAlbumFusionUtils::CreateTmpCompatibleDup(fileId, path, size, dupExist, transcodeType);
+        if (err == E_OK && dupExist == 0) {
+            err = this->rdbOperation_.UpdateTmpCompatibleDup(fileId, size);
+            if (err == E_OK) {
+                auto endTime = std::chrono::high_resolution_clock::now();
+                std::chrono::duration<uint16_t, std::milli> duration =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime);
+                MEDIA_INFO_LOG("CreateTmpCompatibleDup duration:%{public}d ms", duration.count());
+                dfxManager->HandleTranscodeCostTime(duration.count(), transcodeType);
+            } else {
+                MEDIA_ERR_LOG("CreateTmpCompatibleDup dfx updata database failed");
+                dfxManager->HandleTranscodeFailed(INNER_FAILED, transcodeType);
+            }
         }
     }
     return err;
@@ -2720,6 +2745,42 @@ int32_t MediaAssetsService::GetCompatibleInfo(const string &bundleName, GetCompa
     return E_SUCCESS;
 }
 
+int32_t MediaAssetsService::GetLivePhoto4dCapability(const std::string &bundleName,
+    GetLivePhoto4dCapabilityRespBody &respBody)
+{
+    MEDIA_INFO_LOG("MediaAssetsService::GetLivePhoto4dCapability start, bundleName=%{public}s", bundleName.c_str());
+    if (bundleName.empty()) {
+        MEDIA_ERR_LOG("GetLivePhoto4dCapability invalid bundleName");
+        return E_INVALID_ARGUMENTS;
+    }
+    // 综合考虑黑名单（云配置名单）与数据库（tab_compatible_info）：
+    // - supportedLivePhoto4d：以名单配置为运行时主判据（黑白名单+版本，与 GetTranscodeCheckInfo、
+    //   TryLivePhoto4dFallback 的兜底判据保持一致，数据库 supported_live_photo_4d 当前无写入方，
+    //   保留为 per-bundle 持久化字段，不参与本判据）
+    // - isGlobalActive：数据库 per-bundle 记录与云配置全局开关（livePhoto4dGlobal）综合，任一生效即全场景生效
+    bool supportedByList = HeifTranscodingCheckUtils::CanSupportedLivePhoto4d(bundleName);
+    bool globalActiveByConfig = HeifTranscodingCheckUtils::IsLivePhoto4dGlobalActive();
+
+    CompatibleInfo compatibleInfo;
+    int32_t ret = TranscodeCompatibleInfoOperation::QueryCompatibleInfo(bundleName, compatibleInfo);
+    if (ret != E_SUCCESS) {
+        MEDIA_ERR_LOG("GetLivePhoto4dCapability QueryCompatibleInfo failed, ret=%{public}d", ret);
+        // 数据库查询失败时降级为仅按名单/云配置返回，避免阻塞图库流程
+        respBody.isGlobalActive = globalActiveByConfig;
+        respBody.supportedLivePhoto4d = supportedByList;
+        MEDIA_INFO_LOG("GetLivePhoto4dCapability fallback to checkList, isGlobalActive=%{public}d, "
+            "supportedLivePhoto4d=%{public}d", respBody.isGlobalActive ? 1 : 0, respBody.supportedLivePhoto4d ? 1 : 0);
+        return E_SUCCESS;
+    }
+    // 首次上库 tab_compatible_info 默认 isGlobalActive=false（DEFAULT 0）；supportedLivePhoto4d 按名单配置返回
+    respBody.isGlobalActive = compatibleInfo.isGlobalActive || globalActiveByConfig;
+    respBody.supportedLivePhoto4d = compatibleInfo.supportedLivePhoto4d || supportedByList;
+    MEDIA_INFO_LOG("GetLivePhoto4dCapability success, dbGlobalActive=%{public}d, isGlobalActive=%{public}d, "
+        "supportedLivePhoto4d=%{public}d", compatibleInfo.isGlobalActive ? 1 : 0, respBody.isGlobalActive ? 1 : 0,
+        respBody.supportedLivePhoto4d ? 1 : 0);
+    return E_SUCCESS;
+}
+
 int32_t MediaAssetsService::ReservePhotoUriPermission(const ReservePhotoUriPermissionReqBody &reqBody,
     ReservePhotoUriPermissionRespBody &respBody)
 {
@@ -2772,8 +2833,11 @@ int32_t MediaAssetsService::GetTranscodeCheckInfo(const std::string bundleName,
     respBody.supportedHighResolution = resp.supportedHighResolution;
     respBody.supportedMimeTypes = resp.supportedMimeTypes;
     respBody.preferredCompatibleMode = preferredCompatibleMode;
-    MEDIA_ERR_LOG("bundleName %{public}s, supportedHighResolution %{public}d, preferredCompatibleMode %{public}d",
-        respBody.bundleName.c_str(), respBody.supportedHighResolution, respBody.preferredCompatibleMode);
+    // 子弹时间 4D 能力：true=调用方支持 4D 无需兜底（查询字段不替换）；false=需兜底
+    respBody.supportedLivePhoto4d = HeifTranscodingCheckUtils::CanSupportedLivePhoto4d(bundleName);
+    MEDIA_ERR_LOG("bundleName %{public}s, supportedHighResolution %{public}d, preferredCompatibleMode %{public}d, "
+        "supportedLivePhoto4d %{public}d", respBody.bundleName.c_str(), respBody.supportedHighResolution,
+        respBody.preferredCompatibleMode, respBody.supportedLivePhoto4d ? 1 : 0);
     return E_OK;
 }
 
