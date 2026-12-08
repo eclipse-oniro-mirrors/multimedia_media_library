@@ -1233,7 +1233,8 @@ export struct PhotoPickerComponent {
   }
 
   private handlePickerStateChanged(wantParam: Record<string, RecordData>): void {
-    let pickerState: PickerState = wantParam['pickerState'] as PickerState;
+    const stateVal: int = wantParam['pickerState'] as int;
+    let pickerState: PickerState = stateVal === 1 ? PickerState.SEARCH : PickerState.DEFAULT;
     this.pickerState = pickerState;
     if (this.onPickerStateChanged) {
       this.onPickerStateChanged!(pickerState);

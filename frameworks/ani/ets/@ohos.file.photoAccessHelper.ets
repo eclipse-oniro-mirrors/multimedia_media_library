@@ -21,7 +21,7 @@ import Context from 'application.Context';
 import { CustomColors } from '@ohos.arkui.theme';
 import bundleManager from '@ohos.bundle.bundleManager';
 import deviceinfo from '@ohos.deviceInfo';
-import { UIContext } from '@ohos.arkui.UIContext';
+import { UIContext } from '@ohos.arkui.UIContext';  
 import rpc from '@ohos.rpc';
 import Want from '@ohos.app.ability.Want';
 import common from '@ohos.app.ability.common';
@@ -5513,8 +5513,8 @@ export class ContextRecoveryInfo {
   export class PhotoSelectResult {
     photoUris: Array<string> = new Array<string>();
     isOriginalPhoto: boolean = false;
-    contextRecoveryInfo: ContextRecoveryInfo;
-    movingPhotoBadgeStates: Array<MovingPhotoBadgeStateType>;
+    contextRecoveryInfo?: ContextRecoveryInfo;
+    movingPhotoBadgeStates?: Array<MovingPhotoBadgeStateType>;
   }
 
   export class PhotoViewPicker {
