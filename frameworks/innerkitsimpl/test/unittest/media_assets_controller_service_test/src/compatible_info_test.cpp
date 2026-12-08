@@ -81,7 +81,8 @@ void CompatibleInfoTest::TearDown(void)
     MEDIA_INFO_LOG("CompatibleInfoTest TearDown");
 }
 
-static int32_t SetCompatibleInfoForPicker(const string &bundleName, bool highResolution, const vector<string> &mimeTypes)
+static int32_t SetCompatibleInfoForPicker(
+    const string &bundleName, bool highResolution, const vector<string> &mimeTypes)
 {
     SetCompatibleInfoReqBody reqBody;
     reqBody.bundleName = bundleName;
