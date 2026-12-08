@@ -49,6 +49,7 @@ constexpr const char *HEIC_IMAGE_EXTENSION = "heic";
 constexpr const char *DEFAULT_VIDEO_EXTENSION = "mp4";
 constexpr const char *DECODE_FILE_SUFFIX = "_decode";
 constexpr const char *JPEG_IMAGE_EXTENSION = "jpeg";
+constexpr const char *JPEG_IMAGE_EXTENSION_SHORT = "jpg";
 constexpr const char *HEIF_IMAGE_EXTENSION = "heif";
 
 void ResetFdOffset(const int32_t fd)
@@ -352,8 +353,8 @@ int32_t SingleFileMovingPhotoUtils::ResolveOutputImageExtension(const int32_t fd
     string mimeType;
     int32_t err = MimeTypeUtils::GetImageMimetype(fd, mimeType);
     CHECK_AND_RETURN_RET_LOG(err == E_OK, E_INVALID_VALUES, "Failed to get image mimetype, err:%{public}d", err);
-    // 识别出什么后缀就写什么，不再限制在固定白名单内
-    err = MimeTypeUtils::GetExtensionFromMimeType(mimeType, extension);
+    // 调用方偏好：image/jpeg 优先写 jpg（最常见写法），其余 MIME 取映射表首位
+    err = MimeTypeUtils::GetExtensionFromMimeType(mimeType, extension, { JPEG_IMAGE_EXTENSION_SHORT });
     CHECK_AND_RETURN_RET_LOG(err == E_OK, E_INVALID_VALUES,
         "Failed to resolve extension of image mimetype:%{public}s", mimeType.c_str());
     return E_OK;
@@ -368,8 +369,8 @@ int32_t SingleFileMovingPhotoUtils::ResolveOutputVideoExtension(const int32_t fd
     string mimeType;
     int32_t err = MimeTypeUtils::GetVideoMimetype(fd, videoOffset, videoSize, mimeType);
     CHECK_AND_RETURN_RET_LOG(err == E_OK, E_INVALID_VALUES, "Failed to get video mimetype, err:%{public}d", err);
-    // 识别出什么容器就写什么后缀，不再固定为 mp4
-    err = MimeTypeUtils::GetExtensionFromMimeType(mimeType, extension);
+    // 调用方偏好：video/mp4 优先写 mp4，其余 MIME 取映射表首位
+    err = MimeTypeUtils::GetExtensionFromMimeType(mimeType, extension, { DEFAULT_VIDEO_EXTENSION });
     CHECK_AND_RETURN_RET_LOG(err == E_OK, E_INVALID_VALUES,
         "Failed to resolve extension of video mimetype:%{public}s", mimeType.c_str());
     return E_OK;
