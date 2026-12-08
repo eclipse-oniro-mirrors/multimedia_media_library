@@ -81,7 +81,7 @@ void CompatibleInfoTest::TearDown(void)
     MEDIA_INFO_LOG("CompatibleInfoTest TearDown");
 }
 
-static int32_t SetCompatibleInfo(const string &bundleName, bool highResolution, const vector<string> &mimeTypes)
+static int32_t SetCompatibleInfoForPicker(const string &bundleName, bool highResolution, const vector<string> &mimeTypes)
 {
     SetCompatibleInfoReqBody reqBody;
     reqBody.bundleName = bundleName;
@@ -93,7 +93,7 @@ static int32_t SetCompatibleInfo(const string &bundleName, bool highResolution, 
     reqBody.Marshalling(data);
 
     auto service = make_shared<MediaAssetsControllerService>();
-    service->SetCompatibleInfo(data, reply);
+    service->SetCompatibleInfoForPicker(data, reply);
 
     MediaRespVo<MediaEmptyObjVo> resp;
     if (resp.Unmarshalling(reply) != true) {
@@ -153,7 +153,7 @@ HWTEST_F(CompatibleInfoTest, SetCompatibleInfo_001, TestSize.Level0)
     bool highResolution = true;
     vector<string> mimeTypes = {"image/heic"};
 
-    int32_t ret = SetCompatibleInfo(bundleName, highResolution, mimeTypes);
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, highResolution, mimeTypes);
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetCompatibleInfoRespBody respBody;
@@ -173,7 +173,7 @@ HWTEST_F(CompatibleInfoTest, SetCompatibleInfo_002, TestSize.Level0)
     bool highResolution = false;
     vector<string> mimeTypes = {"image/jpeg"};
 
-    int32_t ret = SetCompatibleInfo(bundleName, highResolution, mimeTypes);
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, highResolution, mimeTypes);
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetCompatibleInfoRespBody respBody;
@@ -192,7 +192,7 @@ HWTEST_F(CompatibleInfoTest, SetCompatibleInfo_003, TestSize.Level0)
     bool highResolution = true;
     vector<string> mimeTypes = {"image/heic", "image/jpeg"};
 
-    int32_t ret = SetCompatibleInfo(bundleName, highResolution, mimeTypes);
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, highResolution, mimeTypes);
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetCompatibleInfoRespBody respBody;
@@ -209,7 +209,7 @@ HWTEST_F(CompatibleInfoTest, SetCompatibleInfo_004, TestSize.Level0)
     bool highResolution = true;
     vector<string> mimeTypes = {"image/heic", "image/png", "video/mp4"};
 
-    int32_t ret = SetCompatibleInfo(bundleName, highResolution, mimeTypes);
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, highResolution, mimeTypes);
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetCompatibleInfoRespBody respBody;
@@ -227,7 +227,7 @@ HWTEST_F(CompatibleInfoTest, SetCompatibleInfo_005, TestSize.Level0)
     bool highResolution = true;
     vector<string> mimeTypes = {"image/heic", "image/jpeg", "image/png"};
 
-    int32_t ret = SetCompatibleInfo(bundleName, highResolution, mimeTypes);
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, highResolution, mimeTypes);
     EXPECT_EQ(ret, E_SUCCESS);
     MEDIA_INFO_LOG("end SetCompatibleInfo_005");
 }
@@ -239,7 +239,7 @@ HWTEST_F(CompatibleInfoTest, SetCompatibleInfo_006, TestSize.Level0)
     bool highResolution = true;
     vector<string> mimeTypes = {"image/heic", "image/jpeg"};
 
-    int32_t ret = SetCompatibleInfo(bundleName, highResolution, mimeTypes);
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, highResolution, mimeTypes);
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetCompatibleInfoRespBody respBody;
@@ -255,7 +255,7 @@ HWTEST_F(CompatibleInfoTest, SetCompatibleInfo_007, TestSize.Level0)
     bool highResolution = true;
     vector<string> mimeTypes = {"image/heic"};
 
-    int32_t ret = SetCompatibleInfo("", highResolution, mimeTypes);
+    int32_t ret = SetCompatibleInfoForPicker("", highResolution, mimeTypes);
     EXPECT_EQ(ret, E_INNER_FAIL);
     MEDIA_INFO_LOG("end SetCompatibleInfo_007");
 }
@@ -267,7 +267,7 @@ HWTEST_F(CompatibleInfoTest, SetCompatibleInfo_008, TestSize.Level0)
     bool highResolution = true;
     vector<string> mimeTypes = {"image/heic"};
 
-    int32_t ret = SetCompatibleInfo(bundleName, highResolution, mimeTypes);
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, highResolution, mimeTypes);
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetCompatibleInfoRespBody respBody;
@@ -282,10 +282,10 @@ HWTEST_F(CompatibleInfoTest, SetCompatibleInfo_009, TestSize.Level0)
     MEDIA_INFO_LOG("Start SetCompatibleInfo_009: update existing (overwrite)");
     string bundleName = "com.test.bundle9";
 
-    int32_t ret = SetCompatibleInfo(bundleName, true, {"image/heic"});
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, true, {"image/heic"});
     EXPECT_EQ(ret, E_SUCCESS);
 
-    ret = SetCompatibleInfo(bundleName, false, {"image/jpeg"});
+    ret = SetCompatibleInfoForPicker(bundleName, false, {"image/jpeg"});
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetCompatibleInfoRespBody respBody;
@@ -304,7 +304,7 @@ HWTEST_F(CompatibleInfoTest, SetCompatibleInfo_010, TestSize.Level0)
     bool highResolution = true;
     vector<string> mimeTypes = {};
 
-    int32_t ret = SetCompatibleInfo(bundleName, highResolution, mimeTypes);
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, highResolution, mimeTypes);
     EXPECT_EQ(ret, E_SUCCESS);
     MEDIA_INFO_LOG("end SetCompatibleInfo_010");
 }
@@ -314,7 +314,7 @@ HWTEST_F(CompatibleInfoTest, GetCompatibleInfo_001, TestSize.Level0)
     MEDIA_INFO_LOG("Start GetCompatibleInfo_001: normal get configured info");
     string bundleName = "com.test.get001";
 
-    int32_t ret = SetCompatibleInfo(bundleName, true, {"image/heic"});
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, true, {"image/heic"});
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetCompatibleInfoRespBody respBody;
@@ -341,7 +341,7 @@ HWTEST_F(CompatibleInfoTest, GetCompatibleInfo_003, TestSize.Level0)
     string bundleName = "com.test.get003";
     vector<string> mimeTypes = {"image/heic", "image/png", "video/mp4"};
 
-    int32_t ret = SetCompatibleInfo(bundleName, true, mimeTypes);
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, true, mimeTypes);
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetCompatibleInfoRespBody respBody;
@@ -358,7 +358,7 @@ HWTEST_F(CompatibleInfoTest, GetCompatibleInfo_004, TestSize.Level0)
     string bundleName = "com.test.get004";
     vector<string> mimeTypes = {"image/heic", "image/jpeg", "image/png", "image/heic"};
 
-    int32_t ret = SetCompatibleInfo(bundleName, true, mimeTypes);
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, true, mimeTypes);
     EXPECT_EQ(ret, E_SUCCESS);
     GetCompatibleInfoRespBody respBody;
     ret = GetCompatibleInfo(bundleName, respBody);
@@ -399,7 +399,7 @@ HWTEST_F(CompatibleInfoTest, GetCompatibleInfo_007, TestSize.Level0)
     string bundleName = "com.test.get007";
     bool highResolution = true;
 
-    int32_t ret = SetCompatibleInfo(bundleName, highResolution, {"image/heic"});
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, highResolution, {"image/heic"});
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetCompatibleInfoRespBody respBody;
@@ -414,7 +414,7 @@ HWTEST_F(CompatibleInfoTest, GetTranscodeCheckInfo_001, TestSize.Level0)
     MEDIA_INFO_LOG("Start GetTranscodeCheckInfo_001: normal get full transcode info");
     string bundleName = "com.test.transcode001";
 
-    int32_t ret = SetCompatibleInfo(bundleName, true, {"image/heic"});
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, true, {"image/heic"});
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetTranscodeCheckInfoRespBody respBody;
@@ -463,7 +463,7 @@ HWTEST_F(CompatibleInfoTest, GetTranscodeCheckInfo_005, TestSize.Level0)
     MEDIA_INFO_LOG("Start GetTranscodeCheckInfo_005: verify preferredCompatibleMode value");
     string bundleName = "com.test.transcode005";
 
-    int32_t ret = SetCompatibleInfo(bundleName, true, {"image/heic"});
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, true, {"image/heic"});
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetTranscodeCheckInfoRespBody respBody;
@@ -481,7 +481,7 @@ HWTEST_F(CompatibleInfoTest, GetTranscodeCheckInfo_007, TestSize.Level0)
     bool highResolution = false;
     vector<string> mimeTypes = {"image/jpeg"};
 
-    int32_t ret = SetCompatibleInfo(bundleName, highResolution, mimeTypes);
+    int32_t ret = SetCompatibleInfoForPicker(bundleName, highResolution, mimeTypes);
     EXPECT_EQ(ret, E_SUCCESS);
 
     GetTranscodeCheckInfoRespBody respBody;
