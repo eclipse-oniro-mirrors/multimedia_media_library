@@ -17,6 +17,7 @@ import("//foundation/multimedia/media_library/media_library.gni")
 config("media_library_client_config") {
   include_dirs = [
     "./include",
+    "${MEDIALIB_INNERKITS_PATH}/media_library_helper/include",
     "${MEDIALIB_IPC_COMMON}/include/config",
     "${MEDIALIB_IPC_COMMON}/include/utils",
     "${MEDIALIB_IPC_COMMON}/include/vo",

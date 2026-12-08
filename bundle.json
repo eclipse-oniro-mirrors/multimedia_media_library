@@ -276,6 +276,27 @@
             },
             {
               "header": {
+                "header_base": "//foundation/multimedia/media_library/frameworks/client/include",
+                "header_files": [
+                  "media_common_client.h",
+                  "media_client_utils.h",
+                  "media_datashare_client.h",
+                  "media_datashare_helper.h"
+                ]
+              },
+              "name": "//foundation/multimedia/media_library/frameworks/client:media_library_client"
+            },
+            {
+              "header": {
+                "header_base": "//foundation/multimedia/media_library/frameworks/innerkitsimpl/media_library_helper/include",
+                "header_files": [
+                  "medialibrary_operation.h"
+                ]
+              },
+              "name": "//foundation/multimedia/media_library/frameworks/client:media_library_client"
+            },
+            {
+              "header": {
                 "header_base": "//foundation/multimedia/media_library/interfaces/kits/cj/include",
                 "header_files": [
                   "photo_asset_helper.h"
