@@ -17087,7 +17087,8 @@ static napi_value ParseArgsGetLivePhoto4dCapability(napi_env env, napi_callback_
     unique_ptr<MediaLibraryAsyncContext> &context)
 {
     if (!MediaLibraryNapiUtils::IsSystemApp()) {
-        NapiError::ThrowErrorWithIntCode(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system app");
+        NapiError::ThrowErrorWithIntCode(env, E_CHECK_SYSTEMAPP_FAIL,
+            "This interface can be called only by system app");
         return nullptr;
     }
 

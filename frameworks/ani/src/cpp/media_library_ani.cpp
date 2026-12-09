@@ -8270,7 +8270,7 @@ static ani_object GetLivePhoto4dCapabilityComplete(ani_env *env, unique_ptr<Medi
     ani_class cls {};
     ani_object result = CreateLivePhoto4dCapabilityObject(env, cls);
     CHECK_COND_RET(result != nullptr, nullptr, "Create LivePhoto4dCapability object fail");
-    ani_object aniresult;
+    ani_object aniresult = nullptr;
     ani_status status = MediaLibraryAniUtils::ToAniBooleanObject(env, context->isGlobalActive, aniresult);
     if (status == ANI_OK) {
         env->Object_SetPropertyByName_Ref(result, "isGlobalActive", aniresult);

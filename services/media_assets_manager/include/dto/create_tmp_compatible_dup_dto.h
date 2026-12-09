@@ -53,7 +53,8 @@ public:
            << "\"path\": \"" << this->path << "\", "
            << "\"hasCompatibleConfig\": \"" << (this->hasCompatibleConfig ? "true" : "false") << "\", "
            << "\"assetCompatible\": \"" << (this->compatibleConfig.assetCompatible ? "true" : "false") << "\", "
-           << "\"supportedLivePhoto4d\": \"" << (this->compatibleConfig.supportedLivePhoto4d ? "true" : "false") << "\", "
+           << "\"supportedLivePhoto4d\": \""
+           << (this->compatibleConfig.supportedLivePhoto4d ? "true" : "false") << "\", "
            << "}";
         return ss.str();
     }

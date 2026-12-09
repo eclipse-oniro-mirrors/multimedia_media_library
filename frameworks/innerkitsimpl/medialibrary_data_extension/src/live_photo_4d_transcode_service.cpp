@@ -18,7 +18,6 @@
 #include "live_photo_4d_transcode_service.h"
 
 #include <chrono>
-#include <sys/stat.h>
 
 #include "abs_rdb_predicates.h"
 #include "heif_transcoding_check_utils.h"

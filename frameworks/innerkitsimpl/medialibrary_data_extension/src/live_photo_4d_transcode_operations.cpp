@@ -22,7 +22,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
-#include <fstream>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -46,6 +45,8 @@ constexpr const char *EDITDATA_TOKEN = ".editData";
 constexpr const char *PATH_TRAVERSAL_TOKEN = "..";
 // 输出文件权限：仅本用户读写（用户隔离）
 static const mode_t CHOWN_RW_USR_GRP = 0600;
+// 目录权限：仅本用户可访问（用户隔离）
+static const mode_t OWNER_DIR_PERM = 0700;
 // 秒转毫秒
 constexpr int64_t US_TO_MS = 1000; // 微秒 → 毫秒
 
@@ -96,7 +97,7 @@ bool EnsureDirectory(const std::string &dir)
         current += dir[i];
         if (dir[i] == '/' && current.size() > 1) {
             if (access(current.c_str(), F_OK) != 0) {
-                if (mkdir(current.c_str(), 0700) != 0 && errno != EEXIST) {
+                if (mkdir(current.c_str(), OWNER_DIR_PERM) != 0 && errno != EEXIST) {
                     MEDIA_ERR_LOG("EnsureDirectory mkdir failed, dir=%{public}s, errno=%{public}d",
                         current.c_str(), errno);
                     return false;
@@ -105,7 +106,7 @@ bool EnsureDirectory(const std::string &dir)
         }
     }
     if (access(dir.c_str(), F_OK) != 0) {
-        if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) {
+        if (mkdir(dir.c_str(), OWNER_DIR_PERM) != 0 && errno != EEXIST) {
             return false;
         }
     }

@@ -20,7 +20,6 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <future>
 #include <memory>
 #include <mutex>
 
@@ -86,8 +85,8 @@ public:
 private:
     std::mutex mutex_;
     std::condition_variable cv_;
-    std::atomic<bool> finished_ { false };
-    int32_t errCode_ { E_FAIL };
+    std::atomic<bool> finished_{false};
+    int32_t errCode_{E_FAIL};
 };
 } // namespace
 
@@ -104,10 +103,6 @@ int32_t LivePhoto4dTranscodeCodec::ClipAndTranscode(int32_t srcFd, int64_t srcOf
         return E_FAIL;
     }
     auto cb = std::make_shared<SyncTranscoderCallback>();
-    if (cb == nullptr) {
-        MEDIA_ERR_LOG("ClipAndTranscode new callback failed");
-        return E_FAIL;
-    }
     if (transCoder->SetTransCoderCallback(cb) != 0) {
         MEDIA_ERR_LOG("ClipAndTranscode SetTransCoderCallback failed");
         return E_FAIL;
