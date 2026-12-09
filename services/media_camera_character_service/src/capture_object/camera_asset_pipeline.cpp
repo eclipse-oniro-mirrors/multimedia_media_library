@@ -42,6 +42,7 @@
 #include "multistages_capture_request_task_manager.h"
 #include "multistages_moving_photo_capture_manager.h"
 #include "multistages_photo_capture_manager.h"
+#include "moving_photo_playback_optimizer.h"
 #include "refresh_business_name.h"
 #include "rdb_predicates.h"
 #include "thumbnail_const.h"
@@ -417,6 +418,9 @@ int32_t CameraAssetPipeline::OnProcessImageDone(const OnProcessImageWrapper &wra
 
     // 4.更新二阶段相关信息(不允许失败)
     MultiStagesCaptureDao::UpdateHighQualityInfo(assetInfo_, metadata_, (fileAsset->GetPhotoEditTime() > 0), true);
+
+    // 4.1 刷新动图 covertime，必须在扫描前完成，扫描会回填 cover_position
+    MovingPhotoPlaybackOptimizer::ApplyCoverOffsetOnPhotoSecondStage(fileAsset, assetInfo_.IsMovingPhoto());
 
     // 5.异步扫描, 生成缩略图
     AsyncScanFileForCamera(ScanQuality::FULL);

@@ -15,6 +15,8 @@
 
 #include "media_image_framework_utils.h"
 
+#include <cmath>
+
 #include "exif_metadata.h"
 #include "post_proc.h"
 
@@ -37,6 +39,8 @@ static const std::map<ImageHdrType, HdrMode> hdrMap = {
     { ImageHdrType::HDR_VIVID_SINGLE, HdrMode::HDR_VIVID_SINGLE },
     { ImageHdrType::HDR_VIVID_DUAL, HdrMode::HDR_VIVID_DUAL },
 };
+
+static constexpr uint32_t COVER_OFFSET_IMAGE_INDEX = 0;
 
 int32_t MediaImageFrameWorkUtils::GetExifRotate(
     const std::unique_ptr<ImageSource> &imageSource, int32_t &exifRotate)
@@ -119,6 +123,36 @@ HdrMode MediaImageFrameWorkUtils::ConvertImageHdrTypeToHdrMode(ImageHdrType hdrT
         return HdrMode::DEFAULT;
     }
     return hdrMap.at(hdrType);
+}
+
+int32_t MediaImageFrameWorkUtils::ParseCoverOffsetValue(const MetadataValue &value, double &offsetMs)
+{
+    // offset 固定从 doubleArrayValue 取（image_framework 不填 type，stringValue 不承载该值），保留符号
+    CHECK_AND_RETURN_RET_LOG(!value.doubleArrayValue.empty(), E_INVALID_VALUES,
+        "cover offset double array is empty");
+    CHECK_AND_RETURN_RET_LOG(std::isfinite(value.doubleArrayValue[0]), E_INVALID_VALUES,
+        "cover offset double is not finite");
+    offsetMs = value.doubleArrayValue[0];
+    return E_OK;
+}
+
+int32_t MediaImageFrameWorkUtils::GetCoverOffsetFromImage(const std::string &path, double &offsetMs)
+{
+    offsetMs = 0.0;
+    CHECK_AND_RETURN_RET_LOG(!path.empty(), E_INVALID_VALUES, "cover offset path is empty");
+    uint32_t err = 0;
+    SourceOptions opts;
+    std::unique_ptr<ImageSource> imageSource = ImageSource::CreateImageSource(path, opts, err);
+    CHECK_AND_RETURN_RET_LOG(err == E_OK && imageSource != nullptr, E_NO_SUCH_FILE,
+        "CreateImageSource failed, path:%{private}s, err:%{public}u", path.c_str(), err);
+
+    MetadataValue value;
+    uint32_t ret = imageSource->GetImagePropertyByType(COVER_OFFSET_IMAGE_INDEX,
+        PHOTO_DATA_IMAGE_COVER_OFFSET, value);
+    CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_INVALID_VALUES,
+        "GetImagePropertyByType failed, key:%{public}s, ret:%{public}u",
+        PHOTO_DATA_IMAGE_COVER_OFFSET.c_str(), ret);
+    return ParseCoverOffsetValue(value, offsetMs);
 }
 } // namespace Media
 } // namespace OHOS

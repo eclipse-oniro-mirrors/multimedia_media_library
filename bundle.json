@@ -11,11 +11,11 @@
       "name": "media_library",
       "subsystem": "multimedia",
       "syscap": [
+        "SystemCapability.FileManagement.UserFileManager.DistributedCore",
         "SystemCapability.FileManagement.UserFileManager.Core",
-        "SystemCapability.FileManagement.UserFileManager.DistributedCore",
         "SystemCapability.FileManagement.PhotoAccessHelper.Core",
-        "SystemCapability.FileManagement.UserFileManager.DistributedCore",
-        "SystemCapability.FileManagement.UserFileManager.Core"
+        "SystemCapability.Multimedia.MediaLibrary.DistributedCore",
+        "SystemCapability.Multimedia.MediaLibrary.Core"
       ],
       "features": [
         "media_library_link_opt",
@@ -98,6 +98,7 @@
           "usb_manager",
           "window_manager",
           "background_task_mgr",
+          "av_codec",
           "ffrt",
           "preferences",
           "wifi",
