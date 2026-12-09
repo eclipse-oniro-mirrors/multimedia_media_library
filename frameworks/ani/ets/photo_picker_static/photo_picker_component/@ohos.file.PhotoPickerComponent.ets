@@ -1201,7 +1201,8 @@ export struct PhotoPickerComponent {
     if (!this.onRecommendedLabelClicked) {
       return;
     }
-    let id: number = wantParam['id'] as number;
+    const idVal: int = checkValueRetUndefined<int>(wantParam['id']) ?? -1;
+    let id: number = Number(idVal);
     let recommendedLabel: RecommendedLabel = new RecommendedLabel();
     let smartEntity: SmartEntity = new SmartEntity();
     smartEntity.id = id;
