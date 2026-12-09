@@ -3072,6 +3072,32 @@ ani_string FileAssetAni::PhotoAccessHelperGenerateUniqueIdSync(ani_env *env, ani
 
 // ===== 临时兼容性兜底 createTemporaryCompatibleDuplicateInner 实现 =====
 
+// 读取对象上的可选 boolean 属性，缺失或类型不符时返回默认值
+static bool GetAniBoolProperty(ani_env *env, ani_object obj, const char *name, bool defaultValue)
+{
+    ani_boolean value = defaultValue ? ANI_TRUE : ANI_FALSE;
+    if (env->Object_GetPropertyByName_Boolean(obj, name, &value) != ANI_OK) {
+        return defaultValue;
+    }
+    return value == ANI_TRUE;
+}
+
+// 临时兼容性转码配置（与 PhotoAccessHelperCreateTmpCompatibleDup 解析逻辑一致）：
+// 无参重载（compatibleConfig 为 undefined/null）：hasCompatibleConfig=false，服务端按原 assetCompatible 行为；
+// 带参重载：compatibleConfig 必选，config 语义=是否需要转码，true=需要转码，false=不需要
+static void ParseTemporaryCompatibleConfig(ani_env *env, ani_object compatibleConfig,
+    CreateTmpCompatibleDupReqBody &reqBody)
+{
+    if (compatibleConfig == nullptr) {
+        return;
+    }
+    reqBody.hasCompatibleConfig = true;
+    reqBody.compatibleConfig.assetCompatible =
+        GetAniBoolProperty(env, compatibleConfig, "assetCompatible", false);
+    reqBody.compatibleConfig.supportedLivePhoto4d =
+        GetAniBoolProperty(env, compatibleConfig, "supportedLivePhoto4d", true);
+}
+
 void FileAssetAni::PhotoAccessHelperCreateTemporaryCompatibleDuplicate(ani_env *env, ani_object object,
     ani_object compatibleConfig)
 {
@@ -3095,34 +3121,10 @@ void FileAssetAni::PhotoAccessHelperCreateTemporaryCompatibleDuplicate(ani_env *
         return;
     }
 
-    // 临时兼容性转码配置（与 PhotoAccessHelperCreateTmpCompatibleDup 解析逻辑一致）：
-    // 无参重载（compatibleConfig 为 undefined/null）：hasCompatibleConfig=false，服务端按原 assetCompatible 行为；
-    // 带参重载：compatibleConfig 必选，config 语义=是否需要转码，true=需要转码，false=不需要
-    bool hasCompatibleConfig = false;
-    bool assetCompatible = false;       // 默认 false（不需要 → 不走原兜底），保持向后兼容
-    bool supportedLivePhoto4d = true;   // 默认 true（需要 4D 兜底转码）
-    if (compatibleConfig != nullptr) {
-        hasCompatibleConfig = true;
-        // 读取 assetCompatible 字段（默认 false：不需要 → 不走原兜底，保持向后兼容）
-        ani_boolean assetCompatibleVal = ANI_FALSE;
-        if (env->Object_GetPropertyByName_Boolean(compatibleConfig, "assetCompatible",
-            &assetCompatibleVal) == ANI_OK) {
-            assetCompatible = (assetCompatibleVal == ANI_TRUE);
-        }
-        // 读取 supportedLivePhoto4d 字段（默认 true：需要 4D 兜底转码）
-        ani_boolean supportedLivePhoto4dVal = ANI_TRUE;
-        if (env->Object_GetPropertyByName_Boolean(compatibleConfig, "supportedLivePhoto4d",
-            &supportedLivePhoto4dVal) == ANI_OK) {
-            supportedLivePhoto4d = (supportedLivePhoto4dVal == ANI_TRUE);
-        }
-    }
-
     CreateTmpCompatibleDupReqBody reqBody;
     reqBody.fileId = fileAssetPtr->GetId();
     reqBody.path = fileAssetPtr->GetPath();
-    reqBody.hasCompatibleConfig = hasCompatibleConfig;
-    reqBody.compatibleConfig.assetCompatible = assetCompatible;
-    reqBody.compatibleConfig.supportedLivePhoto4d = supportedLivePhoto4d;
+    ParseTemporaryCompatibleConfig(env, compatibleConfig, reqBody);
     uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::CREATE_TMP_DUPLICATE);
     IPC::UserDefineIPCClient client;
     std::unordered_map<std::string, std::string> headerMap = {

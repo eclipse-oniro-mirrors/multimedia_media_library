@@ -82,7 +82,20 @@ bool RemoveFile(const std::string &path)
     return remove(path.c_str()) == 0;
 }
 
-// 目录创建辅助（递归）
+// 单级目录创建：已存在或创建成功返回 true
+bool CreateDirectoryIfMissing(const std::string &dir)
+{
+    if (access(dir.c_str(), F_OK) == 0) {
+        return true;
+    }
+    if (mkdir(dir.c_str(), OWNER_DIR_PERM) == 0 || errno == EEXIST) {
+        return true;
+    }
+    MEDIA_ERR_LOG("EnsureDirectory mkdir failed, dir=%{public}s, errno=%{public}d", dir.c_str(), errno);
+    return false;
+}
+
+// 目录创建辅助（逐级创建）
 bool EnsureDirectory(const std::string &dir)
 {
     if (dir.empty()) {
@@ -91,26 +104,57 @@ bool EnsureDirectory(const std::string &dir)
     if (access(dir.c_str(), F_OK) == 0) {
         return true;
     }
-    // 逐级创建，mode 0700 仅本用户可访问（用户隔离）
     std::string current;
-    for (size_t i = 0; i < dir.size(); ++i) {
-        current += dir[i];
-        if (dir[i] == '/' && current.size() > 1) {
-            if (access(current.c_str(), F_OK) != 0) {
-                if (mkdir(current.c_str(), OWNER_DIR_PERM) != 0 && errno != EEXIST) {
-                    MEDIA_ERR_LOG("EnsureDirectory mkdir failed, dir=%{public}s, errno=%{public}d",
-                        current.c_str(), errno);
-                    return false;
-                }
-            }
+    for (char ch : dir) {
+        current += ch;
+        if (ch != '/' || current.size() <= 1) {
+            continue;
         }
-    }
-    if (access(dir.c_str(), F_OK) != 0) {
-        if (mkdir(dir.c_str(), OWNER_DIR_PERM) != 0 && errno != EEXIST) {
+        if (!CreateDirectoryIfMissing(current)) {
             return false;
         }
     }
-    return true;
+    return CreateDirectoryIfMissing(dir);
+}
+
+// 打开源/目标文件并执行裁剪转码；失败时清理残留输出文件
+int32_t TranscodeVideoFile(const std::string &srcVideoPath, const std::string &videoPath,
+    const LivePhoto4dClipRange &range)
+{
+    FdsanFd srcFd(open(srcVideoPath.c_str(), O_RDONLY));
+    if (srcFd.Get() <= 0) {
+        MEDIA_ERR_LOG("GenerateDuplicateFiles open src failed, errno=%{public}d", errno);
+        return E_FAIL;
+    }
+    struct stat srcStat;
+    if (stat(srcVideoPath.c_str(), &srcStat) != 0) {
+        MEDIA_ERR_LOG("GenerateDuplicateFiles stat src failed, errno=%{public}d", errno);
+        return E_FAIL;
+    }
+    FdsanFd dstFd(open(videoPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, CHOWN_RW_USR_GRP));
+    if (dstFd.Get() <= 0) {
+        MEDIA_ERR_LOG("GenerateDuplicateFiles open dst failed, path=%{public}s, errno=%{public}d",
+            videoPath.c_str(), errno);
+        return E_FAIL;
+    }
+    int64_t startMs = range.startTime / US_TO_MS;
+    int64_t endMs = range.endTime / US_TO_MS;
+    // 裁剪区间退化（endMs<=startMs）时退化为整段转码，避免产出空视频
+    if (endMs <= startMs) {
+        MEDIA_WARN_LOG("GenerateDuplicateFiles invalid clip range, fallback to whole-file transcode, "
+            "startMs=%{public}lld, endMs=%{public}lld",
+            static_cast<long long>(startMs), static_cast<long long>(endMs));
+        startMs = -1;
+        endMs = -1;
+    }
+    LivePhoto4dTranscodeOpts opts;
+    int32_t ret = LivePhoto4dTranscodeCodec::ClipAndTranscode(
+        srcFd.Get(), 0, static_cast<int64_t>(srcStat.st_size), dstFd.Get(), startMs, endMs, opts);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("GenerateDuplicateFiles ClipAndTranscode failed, ret=%{public}d", ret);
+        RemoveFile(videoPath);
+    }
+    return ret;
 }
 } // namespace
 
@@ -157,66 +201,20 @@ int32_t LivePhoto4dTranscodeOperations::GenerateDuplicateFiles(const std::string
         MEDIA_ERR_LOG("GenerateDuplicateFiles EnsureDirectory or prefix check failed, dir=%{public}s", dir.c_str());
         return E_FAIL;
     }
-
-    std::string videoPath = dir + "/" + DUPLICATE_VIDEO_NAME;
-
-    // 生成视频文件（裁剪后视频，<=4s）
-    //    图片兜底复用原有 HEIF 兜底（transcode.jpg），此处不生成图片文件。
-    //    底座 codec 接入：通过 LivePhoto4dTranscodeCodec 调用 player_framework TransCoder，
-    //    使用 SetTimeRange 落地 [startMs, endMs] 区间裁剪。
-    //    编译开关 LIVE_PHOTO_4D_TRANSCODE_STUB：仅 Stub 构建启用空文件占位，release 构建走真实 codec。
-    // 1. 获取源动图视频路径（子弹时间动图的 video 部分）
+    // 图片兜底复用原有 HEIF 兜底（transcode.jpg），此处仅生成裁剪后视频兜底文件
     std::string srcVideoPath = MovingPhotoFileUtils::GetMovingPhotoVideoPath(photoPath, userId);
     if (srcVideoPath.empty()) {
         MEDIA_ERR_LOG("GenerateDuplicateFiles GetMovingPhotoVideoPath failed, photoPath=%{public}s",
             photoPath.c_str());
         return E_FAIL;
     }
-    // 2. 打开源视频 fd（只读）
-    FdsanFd srcFd(open(srcVideoPath.c_str(), O_RDONLY));
-    if (srcFd.Get() <= 0) {
-        MEDIA_ERR_LOG("GenerateDuplicateFiles open src failed, errno=%{public}d", errno);
-        return E_FAIL;
-    }
-    // 3. 获取源文件大小（用于 SetInputFile 的 size 参数）
-    struct stat srcStat;
-    if (stat(srcVideoPath.c_str(), &srcStat) != 0) {
-        MEDIA_ERR_LOG("GenerateDuplicateFiles stat src failed, errno=%{public}d", errno);
-        return E_FAIL;
-    }
-    int64_t srcSize = static_cast<int64_t>(srcStat.st_size);
-    // 4. 打开目标视频 fd（只写创建）
-    FdsanFd dstFd(open(videoPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, CHOWN_RW_USR_GRP));
-    if (dstFd.Get() <= 0) {
-        MEDIA_ERR_LOG("GenerateDuplicateFiles open dst failed, path=%{public}s, errno=%{public}d",
-            videoPath.c_str(), errno);
-        return E_FAIL;
-    }
-    // 5. 转码（带时间区间裁剪，通过 TransCoder::SetTimeRange 落地）
-    int64_t startMs = range.startTime / US_TO_MS; // 裁剪区间单位微秒，SetTimeRange 单位毫秒
-    int64_t endMs = range.endTime / US_TO_MS;
-    // 裁剪区间退化保护：endMs<=startMs 会导致 SetTimeRange 产出空视频或 codec 错误。
-    // 典型场景：希区柯克/格莱美缺失 cover_position（前动图时长为 0），公式返回零区间。
-    // 此时退化为整段转码（startMs/endMs=-1 表示不裁剪），保证仍能产出可播放的兜底视频，
-    // 避免整个兜底流程失败回退原资产（不支持 4D 的应用将无法播放）。
-    if (endMs <= startMs) {
-        MEDIA_WARN_LOG("GenerateDuplicateFiles invalid clip range, fallback to whole-file transcode, "
-            "startMs=%{public}lld, endMs=%{public}lld",
-            static_cast<long long>(startMs), static_cast<long long>(endMs));
-        startMs = -1;
-        endMs = -1;
-    }
-    LivePhoto4dTranscodeOpts opts; // 使用默认转码参数（保留源分辨率/码率）
-    int32_t ret = LivePhoto4dTranscodeCodec::ClipAndTranscode(
-        srcFd.Get(), 0, srcSize, dstFd.Get(), startMs, endMs, opts);
-    // fd 由 FdsanFd 析构自动关闭
+    std::string videoPath = dir + "/" + DUPLICATE_VIDEO_NAME;
+    int32_t ret = TranscodeVideoFile(srcVideoPath, videoPath, range);
     if (ret != E_OK) {
-        MEDIA_ERR_LOG("GenerateDuplicateFiles ClipAndTranscode failed, ret=%{public}d", ret);
-        RemoveFile(videoPath); // 清理失败的输出文件
         return ret;
     }
     MEDIA_INFO_LOG("GenerateDuplicateFiles success, range=[%{public}lld,%{public}lld]ms",
-        static_cast<long long>(startMs), static_cast<long long>(endMs));
+        static_cast<long long>(range.startTime / US_TO_MS), static_cast<long long>(range.endTime / US_TO_MS));
     return E_OK;
 }
 

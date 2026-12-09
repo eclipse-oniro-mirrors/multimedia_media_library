@@ -1406,6 +1406,23 @@ bool MediaAssetsService::CheckMimeType(const int32_t fileId)
     return true;
 }
 
+// 携带 TemporaryCompatibleConfig 且需要 4D 兜底时触发子弹时间视频转码
+static int32_t TriggerLivePhoto4dTranscode(const CreateTmpCompatibleDupDto &dto, int32_t fileId,
+    const std::string &path)
+{
+    if (!dto.hasCompatibleConfig || !dto.compatibleConfig.supportedLivePhoto4d) {
+        return E_OK;
+    }
+    LivePhoto4dTranscodeConfig config;
+    config.assetCompatible = dto.compatibleConfig.assetCompatible;
+    config.supportedLivePhoto4d = dto.compatibleConfig.supportedLivePhoto4d;
+    int32_t err = LivePhoto4dTranscodeService::GetInstance().TriggerTranscode(fileId, path, -1, config);
+    if (err != E_OK) {
+        MEDIA_ERR_LOG("LivePhoto4dTranscode failed, fileId=%{public}d, ret=%{public}d", fileId, err);
+    }
+    return err;
+}
+
 int32_t MediaAssetsService::CreateTmpCompatibleDup(const CreateTmpCompatibleDupDto &createTmpCompatibleDupDto)
 {
     MEDIA_DEBUG_LOG("CreateTmpCompatibleDup: %{public}s", createTmpCompatibleDupDto.ToString().c_str());
@@ -1426,23 +1443,9 @@ int32_t MediaAssetsService::CreateTmpCompatibleDup(const CreateTmpCompatibleDupD
     TranscodeType transcodeType = TranscodeType::DEFAULT;
     auto dfxManager = DfxManager::GetInstance();
     CHECK_AND_RETURN_RET_LOG(dfxManager != nullptr, E_INVALID_VALUES, "DfxManager::GetInstance() returned nullptr");
-    int32_t err = E_OK;
-    if (createTmpCompatibleDupDto.hasCompatibleConfig) {
-        // TemporaryCompatibleConfig 语义：字段表示是否需要转码，true=需要转码，false=不需要
-        bool assetCompatible = createTmpCompatibleDupDto.compatibleConfig.assetCompatible;
-        bool supportedLivePhoto4d = createTmpCompatibleDupDto.compatibleConfig.supportedLivePhoto4d;
-        if (supportedLivePhoto4d) {
-            // 需要子弹时间视频兜底转码
-            LivePhoto4dTranscodeConfig config;
-            config.assetCompatible = assetCompatible;
-            config.supportedLivePhoto4d = supportedLivePhoto4d;
-            err = LivePhoto4dTranscodeService::GetInstance().TriggerTranscode(
-                fileId, path, -1, config);
-            if (err != E_OK) {
-                MEDIA_ERR_LOG("LivePhoto4dTranscode failed, fileId=%{public}d, ret=%{public}d", fileId, err);
-                return err;
-            }
-        }
+    int32_t err = TriggerLivePhoto4dTranscode(createTmpCompatibleDupDto, fileId, path);
+    if (err != E_OK) {
+        return err;
     }
 
     // assetCompatible=true 表示需要原 HEIF/200M/4K 兜底转码；

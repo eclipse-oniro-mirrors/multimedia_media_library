@@ -90,6 +90,51 @@ private:
 };
 } // namespace
 
+// 视频编码参数配置：H.264 + AAC-LC + 可选分辨率/码率重采样 + BT709 色彩空间
+static bool ConfigureVideoParams(TransCoder &transCoder, const LivePhoto4dTranscodeOpts &opts)
+{
+    if (transCoder.SetVideoEncoder(VideoCodecFormat::H264) != 0) {
+        MEDIA_ERR_LOG("ClipAndTranscode SetVideoEncoder H264 failed");
+        return false;
+    }
+    if (transCoder.SetAudioEncoder(AudioCodecFormat::AAC_LC) != 0) {
+        MEDIA_WARN_LOG("ClipAndTranscode SetAudioEncoder AAC_LC failed, audio may be absent");
+    }
+    // 分辨率重采样（4K→2K 兜底），<=0 不设置
+    if (opts.videoWidth > 0 && opts.videoHeight > 0 &&
+        transCoder.SetVideoSize(opts.videoWidth, opts.videoHeight) != 0) {
+        MEDIA_WARN_LOG("ClipAndTranscode SetVideoSize %{public}dx%{public}d failed",
+            opts.videoWidth, opts.videoHeight);
+    }
+    if (opts.videoBitRate > 0 && transCoder.SetVideoEncodingBitRate(opts.videoBitRate) != 0) {
+        MEDIA_WARN_LOG("ClipAndTranscode SetVideoEncodingBitRate %{public}d failed", opts.videoBitRate);
+    }
+    // 色彩空间：沿用 media_call_transcode.cpp 的 BT709_LIMIT
+    if (transCoder.SetColorSpace(TRANSCODER_COLORSPACE_BT709_LIMIT) != 0) {
+        MEDIA_WARN_LOG("ClipAndTranscode SetColorSpace failed");
+    }
+    return true;
+}
+
+// 时间裁剪：startMs/endMs <0 表示不裁剪该侧边界，直接透传 -1 给 SetTimeRange
+static bool ConfigureTimeRange(TransCoder &transCoder, int64_t startMs, int64_t endMs)
+{
+    if (startMs < 0 && endMs < 0) {
+        MEDIA_INFO_LOG("ClipAndTranscode whole-file transcode (no time range)");
+        return true;
+    }
+    int64_t clipStart = (startMs >= 0) ? startMs : -1;
+    int64_t clipEnd = (endMs >= 0) ? endMs : -1;
+    if (transCoder.SetTimeRange(clipStart, clipEnd) != 0) {
+        MEDIA_ERR_LOG("ClipAndTranscode SetTimeRange failed, start=%{public}lldms, end=%{public}lldms",
+            static_cast<long long>(clipStart), static_cast<long long>(clipEnd));
+        return false;
+    }
+    MEDIA_INFO_LOG("ClipAndTranscode SetTimeRange ok, range=[%{public}lld,%{public}lld]ms",
+        static_cast<long long>(clipStart), static_cast<long long>(clipEnd));
+    return true;
+}
+
 int32_t LivePhoto4dTranscodeCodec::ClipAndTranscode(int32_t srcFd, int64_t srcOffset, int64_t srcSize,
     int32_t dstFd, int64_t startMs, int64_t endMs, const LivePhoto4dTranscodeOpts &opts)
 {
@@ -103,76 +148,21 @@ int32_t LivePhoto4dTranscodeCodec::ClipAndTranscode(int32_t srcFd, int64_t srcOf
         return E_FAIL;
     }
     auto cb = std::make_shared<SyncTranscoderCallback>();
-    if (transCoder->SetTransCoderCallback(cb) != 0) {
-        MEDIA_ERR_LOG("ClipAndTranscode SetTransCoderCallback failed");
+    bool configureRet = (transCoder->SetTransCoderCallback(cb) == 0) &&
+        (transCoder->SetInputFile(srcFd, srcOffset, srcSize) == 0) &&
+        (transCoder->SetOutputFile(dstFd) == 0) &&
+        (transCoder->SetOutputFormat(FORMAT_MPEG_4) == 0) &&
+        ConfigureVideoParams(*transCoder, opts) &&
+        ConfigureTimeRange(*transCoder, startMs, endMs) &&
+        (transCoder->Prepare() == 0) &&
+        (transCoder->Start() == 0);
+    if (!configureRet) {
+        MEDIA_ERR_LOG("ClipAndTranscode configure or start failed");
+        transCoder->Release();
         return E_FAIL;
     }
-    if (transCoder->SetInputFile(srcFd, srcOffset, srcSize) != 0) {
-        MEDIA_ERR_LOG("ClipAndTranscode SetInputFile failed");
-        return E_FAIL;
-    }
-    if (transCoder->SetOutputFile(dstFd) != 0) {
-        MEDIA_ERR_LOG("ClipAndTranscode SetOutputFile failed");
-        return E_FAIL;
-    }
-    if (transCoder->SetOutputFormat(FORMAT_MPEG_4) != 0) {
-        MEDIA_ERR_LOG("ClipAndTranscode SetOutputFormat failed");
-        return E_FAIL;
-    }
-    // 视频编码：H.264（枚举名 H264，兼容性最佳，微信朋友圈可读）
-    if (transCoder->SetVideoEncoder(VideoCodecFormat::H264) != 0) {
-        MEDIA_ERR_LOG("ClipAndTranscode SetVideoEncoder H264 failed");
-        return E_FAIL;
-    }
-    // 音频编码：AAC-LC（MP4 容器标配）
-    if (transCoder->SetAudioEncoder(AudioCodecFormat::AAC_LC) != 0) {
-        MEDIA_WARN_LOG("ClipAndTranscode SetAudioEncoder AAC_LC failed, audio may be absent");
-    }
-    // 分辨率重采样（4K→2K 兜底），<=0 不设置
-    if (opts.videoWidth > 0 && opts.videoHeight > 0) {
-        if (transCoder->SetVideoSize(opts.videoWidth, opts.videoHeight) != 0) {
-            MEDIA_WARN_LOG("ClipAndTranscode SetVideoSize %{public}dx%{public}d failed",
-                opts.videoWidth, opts.videoHeight);
-        }
-    }
-    if (opts.videoBitRate > 0) {
-        if (transCoder->SetVideoEncodingBitRate(opts.videoBitRate) != 0) {
-            MEDIA_WARN_LOG("ClipAndTranscode SetVideoEncodingBitRate %{public}d failed", opts.videoBitRate);
-        }
-    }
-    // 色彩空间：沿用 media_call_transcode.cpp 的 BT709_LIMIT
-    if (transCoder->SetColorSpace(TRANSCODER_COLORSPACE_BT709_LIMIT) != 0) {
-        MEDIA_WARN_LOG("ClipAndTranscode SetColorSpace failed");
-    }
-    // 时间裁剪：通过 TransCoder::SetTimeRange 落地 [startMs, endMs] 区间裁剪。
-    // 接口语义（transcoder.h）：startTime=-1 表示从头，endTime=-1 表示到结尾；
-    // 必须在 SetOutputFormat 之后、Prepare 之前调用；不设置则整段转码。
-    // 本方法约定：startMs/endMs <0 表示不裁剪该侧边界，直接透传 -1 给接口。
-    bool needClip = (startMs >= 0 || endMs >= 0);
-    if (needClip) {
-        int64_t clipStart = (startMs >= 0) ? startMs : -1;
-        int64_t clipEnd = (endMs >= 0) ? endMs : -1;
-        if (transCoder->SetTimeRange(clipStart, clipEnd) != 0) {
-            MEDIA_ERR_LOG("ClipAndTranscode SetTimeRange failed, start=%{public}lldms, end=%{public}lldms",
-                static_cast<long long>(clipStart), static_cast<long long>(clipEnd));
-            return E_FAIL;
-        }
-        MEDIA_INFO_LOG("ClipAndTranscode SetTimeRange ok, range=[%{public}lld,%{public}lld]ms",
-            static_cast<long long>(clipStart), static_cast<long long>(clipEnd));
-    } else {
-        MEDIA_INFO_LOG("ClipAndTranscode whole-file transcode (no time range)");
-    }
-    if (transCoder->Prepare() != 0) {
-        MEDIA_ERR_LOG("ClipAndTranscode Prepare failed");
-        return E_FAIL;
-    }
-    if (transCoder->Start() != 0) {
-        MEDIA_ERR_LOG("ClipAndTranscode Start failed");
-        return E_FAIL;
-    }
-    // 同步等待完成（异步回调经 SyncTranscoderCallback 转 future）
+    // 同步等待完成（异步回调经 SyncTranscoderCallback 转 future），无论成功失败都释放转码器资源
     int32_t waitRet = cb->WaitForComplete(TRANSCODE_TIMEOUT_MS);
-    // 无论成功失败都释放转码器资源
     transCoder->Release();
     if (waitRet != 0) {
         MEDIA_ERR_LOG("ClipAndTranscode failed, waitRet=%{public}d", waitRet);

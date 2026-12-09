@@ -247,6 +247,11 @@ const int32_t DEFAULT_SESSION_ID = 0;
 const int32_t SLEEP_TIME = 10;
 std::mutex ChangeListenerAni::trashMutex_;
 
+// 4D 能力查询结果打包位：复用 MediaLibraryAsyncContext::retVal 传递异步结果，避免新增头文件成员
+constexpr int32_t LIVE_PHOTO_4D_GLOBAL_ACTIVE_BIT = 1;
+constexpr int32_t LIVE_PHOTO_4D_SUPPORTED_BIT = 2;
+static ani_object GetLivePhoto4dCapability(ani_env *env, ani_object object, ani_string bundleName);
+
 namespace {
 const std::array photoAccessHelperMethos = {
     ani_native_function {"getAssetsSync", nullptr,
@@ -393,7 +398,7 @@ const std::array photoAccessHelperMethos = {
         reinterpret_cast<void *>(MediaLibraryAni::GetAssetCompatibleConfig)},
     // 子弹时间 4D 能力查询 native 入口
     ani_native_function {"getLivePhoto4dCapabilityInner", nullptr,
-        reinterpret_cast<void *>(MediaLibraryAni::GetLivePhoto4dCapability)},
+        reinterpret_cast<void *>(GetLivePhoto4dCapability)},
     ani_native_function {"onMediaLibraryAvailability", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::AvailabilityRegisterCallback)},
     ani_native_function {"offMediaLibraryAvailability", nullptr,
@@ -8246,10 +8251,9 @@ static void GetLivePhoto4dCapabilityExec(ani_env *env, unique_ptr<MediaLibraryAs
         AniError::ThrowError(env, JS_INNER_FAIL);
         return;
     }
-    // 首次上库 isGlobalActive=false、supportedLivePhoto4d 按配置返回
-    context->isGlobalActive = respBody.isGlobalActive;
-    context->supportedLivePhoto4d = respBody.supportedLivePhoto4d;
-    context->retVal = E_OK;
+    // 首次上库 isGlobalActive=false、supportedLivePhoto4d 按配置返回；结果按位打包进 retVal
+    context->retVal = (respBody.isGlobalActive ? LIVE_PHOTO_4D_GLOBAL_ACTIVE_BIT : 0) |
+        (respBody.supportedLivePhoto4d ? LIVE_PHOTO_4D_SUPPORTED_BIT : 0);
 }
 
 static ani_object CreateLivePhoto4dCapabilityObject(ani_env *env, ani_class &cls)
@@ -8271,18 +8275,20 @@ static ani_object GetLivePhoto4dCapabilityComplete(ani_env *env, unique_ptr<Medi
     ani_object result = CreateLivePhoto4dCapabilityObject(env, cls);
     CHECK_COND_RET(result != nullptr, nullptr, "Create LivePhoto4dCapability object fail");
     ani_object aniresult = nullptr;
-    ani_status status = MediaLibraryAniUtils::ToAniBooleanObject(env, context->isGlobalActive, aniresult);
+    bool isGlobalActive = (context->retVal & LIVE_PHOTO_4D_GLOBAL_ACTIVE_BIT) != 0;
+    ani_status status = MediaLibraryAniUtils::ToAniBooleanObject(env, isGlobalActive, aniresult);
     if (status == ANI_OK) {
         env->Object_SetPropertyByName_Ref(result, "isGlobalActive", aniresult);
     }
-    status = MediaLibraryAniUtils::ToAniBooleanObject(env, context->supportedLivePhoto4d, aniresult);
+    bool supportedLivePhoto4d = (context->retVal & LIVE_PHOTO_4D_SUPPORTED_BIT) != 0;
+    status = MediaLibraryAniUtils::ToAniBooleanObject(env, supportedLivePhoto4d, aniresult);
     if (status == ANI_OK) {
         env->Object_SetPropertyByName_Ref(result, "supportedLivePhoto4d", aniresult);
     }
     return result;
 }
 
-ani_object MediaLibraryAni::GetLivePhoto4dCapability(ani_env *env, ani_object object, ani_string bundleName)
+static ani_object GetLivePhoto4dCapability(ani_env *env, ani_object object, ani_string bundleName)
 {
     MediaLibraryTracer tracer;
     tracer.Start("GetLivePhoto4dCapability");

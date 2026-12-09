@@ -305,7 +305,7 @@ static bool TryLivePhoto4dFallback(std::shared_ptr<FileAsset> &fileAsset,
     if (!isMovingPhotoVideo) {
         return false;
     }
-    constexpr int64_t CLEANUP_THRESHOLD_MS = 24LL * 60 * 60 * 1000;
+    constexpr int64_t cleanupThresholdMs = 24LL * 60 * 60 * 1000;
     // 1. 只读模式 + 入参校验
     if (fileAsset == nullptr || mode != MEDIA_FILEMODE_READONLY || photoPath.empty()) {
         return false;
@@ -327,7 +327,7 @@ static bool TryLivePhoto4dFallback(std::shared_ptr<FileAsset> &fileAsset,
     }
     auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
-    if (nowMs < transcodeTime || nowMs - transcodeTime >= CLEANUP_THRESHOLD_MS) {
+    if (nowMs < transcodeTime || nowMs - transcodeTime >= cleanupThresholdMs) {
         MEDIA_INFO_LOG("TryLivePhoto4dFallback expired, fileId=%{public}d", fileId);
         return false;
     }
@@ -341,8 +341,8 @@ static bool TryLivePhoto4dFallback(std::shared_ptr<FileAsset> &fileAsset,
     }
     // 5. 兜底视频路径（.editData/<照片相对路径>/livephoto_4d_transcode_video.mp4）与物理存在校验
     string editDataDir = MediaEditUtils::GetEditDataDirForCloud(photoPath);
-    static const string DUPLICATE_VIDEO_NAME = "livephoto_4d_transcode_video.mp4";
-    string fallbackPath = editDataDir + "/" + DUPLICATE_VIDEO_NAME;
+    static const string duplicateVideoName = "livephoto_4d_transcode_video.mp4";
+    string fallbackPath = editDataDir + "/" + duplicateVideoName;
     if (!MediaPureFileUtils::IsFileExists(fallbackPath)) {
         MEDIA_INFO_LOG("TryLivePhoto4dFallback video not exist, fileId=%{public}d", fileId);
         return false;

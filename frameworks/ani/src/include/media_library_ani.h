@@ -317,8 +317,6 @@ public:
     static void setFileCompatibleConfigSys(ani_env *env, ani_object object, ani_string bundleName, ani_object config);
     static void SetFileCompatibleConfig(ani_env *env, ani_object object, ani_object config);
     static ani_object GetAssetCompatibleConfig(ani_env *env, ani_object object, ani_string bundleName);
-    // 子弹时间 4D 能力查询：返回 LivePhoto4dCapability（isGlobalActive + supportedLivePhoto4d）
-    static ani_object GetLivePhoto4dCapability(ani_env *env, ani_object object, ani_string bundleName);
     static ani_int GetAlbumIdByLpath(ani_env *env, ani_object object, ani_string lpath);
     static ani_object GetAlbumIdByBundleName(ani_env *env, ani_object object, ani_string bundleName);
     static ani_object GetAssetCompatibleUris(ani_env *env, ani_object object,
@@ -532,12 +530,8 @@ struct MediaLibraryAsyncContext : public AniError {
     int32_t preferredCompatibleMode = 0;
     std::vector<std::string> supportedMimeTypes;
     std::string bundleName;
-    // 子弹时间 4D 能力查询结果
-    bool isGlobalActive = false;
-    bool supportedLivePhoto4d = false;
     std::vector<PhotoAssetInfoAni> photoAssetInfos;
     int32_t compatibleFlags = 0;
-    int32_t fileId = 0;
     std::string path;
     std::string targetDir;
     std::string requestId;

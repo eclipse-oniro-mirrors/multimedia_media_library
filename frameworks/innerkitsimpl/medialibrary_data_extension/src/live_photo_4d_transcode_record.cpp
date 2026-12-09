@@ -15,6 +15,8 @@
 
 #include "live_photo_4d_transcode_record.h"
 
+#include <memory>
+
 #include "abs_rdb_predicates.h"
 #include "media_column.h"
 #include "media_compatible_info_column.h"
@@ -38,40 +40,11 @@ constexpr int32_t COLUMN_INDEX_THREE = 3;
 constexpr int32_t COLUMN_INDEX_FOUR = 4;
 } // namespace
 
-int32_t LivePhoto4dTranscodeRecordHelper::QueryRecord(int32_t fileId,
+// 校验 GoToFirstRow 与每个 GetXxx 返回值，任一失败即返回 E_DB_FAIL
+static int32_t ParseRecordRow(const std::shared_ptr<NativeRdb::ResultSet> &resultSet, int32_t fileId,
     LivePhoto4dTranscodeRecord &record)
 {
-    if (fileId <= 0) {
-        MEDIA_ERR_LOG("QueryRecord invalid fileId=%{public}d", fileId);
-        return E_INVALID_ARGUMENTS;
-    }
-    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-    if (rdbStore == nullptr) {
-        MEDIA_ERR_LOG("QueryRecord rdbStore is null");
-        return E_HAS_DB_ERROR;
-    }
-    NativeRdb::AbsRdbPredicates predicates(PHOTOS_TABLE);
-    predicates.EqualTo(MediaColumn::MEDIA_ID, std::to_string(fileId));
-    std::vector<std::string> columns = {
-        PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME,
-        PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE,
-        PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE,
-        PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION,
-        PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE,
-    };
-    auto resultSet = rdbStore->Query(predicates, columns);
-    if (resultSet == nullptr) {
-        MEDIA_ERR_LOG("QueryRecord query failed");
-        return E_DB_FAIL;
-    }
-    int32_t rowCount = 0;
-    int32_t ret = resultSet->GetRowCount(rowCount);
-    if (ret != NativeRdb::E_OK || rowCount <= 0) {
-        MEDIA_ERR_LOG("QueryRecord no row, ret=%{public}d, rowCount=%{public}d", ret, rowCount);
-        return E_DB_FAIL;
-    }
-    // 6-1 修复：校验 GoToFirstRow 与每个 GetXxx 返回值，任一失败即返回 E_DB_FAIL
-    ret = resultSet->GoToFirstRow();
+    int32_t ret = resultSet->GoToFirstRow();
     if (ret != NativeRdb::E_OK) {
         MEDIA_ERR_LOG("QueryRecord GoToFirstRow failed, ret=%{public}d", ret);
         return E_DB_FAIL;
@@ -104,6 +77,47 @@ int32_t LivePhoto4dTranscodeRecordHelper::QueryRecord(int32_t fileId,
         return E_DB_FAIL;
     }
     return E_OK;
+}
+
+static int32_t QueryRecordFromDb(const std::shared_ptr<MediaLibraryRdbStore> &rdbStore, int32_t fileId,
+    LivePhoto4dTranscodeRecord &record)
+{
+    NativeRdb::AbsRdbPredicates predicates(PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_ID, std::to_string(fileId));
+    std::vector<std::string> columns = {
+        PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME,
+        PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE,
+        PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE,
+        PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION,
+        PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE,
+    };
+    auto resultSet = rdbStore->Query(predicates, columns);
+    if (resultSet == nullptr) {
+        MEDIA_ERR_LOG("QueryRecord query failed");
+        return E_DB_FAIL;
+    }
+    int32_t rowCount = 0;
+    int32_t ret = resultSet->GetRowCount(rowCount);
+    if (ret != NativeRdb::E_OK || rowCount <= 0) {
+        MEDIA_ERR_LOG("QueryRecord no row, ret=%{public}d, rowCount=%{public}d", ret, rowCount);
+        return E_DB_FAIL;
+    }
+    return ParseRecordRow(resultSet, fileId, record);
+}
+
+int32_t LivePhoto4dTranscodeRecordHelper::QueryRecord(int32_t fileId,
+    LivePhoto4dTranscodeRecord &record)
+{
+    if (fileId <= 0) {
+        MEDIA_ERR_LOG("QueryRecord invalid fileId=%{public}d", fileId);
+        return E_INVALID_ARGUMENTS;
+    }
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    if (rdbStore == nullptr) {
+        MEDIA_ERR_LOG("QueryRecord rdbStore is null");
+        return E_HAS_DB_ERROR;
+    }
+    return QueryRecordFromDb(rdbStore, fileId, record);
 }
 
 int32_t LivePhoto4dTranscodeRecordHelper::UpdateRecord(int32_t fileId,

@@ -18,6 +18,7 @@
 #include "live_photo_4d_transcode_service.h"
 
 #include <chrono>
+#include <memory>
 
 #include "abs_rdb_predicates.h"
 #include "heif_transcoding_check_utils.h"
@@ -38,6 +39,10 @@ namespace {
 // 单位换算：毫秒 → 微秒
 constexpr int64_t MS_TO_US = 1000LL;
 constexpr const char *PHOTOS_TABLE = "Photos";
+// 查询列索引：与 FillConfigFromAsset 中 columns 顺序保持一致
+constexpr int32_t INDEX_LIVE_PHOTO_4D_STATUS = 0;
+constexpr int32_t INDEX_COVER_POSITION = 1;
+constexpr int32_t INDEX_DURATION = 2;
 
 // 4D 类型分组：左旋/右旋/上旋/缩小共用同一公式
 bool IsRotateShrinkType(LivePhoto4dType type)
@@ -145,18 +150,9 @@ void LivePhoto4dTranscodeService::HandleTranscodeFailure(int32_t fileId, const s
     MEDIA_ERR_LOG("Transcode fallback, fileId=%{public}d, errCode=%{public}d", fileId, errCode);
 }
 
-int32_t LivePhoto4dTranscodeService::FillConfigFromAsset(int32_t fileId,
-    LivePhoto4dTranscodeConfig &config)
+static int32_t QueryAssetMetaFromDb(const std::shared_ptr<MediaLibraryRdbStore> &rdbStore, int32_t fileId,
+    int32_t &status, int64_t &coverPositionUs, int32_t &durationMs)
 {
-    if (fileId <= 0) {
-        MEDIA_ERR_LOG("FillConfigFromAsset invalid fileId=%{public}d", fileId);
-        return E_INVALID_ARGUMENTS;
-    }
-    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-    if (rdbStore == nullptr) {
-        MEDIA_ERR_LOG("FillConfigFromAsset rdbStore is null, fileId=%{public}d", fileId);
-        return E_HAS_DB_ERROR;
-    }
     // 查询 livephoto_4d_status(int32)、cover_position(int64,μs)、duration(int32,ms)
     NativeRdb::AbsRdbPredicates predicates(PHOTOS_TABLE);
     predicates.EqualTo(MediaColumn::MEDIA_ID, std::to_string(fileId));
@@ -181,24 +177,42 @@ int32_t LivePhoto4dTranscodeService::FillConfigFromAsset(int32_t fileId,
         MEDIA_ERR_LOG("FillConfigFromAsset GoToFirstRow failed, ret=%{public}d", ret);
         return E_DB_FAIL;
     }
-    // 0: livephoto_4d_status, 1: cover_position, 2: duration
-    int32_t status = static_cast<int32_t>(LivePhoto4dStatusType::TYPE_UNIDENTIFIED);
-    int64_t coverPositionUs = 0;
-    int32_t durationMs = 0;
-    ret = resultSet->GetInt(0, status);
+    ret = resultSet->GetInt(INDEX_LIVE_PHOTO_4D_STATUS, status);
     if (ret != NativeRdb::E_OK) {
         MEDIA_ERR_LOG("FillConfigFromAsset GetInt status failed, ret=%{public}d", ret);
         return E_DB_FAIL;
     }
-    ret = resultSet->GetLong(1, coverPositionUs);
+    ret = resultSet->GetLong(INDEX_COVER_POSITION, coverPositionUs);
     if (ret != NativeRdb::E_OK) {
         MEDIA_ERR_LOG("FillConfigFromAsset GetLong coverPosition failed, ret=%{public}d", ret);
         return E_DB_FAIL;
     }
-    ret = resultSet->GetInt(2, durationMs);
+    ret = resultSet->GetInt(INDEX_DURATION, durationMs);
     if (ret != NativeRdb::E_OK) {
         MEDIA_ERR_LOG("FillConfigFromAsset GetInt duration failed, ret=%{public}d", ret);
         return E_DB_FAIL;
+    }
+    return E_OK;
+}
+
+int32_t LivePhoto4dTranscodeService::FillConfigFromAsset(int32_t fileId,
+    LivePhoto4dTranscodeConfig &config)
+{
+    if (fileId <= 0) {
+        MEDIA_ERR_LOG("FillConfigFromAsset invalid fileId=%{public}d", fileId);
+        return E_INVALID_ARGUMENTS;
+    }
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    if (rdbStore == nullptr) {
+        MEDIA_ERR_LOG("FillConfigFromAsset rdbStore is null, fileId=%{public}d", fileId);
+        return E_HAS_DB_ERROR;
+    }
+    int32_t status = static_cast<int32_t>(LivePhoto4dStatusType::TYPE_UNIDENTIFIED);
+    int64_t coverPositionUs = 0;
+    int32_t durationMs = 0;
+    int32_t ret = QueryAssetMetaFromDb(rdbStore, fileId, status, coverPositionUs, durationMs);
+    if (ret != E_OK) {
+        return ret;
     }
     // 覆写 config（cover_position 微秒原值透传；duration 毫秒 ×1000 换算为微秒）
     config.type = MapStatusToType(status);
