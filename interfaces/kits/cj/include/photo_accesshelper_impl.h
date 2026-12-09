@@ -181,6 +181,7 @@ private:
     int32_t hiddenAlbumFetchMode = -1;
     int32_t isLocationAlbum = 0;
     int32_t isHighlightAlbum = 0;
+    ChangeListener listObj_;
 };
 }
 }
