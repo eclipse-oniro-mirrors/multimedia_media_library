@@ -18,20 +18,22 @@
 
 #include <unordered_map>
 
+#include "album_accurate_refresh.h"
+#include "asset_accurate_refresh.h"
 #include "check_audit_reporter.h"
+#include "check_scene.h"
 #include "dfx_utils.h"
 #include "lake_check_decision.h"
 #include "media_column.h"
 #include "media_file_utils.h"
 #include "media_log.h"
 #include "media_path_utils.h"
+#include "medialibrary_db_const.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_notify.h"
-#include "medialibrary_type_const.h"
 #include "moving_photo_file_utils.h"
 #include "photo_album_column.h"
-#include "result_set_utils.h"
-#include "userfile_manager_types.h"
+#include "rdb_store.h"
 
 namespace OHOS::Media {
 namespace {
@@ -189,6 +191,8 @@ static void BatchUpdateDb(std::shared_ptr<NativeRdb::RdbStore> rdbStore, const R
 
 static void SendNotifications(const std::vector<ConsistencyCheck::PhotoRecord> &records)
 {
+    AccurateRefresh::AssetAccurateRefresh::NotifyForReCheck();
+    AccurateRefresh::AnalysisAlbumAccurateRefresh::NotifyForAnalysisAssetReCheck();
     auto watch = MediaLibraryNotify::GetInstance();
     CHECK_AND_PRINT_LOG(watch != nullptr, "MediaLibraryNotify is nullptr");
     for (const auto &record : records) {

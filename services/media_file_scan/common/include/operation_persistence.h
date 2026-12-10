@@ -15,6 +15,7 @@
 #ifndef OPERATION_PERSISTENCE_H
 #define OPERATION_PERSISTENCE_H
 
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,7 @@ namespace OHOS::Media {
 class OperationPersistence {
 public:
     static int32_t Save(const std::string &scene, const std::vector<std::string> &fileIds);
+    static int32_t Remove(const std::string &scene, const std::vector<std::string> &fileIds);
     static std::vector<std::string> Load(const std::string &scene);
     static int32_t Clear(const std::string &scene);
 
@@ -36,6 +38,7 @@ private:
     OperationPersistence() = default;
     static std::string Serialize(const std::vector<std::string> &fileIds);
     static std::vector<std::string> Deserialize(const std::string &str);
+    static std::mutex mutex_;
 };
 } // namespace OHOS::Media
 #endif // OPERATION_PERSISTENCE_H

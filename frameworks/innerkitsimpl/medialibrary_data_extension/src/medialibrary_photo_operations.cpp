@@ -2361,6 +2361,7 @@ static void HideNonMediaPhotos(int32_t hiddenState, const std::vector<std::strin
     AccurateRefresh::AssetAccurateRefresh &assetRefresh, int32_t &changedRows)
 {
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
+    CHECK_AND_RETURN(!fileIds.empty());
     Task::TaskGuard guard(Task::TaskType::LAKE_HIDE);
     ConsistencyCheckManager::GetInstance().Interrupt();
     constexpr const char *HIDE_SCENE = "hide";
@@ -2381,7 +2382,7 @@ static void HideNonMediaPhotos(int32_t hiddenState, const std::vector<std::strin
             FileManagerAssetOperations::MoveAssetsFromFileManager(assetRefresh, fileIds, true);
         CHECK_AND_PRINT_LOG(ret == E_OK, "hide photo inner file manager error");
     }
-    OperationPersistence::Clear(HIDE_SCENE);
+    OperationPersistence::Remove(HIDE_SCENE, fileIds);
 #endif
 }
 
@@ -2468,7 +2469,7 @@ static int32_t HidePhotos(MediaLibraryCommand &cmd)
     mediaPredicates.And()->NotIn(MediaColumn::MEDIA_ID, nonMediafileIds);
     int32_t changedRows = assetRefresh.UpdateWithDateTime(values, mediaPredicates);
     CHECK_AND_RETURN_RET(changedRows >= 0, changedRows);
-    HideNonMediaPhotos(hiddenState, fileIds, assetRefresh, changedRows);
+    HideNonMediaPhotos(hiddenState, nonMediafileIds, assetRefresh, changedRows);
     assetRefresh.RefreshAlbum(NotifyAlbumType::SYS_ALBUM);
     MediaAnalysisHelper::StartMediaAnalysisServiceAsync(
         static_cast<int32_t>(MediaAnalysisProxy::ActivateServiceType::START_UPDATE_INDEX), notifyUris);

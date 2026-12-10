@@ -16,11 +16,15 @@
 
 #include "operation_persistence.h"
 
+#include <mutex>
+#include <set>
+
 #include "media_log.h"
 #include "preferences_helper.h"
 
 namespace OHOS::Media {
 static constexpr const char *PREFERENCES_PATH = "/data/storage/el2/base/preferences/operation_persistence.xml";
+std::mutex OperationPersistence::mutex_;
 
 static std::shared_ptr<NativePreferences::Preferences> GetPrefs()
 {
@@ -34,10 +38,7 @@ std::string OperationPersistence::Serialize(const std::vector<std::string> &file
 {
     std::string result;
     for (size_t i = 0; i < fileIds.size(); i++) {
-        if (i > 0) {
-            result += ",";
-        }
-        result += fileIds[i];
+        result += (i > 0 ? "," + fileIds[i] : fileIds[i]);
     }
     return result;
 }
@@ -45,9 +46,7 @@ std::string OperationPersistence::Serialize(const std::vector<std::string> &file
 std::vector<std::string> OperationPersistence::Deserialize(const std::string &str)
 {
     std::vector<std::string> fileIds;
-    if (str.empty()) {
-        return fileIds;
-    }
+    CHECK_AND_RETURN_RET(!str.empty(), fileIds);
     size_t start = 0;
     size_t pos;
     while ((pos = str.find(',', start)) != std::string::npos) {
@@ -60,33 +59,59 @@ std::vector<std::string> OperationPersistence::Deserialize(const std::string &st
 
 int32_t OperationPersistence::Save(const std::string &scene, const std::vector<std::string> &fileIds)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     auto prefs = GetPrefs();
     CHECK_AND_RETURN_RET_LOG(prefs != nullptr, E_ERR, "GetPreferences failed");
-    prefs->PutString(scene, Serialize(fileIds));
+    auto existing = Deserialize(prefs->GetString(scene, ""));
+    existing.insert(existing.end(), fileIds.begin(), fileIds.end());
+    prefs->PutString(scene, Serialize(existing));
     prefs->FlushSync();
-    MEDIA_INFO_LOG("OperationPersistence::Save, scene: %{public}s, fileIds size: %{public}zu",
-        scene.c_str(), fileIds.size());
+    MEDIA_INFO_LOG("Save: scene=%{public}s, append=%{public}zu, total=%{public}zu",
+        scene.c_str(), fileIds.size(), existing.size());
+    return E_OK;
+}
+
+int32_t OperationPersistence::Remove(const std::string &scene, const std::vector<std::string> &fileIds)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto prefs = GetPrefs();
+    CHECK_AND_RETURN_RET_LOG(prefs != nullptr, E_ERR, "GetPreferences failed");
+    auto existing = Deserialize(prefs->GetString(scene, ""));
+    std::set<std::string> toRemove(fileIds.begin(), fileIds.end());
+    std::vector<std::string> remaining;
+    for (const auto &id : existing) {
+        CHECK_AND_CONTINUE(toRemove.find(id) != toRemove.end());
+        remaining.push_back(id);
+    }
+    if (remaining.empty()) {
+        prefs->Delete(scene);
+    } else {
+        prefs->PutString(scene, Serialize(remaining));
+    }
+    prefs->FlushSync();
+    MEDIA_INFO_LOG("Remove: scene=%{public}s, remove=%{public}zu, remaining=%{public}zu",
+        scene.c_str(), fileIds.size(), remaining.size());
     return E_OK;
 }
 
 std::vector<std::string> OperationPersistence::Load(const std::string &scene)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     auto prefs = GetPrefs();
     CHECK_AND_RETURN_RET_LOG(prefs != nullptr, {}, "GetPreferences failed");
-    std::string str = prefs->GetString(scene, "");
-    auto fileIds = Deserialize(str);
-    MEDIA_INFO_LOG("OperationPersistence::Load, scene: %{public}s, fileIds size: %{public}zu",
-        scene.c_str(), fileIds.size());
+    auto fileIds = Deserialize(prefs->GetString(scene, ""));
+    MEDIA_INFO_LOG("Load: scene=%{public}s, count=%{public}zu", scene.c_str(), fileIds.size());
     return fileIds;
 }
 
 int32_t OperationPersistence::Clear(const std::string &scene)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     auto prefs = GetPrefs();
     CHECK_AND_RETURN_RET_LOG(prefs != nullptr, E_ERR, "GetPreferences failed");
     prefs->Delete(scene);
     prefs->FlushSync();
-    MEDIA_INFO_LOG("OperationPersistence::Clear, scene: %{public}s", scene.c_str());
+    MEDIA_INFO_LOG("Clear: scene=%{public}s", scene.c_str());
     return E_OK;
 }
 } // namespace OHOS::Media
