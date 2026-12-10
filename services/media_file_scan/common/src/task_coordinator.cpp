@@ -30,7 +30,7 @@ const std::map<TaskType, std::set<TaskType>> TASK_CONFLICTS = {
 };
 
 const std::map<TaskType, int64_t> TASK_TIMEOUTS = {
-    {TaskType::LAKE_HIDE, 6 * 60 * 60 * 1000},
+    {TaskType::LAKE_HIDE, 72 * 60 * 60 * 1000},
 };
 }
 

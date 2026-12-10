@@ -68,7 +68,7 @@ static void UpdateModifyTime(const string &path, int64_t localMtime)
 
 static int32_t MoveLakeFileWithTemp(const std::string &srcPath, const std::string &destPath)
 {
-    MEDIA_INFO_LOG("MoveLakeFileWithTemp from %{public}s to %{public}s", DfxUtils::GetSafePath(srcPath).c_str(),
+    MEDIA_DEBUG_LOG("MoveLakeFileWithTemp from %{public}s to %{public}s", DfxUtils::GetSafePath(srcPath).c_str(),
         DfxUtils::GetSafePath(destPath).c_str());
     size_t destPos = destPath.find_last_of('/');
     CHECK_AND_RETURN_RET_LOG(destPos != std::string::npos, E_ERR, "destPath not contain '/'");
@@ -260,11 +260,12 @@ static void RollbackTimePending(AccurateRefreshBase &refresh, int32_t mediaId)
 static void RollbackHiddenState(AccurateRefreshBase &refresh, int32_t mediaId,
     const HiddenStateInfo &hiddenInfo)
 {
+    CHECK_AND_RETURN(hiddenInfo.NeedUpdate());
     AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
     predicates.EqualTo(MediaColumn::MEDIA_ID, mediaId);
     ValuesBucket values;
-    HiddenState rollbackState = (hiddenInfo.hiddenState == HiddenState::HIDDEN)
-        ? HiddenState::NOT_HIDDEN : HiddenState::HIDDEN;
+    HiddenState rollbackState =
+        (hiddenInfo.hiddenState == HiddenState::HIDDEN) ? HiddenState::NOT_HIDDEN : HiddenState::HIDDEN;
     values.PutInt(MediaColumn::MEDIA_HIDDEN, static_cast<int32_t>(rollbackState));
     values.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME,
         rollbackState == HiddenState::HIDDEN ? MediaFileUtils::UTCTimeMilliSeconds() : 0);

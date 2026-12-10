@@ -20,6 +20,7 @@
 #include <set>
 
 #include "media_log.h"
+#include "medialibrary_errno.h"
 #include "preferences_helper.h"
 
 namespace OHOS::Media {

@@ -18,7 +18,7 @@
 
 #include <unordered_map>
 
-#include "album_accurate_refresh.h"
+#include "analysis_album_accurate_refresh.h"
 #include "asset_accurate_refresh.h"
 #include "check_audit_reporter.h"
 #include "check_scene.h"
@@ -31,9 +31,12 @@
 #include "medialibrary_db_const.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_notify.h"
+#include "medialibrary_type_const.h"
 #include "moving_photo_file_utils.h"
 #include "photo_album_column.h"
 #include "rdb_store.h"
+#include "result_set_utils.h"
+#include "userfile_manager_types.h"
 
 namespace OHOS::Media {
 namespace {
@@ -88,7 +91,6 @@ static bool IsStoragePathReferenced(std::shared_ptr<NativeRdb::RdbStore> rdbStor
     return referenced;
 }
 
-// File-delete-first: delete temp + final redundant file before DB update.
 static bool DeleteFilesForRecord(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
     const ConsistencyCheck::PhotoRecord &record, LakeRepairAction action)
 {
@@ -200,7 +202,6 @@ static void SendNotifications(const std::vector<ConsistencyCheck::PhotoRecord> &
     }
 }
 
-// Phase 1: per-record — stat, decide, delete files (file-delete-first), classify into groups.
 static RepairContext ClassifyAndDeleteFiles(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
     const std::vector<ConsistencyCheck::PhotoRecord> &records)
 {

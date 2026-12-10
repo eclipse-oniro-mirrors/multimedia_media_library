@@ -30,17 +30,11 @@ LakeFileStatus NormalizeLakeFileStatus(LakeFileStatus status)
 LakeFileStatus CheckPhotoFileStatus(const std::string &path, int64_t expectedSize, bool isMovingPhotoAtData)
 {
     FileStatInfo statInfo;
-    if (!MediaFileUtils::GetFileStat(path, statInfo) || !statInfo.exists) {
-        return LakeFileStatus::NOT_EXIST;
-    }
+    CHECK_AND_RETURN_RET(MediaFileUtils::GetFileStat(path, statInfo) && statInfo.exists, LakeFileStatus::NOT_EXIST);
     int64_t diskSize = statInfo.size;
     diskSize = isMovingPhotoAtData ? static_cast<int64_t>(MovingPhotoFileUtils::GetMovingPhotoSize(path)) : diskSize;
-    if (diskSize == 0) {
-        return LakeFileStatus::SIZE_ZERO;
-    }
-    if (diskSize == expectedSize) {
-        return LakeFileStatus::SIZE_MATCH;
-    }
+    CHECK_AND_RETURN_RET(diskSize != 0, LakeFileStatus::SIZE_ZERO);
+    CHECK_AND_RETURN_RET(diskSize != expectedSize, LakeFileStatus::SIZE_MATCH);
     return LakeFileStatus::SIZE_MISMATCH;
 }
 

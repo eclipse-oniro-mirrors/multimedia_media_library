@@ -18,7 +18,6 @@
 #include <memory>
 #include <vector>
 #include <functional>
-#include <string>
 
 #include "consistency_check_data_types.h"
 #include "file_const.h"

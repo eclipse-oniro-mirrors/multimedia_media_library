@@ -364,6 +364,7 @@ HWTEST_F(ConsistencyCheckManagerTest, Interrupt_WithRunningScene_NotifiesScanner
 {
     auto& manager = ConsistencyCheckManager::GetInstance();
     auto& scanner = GlobalScanner::GetInstance();
+    scanner.scannerStatus_ = ScannerStatus::CHECK_SCAN;
     manager.runningScene_ = CheckScene::LAKE;
     manager.isInterrupted_.store(false);
     scanner.isNotInterruptScanner_.store(true);

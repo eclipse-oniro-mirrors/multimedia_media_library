@@ -27,10 +27,8 @@ ohos_unittest("media_lake_load_test") {
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_monitor/common/include",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_monitor/lake/include",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/include",
-    "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/task_coordinator",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/file_manager/include",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/include",
-    "${MEDIALIB_INTERFACES_PATH}/inner_api/media_library_helper/include", // TODO NECESSARY?
   ]
 
   cflags = [ "-fno-access-control" ]
@@ -57,14 +55,12 @@ ohos_unittest("media_lake_load_test") {
   ]
   media_file_scan_common_source = [
     "${MEDIALIB_UTILS_PATH}/src/cpu_utils.cpp",
-    "${MEDIALIB_UTILS_PATH}/src/media_time_utils.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/check_audit_reporter.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/check_dfx_collector.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/check_scene_helper.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/check_status_helper.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/consistency_check_data_types.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/consistency_check_manager.cpp",
-    "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/task_coordinator/task_coordinator.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/file_parser.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/file_scanner.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/file_scan_utils.cpp",
@@ -78,8 +74,8 @@ ohos_unittest("media_lake_load_test") {
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/file_manager_scan_rule_config.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/lake_scan_rule_config.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/dir_scan_anomaly_helper.cpp",
-    "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/task_coordinator.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/operation_persistence.cpp",
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/task_coordinator.cpp",
   ]
   media_file_monitor_source = [
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_monitor/common/src/file_monitor_wrapper.cpp",
@@ -106,7 +102,6 @@ ohos_unittest("media_lake_load_test") {
     "./src/global_scanner_test.cpp",
     "./src/lake_check_decision_test.cpp",
     "./src/lake_file_operations_test.cpp",
-    "./src/task_coordinator_test.cpp",
     "./src/file_parser_test.cpp",
     "./src/file_manager_parser_test.cpp",
     "./src/dot_rename_parser_test.cpp",

@@ -734,9 +734,9 @@ HWTEST_F(LakeFileOperationsTest, DeleteFileSafe_ExistingFile_001, TestSize.Level
 {
     std::string path = TEST_SRC_PATH;
     MediaFileUtils::CreateFile(path);
-    EXPECT_TRUE(MediaFileUtils::IsFileExists(path));
+    EXPECT_TRUE(FileExists(path));
     EXPECT_EQ(MediaFileUtils::DeleteFileSafe(path), E_OK);
-    EXPECT_FALSE(MediaFileUtils::IsFileExists(path));
+    EXPECT_FALSE(FileExists(path));
 }
 
 // MoveLakeFile .temp_ cleanup
@@ -758,9 +758,9 @@ HWTEST_F(LakeFileOperationsTest, MoveLakeFile_TempFileCleaned_001, TestSize.Leve
     int32_t ret = LakeFileOperations::MoveLakeFile(srcPath, destPath);
     EXPECT_EQ(ret, E_OK);
     std::string tempPath = MediaPathUtils::GetTempFilePath(destPath);
-    EXPECT_FALSE(MediaFileUtils::IsFileExists(tempPath));
-    EXPECT_FALSE(MediaFileUtils::IsFileExists(srcPath));
-    EXPECT_TRUE(MediaFileUtils::IsFileExists(destPath));
+    EXPECT_FALSE(FileExists(tempPath));
+    EXPECT_FALSE(FileExists(srcPath));
+    EXPECT_TRUE(FileExists(destPath));
 
     MediaFileUtils::DeleteFile(destPath);
 }
@@ -779,8 +779,8 @@ HWTEST_F(LakeFileOperationsTest, MoveLakeFile_TempFileCleanupOnError_001, TestSi
     int32_t ret = LakeFileOperations::MoveLakeFile(srcPath, destPath);
     EXPECT_NE(ret, E_OK);
     std::string tempPath = MediaPathUtils::GetTempFilePath(destPath);
-    EXPECT_FALSE(MediaFileUtils::IsFileExists(tempPath));
-    EXPECT_FALSE(MediaFileUtils::IsFileExists(destPath));
+    EXPECT_FALSE(FileExists(tempPath));
+    EXPECT_FALSE(FileExists(destPath));
 }
 
 // GetTempFilePath

@@ -21,10 +21,6 @@
 
 #include "consistency_check_data_types.h"
 
-#ifndef EXPORT
-#define EXPORT __attribute__((visibility("default")))
-#endif
-
 namespace OHOS {
 namespace NativeRdb {
 class RdbStore;
@@ -38,7 +34,7 @@ struct RepairBatchResult {
     int32_t failedCount {0};
 };
 
-class EXPORT LakeRepairExecutor {
+class LakeRepairExecutor {
 public:
     RepairBatchResult RepairBatch(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
         const std::vector<ConsistencyCheck::PhotoRecord> &records, bool notify = true);
