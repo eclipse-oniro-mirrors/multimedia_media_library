@@ -16,7 +16,6 @@
 #define OHOS_MEDIA_LAKE_CHECK_SCENARIO_H
 
 #include "i_check_scenario.h"
-#include "lake_repair_executor.h"
 
 namespace OHOS::Media {
 class LakeCheckScenario final : public ICheckScenario {
@@ -31,7 +30,6 @@ private:
     void SaveFinishedStatus();
 
     static constexpr int32_t BATCH_SIZE = 100;
-    LakeRepairExecutor repairExecutor_;
 };
 } // namespace OHOS::Media
 

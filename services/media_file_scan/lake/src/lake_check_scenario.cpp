@@ -17,6 +17,7 @@
 #include "lake_check_scenario.h"
 
 #include "global_scanner.h"
+#include "lake_repair_executor.h"
 #include "lake_scan_rule_config.h"
 #include "media_lake_check.h"
 #include "media_log.h"
@@ -72,6 +73,7 @@ int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
     CHECK_AND_RETURN_RET(!context.isInterrupted.load(), RunningStatus::INTERRUPTED);
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, RunningStatus::NOT_STARTED, "rdbStore is nullptr");
+    LakeRepairExecutor executor;
     std::vector<ConsistencyCheck::PhotoRecord> photoRecords;
     std::vector<ConsistencyCheck::PhotoRecord> allRepairedRecords;
 
@@ -79,7 +81,7 @@ int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
         photoRecords = GetLakePhotoRecords(context.progress.lastFileId, BATCH_SIZE);
         CHECK_AND_BREAK_INFO_LOG(!context.isInterrupted.load(),
             "RunRepairPhoto interrupted, lastFileId: %{public}d", context.progress.lastFileId);
-        auto result = repairExecutor_.RepairBatch(rdbStore, photoRecords, true);
+        auto result = executor.RepairBatch(rdbStore, photoRecords, true);
         context.dfxCollector.OnPhotoUpdate(result.repairedCount);
         allRepairedRecords.insert(allRepairedRecords.end(),
             result.repairedRecords.begin(), result.repairedRecords.end());
