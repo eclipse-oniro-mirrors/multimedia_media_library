@@ -18,6 +18,7 @@
 #include <memory>
 #include <vector>
 #include <functional>
+#include <string>
 
 #include "consistency_check_data_types.h"
 #include "file_const.h"
@@ -29,9 +30,6 @@ namespace NativeRdb {
 class RdbStore;
 }
 namespace Media {
-namespace AccurateRefresh {
-class AssetAccurateRefresh;
-}
 
 void CheckAndIfNeedDeleteAssets(int32_t albumId, const std::vector<int32_t>& scannerFileIds, int32_t& deleteNum);
 bool CheckAndIfNeedDeletePhotoAlbum(int32_t& deletePhotoAlbumNum, std::function<bool()> isInterrupted);
@@ -42,14 +40,9 @@ void MediaInLakeSetCheckFinish();
 
 std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileId, int32_t batchSize,
     const std::vector<int64_t> &timePendings = {}, std::shared_ptr<NativeRdb::RdbStore> rdbStore = nullptr);
-int32_t RepairLakePhoto(AccurateRefresh::AssetAccurateRefresh &assetRefresh,
-    const ConsistencyCheck::PhotoRecord &record);
-void RepairLakePhotos(AccurateRefresh::AssetAccurateRefresh &assetRefresh,
-    const std::vector<int64_t> &timePendings = {});
-EXPORT void RepairLakePhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
-    const std::vector<int64_t> &timePendings = {});
-void ResetLakeHideReservedPhotos(AccurateRefresh::AssetAccurateRefresh &assetRefresh);
+void ResetLakeHideReservedPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore);
 void RepairHidePendingPhotos();
+std::vector<std::string> BuildUrisFromFileIds(const std::vector<int32_t> &fileIds);
 }
 }
 #endif // MEDIA_LAKE_CHECK_H

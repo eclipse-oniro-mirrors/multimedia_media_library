@@ -76,6 +76,7 @@
 #include "lake_file_operations.h"
 #include "file_scan_utils.h"
 #include "task_coordinator.h"
+#include "operation_persistence.h"
 #include "consistency_check_manager.h"
 #else
 #include "scanner_utils.h"
@@ -2362,6 +2363,8 @@ static void HideNonMediaPhotos(int32_t hiddenState, const std::vector<std::strin
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
     Task::TaskGuard guard(Task::TaskType::LAKE_HIDE);
     ConsistencyCheckManager::GetInstance().Interrupt();
+    constexpr const char *HIDE_SCENE = "hide";
+    OperationPersistence::Save(HIDE_SCENE, fileIds);
     if (hiddenState == 0) {
         int32_t lakeRows = LakeFileOperations::MoveAssetsToLake(assetRefresh, fileIds,
             HiddenStateInfo{HiddenState::NOT_HIDDEN});
@@ -2378,6 +2381,7 @@ static void HideNonMediaPhotos(int32_t hiddenState, const std::vector<std::strin
             FileManagerAssetOperations::MoveAssetsFromFileManager(assetRefresh, fileIds, true);
         CHECK_AND_PRINT_LOG(ret == E_OK, "hide photo inner file manager error");
     }
+    OperationPersistence::Clear(HIDE_SCENE);
 #endif
 }
 

@@ -79,6 +79,8 @@
 #include "field_config/clone_field_registry.h"
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
 #include "media_lake_check.h"
+#include "lake_repair_executor.h"
+#include "medialibrary_rdb_utils.h"
 #endif
 
 using namespace std;
@@ -715,7 +717,7 @@ int32_t CloneRestore::Init(const string &backupRestoreDir, const string &upgrade
     CheckSrcDstSwitchStatusMatch();
     ParseDstDevFileTransferConfig();
     InitThumbnailStatus();
-    PreprocessPhotos(mediaLibraryRdb_);
+    PreprocessPhotos(mediaLibraryRdb_, false);
     this->photoAlbumClone_.OnStart(this->mediaRdb_, this->mediaLibraryRdb_, IsCloudRestoreSatisfied());
     this->photosClone_.OnStart(this->mediaLibraryRdb_, this->mediaRdb_);
     this->photosClone_.SetRestoreInfo(this->sceneCode_, this->taskId_);
@@ -3861,7 +3863,7 @@ void CloneRestore::StartBackup()
     SetParameterForBackup();
     srcCloneRestoreConfigInfo_ = GetCurrentDeviceCloneConfigInfo();
     CHECK_AND_PRINT_LOG(BackupPreprocess(), "backup preprocess failed");
-    PreprocessPhotos(mediaLibraryRdb_);
+    PreprocessPhotos(mediaLibraryRdb_, true);
     CreateCloneFileInfoDb();
     if (!UpdateConfigInfo()) {
         MEDIA_ERR_LOG("update configInfo failed when start backup");
@@ -4954,10 +4956,29 @@ void CloneRestore::DoUpdateAllAlbums()
     MediaLibraryRdbUtils::QueryShootingModeAlbumIds(rdbStore);
 }
 
-void CloneRestore::PreprocessPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore)
+void CloneRestore::PreprocessPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore, bool needAlbumRefresh)
 {
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
-    RepairLakePhotos(rdbStore, {});
+    CHECK_AND_RETURN_LOG(rdbStore != nullptr, "rdbStore is nullptr");
+    LakeRepairExecutor executor;
+    constexpr int32_t BATCH_SIZE = 100;
+    int32_t lastFileId = 0;
+    std::vector<ConsistencyCheck::PhotoRecord> records;
+    std::vector<int32_t> allRepairedFileIds;
+    do {
+        records = GetLakePhotoRecords(lastFileId, BATCH_SIZE, {}, rdbStore);
+        auto result = executor.RepairBatch(rdbStore, records, false);
+        allRepairedFileIds.insert(allRepairedFileIds.end(),
+            result.repairedFileIds.begin(), result.repairedFileIds.end());
+        if (!records.empty()) {
+            lastFileId = records.back().fileId;
+        }
+    } while (records.size() == BATCH_SIZE);
+
+    if (needAlbumRefresh && !allRepairedFileIds.empty()) {
+        auto uris = BuildUrisFromFileIds(allRepairedFileIds);
+        MediaLibraryRdbUtils::UpdateAllAlbums(rdbStore, uris);
+    }
 #endif
 }
 } // namespace Media
