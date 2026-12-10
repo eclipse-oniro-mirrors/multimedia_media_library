@@ -369,14 +369,14 @@ int32_t FileParser::UpdateAssetInfo()
 
 int32_t FileParser::UpdateAssetInfo(int32_t albumId, const std::string &bundleName, const std::string &albumName)
 {
-    SetAlbumInfo(albumId, bundleName, albumName);
+    SetAlbumInfo(albumId, bundleName, albumName, !isCloneRestoring_);
     return UpdateAssetInfo();
 }
 
 NativeRdb::ValuesBucket FileParser::TransFileInfoToBucket(int32_t albumId, const std::string &bundleName,
     const std::string &albumName)
 {
-    SetAlbumInfo(albumId, bundleName, albumName);
+    SetAlbumInfo(albumId, bundleName, albumName, !isCloneRestoring_);
     SetCloudPath();
     return GetAssetInsertValues();
 }
@@ -386,11 +386,18 @@ void FileParser::SetFileId(int32_t fileId)
     fileInfo_.fileId = fileId;
 }
 
-void FileParser::SetAlbumInfo(int32_t albumId, const std::string &bundleName, const std::string &albumName)
+void FileParser::SetAlbumInfo(int32_t albumId, const std::string &bundleName, const std::string &albumName,
+    bool setPackageName)
 {
     fileInfo_.ownerAlbumId = albumId;
     fileInfo_.bundleName = bundleName;
+    CHECK_AND_RETURN(setPackageName);
     fileInfo_.packageName = albumName;
+}
+
+void FileParser::SetCloneRestoring(bool isCloneRestoring)
+{
+    isCloneRestoring_ = isCloneRestoring;
 }
 
 void FileParser::SetByPhotosRowData(const PhotosRowData &rowData)

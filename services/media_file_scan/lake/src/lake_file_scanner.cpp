@@ -35,6 +35,7 @@ LakeFileScanner::LakeFileScanner(ScanMode scanMode)
 void LakeFileScanner::HandleFiles(MediaNotifyInfo& fileInfo)
 {
     LakeFileParser lakefileParser(fileInfo, scanMode_);
+    lakefileParser.SetCloneRestoring(GlobalScanner::GetInstance().IsLakeCloneRestoring());
     auto updateType = lakefileParser.GetFileUpdateType();
     // 点号重命名释放本地场景：释放后文件名变为隐藏文件，不再满足 IsFileValidAsset，需在有效性检查前处理；
     // 恢复场景仍需经过有效性检查，避免把已失效的文件恢复成本地可用

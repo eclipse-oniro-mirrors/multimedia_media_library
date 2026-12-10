@@ -243,6 +243,8 @@ int32_t PhotosClone::FindAlbumId(const FileInfo &fileInfo)
  */
 std::string PhotosClone::FindPackageName(const FileInfo &fileInfo)
 {
+    // Keep package_name empty if it is empty on the source device.
+    CHECK_AND_RETURN_RET(!fileInfo.originalPackageName.empty(), "");
     PhotoAlbumDao::PhotoAlbumRowData albumInfo = this->FindAlbumInfo(fileInfo);
     // Only provide the package name of the existing SOURCE album.
     CHECK_AND_RETURN_RET(albumInfo.IsValidSourceAlbum(), "");

@@ -257,8 +257,9 @@ int32_t FolderScanner::HandleFiles(std::string &currentFilePath,
     std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> assetRefresh)
 {
     std::unique_ptr<FileParser> fileParser = BuildFileParser(currentFilePath);
-    CHECK_AND_RETURN_RET_LOG(fileParser != nullptr && fileParser->IsFileValidAsset(), ERR_FAIL,
-        "Current file is invalid");
+    CHECK_AND_RETURN_RET_LOG(fileParser != nullptr, ERR_FAIL, "Current file parser is invalid");
+    fileParser->SetCloneRestoring(GlobalScanner::GetInstance().IsLakeCloneRestoring());
+    CHECK_AND_RETURN_RET_LOG(fileParser->IsFileValidAsset(), ERR_FAIL, "Current file is invalid");
 
     // 首次插入场景
     FolderOperationType type = folderParser_->PreProcessFolder();
