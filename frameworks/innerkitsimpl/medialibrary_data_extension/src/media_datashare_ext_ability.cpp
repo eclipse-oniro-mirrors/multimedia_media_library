@@ -846,7 +846,13 @@ int MediaDataShareExtAbility::CheckPermissionForOpenFile(const Uri &uri,
     MediaLibraryCommand &command, string &unifyMode)
 {
     auto object = command.GetOprnObject();
-    CHECK_AND_RETURN_RET(object != OperationObject::FILESYSTEM_DEBUG_DB, static_cast<int>(E_SUCCESS));
+    if (object == OperationObject::FILESYSTEM_DEBUG_DB) {
+        CHECK_AND_RETURN_RET_LOG(PermissionUtils::IsSystemApp(), -E_CHECK_SYSTEMAPP_FAIL,
+            "DebugDb should only be opened by system app");
+        CHECK_AND_RETURN_RET_LOG(PermissionUtils::IsBetaVersion(), E_BETA_VERSION_FAIL,
+            "DebugDb should only be opened in beta version");
+        return static_cast<int>(E_SUCCESS);
+    }
     PermParam permParam = {
         .isWrite = false,
         .isOpenFile = true,
