@@ -417,7 +417,9 @@ int32_t CameraAssetPipeline::OnProcessImageDone(const OnProcessImageWrapper &wra
     ProcessMultistagesPhoto(fileAsset);
 
     // 4.更新二阶段相关信息(不允许失败)
-    MultiStagesCaptureDao::UpdateHighQualityInfo(assetInfo_, metadata_, (fileAsset->GetPhotoEditTime() > 0), true);
+    // 效果模式切换与编辑对齐, 三阶段本地增强状态按 EDIT 处理
+    bool isEdited = fileAsset->GetPhotoEditTime() > 0;
+    MultiStagesCaptureDao::UpdateHighQualityInfo(assetInfo_, metadata_, isEdited, true);
 
     // 4.1 刷新动图 covertime，必须在扫描前完成，扫描会回填 cover_position
     MovingPhotoPlaybackOptimizer::ApplyCoverOffsetOnPhotoSecondStage(fileAsset, assetInfo_.IsMovingPhoto());
