@@ -56,6 +56,7 @@
           "data_share",
           "device_manager",
           "dfs_service",
+          "distributed_notification_service",
           "drivers_interface_display",
           "drivers_interface_usb",
           "e2fsprogs",

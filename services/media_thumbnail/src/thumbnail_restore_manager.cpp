@@ -25,6 +25,7 @@
 #include "media_log.h"
 #include "medialibrary_bundle_manager.h"
 #include "medialibrary_errno.h"
+#include "file_manager_thumbnail_helper.h"
 #include "thumbnail_const.h"
 #include "thumbnail_data.h"
 #include "thumbnail_source_loading.h"
@@ -246,6 +247,11 @@ int32_t ThumbnailRestoreManager::RestoreAstcDualFrame(ThumbRdbOpt &opts, const i
     
     if (infos.empty()) {
         MEDIA_INFO_LOG("No photos need restore astc.");
+        return E_OK;
+    }
+    // 端云协同恢复后补生成缩略图（每轮最多2000张）的执行条件：温控<43度
+    if (!FileManagerThumbnailHelper::CheckTemperatureBatteryConditionForRealtime()) {
+        MEDIA_INFO_LOG("Temperature over 43 degree, skip astc restore this round");
         return E_OK;
     }
     InitializeRestore(infos.size());

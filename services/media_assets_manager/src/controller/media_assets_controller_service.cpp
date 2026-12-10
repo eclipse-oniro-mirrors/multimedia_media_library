@@ -140,6 +140,7 @@
 #include "media_empty_obj_vo.h"
 #include "generate_unique_id_vo.h"
 #include "validate_latest_pair_vo.h"
+#include "thumbnail_power_notification_helper.h"
 
 namespace OHOS::Media {
 using namespace std;
@@ -1528,6 +1529,9 @@ int32_t MediaAssetsControllerService::GetAssets(
     MessageParcel &data, MessageParcel &reply, OHOS::Media::IPC::IPCContext &context)
 {
     MEDIA_INFO_LOG("GetAssets enter");
+    // TEST-ONLY 测试桩：每次GetAssets直接发布功耗提示卡片，不经过阈值/温度/电量检查，正式提交前移除
+    MEDIA_INFO_LOG("Test trigger by GetAssets, publish power notification");
+    ThumbnailPowerNotificationHelper::GetInstance().Publish();
     GetAssetsReqBody reqBody;
     int32_t ret = IPC::UserDefineIPC().ReadRequestBody(data, reqBody);
     if (ret != E_OK) {
