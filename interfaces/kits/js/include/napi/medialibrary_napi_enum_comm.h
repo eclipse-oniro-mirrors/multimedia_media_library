@@ -64,7 +64,8 @@ const std::vector<std::string> analysisToolTypeEnum {
     "CLASSIFY_ALBUM_TOOL_TYPE",
     "SIMILARITY_CLEANING_TOOL_TYPE",
     "EDIT_RECOMMENDATION_TOOL_TYPE",
-    "AI_SEARCH_TOOL_TYPE"
+    "AI_SEARCH_TOOL_TYPE",
+    "PET_FACE_ORIENTATION_TOOL_TYPE"
 };
 const std::vector<std::string> preferredCompatibleModeEnum {
     "DEFAULT", "CURRENT", "COMPATIBLE"

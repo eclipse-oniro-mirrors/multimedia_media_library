@@ -18568,7 +18568,7 @@ const std::string ANALYSIS_TOOL_CONFIG_PARAM = "param";
 const std::string ANALYSIS_TOOL_STOP_TASK_ID = "taskId";
 constexpr size_t UUID_STR_LENGTH = 37;
 constexpr int32_t ANALYSIS_TOOL_TYPE_BEGIN = 0;
-constexpr int32_t ANALYSIS_TOOL_TYPE_END = 14;
+constexpr int32_t ANALYSIS_TOOL_TYPE_END = 15;
 constexpr size_t MAX_ANALYSIS_TOOL_PARAM_LENGTH = 16 * 1024;
 static std::string GenerateAnalysisToolTaskId()
 {

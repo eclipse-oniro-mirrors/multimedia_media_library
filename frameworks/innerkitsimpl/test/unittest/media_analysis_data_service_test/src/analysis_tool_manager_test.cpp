@@ -32,7 +32,7 @@ using namespace testing::ext;
 namespace {
 constexpr int32_t VALID_TOOL_TYPE = 1;
 constexpr int32_t INVALID_TOOL_TYPE = -1;
-constexpr int32_t INVALID_TOOL_TYPE_HIGH = 15;
+constexpr int32_t INVALID_TOOL_TYPE_HIGH = 16;
 constexpr size_t TOO_LONG_PARAM_LENGTH = 17 * 1024;
 const std::string TEST_TASK_ID = "test-task-id-001";
 
