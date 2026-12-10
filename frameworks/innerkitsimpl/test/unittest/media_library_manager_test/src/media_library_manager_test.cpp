@@ -130,7 +130,7 @@ static const std::vector<std::string> perms = {
     "ohos.permission.WRITE_MEDIA",
     "ohos.permission.MEDIA_LOCATION",
     "ohos.permission.GET_BUNDLE_INFO_PRIVILEGED",
-    "ohos.permission.INRERACT_ACROSS_LOCAL_ACCOUNTS"    // 新增
+    "ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS"    // 新增
 };
 
 static std::shared_ptr<MediaLibraryMockHapToken> hapToken = nullptr;
