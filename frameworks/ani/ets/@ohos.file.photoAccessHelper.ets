@@ -21,10 +21,11 @@ import Context from 'application.Context';
 import { CustomColors } from '@ohos.arkui.theme';
 import bundleManager from '@ohos.bundle.bundleManager';
 import deviceinfo from '@ohos.deviceInfo';
-import { UIContext } from '@ohos.arkui.UIContext';
+import { UIContext } from '@ohos.arkui.UIContext';  
 import rpc from '@ohos.rpc';
 import Want from '@ohos.app.ability.Want';
 import common from '@ohos.app.ability.common';
+import { ValuesBucket } from '@ohos.data.ValuesBucket';
 
 class SizeImpl implements image.Size {
   height: int = 0;
@@ -205,10 +206,7 @@ export namespace photoAccessHelper {
     ANALYSIS_NEGATIVE_EMOTION,
     ANALYSIS_FACE_AESTHETICS,
     ANALYSIS_MAGIC_EMOJI,
-    ANALYSIS_AI_EDIT = 22,
-    ANALYSIS_VIDEO_AESTHETICS,
-    ANALYSIS_PET_TAG,
-    ANALYSIS_PET_FACE
+    ANALYSIS_AI_EDIT = 22
   }
 
   export enum AnalysisToolType {
@@ -388,6 +386,7 @@ export class ContextRecoveryInfo {
     onDataPrepared(data: T | undefined, imageSource: image.ImageSource, map: Map<string, string>): void;
   }
 
+
   export interface PhotoProxy {}
 
   type MediaAssetDataType = image.ImageSource | ArrayBuffer | MovingPhoto | boolean;
@@ -398,6 +397,14 @@ export class ContextRecoveryInfo {
     requestOptions: RequestOptions;
     fileUri: string;
     dataHandler: MediaAssetDataHandler<boolean>;
+  }
+
+  export interface AlbumOrder {
+    albumId: int;
+    albumOrder: int;
+    orderSection: int;
+    orderType: int;
+    orderStatus: int;
   }
 
   interface AlbumChangeInfos {
@@ -533,12 +540,20 @@ export class ContextRecoveryInfo {
     dateTakenMs: long;
   }
 
-  export interface AlbumOrder {
-    albumId: int;
-    albumOrder: int;
-    orderSection: int;
-    orderType: int;
-    orderStatus: int;
+  class PhotoAssetChangeInfoHandle implements PhotoAssetChangeInfo {
+    constructor() {}
+    uri: string = "";
+    mediaType: PhotoType;
+    albumUri: string = "";
+    fileId: int = 0;
+    dateDay: string = "";
+    isFavorite: boolean;
+    isHidden: boolean;
+    strongAssociation: StrongAssociationType;
+    thumbnailVisible: ThumbnailVisibility;
+    dateTrashedMs: long = 0;
+    dateAddedMs: long = 0;
+    dateTakenMs: long = 0;
   }
 
   export class AlbumOrderHandle implements AlbumOrder {
@@ -1886,7 +1901,6 @@ export class ContextRecoveryInfo {
     CHANGE_TIME = 'change_time',
     VIDEO_MODE = 'video_mode',
     ASPECT_RATIO = 'aspect_ratio',
-    EDIT_DATA_EXIST = 'edit_data_exist',
     DATE_ADDED_YEAR = 'date_added_year',
     DATE_ADDED_MONTH = 'date_added_month',
     DATE_ADDED_DAY = 'date_added_day',
@@ -1971,8 +1985,8 @@ export class ContextRecoveryInfo {
     getAllObjects(): Promise<Array<T>>;
     close(): void;
     getIndex(object: T): Promise<int>;
-    contains(object: T): Promise<boolean>;
     getObjectsByIndexSet(indexSet: Array<int>): Promise<Array<T>>;
+    contains(object: T): Promise<boolean>;
     getRangeObjects(index: int, offset: int): Promise<T[]>;
   }
 
@@ -2377,7 +2391,8 @@ export class ContextRecoveryInfo {
     USER = 0,
     SYSTEM = 1024,
     SOURCE = 2048,
-    SMART = 4096
+    SMART = 4096,
+    SHARE = 8192
   }
 
   export enum AlbumSubtype {
@@ -2401,7 +2416,10 @@ export class ContextRecoveryInfo {
     GROUP_PHOTO,
     HIGHLIGHT = 4104,
     HIGHLIGHT_SUGGESTIONS,
+    SHARE = 8193,
     PET = 4106,
+    HUMAN_PET_GROUP_PHOTO = 4112,
+    PET_GROUP_PHOTO = 4113,
     ANY = 2147483647
   }
 
@@ -2437,8 +2455,6 @@ export class ContextRecoveryInfo {
     NOTIFY_CHANGE_UPDATE = 1,
     NOTIFY_CHANGE_REMOVE = 2,
     NOTIFY_CHANGE_YUV_READY = 3,
-    NOTIFY_CHANGE_ADD_ANALYSIS = 4,
-    NOTIFY_CHANGE_REMOVE_ANALYSIS = 5,
   }
 
   export interface Album extends AbsAlbum {
@@ -2914,6 +2930,9 @@ export class ContextRecoveryInfo {
     saveFormInfo(info: FormInfo): Promise<void>;
     saveGalleryFormInfo(info: GalleryFormInfo): Promise<void>;
     applyChanges(mediaChangeRequest: MediaChangeRequest): Promise<void>;
+    applyShareAlbumChanges(mediaShareAlbumChangeRequest: MediaShareAlbumChangeRequest): Promise<Album | null>;
+    cloneWithShareAlbum(owner: string, assets: PhotoAsset[], targetAlbum: Album, shareGroup: long,
+      option?: BatchOperationOptions): Promise<PhotoAsset[]>;
     getIndexConstructProgress(): Promise<string>;
     grantPhotoUrisPermission(tokenId: long, uriList: Array<string>, photoPermissionType: PhotoPermissionType,
       hideSensitiveType: HideSensitiveType): Promise<int>;
@@ -2939,6 +2958,8 @@ export class ContextRecoveryInfo {
       albumUri?: string): Promise<Array<string>>;
     getAlbumsByIds(albumIds: Array<int>): Promise<Map<int, Album>>;
     updateGalleryFormInfo(info: GalleryFormInfo): Promise<void>;
+    acquireDebugDatabase(betaIssueId: string, betaScenario: string): Promise<Map<string, string>>;
+    releaseDebugDatabase(betaIssueId: string, dbFd: int): Promise<void>;
     onSinglePhotoAlbumChange(album: Album, callback: Callback<AlbumChangeInfos>): void;
     offSinglePhotoAlbumChange(album?: Album, callback?: Callback<AlbumChangeInfos>): void;
     onSinglePhotoChange(asset: PhotoAsset, callback: Callback<PhotoAssetChangeInfos>): void;
@@ -2960,9 +2981,9 @@ export class ContextRecoveryInfo {
     setPhotoAlbumOrder(orderStyle: int, albumOrders: Array<AlbumOrder>): Promise<void>;
     setPreferredCompatibleMode(bundleName: string, config: PreferredCompatibleMode): Promise<void>;
     getPreferredCompatibleMode(bundleName: string): Promise<PreferredCompatibleMode>;
+    getAssetCompatibleUris(bundleName: string, assets: Array<PhotoAsset>, compatibleFlags?: int): Promise<string[]>;
+    convertAssetToCompatibleAsset(assets: Array<PhotoAsset>): Promise<Array<PhotoAsset>>;
     isMediaDataReady(mediaDataKey: string): Promise<boolean>;
-    acquireDebugDatabase(betaIssueId: string, betaScenario: string): Promise<Map<string, string>>;
-    releaseDebugDatabase(betaIssueId: string, dbFd: int): Promise<void>;
     setAssetCompatibleCapability(bundleName: string, config: AssetCompatibleCapability): Promise<void>;
     setAssetCompatibleCapability(config: AssetCompatibleCapability): Promise<void>;
     getAssetCompatibleCapability(bundleName: string): Promise<AssetCompatibleCapability>;
@@ -2976,14 +2997,14 @@ export class ContextRecoveryInfo {
       isImageFullyDisplayed: boolean): Promise<string>;
     requestPhotoUrisReadPermission(srcFileUris: Array<string>): Promise<Array<string>>;
  	  getRecentPhotoInfo(options?: RecentPhotoOptions): Promise<RecentPhotoInfo>;
-    onMediaLibraryAvailability(callback: Callback<MediaLibraryAvailability>): void;
-    offMediaLibraryAvailability(callback?: Callback<MediaLibraryAvailability>): void;
-    getAlbumIdByLpath(lpath: string): Promise<int>;
-    getAlbumIdByBundleName(bundleName: string): Promise<int>;
-    getAssetCompatibleUris(bundleName: string, assets: Array<PhotoAsset>, compatibleFlags?: int): Promise<string[]>;
-    convertAssetToCompatibleAsset(assets: Array<PhotoAsset>): Promise<Array<PhotoAsset>>;
     moveAssetsToDir(assets: string[], target: string, option?: BatchOperationOptions): Promise<string[]>;
     moveAssetsByPath(assets: string[], target: Album, options?: BatchOperationOptions): Promise<string[]>;
+    getAlbumIdByLpath(lpath: string): Promise<int>;
+    getAlbumIdByBundleName(bundleName: string): Promise<int>;
+    onMediaLibraryAvailability(callback: Callback<MediaLibraryAvailability>): void;
+    offMediaLibraryAvailability(callback?: Callback<MediaLibraryAvailability>): void;
+    canPerformDeepOptimizeSpace(): Promise<boolean>;
+    getDeepOptimizeSpace(): Promise<long>;
     startDeepOptimizeSpace(callback?: Callback<DeepOptimizeSpaceProgressInfo>): Promise<void>;
     stopDeepOptimizeSpace(): Promise<void>;
     modifyAlbumDefaultCoverOrder(coverOrderInfos: Array<DefaultCoverOrderInfo>, disableModification: boolean,
@@ -3890,6 +3911,52 @@ export class ContextRecoveryInfo {
       });
     }
 
+    applyShareAlbumChanges(mediaShareAlbumChangeRequest: MediaShareAlbumChangeRequest): Promise<Album | null> {
+      return new Promise<Album | null>((resolve: (v: Album | null) => void,
+        reject: (e: BusinessError<void>) => void): void => {
+        let cb = (): Album | null | MediaLibraryAniError => {
+          let result: Album | null | MediaLibraryAniError;
+          try {
+            result = this.applyShareAlbumChangesInner(mediaShareAlbumChangeRequest);
+          } catch(e) {
+            result = e as MediaLibraryAniError;
+          }
+          return result;
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (ret instanceof MediaLibraryAniError) {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError(err.code as int, err.message));
+          } else {
+            resolve(ret as Album | null);
+          }
+        });
+      });
+    }
+
+    cloneWithShareAlbum(owner: string, assets: PhotoAsset[], targetAlbum: Album, shareGroup: long,
+      option?: BatchOperationOptions): Promise<PhotoAsset[]> {
+      return new Promise<PhotoAsset[]>((resolve: (v: PhotoAsset[]) => void, reject: RejectString): void => {
+        let cb = (): Array<PhotoAsset> | MediaLibraryAniError => {
+          let result: Array<PhotoAsset> | MediaLibraryAniError;
+          try {
+            result = this.cloneWithShareAlbumInner(owner, assets, targetAlbum, shareGroup, option);
+          } catch(e) {
+            result = e as MediaLibraryAniError;
+          }
+          return result;
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (ret instanceof MediaLibraryAniError) {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError<string>(err.code as int, err.message));
+          } else {
+            resolve(ret as PhotoAsset[]);
+          }
+        });
+      });
+    }
+
     getIndexConstructProgress(): Promise<string> {
       return new Promise<string>((resolve: (v: string) => void, reject: RejectString) => {
         let cb = (): string | MediaLibraryAniError => {
@@ -4568,7 +4635,7 @@ export class ContextRecoveryInfo {
     }
     return this.getRecentPhotoInfoOk(option);
   }
-
+ 
     acquireDebugDatabase(betaIssueId: string, betaScenario: string): Promise<Map<string, string>> {
       return new Promise<Map<string, string>>((resolve: (v: Map<string, string>) => void, reject: RejectString) => {
         let cb = (): Map<string, string> | MediaLibraryAniError => {
@@ -4738,6 +4805,58 @@ export class ContextRecoveryInfo {
       });
     }
 
+    getAssetCompatibleUris(bundleName: string, assets: Array<PhotoAsset>, compatibleFlags?: int): Promise<string[]> {
+      return new Promise<string[]>((resolve: (v: string[]) => void, reject: RejectString) => {
+        let cb = (): string[] | MediaLibraryAniError => {
+          let result: string[] | MediaLibraryAniError;
+          try {
+            result = this.getAssetCompatibleUrisInner(bundleName, assets, compatibleFlags);
+          } catch(e) {
+            result = e as MediaLibraryAniError;
+          }
+          return result;
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (ret instanceof MediaLibraryAniError) {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError<string>(err.code as int, err.message));
+          } else {
+            if (isNullish(ret)) {
+              reject(businessError<string>(-1, "Operation failed"));
+            } else {
+              resolve(ret as string[]);
+            }
+          }
+        });
+      });
+    }
+
+    convertAssetToCompatibleAsset(assets: Array<PhotoAsset>): Promise<Array<PhotoAsset>> {
+      return new Promise<Array<PhotoAsset>>((resolve: (v: Array<PhotoAsset>) => void, reject: RejectString) => {
+        let cb = (): Array<PhotoAsset> | MediaLibraryAniError => {
+          let result: Array<PhotoAsset> | MediaLibraryAniError;
+          try {
+            result = this.convertAssetToCompatibleAssetInner(assets);
+          } catch (e) {
+            result = e as MediaLibraryAniError;
+          }
+          return result;
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (ret instanceof MediaLibraryAniError) {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError<string>(err.code as int, err.message));
+          } else {
+            if (isNullish(ret)) {
+              reject(businessError<string>(-1, "Operation failed"));
+            } else {
+              resolve(ret as Array<PhotoAsset>);
+            }
+          }
+        });
+      });
+    }
+
     isMediaDataReady(mediaDataKey: string): Promise<boolean> {
       return new Promise<boolean>((resolve: (v: boolean) => void, reject: RejectString) => {
         let cb = (): boolean | MediaLibraryAniError => {
@@ -4758,6 +4877,58 @@ export class ContextRecoveryInfo {
               reject(businessError<string>(-1, "Operation failed"));
             } else {
               resolve(ret as boolean);
+            }
+          }
+        });
+      });
+    }
+
+    canPerformDeepOptimizeSpace(): Promise<boolean> {
+      return new Promise<boolean>((resolve: (v: boolean) => void, reject: RejectString) => {
+        let cb = (): boolean | MediaLibraryAniError => {
+          let result: boolean | MediaLibraryAniError;
+          try {
+            result = this.canPerformDeepOptimizeSpaceInner();
+          } catch(e) {
+            result = e as MediaLibraryAniError;
+          }
+          return result;
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (ret instanceof MediaLibraryAniError) {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError<string>(err.code as int, err.message));
+          } else {
+            if (isNullish(ret)) {
+              reject(businessError<string>(-1, "Operation failed"));
+            } else {
+              resolve(ret as boolean);
+            }
+          }
+        });
+      });
+    }
+
+    getDeepOptimizeSpace(): Promise<long> {
+      return new Promise<long>((resolve: (v: long) => void, reject: RejectString) => {
+        let cb = (): long | MediaLibraryAniError => {
+          let result: long | MediaLibraryAniError;
+          try {
+            result = this.getDeepOptimizeSpaceInner();
+          } catch(e) {
+            result = e as MediaLibraryAniError;
+          }
+          return result;
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (ret instanceof MediaLibraryAniError) {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError<string>(err.code as int, err.message));
+          } else {
+            if (isNullish(ret)) {
+              reject(businessError<string>(-1, "Operation failed"));
+            } else {
+              resolve(ret as long);
             }
           }
         });
@@ -4878,58 +5049,6 @@ export class ContextRecoveryInfo {
               reject(businessError<string>(-1, "Operation failed"));
             } else {
               resolve(ret as int);
-          }
-        }
-      });
-    });
-  }
-
-    getAssetCompatibleUris(bundleName: string, assets: Array<PhotoAsset>, compatibleFlags?: int): Promise<string[]> {
-      return new Promise<string[]>((resolve: (v: string[]) => void, reject: RejectString) => {
-        let cb = (): string[] | MediaLibraryAniError => {
-          let result: string[] | MediaLibraryAniError;
-          try {
-            result = this.getAssetCompatibleUrisInner(bundleName, assets, compatibleFlags);
-          } catch(e) {
-            result = e as MediaLibraryAniError;
-          }
-          return result;
-        };
-        taskpool.execute(cb).then((ret: Any): void => {
-          if (ret instanceof MediaLibraryAniError) {
-            let err = ret as MediaLibraryAniError;
-            reject(businessError<string>(err.code as int, err.message));
-          } else {
-            if (isNullish(ret)) {
-              reject(businessError<string>(-1, "Operation failed"));
-            } else {
-              resolve(ret as string[]);
-            }
-          }
-        });
-      });
-    }
-
-    convertAssetToCompatibleAsset(assets: Array<PhotoAsset>): Promise<Array<PhotoAsset>> {
-      return new Promise<Array<PhotoAsset>>((resolve: (v: Array<PhotoAsset>) => void, reject: RejectString) => {
-        let cb = (): Array<PhotoAsset> | MediaLibraryAniError => {
-          let result: Array<PhotoAsset> | MediaLibraryAniError;
-          try {
-            result = this.convertAssetToCompatibleAssetInner(assets);
-          } catch (e) {
-            result = e as MediaLibraryAniError;
-          }
-          return result;
-        };
-        taskpool.execute(cb).then((ret: Any): void => {
-          if (ret instanceof MediaLibraryAniError) {
-            let err = ret as MediaLibraryAniError;
-            reject(businessError<string>(err.code as int, err.message));
-          } else {
-            if (isNullish(ret)) {
-              reject(businessError<string>(-1, "Operation failed"));
-            } else {
-              resolve(ret as Array<PhotoAsset>);
             }
           }
         });
@@ -5131,6 +5250,9 @@ export class ContextRecoveryInfo {
     native saveFormInfoInner(info: FormInfo): void;
     native saveGalleryFormInfoInner(info: GalleryFormInfo): void;
     native applyChangesInner(mediaChangeRequest: MediaChangeRequest): void;
+    native applyShareAlbumChangesInner(mediaShareAlbumChangeRequest: MediaShareAlbumChangeRequest): Album | null;
+    native cloneWithShareAlbumInner(owner: string, assets: PhotoAsset[], targetAlbum: Album, shareGroup: long,
+      option?: BatchOperationOptions): Array<PhotoAsset>;
     native getIndexConstructProgressInner(): string;
     native grantPhotoUrisPermissionInner(param: GrantPhotoUrisPermissionParam,
       photoPermissionType: PhotoPermissionType, hideSensitiveType: HideSensitiveType): int;
@@ -5176,6 +5298,8 @@ export class ContextRecoveryInfo {
     native getPhotoAlbumsOrderInner(orderStyle: int, options?: FetchOptions): FetchResult<AlbumOrder>;
     native setPhotoAlbumsOrderInner(orderStyle: int, albumOrders: Array<AlbumOrder>): void;
     native isMediaDataReadyInner(mediaDataKey: string): boolean;
+    native canPerformDeepOptimizeSpaceInner(): boolean;
+    native getDeepOptimizeSpaceInner(): long;
     native setFileCompatibleConfigSysInner(bundleName: string, config: AssetCompatibleCapability): void;
     native setFileCompatibleConfigInner(config: AssetCompatibleCapability): void;
     native getAssetCompatibleConfigInner(bundleName: string): AssetCompatibleCapability;
@@ -5188,10 +5312,10 @@ export class ContextRecoveryInfo {
       result: (retVal: Array<string>) => void): Array<string>;
     native requestPhotoUrisReadPermissionInner(context: Context, srcFileUris: Array<string>, appName: string,
       result: (retVal: Array<string>) => void): Array<string>;
-    native onMediaLibraryAvailability(callback: Callback<MediaLibraryAvailability>): void;
-    native offMediaLibraryAvailability(callback?: Callback<MediaLibraryAvailability>): void;
     native getAlbumIdByLpathInner(lpath: string): int;
     native getAlbumIdByBundleNameInner(bundleName: string): int;
+    native onMediaLibraryAvailability(callback: Callback<MediaLibraryAvailability>): void;
+    native offMediaLibraryAvailability(callback?: Callback<MediaLibraryAvailability>): void;
     native getAssetCompatibleUrisInner(bundleName: string, assets: Array<PhotoAsset>, compatibleFlags?: int): string[];
     native convertAssetToCompatibleAssetInner(assets: Array<PhotoAsset>): Array<PhotoAsset>;
     native convertToAssetInner(path: string): PhotoAsset;
@@ -5272,6 +5396,11 @@ export class ContextRecoveryInfo {
     BROWSER_AND_SELECT_MODE = 2
   }
 
+  export enum PickerColorMode {
+    AUTO = 0,
+    LIGHT = 1,
+    DARK = 2
+  }
   export class BaseSelectOptions {
     MIMEType: PhotoViewMIMETypes | undefined;
     maxSelectNumber: int | undefined;
@@ -5303,6 +5432,8 @@ export class ContextRecoveryInfo {
     isSelectionOrderAdjustable: boolean | undefined;
     recommendationTypeList: Array<RecommendationType> | undefined;
     defaultRecommendationType: RecommendationType | undefined;
+    pickerColorMode: PickerColorMode | undefined;
+    textColor?: string;
   }
 
   export class PhotoSelectOptions extends BaseSelectOptions {
@@ -5388,6 +5519,8 @@ export class ContextRecoveryInfo {
   export class PhotoSelectResult {
     photoUris: Array<string> = new Array<string>();
     isOriginalPhoto: boolean = false;
+    contextRecoveryInfo?: ContextRecoveryInfo;
+    movingPhotoBadgeStates?: Array<MovingPhotoBadgeStateType>;
   }
 
   export class PhotoViewPicker {
@@ -5782,6 +5915,8 @@ export class ContextRecoveryInfo {
 
     native setEditData(editData: MediaAssetEditData): void;
 
+    native setCameraEditData(editData: MediaAssetEditData): void;
+
     native getWriteCacheHandlerInner(): int;
 
     native addResource(type: ResourceType, fileUri: string): void;
@@ -6092,8 +6227,57 @@ export class ContextRecoveryInfo {
       }
     }
 
+    native static createAnalysisAlbumRequest(context: Context, name: string ,
+      subtype: AlbumSubtype): MediaAlbumChangeRequest | null;
+
     native setOrderPosition(assets: Array<PhotoAsset>, position: Array<int>): void;
     native setDefaultCoverUri(uri: string): void;
+  }
+
+  export class MediaShareAlbumChangeRequest implements MediaChangeRequest {
+    readonly comment: string = "";
+    private nativeHandle: long = 0;
+
+    constructor(album: Album) {
+      this.nativeConstructor(album);
+    }
+
+    static createShareAlbum(context: Context, owner: string, name: string,
+      cloudId: string, albumConfig: ValuesBucket): MediaShareAlbumChangeRequest | null {
+      return MediaShareAlbumChangeRequest.createShareAlbumByConfig(context, owner, name, cloudId, albumConfig);
+    }
+
+    static deleteShareAssets(context: Context, owner: string, assets: Array<string>): Promise<void> {
+      return new Promise<void>((resolve: (v: undefined) => void, reject: (e: BusinessError<void>) => void): void => {
+        let cb = (): MediaLibraryAniError | undefined => {
+          try {
+            MediaShareAlbumChangeRequest.deleteShareAssetsSync(context, owner, assets);
+            return undefined;
+          } catch(e) {
+            return e as MediaLibraryAniError;
+          }
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (isNullish(ret)) {
+            resolve(undefined);
+          } else {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError(err.code as int, err.message));
+          }
+        });
+      });
+    }
+
+    private create(context: long): void {
+      if (this.nativeHandle == 0) {
+        this.nativeHandle = context;
+      }
+    }
+
+    native nativeConstructor(album: Album): void;
+    native static createShareAlbumByConfig(context: Context, owner: string, name: string,
+      cloudId: string, albumConfig: ValuesBucket): MediaShareAlbumChangeRequest | null;
+    native static deleteShareAssetsSync(context: Context, owner: string, assets: Array<string>): void;
   }
 
   export interface AlbumOperation {
@@ -7104,6 +7288,42 @@ export class ContextRecoveryInfo {
     private native cancelDownloadCloudMediaInner(): void;
     private native retainCloudMediaAssetInner(retainType: CloudMediaRetainType): void;
     private native getCloudMediaAssetStatusInner(): CloudMediaAssetStatus;
+  }
+
+  export enum RankingMethod {
+    RANDOM_VOTE
+  }
+
+  export enum FieldType {
+    NONE = 0,
+    ANALYSIS_PEOPLE,
+    ANALYSIS_LABEL,
+    ANALYSIS_CITY,
+    YEAR,
+    MONTH,
+    DAY,
+    HOLIDAY,
+    MEDIA_TYPE
+  }
+
+  export interface ContextMap {
+    topicField: FieldType[];
+  }
+
+  export interface Options {
+    rankingMethod?: RankingMethod;
+    recommendationCount?: number;
+    suggestionFields: Array<FieldType>;
+  }
+
+  export interface Entity {
+    id: string;
+    name: string;
+    field: FieldType;
+    alias: Array<string>;
+  }
+
+  export class KnowledgeContent {
   }
 
   export interface PhotoAssetCustomRecord {
