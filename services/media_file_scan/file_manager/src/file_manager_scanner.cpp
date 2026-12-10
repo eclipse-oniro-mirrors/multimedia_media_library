@@ -22,6 +22,7 @@
 #include "file_manager_scanner.h"
 #include "file_scan_utils.h"
 #include "folder_scanner_utils.h"
+#include "global_scanner.h"
 #include "media_path_utils.h"
 #include "media_pure_file_utils.h"
 #include "medialibrary_notify.h"
@@ -40,6 +41,7 @@ FileManagerScanner::FileManagerScanner(ScanMode scanMode)
 void FileManagerScanner::HandleFiles(MediaNotifyInfo& fileInfo)
 {
     FileManagerParser fileManagerParser(fileInfo, scanMode_);
+    fileManagerParser.SetCloneRestoring(GlobalScanner::GetInstance().IsLakeCloneRestoring());
     auto updateType = fileManagerParser.GetFileUpdateType();
     CHECK_AND_EXECUTE(MediaPureFileUtils::IsFileExists(fileInfo.afterPath),
         DirScanAnomalyHelper::AddAnomalyDir(MediaPathUtils::GetParentPath(fileInfo.afterPath)));

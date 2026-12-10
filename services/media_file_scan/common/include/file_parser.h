@@ -53,6 +53,7 @@ public:
     static std::vector<std::string> GetFileUris(const std::vector<std::string> &inodes);
     static int32_t GenerateSingleThumbnail(const ThumbnailInfo &info);
     int32_t IsExistSameFileForCloneRestore(int32_t ownerAlbumId);
+    void SetCloneRestoring(bool isCloneRestoring);
     static std::string GetThumbnailUri(const ThumbnailInfo &info);
     static void SetFileManagerScanFlagBySingle(const std::string &fileIdStr, bool stopScan);
     virtual bool IsFileValidAsset();
@@ -90,7 +91,8 @@ private:
     PhotosRowData FindSameFileByDefault();
 
     void SetFileId(int32_t fileId);
-    void SetAlbumInfo(int32_t albumId, const std::string &bundleName, const std::string &albumName);
+    void SetAlbumInfo(int32_t albumId, const std::string &bundleName, const std::string &albumName,
+        bool setPackageName = true);
 
     NativeRdb::ValuesBucket GetAssetInsertValues();
     NativeRdb::ValuesBucket GetAssetUpdateValues();
@@ -124,6 +126,7 @@ protected:
     const ScanMode scanMode_;
     InnerFileInfo fileInfo_;
     FileUpdateType updateType_ {FileUpdateType::NO_CHANGE};
+    bool isCloneRestoring_ {false};
 };
 } // namespace OHOS::Media
 #endif // FILE_PARSER_H
