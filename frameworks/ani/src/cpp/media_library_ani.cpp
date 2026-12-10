@@ -8299,7 +8299,7 @@ static ani_object GetLivePhoto4dCapability(ani_env *env, ani_object object, ani_
         ani_object result {};
         return result;
     }
-    context->objectInfo = Unwrap(env, object);
+    context->objectInfo = MediaLibraryAni::Unwrap(env, object);
     if (context->objectInfo == nullptr) {
         AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
         ani_object result {};
