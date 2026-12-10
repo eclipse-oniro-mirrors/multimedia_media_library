@@ -399,7 +399,6 @@ void FileParser::SetCloneRestoring(bool isCloneRestoring)
 {
     isCloneRestoring_ = isCloneRestoring;
 }
- 
 
 void FileParser::SetByPhotosRowData(const PhotosRowData &rowData)
 {
