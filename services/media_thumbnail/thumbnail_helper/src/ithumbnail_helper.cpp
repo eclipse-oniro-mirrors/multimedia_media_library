@@ -105,8 +105,7 @@ void IThumbnailHelper::CreateAstc(std::shared_ptr<ThumbnailTaskData> &data)
     CHECK_AND_RETURN_LOG(data != nullptr, "Data is null");
 
     int64_t startTime = MediaFileUtils::UTCTimeMilliSeconds();
-    bool isSuccess = DoCreateThumbnail(data->opts_, data->thumbnailData_);
-    CacheThumbnailState(data->opts_, data->thumbnailData_, isSuccess);
+    DoCreateThumbnail(data->opts_, data->thumbnailData_);
     {
         MediaFuncTimer timer("PostProcess id:%s", data->thumbnailData_.id.c_str());
         int32_t err = ThumbnailGenerationPostProcess::PostProcess(data->thumbnailData_, data->opts_);

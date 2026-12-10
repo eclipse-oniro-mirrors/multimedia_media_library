@@ -21,6 +21,7 @@
 #include "media_file_utils.h"
 #include "media_pure_file_utils.h"
 #include "media_log.h"
+#include "media_pure_file_utils.h"
 #include "medialibrary_errno.h"
 #include "moving_photo_file_utils.h"
 #include "medialibrary_unittest_utils.h"
@@ -577,9 +578,10 @@ HWTEST_F(MediaLibraryHelperUnitTest, MovingPhotoFileUtils_ConvertToMovingPhoto_0
 
 HWTEST_F(MediaLibraryHelperUnitTest, MovingPhotoFileUtils_GetCoverPosition_002, TestSize.Level1)
 {
+    // 场景一：空路径直接拒绝
+    uint64_t coverPosition = 0;
     std::string videoPath = "";
     uint32_t frameIndex = 0;
-    uint64_t coverPosition = 0;
     int32_t scene = 0;
     EXPECT_EQ(MovingPhotoFileUtils::GetCoverPosition(videoPath, frameIndex, coverPosition, scene), E_HAS_FS_ERROR);
     videoPath = "/data/test/ConvertToMovingPhoto_002/video.mp4";
@@ -587,6 +589,18 @@ HWTEST_F(MediaLibraryHelperUnitTest, MovingPhotoFileUtils_GetCoverPosition_002, 
     EXPECT_EQ(MediaPureFileUtils::CreateDirectory("/data/test/ConvertToMovingPhoto_002/"), true);
     EXPECT_EQ(MediaFileUtils::CreateAsset(videoPath), E_FILE_EXIST);
     EXPECT_EQ(MovingPhotoFileUtils::GetCoverPosition(videoPath, frameIndex, coverPosition, scene), E_AVMETADATA);
+}
+
+HWTEST_F(MediaLibraryHelperUnitTest, MovingPhotoFileUtils_GetCoverPosition_003, TestSize.Level1)
+{
+    // 场景二：文件不存在
+    const std::string dirPath = "/data/test/GetCoverPosition_003";
+    ASSERT_EQ(MediaPureFileUtils::CreateDirectory(dirPath), true);
+    const std::string videoPath = dirPath + "/video.mp4";
+    (void)MediaPureFileUtils::DeleteFile(videoPath);
+    uint64_t coverPosition = 0;
+    EXPECT_EQ(MovingPhotoFileUtils::GetCoverPosition(videoPath, 0, coverPosition, 0), E_HAS_FS_ERROR);
+    (void)MediaPureFileUtils::DeleteDirectory(dirPath);
 }
 
 HWTEST_F(MediaLibraryHelperUnitTest, MovingPhotoFileUtils_GetVersionAndFrameNum_008, TestSize.Level1)
@@ -831,6 +845,42 @@ HWTEST_F(MediaLibraryHelperUnitTest, MovingPhotoFileUtils_GetExtraDataVersion_00
     uint32_t version = 0;
     int32_t ret = MovingPhotoFileUtils::GetExtraDataVersion(invalidPath, version);
     EXPECT_NE(ret, E_OK);
+}
+
+HWTEST_F(MediaLibraryHelperUnitTest, MovingPhotoFileUtils_CalculateCoverTimeWithOffset_001, TestSize.Level1)
+{
+    float newCoverTime = 0.0f;
+    int32_t ret = MovingPhotoFileUtils::CalculateCoverTimeWithOffset(600.0f, -50.0, 1000, newCoverTime);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_FLOAT_EQ(newCoverTime, 550.0f);
+
+    ret = MovingPhotoFileUtils::CalculateCoverTimeWithOffset(600.0f, 50.0, 1000, newCoverTime);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_FLOAT_EQ(newCoverTime, 650.0f);
+
+    ret = MovingPhotoFileUtils::CalculateCoverTimeWithOffset(600.0f, 0.0, 1000, newCoverTime);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_FLOAT_EQ(newCoverTime, 600.0f);
+}
+
+HWTEST_F(MediaLibraryHelperUnitTest, MovingPhotoFileUtils_CalculateCoverTimeWithOffset_002, TestSize.Level1)
+{
+    float newCoverTime = 0.0f;
+    int32_t ret = MovingPhotoFileUtils::CalculateCoverTimeWithOffset(600.0f, -600.0, 1000, newCoverTime);
+    EXPECT_EQ(ret, E_INVALID_VALUES);
+
+    ret = MovingPhotoFileUtils::CalculateCoverTimeWithOffset(600.0f, -700.0, 1000, newCoverTime);
+    EXPECT_EQ(ret, E_INVALID_VALUES);
+
+    ret = MovingPhotoFileUtils::CalculateCoverTimeWithOffset(600.0f, 400.0, 1000, newCoverTime);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_FLOAT_EQ(newCoverTime, 1000.0f);
+
+    ret = MovingPhotoFileUtils::CalculateCoverTimeWithOffset(600.0f, 401.0, 1000, newCoverTime);
+    EXPECT_EQ(ret, E_INVALID_VALUES);
+
+    ret = MovingPhotoFileUtils::CalculateCoverTimeWithOffset(600.0f, 0.0, 0, newCoverTime);
+    EXPECT_EQ(ret, E_INVALID_VALUES);
 }
 } // namespace Media
 } // namespace OHOS

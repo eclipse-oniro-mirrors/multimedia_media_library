@@ -120,7 +120,8 @@ void MediaCriticalLabelTask::SendToAnlyze(AsyncTaskData *data)
     CHECK_AND_RETURN_LOG(notifyData != nullptr, "notifyData is empty");
 
     for (const auto &photo : notifyData->batchInfo) {
-        std::string uri = ConstructPhotoUri(photo.filePath, photo.displayName, photo.fileId);
+        std::string uri = ConstructPhotoUri(photo.filePath, MediaFileUtils::GetFileName(photo.filePath),
+            photo.fileId);
         MEDIA_DEBUG_LOG("file_id: %{public}d, truncated_path: %{public}s, type: %{public}d, uri: %{public}s",
             photo.fileId,
             MediaFileUtils::DesensitizeName(photo.displayName).c_str(),

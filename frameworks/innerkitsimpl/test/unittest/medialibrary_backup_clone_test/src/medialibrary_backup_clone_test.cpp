@@ -50,10 +50,13 @@
 #undef protected
 #undef private
 #include <fstream>
+#include <optional>
 #include <random>
 #include <algorithm>
 #include "parameters.h"
 #include "media_config_info_column.h"
+#include "media_path_utils.h"
+#include "medialibrary_photo_operations.h"
 #include "values_bucket.h"
 #include "group_photo_album_restore.h"
 #include "media_audio_column.h"
@@ -6271,6 +6274,75 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_merged_status_th
     EXPECT_EQ(QueryIntVal(db, "SELECT lcd_visit_time FROM Photos WHERE file_id = 2055"),
         RESTORE_LCD_VISIT_TIME_SUCCESS);
     ClearCloneSource(cloneSource, TEST_BACKUP_DB_PATH);
+}
+
+/*
+ * Test interface: MediaLibraryPhotoOperations::StorePhotoExtInfo
+ * Branch: lcdUsingStatus == nullopt and no ext row exists -> insert a new row with thumb_astc /
+ * thumbnail_size / editdata_size, lcd_using_status keeps its column default.
+ */
+HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_store_photo_ext_nullopt_insert_test_001,
+    TestSize.Level2)
+{
+    MEDIA_INFO_LOG("Start medialibrary_backup_clone_store_photo_ext_nullopt_insert_test_001");
+    auto db = g_rdbStore->GetRaw();
+    ASSERT_NE(db, nullptr);
+    ASSERT_EQ(db->ExecuteSql("DELETE FROM tab_photos_ext WHERE photo_id = 2056;"), E_OK);
+    string cloudPath = MediaPathUtils::GetDir(MediaPathType::CLOUD_PHOTO, AdaptAccount::YES) + "2056.jpg";
+
+    MediaLibraryPhotoOperations::StorePhotoExtInfo("2056", cloudPath, std::nullopt, 5);
+
+    EXPECT_EQ(QueryIntVal(db, "SELECT COUNT(*) FROM tab_photos_ext WHERE photo_id = 2056"), 1);
+    EXPECT_EQ(QueryIntVal(db, "SELECT thumb_astc FROM tab_photos_ext WHERE photo_id = 2056"), 5);
+    EXPECT_EQ(QueryIntVal(db, "SELECT lcd_using_status FROM tab_photos_ext WHERE photo_id = 2056"), 0);
+    EXPECT_EQ(QueryLongVal(db, "SELECT thumbnail_size FROM tab_photos_ext WHERE photo_id = 2056"), 0);
+    EXPECT_EQ(QueryLongVal(db, "SELECT editdata_size FROM tab_photos_ext WHERE photo_id = 2056"), 0);
+    ASSERT_EQ(db->ExecuteSql("DELETE FROM tab_photos_ext WHERE photo_id = 2056;"), E_OK);
+}
+
+/*
+ * Test interface: MediaLibraryPhotoOperations::StorePhotoExtInfo
+ * Branch: lcdUsingStatus == nullopt and ext row already exists -> upsert updates thumb_astc,
+ * thumbnail_size and editdata_size, lcd_using_status is NOT overwritten.
+ */
+HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_store_photo_ext_nullopt_update_test_002,
+    TestSize.Level2)
+{
+    MEDIA_INFO_LOG("Start medialibrary_backup_clone_store_photo_ext_nullopt_update_test_002");
+    auto db = g_rdbStore->GetRaw();
+    ASSERT_NE(db, nullptr);
+    ASSERT_EQ(db->ExecuteSql("DELETE FROM tab_photos_ext WHERE photo_id = 2057;"), E_OK);
+    ASSERT_EQ(db->ExecuteSql("INSERT INTO tab_photos_ext (photo_id, lcd_using_status, thumb_astc) "
+        "VALUES (2057, 9, 1);"), E_OK);
+    string cloudPath = MediaPathUtils::GetDir(MediaPathType::CLOUD_PHOTO, AdaptAccount::YES) + "2057.jpg";
+
+    MediaLibraryPhotoOperations::StorePhotoExtInfo("2057", cloudPath, std::nullopt, 5);
+
+    EXPECT_EQ(QueryIntVal(db, "SELECT lcd_using_status FROM tab_photos_ext WHERE photo_id = 2057"), 9);
+    EXPECT_EQ(QueryIntVal(db, "SELECT thumb_astc FROM tab_photos_ext WHERE photo_id = 2057"), 5);
+    ASSERT_EQ(db->ExecuteSql("DELETE FROM tab_photos_ext WHERE photo_id = 2057;"), E_OK);
+}
+
+/*
+ * Test interface: MediaLibraryPhotoOperations::StorePhotoExtInfo
+ * Branch: lcdUsingStatus has a value -> all five columns are written on upsert.
+ */
+HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_store_photo_ext_with_lcd_test_003,
+    TestSize.Level2)
+{
+    MEDIA_INFO_LOG("Start medialibrary_backup_clone_store_photo_ext_with_lcd_test_003");
+    auto db = g_rdbStore->GetRaw();
+    ASSERT_NE(db, nullptr);
+    ASSERT_EQ(db->ExecuteSql("DELETE FROM tab_photos_ext WHERE photo_id = 2058;"), E_OK);
+    ASSERT_EQ(db->ExecuteSql("INSERT INTO tab_photos_ext (photo_id, lcd_using_status, thumb_astc) "
+        "VALUES (2058, 9, 1);"), E_OK);
+    string cloudPath = MediaPathUtils::GetDir(MediaPathType::CLOUD_PHOTO, AdaptAccount::YES) + "2058.jpg";
+
+    MediaLibraryPhotoOperations::StorePhotoExtInfo("2058", cloudPath, 7, 3);
+
+    EXPECT_EQ(QueryIntVal(db, "SELECT lcd_using_status FROM tab_photos_ext WHERE photo_id = 2058"), 7);
+    EXPECT_EQ(QueryIntVal(db, "SELECT thumb_astc FROM tab_photos_ext WHERE photo_id = 2058"), 3);
+    ASSERT_EQ(db->ExecuteSql("DELETE FROM tab_photos_ext WHERE photo_id = 2058;"), E_OK);
 }
 
 std::map<int32_t, std::vector<string>> CreateGroupPhotoMap()

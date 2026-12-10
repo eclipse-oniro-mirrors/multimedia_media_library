@@ -17,12 +17,17 @@
 
 #include "file_manager_thumbnail_helper.h"
 
+#include <atomic>
+#include <cstdint>
+#include <cstdlib>
+
 #include "dfx_utils.h"
 #include "media_log.h"
 #include "media_func_timer.h"
 #include "media_path_utils.h"
 #include "ithumbnail_helper.h"
 #include "thumbnail_const.h"
+#include "thumbnail_power_notification_helper.h"
 #include "thumbnail_utils.h"
 #include "thumbnail_generation_post_process.h"
 #include "thumbnail_generate_worker_manager.h"
@@ -31,6 +36,7 @@
 #include "photo_album_column.h"
 #include "result_set_utils.h"
 #include "display_manager.h"
+#include "parameters.h"
 
 #ifdef HAS_THERMAL_MANAGER_PART
 #include "thermal_mgr_client.h"
@@ -38,6 +44,10 @@
 
 #ifdef HAS_BATTERY_MANAGER_PART
 #include "battery_srv_client.h"
+#endif
+
+#ifdef HAS_POWER_MANAGER_PART
+#include "power_mgr_client.h"
 #endif
 
 using namespace OHOS::NativeRdb;
@@ -52,6 +62,17 @@ static std::mutex g_taskCompleteMutex;
 static std::atomic<int32_t> g_activeTaskCount{0};
 static std::atomic<bool> g_isRestoring{false};
 static std::atomic<bool> g_cancelRestore{false};
+
+// 功耗提示卡片会话状态（仅统计实时生成任务；温/电或充电优化转存的任务不计数）
+static std::atomic<int32_t> g_arrivedTaskCount{0};
+static std::atomic<int32_t> g_finishedTaskCount{0};
+// 本会话是否已触发过卡片发布（首次超过阈值时发布一次，成败均不重试）
+static std::atomic<bool> g_powerCardTriggered{false};
+// "充电时优化"模式：开启后新到任务转存专用SP，息屏充电条件满足后恢复
+static std::atomic<bool> g_chargingOptimizeMode{false};
+static std::atomic<bool> g_chargingModeLoaded{false};
+static std::atomic<bool> g_isChargingRestoring{false};
+static std::atomic<bool> g_cancelChargingRestore{false};
 
 // 温度和电量检查实现
 // LCOV_EXCL_START
@@ -101,6 +122,226 @@ bool FileManagerThumbnailHelper::CheckTemperatureBatteryRestoreCondition()
     return true;
 }
 
+// "充电时优化"任务SP与模式标志操作
+
+static std::shared_ptr<NativePreferences::Preferences> GetChargingTaskPrefs()
+{
+    int32_t errCode = 0;
+    auto prefs = NativePreferences::PreferencesHelper::GetPreferences(
+        FileManagerThumbnailHelper::FILE_MANAGER_THUMB_CHARGING_TASK_SP, errCode);
+    CHECK_AND_RETURN_RET_LOG(prefs != nullptr, nullptr,
+        "Failed to get charging preferences, errCode: %{public}d", errCode);
+    return prefs;
+}
+
+static void SetChargingOptimizeModeEnabled(bool enabled)
+{
+    g_chargingOptimizeMode.store(enabled);
+    auto prefs = GetChargingTaskPrefs();
+    CHECK_AND_RETURN_LOG(prefs != nullptr, "Failed to persist charging optimize mode");
+    if (enabled) {
+        prefs->PutBool(FileManagerThumbnailHelper::CHARGING_OPTIMIZE_MODE_KEY, true);
+    } else {
+        // 关闭时删除标志键，避免重启后误判模式开启，也避免周期事件反复写SP
+        prefs->Delete(FileManagerThumbnailHelper::CHARGING_OPTIMIZE_MODE_KEY);
+    }
+    prefs->Flush();
+    MEDIA_INFO_LOG("Charging optimize mode set to %{public}d", enabled);
+}
+
+bool FileManagerThumbnailHelper::IsChargingOptimizeModeOn()
+{
+    if (!g_chargingModeLoaded.exchange(true)) {
+        auto prefs = GetChargingTaskPrefs();
+        if (prefs != nullptr) {
+            g_chargingOptimizeMode.store(prefs->GetBool(CHARGING_OPTIMIZE_MODE_KEY, false));
+        }
+    }
+    return g_chargingOptimizeMode.load();
+}
+
+static void SaveChargingTaskToSP(const std::string &fileId)
+{
+    auto prefs = GetChargingTaskPrefs();
+    CHECK_AND_RETURN_LOG(prefs != nullptr, "Charging preferences is null");
+    prefs->PutString(fileId, fileId);
+    prefs->Flush();
+    MEDIA_DEBUG_LOG("Saved thumbnail task to charging SP, fileId: %{public}s", fileId.c_str());
+}
+
+static void RemoveChargingTaskFromSP(const std::string &fileId)
+{
+    auto prefs = GetChargingTaskPrefs();
+    CHECK_AND_RETURN_LOG(prefs != nullptr, "Charging preferences is null");
+    prefs->Delete(fileId);
+    prefs->Flush();
+}
+
+void FileManagerThumbnailHelper::HandleChargingOptimizeClicked()
+{
+    MEDIA_INFO_LOG("User chose charging optimize, pause realtime thumbnail generation");
+    SetChargingOptimizeModeEnabled(true);
+    StopPowerCardAndResetSession();
+}
+
+void FileManagerThumbnailHelper::StopPowerCardAndResetSession()
+{
+    g_arrivedTaskCount.store(0);
+    g_finishedTaskCount.store(0);
+    g_powerCardTriggered.store(false);
+    ThumbnailPowerNotificationHelper::GetInstance().Cancel();
+}
+
+// "充电时优化"恢复条件：息屏 + 充电 + 温控<43度 + 电量>20%
+static bool CheckChargingOptimizeRestoreCondition()
+{
+#ifdef HAS_POWER_MANAGER_PART
+    if (PowerMgr::PowerMgrClient::GetInstance().IsScreenOn()) {
+        MEDIA_INFO_LOG("Screen is on, not ready to restore charging optimized tasks");
+        return false;
+    }
+#endif
+
+#ifdef HAS_BATTERY_MANAGER_PART
+    auto &batteryClient = PowerMgr::BatterySrvClient::GetInstance();
+    auto chargeState = batteryClient.GetChargingStatus();
+    bool isCharging = (chargeState == PowerMgr::BatteryChargeState::CHARGE_STATE_ENABLE) ||
+        (chargeState == PowerMgr::BatteryChargeState::CHARGE_STATE_FULL);
+    if (!isCharging) {
+        MEDIA_INFO_LOG("Not charging, not ready to restore charging optimized tasks");
+        return false;
+    }
+#endif
+
+    return FileManagerThumbnailHelper::CheckTemperatureBatteryConditionForRealtime();
+}
+
+static FileManagerThumbnailHelper::RestoreResult RestoreChargingSingleThumbnailTask(
+    std::shared_ptr<NativePreferences::Preferences> prefs,
+    const std::string &fileId,
+    std::shared_ptr<MediaLibraryRdbStore> rdbStorePtr)
+{
+    RemoveChargingTaskFromSP(fileId);
+
+    ThumbRdbOpt opts = {
+        .store = rdbStorePtr,
+        .table = PhotoColumn::PHOTOS_TABLE,
+        .row = fileId
+    };
+    int err = 0;
+    ThumbnailData data;
+    ThumbnailUtils::QueryThumbnailDataFromFileId(opts, fileId, data, err);
+    CHECK_AND_RETURN_RET_LOG(err == E_OK, FileManagerThumbnailHelper::RestoreResult::FILE_DELETED,
+        "QueryThumbnailDataFromFileId failed, fileId: %{public}s", fileId.c_str());
+
+    // 恢复执行绑中小核（CPU 0-3），降低息屏充电恢复期间的功耗
+    FileManagerThumbnailHelper::AddFileManagerThumbnailTask(opts, data, rdbStorePtr);
+    MEDIA_DEBUG_LOG("Restored charging optimized thumbnail task, fileId: %{public}s", fileId.c_str());
+    return FileManagerThumbnailHelper::RestoreResult::SUCCESS;
+}
+
+static bool HasChargingTasks(
+    const std::map<std::string, NativePreferences::PreferencesValue> &prefsMap)
+{
+    for (const auto &entry : prefsMap) {
+        if (entry.first != FileManagerThumbnailHelper::CHARGING_OPTIMIZE_MODE_KEY) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 无任务时无条件清除模式标志（幂等：键已删除且模式已关时不再写SP）
+static void ClearChargingOptimizeModeIfNoTask(
+    const std::map<std::string, NativePreferences::PreferencesValue> &prefsMap)
+{
+    if (g_chargingOptimizeMode.load() ||
+        prefsMap.count(FileManagerThumbnailHelper::CHARGING_OPTIMIZE_MODE_KEY) != 0) {
+        SetChargingOptimizeModeEnabled(false);
+    }
+}
+
+// 循环恢复充电优化任务，条件不符或收到取消信号时终止
+static int32_t ProcessChargingRestoreTasks(
+    std::shared_ptr<NativePreferences::Preferences> prefs,
+    const std::map<std::string, NativePreferences::PreferencesValue> &prefsMap,
+    std::shared_ptr<MediaLibraryRdbStore> rdbStorePtr)
+{
+    constexpr int32_t BATCH_SIZE = 200;
+    constexpr int32_t MAX_WAIT_MS = 3000;
+    int32_t restoreCount = 0;
+    for (const auto &entry : prefsMap) {
+        if (g_cancelChargingRestore.load()) {
+            MEDIA_INFO_LOG("Charging restore canceled, restored %{public}d tasks", restoreCount);
+            break;
+        }
+        if (entry.first == FileManagerThumbnailHelper::CHARGING_OPTIMIZE_MODE_KEY) {
+            continue;
+        }
+        if (!CheckChargingOptimizeRestoreCondition()) {
+            MEDIA_INFO_LOG("Charging restore conditions no longer met, restored %{public}d tasks", restoreCount);
+            break;
+        }
+        if (RestoreChargingSingleThumbnailTask(prefs, entry.first, rdbStorePtr) ==
+            FileManagerThumbnailHelper::RestoreResult::SUCCESS) {
+            restoreCount++;
+            if (restoreCount % BATCH_SIZE == 0) {
+                MEDIA_INFO_LOG("Charging restore added batch %{public}d tasks, waiting for completion",
+                    BATCH_SIZE);
+                FileManagerThumbnailHelper::WaitUntilAllTasksComplete(MAX_WAIT_MS);
+            }
+        }
+    }
+    return restoreCount;
+}
+
+// 恢复线程收尾：剩余任务为空时关闭充电优化模式，并复位恢复状态标志
+static void FinishChargingRestore()
+{
+    auto latestPrefs = GetChargingTaskPrefs();
+    if (latestPrefs != nullptr && !HasChargingTasks(latestPrefs->GetAll())) {
+        SetChargingOptimizeModeEnabled(false);
+    }
+    g_isChargingRestoring.store(false);
+    g_cancelChargingRestore.store(false);
+}
+
+void FileManagerThumbnailHelper::StartAsyncRestoreChargingTasks(
+    std::shared_ptr<MediaLibraryRdbStore> rdbStorePtr)
+{
+    if (!CheckChargingOptimizeRestoreCondition()) {
+        if (g_isChargingRestoring.load()) {
+            MEDIA_INFO_LOG("Charging restore in progress but conditions no longer met, signaling cancel");
+            g_cancelChargingRestore.store(true);
+        }
+        return;
+    }
+
+    if (g_isChargingRestoring.load()) {
+        MEDIA_DEBUG_LOG("Charging restore already in progress, skip this request");
+        return;
+    }
+
+    auto prefs = GetChargingTaskPrefs();
+    CHECK_AND_RETURN_LOG(prefs != nullptr, "Failed to get charging preferences");
+
+    auto prefsMap = prefs->GetAll();
+    if (!HasChargingTasks(prefsMap)) {
+        ClearChargingOptimizeModeIfNoTask(prefsMap);
+        return;
+    }
+
+    g_isChargingRestoring.store(true);
+    g_cancelChargingRestore.store(false);
+
+    std::thread restoreThread([prefs, prefsMap, rdbStorePtr]() {
+        int32_t restoreCount = ProcessChargingRestoreTasks(prefs, prefsMap, rdbStorePtr);
+        FinishChargingRestore();
+        MEDIA_INFO_LOG("Charging restore finished, restored %{public}d thumbnail tasks", restoreCount);
+    });
+    restoreThread.detach();
+}
+
 // SP存储操作实现
 
 void FileManagerThumbnailHelper::SaveThumbnailTaskToSP(const std::string &fileId)
@@ -143,11 +384,24 @@ int32_t FileManagerThumbnailHelper::CreateThumbnailForFileManager(const Thumbnai
     CHECK_AND_RETURN_RET_LOG(rdbStorePtr != nullptr, E_HAS_DB_ERROR,
         "rdbStorePtr is nullptr, fileId: %{public}d", fileInfo.fileId);
 
+    if (IsChargingOptimizeModeOn()) {
+        MEDIA_INFO_LOG("Charging optimize mode on, save task to charging SP, fileId: %{public}d", fileInfo.fileId);
+        SaveChargingTaskToSP(std::to_string(fileInfo.fileId));
+        return E_OK;
+    }
+
     if (!CheckTemperatureBatteryConditionForRealtime()) {
         MEDIA_INFO_LOG("Temperature or battery condition not met, save task to SP, fileId: %{public}d",
             fileInfo.fileId);
         SaveThumbnailTaskToSP(std::to_string(fileInfo.fileId));
         return E_OK;
+    }
+
+    // 实时生成任务计数，首次超过阈值时发布一次功耗提示卡片（成败均不重试）
+    int32_t arrived = g_arrivedTaskCount.fetch_add(1) + 1;
+    if (arrived > DEFAULT_THUMB_POWER_CARD_THRESHOLD && !g_powerCardTriggered.exchange(true)) {
+        MEDIA_INFO_LOG("Arrived tasks %{public}d exceed the threshold, publish power notification", arrived);
+        ThumbnailPowerNotificationHelper::GetInstance().Publish();
     }
 
     g_activeTaskCount.fetch_add(1);
@@ -185,20 +439,35 @@ void FileManagerThumbnailHelper::FileManagerThumbnailTaskExecutor(std::shared_pt
         return;
     }
 
+    bool isRealtimeScene = data->thumbnailData_.genThumbScene == GenThumbScene::FILE_MANAGER_THUMB;
+
     if (data->opts_.store == nullptr) {
         MEDIA_ERR_LOG("rdbStore is nullptr, fileId: %{public}s", data->opts_.row.c_str());
-        NotifyTaskComplete();
+        NotifyTaskComplete(isRealtimeScene);
         return;
     }
 
     MEDIA_DEBUG_LOG("Start executing FileManager thumbnail generate task, fileId: %{public}s",
         data->opts_.row.c_str());
 
+    // 充电优化模式下，仍在队列中的实时任务不再生成，转存专用SP等待息屏充电恢复
+    if (isRealtimeScene && g_chargingOptimizeMode.load()) {
+        MEDIA_INFO_LOG("Charging optimize mode on, park queued task, fileId: %{public}s", data->opts_.row.c_str());
+        SaveChargingTaskToSP(data->opts_.row);
+        NotifyTaskComplete(isRealtimeScene);
+        return;
+    }
+
     if (!CheckTemperatureBatteryConditionForRealtime()) {
         MEDIA_INFO_LOG("Temperature or battery condition not met, skip execution, fileId: %{public}s",
             data->opts_.row.c_str());
-        SaveThumbnailTaskToSP(data->opts_.row);
-        NotifyTaskComplete();
+        // 充电优化模式下的恢复任务回落到充电SP；其余任务沿用温/电自动暂停SP
+        if (g_chargingOptimizeMode.load()) {
+            SaveChargingTaskToSP(data->opts_.row);
+        } else {
+            SaveThumbnailTaskToSP(data->opts_.row);
+        }
+        NotifyTaskComplete(isRealtimeScene);
         return;
     }
 
@@ -221,9 +490,9 @@ void FileManagerThumbnailHelper::FileManagerThumbnailTaskExecutor(std::shared_pt
     }
 
     ThumbnailUtils::RecordCostTimeAndReport(data->thumbnailData_.stats);
-    
+
     // 任务完成后，减少计数器，到0时通知等待的恢复线程
-    NotifyTaskComplete();
+    NotifyTaskComplete(isRealtimeScene);
 }
 
 // 任务恢复辅助函数实现
@@ -315,13 +584,24 @@ void FileManagerThumbnailHelper::WaitUntilAllTasksComplete(int32_t maxWaitMs)
     }
 }
 
-void FileManagerThumbnailHelper::NotifyTaskComplete()
+void FileManagerThumbnailHelper::NotifyTaskComplete(bool isRealtimeScene)
 {
     int32_t prevCount = g_activeTaskCount.fetch_sub(1);
     if (prevCount == 1) {
         std::lock_guard<std::mutex> lock(g_taskCompleteMutex);
         g_taskCompleteCv.notify_all();
         MEDIA_DEBUG_LOG("All FileManager tasks completed, notified waiting threads");
+    }
+
+    // 实时导入场景任务到达终态（生成完成/跳过转存）后累计会话完成数，
+    // 全部到达任务完成时结束导入会话并取消功耗卡片
+    if (!isRealtimeScene) {
+        return;
+    }
+    int32_t finished = g_finishedTaskCount.fetch_add(1) + 1;
+    if (finished >= g_arrivedTaskCount.load() && g_activeTaskCount.load() == 0) {
+        MEDIA_INFO_LOG("All realtime thumbnail tasks finished, end import session");
+        StopPowerCardAndResetSession();
     }
 }
 

@@ -78,6 +78,8 @@ const std::string PHOTO_DATA_IMAGE_SUBSEC_TIME_ORIGINAL = "SubsecTimeOriginal";
 const std::string PHOTO_DATA_IMAGE_OFFSET_TIME = "OffsetTime";
 const std::string PHOTO_DATA_IMAGE_SUBSEC_TIME = "SubsecTime";
 const std::string PHOTO_DATA_CLOUD_ENHANCE_MODE = "HwMnoteCloudEnhancementMode";
+// Signed float offset (ms) of cover frame vs original covertime, written by HAL into 100-score image EXIF.
+const std::string PHOTO_DATA_IMAGE_COVER_OFFSET = "HwMnoteLivePhotoTimestampOffset";
 
 const std::vector<std::string> exifInfoKeys = {
     PHOTO_DATA_IMAGE_BITS_PER_SAMPLE,

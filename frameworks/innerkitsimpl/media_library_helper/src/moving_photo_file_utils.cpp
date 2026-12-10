@@ -1226,7 +1226,7 @@ int32_t MovingPhotoFileUtils::GetCoverPosition(const std::string &videoPath, con
     return GetMovingPhotoCoverPosition(uniqueFd, st.st_size, frameIndex, coverPosition, scene);
 }
 
-static int32_t GetCoverTimeFromVideoMeta(const string &videoPath, float &coverTime)
+int32_t MovingPhotoFileUtils::GetCoverTimeFromVideoMeta(const string &videoPath, float &coverTime)
 {
     coverTime = 0.0f;
     string absVideoPath;
@@ -1855,6 +1855,17 @@ int32_t MovingPhotoFileUtils::GetMovingPhotoVideoDuration(const UniqueFd &unique
     int32_t duration = std::atoi(durationStr.c_str());
     MEDIA_DEBUG_LOG("Duration of moving photo video is %{public}d ms", duration);
     return duration;
+}
+
+int32_t MovingPhotoFileUtils::CalculateCoverTimeWithOffset(float oldCoverTimeMs, double offsetMs,
+    int32_t durationMs, float &newCoverTimeMs)
+{
+    double newCoverTime = static_cast<double>(oldCoverTimeMs) + offsetMs;
+    CHECK_AND_RETURN_RET_LOG(newCoverTime > 0.0 && newCoverTime <= static_cast<double>(durationMs),
+        E_INVALID_VALUES, "new covertime out of range: %{public}f, duration: %{public}d",
+        newCoverTime, durationMs);
+    newCoverTimeMs = static_cast<float>(newCoverTime);
+    return E_OK;
 }
 
 bool MovingPhotoFileUtils::CheckMovingPhotoVideo(const string &path, bool checkDuration)

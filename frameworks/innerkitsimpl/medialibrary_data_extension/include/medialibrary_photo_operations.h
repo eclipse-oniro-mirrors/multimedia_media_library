@@ -17,6 +17,7 @@
 #define MEDIALIBRARY_PHOTO_OPERATIONS_H
 
 #include <memory>
+#include <optional>
 #include <shared_mutex>
 #include <string>
 #include <vector>
@@ -137,7 +138,7 @@ public:
     EXPORT static void StoreThumbnailAndEditSize(const std::string& photoId, const std::string& photoPath,
         EditAndAttachmentUpdateType updateType = EditAndAttachmentUpdateType::EDIT_AND_ATTACHMENT_SIZE);
     EXPORT static void StorePhotoExtInfo(const std::string& photoId, const std::string& photoPath,
-        int32_t lcdUsingStatus, int32_t thumbAstc);
+        std::optional<int32_t> lcdUsingStatus, int32_t thumbAstc);
     EXPORT static bool HasDroppedThumbnailSize(const std::string& photoId);
     EXPORT static bool BatchDropThumbnailSize(const std::vector<std::string>& photoIds);
     EXPORT static int32_t ScanFileWithoutAlbumUpdate(MediaLibraryCommand &cmd);

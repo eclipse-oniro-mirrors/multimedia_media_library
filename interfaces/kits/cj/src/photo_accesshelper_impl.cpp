@@ -56,7 +56,6 @@ using namespace OHOS::FFI;
 namespace OHOS {
 namespace Media {
 using ChangeType = AAFwk::ChangeInfo::ChangeType;
-thread_local unique_ptr<ChangeListener> g_listObj = nullptr;
 mutex PhotoAccessHelperImpl::sUserFileClientMutex_;
 mutex PhotoAccessHelperImpl::sOnOffMutex_;
 int64_t PhotoAccessHelperImpl::contextId;
@@ -290,7 +289,6 @@ bool PhotoAccessHelperImpl::GetPhotoAccessHelper(int64_t id)
         LOGE("Init MediaLibrary Instance is failed");
         return false;
     }
-    g_listObj = make_unique<ChangeListener>();
     return true;
 }
 
@@ -616,8 +614,8 @@ void PhotoAccessHelperImpl::RegisterChange(char* uri, bool forChildUris, int64_t
     if (fileUri.size() > ARG_BUF_SIZE) {
         fileUri = fileUri.substr(0, ARG_BUF_SIZE);
     }
-    if (CheckRef(*g_listObj, false, fileUri, funcId)) {
-        RegisterNotifyChange(fileUri, forChildUris, funcId, *g_listObj, errCode);
+    if (CheckRef(listObj_, false, fileUri, funcId)) {
+        RegisterNotifyChange(fileUri, forChildUris, funcId, listObj_, errCode);
     } else {
         errCode = JS_ERR_PARAMETER_INVALID;
     }
@@ -717,10 +715,10 @@ void PhotoAccessHelperImpl::UnRegisterChange(char* uri, int64_t funcId)
         fileUri = fileUri.substr(0, ARG_BUF_SIZE);
     }
     if (FfiListenerTypeMaps.find(fileUri) != FfiListenerTypeMaps.end()) {
-        UnRegisterChange(fileUri, *g_listObj);
+        UnRegisterChange(fileUri, listObj_);
         return;
     }
-    UnRegisterNotifyChange(fileUri, funcId, *g_listObj);
+    UnRegisterNotifyChange(fileUri, funcId, listObj_);
 }
 
 void PhotoAccessHelperImpl::Release()

@@ -55,6 +55,13 @@ enum class RestoreResult {
     constexpr int32_t PROPER_DEVICE_BATTERY_CAPACITY_THUMBNAIL = 20; // 20%电量阈值
     constexpr int32_t PROPER_DEVICE_BATTERY_CAPACITY_RESTORE = 30; // 30%电量恢复阈值
 
+    // 功耗提示卡片相关常量
+    constexpr int32_t DEFAULT_THUMB_POWER_CARD_THRESHOLD = 1000; // 触发卡片的导入任务数阈值默认值
+    // "充电时优化"暂停的任务持久化文件（与温/电自动暂停的任务分离）
+    constexpr const char* FILE_MANAGER_THUMB_CHARGING_TASK_SP =
+        "/data/storage/el2/base/preferences/file_manager_thumb_charging_task_sp.xml";
+    constexpr const char* CHARGING_OPTIMIZE_MODE_KEY = "charging_optimize_mode";
+
     // 温度和电量检查
 
     /**
@@ -151,6 +158,7 @@ enum class RestoreResult {
      * @param fileId 文件ID
      * @param path 文件路径
      * @param rdbStorePtr 数据库指针
+     * @param param 任务执行参数（温控/电量门槛、CPU亲和等），为空时使用默认值
      */
     void AddFileManagerThumbnailTask(ThumbRdbOpt &opts, ThumbnailData &thumbData,
         std::shared_ptr<MediaLibraryRdbStore> rdbStorePtr);
@@ -162,10 +170,37 @@ enum class RestoreResult {
     void WaitUntilAllTasksComplete(int32_t maxWaitMs);
 
     /**
-     * 任务完成后减少计数器，计数器为0时通知等待的恢复线程
-     * 在任务执行完成后调用
+     * 任务完成后减少计数器，计数器为0时通知等待的恢复线程；
+     * 实时导入场景任务（isRealtimeScene=true）另累计本会话完成数，
+     * 全部到达任务完成时结束导入会话并取消功耗提示卡片
+     * @param isRealtimeScene 是否为实时导入场景（FILE_MANAGER_THUMB）任务
      */
-    void NotifyTaskComplete();
+    void NotifyTaskComplete(bool isRealtimeScene);
+
+    // 功耗提示卡片与"充电时优化"相关接口
+
+    /**
+     * "充电时优化"模式是否开启（用户点击卡片按钮后开启，任务恢复完成后自动关闭）
+     */
+    bool IsChargingOptimizeModeOn();
+
+    /**
+     * 处理用户点击卡片"充电时优化"：开启充电优化模式（后续任务转存专用SP），
+     * 取消通知卡片并重置会话计数；正在执行的单个任务不中断
+     */
+    void HandleChargingOptimizeClicked();
+
+    /**
+     * 取消功耗提示卡片并重置导入会话计数（任务全部完成/终止或服务停止时调用）
+     */
+    void StopPowerCardAndResetSession();
+
+    /**
+     * 充电优化模式下恢复缩略图任务：条件为息屏+充电+温控<43度+电量>20%，
+     * 恢复执行绑中小核；条件不满足时取消正在进行的恢复
+     * @param rdbStorePtr 数据库指针
+     */
+    void StartAsyncRestoreChargingTasks(std::shared_ptr<MediaLibraryRdbStore> rdbStorePtr);
 
 } // namespace FileManagerThumbnailHelper
 

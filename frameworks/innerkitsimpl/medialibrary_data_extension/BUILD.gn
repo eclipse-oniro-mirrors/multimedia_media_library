@@ -499,6 +499,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_THUMBNAIL_PATH}/src/thumbnail_generate_worker.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/src/thumbnail_generate_worker_manager.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/src/thumbnail_image_framework_utils.cpp",
+    "${MEDIALIB_THUMBNAIL_PATH}/src/thumbnail_power_notification_helper.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/src/thumbnail_rdb_utils.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/src/thumbnail_ready_manager.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/src/thumbnail_restore_manager.cpp",
@@ -1045,6 +1046,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/rdbstore/medialibrary_restore.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/rdbstore/medialibrary_upgrade_utils.cpp",
     "${MEDIALIB_SERVICES_PATH}/media_dfx/src/dfx_anco_manager.cpp",
+    "${MEDIALIB_UTILS_PATH}/src/card_notification_util.cpp",
     "${MEDIALIB_UTILS_PATH}/src/common_event_utils.cpp",
     "${MEDIALIB_UTILS_PATH}/src/cover_position_parser.cpp",
     "${MEDIALIB_UTILS_PATH}/src/cpu_utils.cpp",
@@ -1238,6 +1240,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/utils/database_adapter.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/utils/exif_utils.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/utils/file_utils.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/utils/moving_photo_playback_optimizer.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/utils/multistages_capture_request_task_manager.cpp",
   ]
 
@@ -1528,6 +1531,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_INNERKITS_PATH}/media_library_helper:media_library",
     "${MEDIALIB_SERVICES_PATH}/media_async_worker:medialibrary_async_worker",
     "${MEDIALIB_UTILS_PATH}:medialibrary_common_utils",
+    "${MEDIALIB_UTILS_PATH}:media_ans_notification_helper",
     "${MEDIALIB_UTILS_PATH}:permission_utils",
     "${MEDIALIB_UTILS_PATH}:post_event_utils",
   ]
@@ -1549,6 +1553,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "ability_runtime:extensionkit_native",
     "ability_runtime:runtime",
     "ability_runtime:uri_permission_mgr",
+    "ability_runtime:wantagent_innerkits",
     "access_token:libaccesstoken_sdk",
     "access_token:libprivacy_sdk",
     "app_file_service:sandbox_helper_native",
@@ -1572,6 +1577,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "hilog:libhilog",
     "hisysevent:libhisysevent",
     "hitrace:hitrace_meter",
+    "i18n:intl_util",
     "icu:shared_icuuc",
     "image_framework:image_native",
     "init:libbeget_proxy",
@@ -1705,6 +1711,12 @@ ohos_shared_library("medialibrary_data_extension") {
       defined(global_parts_info.powermgr_thermal_manager)) {
     external_deps += [ "thermal_manager:thermalsrv_client" ]
     cflags_cc += [ "-DHAS_THERMAL_MANAGER_PART" ]
+  }
+
+  if (defined(global_parts_info) &&
+      defined(global_parts_info.notification_distributed_notification_service)) {
+    external_deps += [ "distributed_notification_service:ans_innerkits" ]
+    cflags_cc += [ "-DHAS_NOTIFICATION_PART" ]
   }
 
   if (defined(global_parts_info) &&

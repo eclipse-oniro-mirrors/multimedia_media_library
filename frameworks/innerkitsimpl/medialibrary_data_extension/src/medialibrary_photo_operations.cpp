@@ -6811,7 +6811,7 @@ void MediaLibraryPhotoOperations::StoreThumbnailSizeWithThumbAstc(const string& 
 }
 
 void MediaLibraryPhotoOperations::StorePhotoExtInfo(const string& photoId,
-    const string& photoPath, int32_t lcdUsingStatus, int32_t thumbAstc)
+    const string& photoPath, std::optional<int32_t> lcdUsingStatus, int32_t thumbAstc)
 {
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_LOG(rdbStore != nullptr, "Medialibrary rdbStore is nullptr!");
@@ -6822,18 +6822,21 @@ void MediaLibraryPhotoOperations::StorePhotoExtInfo(const string& photoId,
     CHECK_AND_RETURN_LOG(GetThumbnailAndAttachmentSizes(photoPath, photoId,
         photoThumbnailSize, editDataSize, attachmentSize), "Failed to calculate sizes");
 
-    string sql = "INSERT INTO " + PhotoExtColumn::PHOTOS_EXT_TABLE + " (" +
-        PhotoExtColumn::PHOTO_ID + ", " + PhotoExtColumn::THUMBNAIL_SIZE + ", " +
-        PhotoExtColumn::EDITDATA_SIZE + ", " + PhotoExtColumn::LCD_USING_STATUS + ", " +
-        PhotoExtColumn::THUMB_ASTC +
-        ") VALUES (" + photoId + ", " + to_string(photoThumbnailSize) + ", " +
-        to_string(editDataSize) + ", " + to_string(lcdUsingStatus) + ", " +
-        to_string(thumbAstc) + ")" +
-        " ON CONFLICT(" + PhotoExtColumn::PHOTO_ID + ")" + " DO UPDATE SET " +
-        PhotoExtColumn::THUMBNAIL_SIZE + " = " + to_string(photoThumbnailSize) + ", " +
-        PhotoExtColumn::EDITDATA_SIZE + " = " + to_string(editDataSize) + ", " +
-        PhotoExtColumn::LCD_USING_STATUS + " = " + to_string(lcdUsingStatus) + ", " +
-        PhotoExtColumn::THUMB_ASTC + " = " + to_string(thumbAstc);
+    string insertColumns = PhotoExtColumn::PHOTO_ID + ", " + PhotoExtColumn::THUMBNAIL_SIZE +
+        ", " + PhotoExtColumn::EDITDATA_SIZE + ", " + PhotoExtColumn::THUMB_ASTC;
+    string insertValues = photoId + ", " + to_string(photoThumbnailSize) + ", " +
+        to_string(editDataSize) + ", " + to_string(thumbAstc);
+    string updateColumns = PhotoExtColumn::THUMBNAIL_SIZE + " = " + to_string(photoThumbnailSize) +
+        ", " + PhotoExtColumn::EDITDATA_SIZE + " = " + to_string(editDataSize) +
+        ", " + PhotoExtColumn::THUMB_ASTC + " = " + to_string(thumbAstc);
+    if (lcdUsingStatus.has_value()) {
+        insertColumns += ", " + PhotoExtColumn::LCD_USING_STATUS;
+        insertValues += ", " + to_string(lcdUsingStatus.value());
+        updateColumns += ", " + PhotoExtColumn::LCD_USING_STATUS + " = " + to_string(lcdUsingStatus.value());
+    }
+    string sql = "INSERT INTO " + PhotoExtColumn::PHOTOS_EXT_TABLE + " (" + insertColumns +
+        ") VALUES (" + insertValues + ")" +
+        " ON CONFLICT(" + PhotoExtColumn::PHOTO_ID + ")" + " DO UPDATE SET " + updateColumns;
     int32_t ret = rdbStore->ExecuteSql(sql);
     CHECK_AND_RETURN_LOG(ret == NativeRdb::E_OK,
         "Failed to execute sql, photoId is %{public}s, error code is %{public}d", photoId.c_str(), ret);

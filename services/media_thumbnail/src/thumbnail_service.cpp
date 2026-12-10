@@ -53,6 +53,7 @@
 #include "permission_utils.h"
 #include "thumbnail_restore_manager.h"
 #include "file_manager_thumbnail_helper.h"
+#include "thumbnail_power_notification_helper.h"
 #ifdef HAS_THERMAL_MANAGER_PART
 #include "thermal_mgr_client.h"
 #endif
@@ -470,6 +471,10 @@ void ThumbnailService::StopAllWorker()
     }
 
     ThumbnailGenerateWorkerManager::GetInstance().ClearAllTask();
+#if defined(MEDIALIBRARY_FILE_MGR_SUPPORT) || defined(MEDIALIBRARY_LAKE_SUPPORT)
+    // 服务停止时任务终止，取消功耗提示卡片并重置会话计数
+    FileManagerThumbnailHelper::StopPowerCardAndResetSession();
+#endif
 }
 
 int32_t ThumbnailService::GenerateThumbnailBackground()
@@ -1136,6 +1141,14 @@ void ThumbnailService::RestoreFileManagerThumbnailTasks()
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_LOG(rdbStore != nullptr, "rdbStore is nullptr");
     FileManagerThumbnailHelper::StartAsyncRestoreTasks(rdbStore);
+}
+
+// 充电优化模式下，息屏充电条件满足后从专用SP恢复任务（绑中小核执行）
+void ThumbnailService::RestoreChargingOptimizedThumbnailTasks()
+{
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_LOG(rdbStore != nullptr, "rdbStore is nullptr");
+    FileManagerThumbnailHelper::StartAsyncRestoreChargingTasks(rdbStore);
 }
 #endif
 // LCOV_EXCL_STOP

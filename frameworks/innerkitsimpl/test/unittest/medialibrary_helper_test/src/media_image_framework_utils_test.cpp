@@ -16,6 +16,8 @@
 #include "media_image_framework_utils_test.h"
 #include "media_pure_file_utils.h"
 
+#include <limits>
+
 #include "image_source.h"
 #include "media_file_utils.h"
 #include "media_image_framework_utils.h"
@@ -117,6 +119,117 @@ HWTEST_F(MediaImageFrameWorkUtilsTest, FlipAndRotatePixelMap_by_exifRotate_Test_
     auto ret = MediaImageFrameWorkUtils::FlipAndRotatePixelMap((*pixelMap), exifRotate);
     EXPECT_EQ(ret, true);
     MEDIA_INFO_LOG("FlipAndRotatePixelMap_by_exifRotate_Test_001 end");
+}
+
+HWTEST_F(MediaImageFrameWorkUtilsTest, GetCoverOffsetFromImage_empty_path_Test_001, TestSize.Level1)
+{
+    double offsetMs = 0.0;
+    auto ret = MediaImageFrameWorkUtils::GetCoverOffsetFromImage("", offsetMs);
+    EXPECT_EQ(ret, E_INVALID_VALUES);
+    EXPECT_EQ(offsetMs, 0.0);
+}
+
+HWTEST_F(MediaImageFrameWorkUtilsTest, GetCoverOffsetFromImage_invalid_path_Test_001, TestSize.Level1)
+{
+    double offsetMs = 0.0;
+    auto ret = MediaImageFrameWorkUtils::GetCoverOffsetFromImage("/data/local/tmp/not_exist_offset.jpg", offsetMs);
+    EXPECT_NE(ret, E_OK);
+    EXPECT_EQ(offsetMs, 0.0);
+}
+
+HWTEST_F(MediaImageFrameWorkUtilsTest, GetCoverOffsetFromImage_directory_path_Test_001, TestSize.Level1)
+{
+    double offsetMs = 0.0;
+    auto ret = MediaImageFrameWorkUtils::GetCoverOffsetFromImage("/data/test", offsetMs);
+    EXPECT_NE(ret, E_OK);
+    EXPECT_EQ(offsetMs, 0.0);
+}
+
+HWTEST_F(MediaImageFrameWorkUtilsTest, GetCoverOffsetFromImage_no_tag_Test_001, TestSize.Level1)
+{
+    ASSERT_EQ(MediaPureFileUtils::IsFileExists(HDR_PICTURE_PATH), true);
+    double offsetMs = 0.0;
+    auto ret = MediaImageFrameWorkUtils::GetCoverOffsetFromImage(HDR_PICTURE_PATH, offsetMs);
+    EXPECT_NE(ret, E_OK);
+    EXPECT_EQ(offsetMs, 0.0);
+}
+
+HWTEST_F(MediaImageFrameWorkUtilsTest, ParseCoverOffsetValue_double_Test_001, TestSize.Level1)
+{
+    // image_framework 不填 type，取值只看 doubleArrayValue，负号必须保留
+    MetadataValue value;
+    value.doubleArrayValue = {-25.5};
+    double offsetMs = 0.0;
+    EXPECT_EQ(MediaImageFrameWorkUtils::ParseCoverOffsetValue(value, offsetMs), E_OK);
+    EXPECT_DOUBLE_EQ(offsetMs, -25.5);
+
+    value.doubleArrayValue = {-12.0, -13.0};
+    EXPECT_EQ(MediaImageFrameWorkUtils::ParseCoverOffsetValue(value, offsetMs), E_OK);
+    EXPECT_DOUBLE_EQ(offsetMs, -12.0);
+}
+
+HWTEST_F(MediaImageFrameWorkUtilsTest, ParseCoverOffsetValue_ignore_type_Test_001, TestSize.Level1)
+{
+    // type 恒为初始值 UNKNOWN 时，仍按 doubleArrayValue 取到值
+    MetadataValue value;
+    value.type = PropertyValueType::UNKNOWN;
+    value.doubleArrayValue = {-123.456};
+    double offsetMs = 0.0;
+    EXPECT_EQ(MediaImageFrameWorkUtils::ParseCoverOffsetValue(value, offsetMs), E_OK);
+    EXPECT_DOUBLE_EQ(offsetMs, -123.456);
+
+    // type 标为 STRING/DOUBLE 也不影响取值来源，仍以 doubleArrayValue 为准
+    value.type = PropertyValueType::STRING;
+    value.doubleArrayValue = {7.5};
+    EXPECT_EQ(MediaImageFrameWorkUtils::ParseCoverOffsetValue(value, offsetMs), E_OK);
+    EXPECT_DOUBLE_EQ(offsetMs, 7.5);
+}
+
+HWTEST_F(MediaImageFrameWorkUtilsTest, ParseCoverOffsetValue_invalid_double_Test_001, TestSize.Level1)
+{
+    // 首值为 NaN：有值但不可用，必须报错且不修改输出参数
+    MetadataValue value;
+    value.doubleArrayValue = {std::numeric_limits<double>::quiet_NaN()};
+    double offsetMs = 1.0;
+    EXPECT_EQ(MediaImageFrameWorkUtils::ParseCoverOffsetValue(value, offsetMs), E_INVALID_VALUES);
+    EXPECT_DOUBLE_EQ(offsetMs, 1.0);
+}
+
+HWTEST_F(MediaImageFrameWorkUtilsTest, ParseCoverOffsetValue_string_only_Test_001, TestSize.Level1)
+{
+    // 值不在 doubleArrayValue 时不取 stringValue，按无效值处理
+    MetadataValue value;
+    value.type = PropertyValueType::STRING;
+    value.stringValue = "-8.5";
+    double offsetMs = 3.0;
+    EXPECT_EQ(MediaImageFrameWorkUtils::ParseCoverOffsetValue(value, offsetMs), E_INVALID_VALUES);
+    EXPECT_DOUBLE_EQ(offsetMs, 3.0);
+}
+
+HWTEST_F(MediaImageFrameWorkUtilsTest, ParseCoverOffsetValue_no_value_Test_001, TestSize.Level1)
+{
+    // 只有 doubleArrayValue 承载 offset，其余字段都不取
+    MetadataValue value;
+    double offsetMs = 0.0;
+    value.type = PropertyValueType::INT;
+    value.intArrayValue = {10};
+    EXPECT_EQ(MediaImageFrameWorkUtils::ParseCoverOffsetValue(value, offsetMs), E_INVALID_VALUES);
+
+    value.type = PropertyValueType::UNKNOWN;
+    EXPECT_EQ(MediaImageFrameWorkUtils::ParseCoverOffsetValue(value, offsetMs), E_INVALID_VALUES);
+}
+
+HWTEST_F(MediaImageFrameWorkUtilsTest, ParseCoverOffsetValue_non_finite_Test_001, TestSize.Level1)
+{
+    MetadataValue value;
+    double offsetMs = 4.0;
+    value.doubleArrayValue = {std::numeric_limits<double>::infinity()};
+    EXPECT_EQ(MediaImageFrameWorkUtils::ParseCoverOffsetValue(value, offsetMs), E_INVALID_VALUES);
+    EXPECT_DOUBLE_EQ(offsetMs, 4.0);
+
+    value.doubleArrayValue = {-std::numeric_limits<double>::infinity()};
+    EXPECT_EQ(MediaImageFrameWorkUtils::ParseCoverOffsetValue(value, offsetMs), E_INVALID_VALUES);
+    EXPECT_DOUBLE_EQ(offsetMs, 4.0);
 }
 
 HWTEST_F(MediaImageFrameWorkUtilsTest, FlipAndRotatePixelMap_by_FlipAndRotateInfo_Test_001, TestSize.Level1)

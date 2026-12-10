@@ -71,10 +71,13 @@ NativeRdb::RdbPredicates CloudMediaDownloadDao::GetDownloadThmsConditions(const 
 
 int32_t CloudMediaDownloadDao::GetDownloadThmNum(const int32_t type, int32_t &totalNum)
 {
-    MEDIA_INFO_LOG("GetDownloadThmNum begin %{public}d", type);
+    MEDIA_INFO_LOG("GetDownloadThmNum begin %{public}d, scenetype is %{public}d", type,
+        CloudMediaContext::GetInstance().GetSceneType());
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_RDB_STORE_NULL, "Query Thumbs to Download Failed to get rdbStore.");
     NativeRdb::RdbPredicates predicates = this->GetDownloadThmsConditions(type);
+    predicates.EqualTo(PhotoColumn::PHOTO_IS_SHARED,
+        CloudMediaContext::GetInstance().GetSceneType());
     std::shared_ptr<NativeRdb::ResultSet> resultSet = rdbStore->Query(predicates, {"COUNT(1) AS count"});
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_RDB, "resultSet is null");
     bool isValid = resultSet->GoToFirstRow() == NativeRdb::E_OK;

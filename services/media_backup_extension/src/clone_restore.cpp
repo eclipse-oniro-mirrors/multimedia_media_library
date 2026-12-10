@@ -16,6 +16,7 @@
 #define MLOG_TAG "MediaLibraryCloneRestore"
 
 #include "clone_restore.h"
+#include <optional>
 #include <sys/stat.h>
 #include "backup_const_column.h"
 #include <functional>
@@ -2001,14 +2002,10 @@ int32_t CloneRestore::MergeDuplicateAsset(FileInfo &fileInfo)
     }
     RemoveMergedDentryForSamePhoto(fileInfo);
 
-    if (!fileInfo.hasMergedLcdThumbnail) {
-        MediaLibraryPhotoOperations::StoreThumbnailAndEditSize(
-            to_string(fileInfo.fileIdNew), fileInfo.cloudPath, EditAndAttachmentUpdateType::EDIT_ONLY);
-        return E_OK;
-    }
-    MediaLibraryPhotoOperations::StorePhotoExtInfo(
-        to_string(fileInfo.fileIdNew), fileInfo.cloudPath, fileInfo.lcdUsingStatusOld,
-        fileInfo.thumbAstcOld);
+    std::optional<int32_t> lcdUsingStatus = fileInfo.hasMergedLcdThumbnail ?
+        std::optional<int32_t>(fileInfo.lcdUsingStatusOld) : std::nullopt;
+    MediaLibraryPhotoOperations::StorePhotoExtInfo(to_string(fileInfo.fileIdNew),
+        fileInfo.cloudPath, lcdUsingStatus, fileInfo.thumbAstcOld);
     return E_OK;
 }
 
