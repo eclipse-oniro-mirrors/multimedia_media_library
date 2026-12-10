@@ -27,7 +27,7 @@ namespace OHOS::Media::AnalysisData {
 namespace {
 constexpr int32_t MEDIA_ANALYSIS_SERVICE_SAID = 101120;
 constexpr int32_t SUPPORTED_TOOL_TYPE_BEGIN = 0; //ANALYSIS_BASE_TOOL_TYPE
-constexpr int32_t SUPPORTED_TOOL_TYPE_END = 14; //AI_SEARCH_TOOL_TYPE
+constexpr int32_t SUPPORTED_TOOL_TYPE_END = 15; //PET_FACE_ORIENTATION_TOOL_TYPE
 constexpr size_t MAX_TOOL_PARAM_LENGTH = 16 * 1024; //16KB
 
 bool IsValidParam(const std::string &param)

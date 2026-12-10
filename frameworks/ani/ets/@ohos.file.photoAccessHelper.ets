@@ -226,7 +226,8 @@ export namespace photoAccessHelper {
     CLASSIFY_ALBUM_TOOL_TYPE = 11,
     SIMILARITY_CLEANING_TOOL_TYPE = 12,
     EDIT_RECOMMENDATION_TOOL_TYPE = 13,
-    AI_SEARCH_TOOL_TYPE = 14
+    AI_SEARCH_TOOL_TYPE = 14,
+    PET_FACE_ORIENTATION_TOOL_TYPE = 15
   }
 
   export interface AnalysisToolResult {
