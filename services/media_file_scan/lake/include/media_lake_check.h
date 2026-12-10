@@ -42,7 +42,8 @@ std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileI
     const std::vector<int64_t> &timePendings = {}, std::shared_ptr<NativeRdb::RdbStore> rdbStore = nullptr);
 void ResetLakeHideReservedPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore);
 void RepairHidePendingPhotos();
-std::vector<std::string> BuildUrisFromFileIds(const std::vector<int32_t> &fileIds);
+EXPORT void RepairLakePhotosForClone(std::shared_ptr<NativeRdb::RdbStore> rdbStore, bool needAlbumRefresh);
+std::vector<std::string> BuildUrisFromRecords(const std::vector<ConsistencyCheck::PhotoRecord> &records);
 }
 }
 #endif // MEDIA_LAKE_CHECK_H

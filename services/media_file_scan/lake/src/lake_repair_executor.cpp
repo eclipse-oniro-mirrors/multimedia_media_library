@@ -35,6 +35,19 @@
 
 namespace OHOS::Media {
 namespace {
+struct RepairContext {
+    struct Entry {
+        ConsistencyCheck::PhotoRecord record;
+        LakeRepairAction action;
+    };
+    std::vector<Entry> lakeEntries;       // NORMALIZE_TO_LAKE + DEDUP_KEEP_STORAGE
+    std::vector<Entry> dataHiddenEntries;  // hidden=1
+    std::vector<Entry> dataNoHiddenEntries; // hidden=0
+    int32_t repairedCount {0};
+    int32_t skippedCount {0};
+    int32_t failedCount {0};
+};
+
 static void AuditLakePhotoAction(const ConsistencyCheck::PhotoRecord &record, LakeRepairAction action)
 {
     static const std::unordered_map<LakeRepairAction, std::pair<std::string, std::string>> actionInfoMap = {
@@ -74,12 +87,10 @@ static bool IsStoragePathReferenced(std::shared_ptr<NativeRdb::RdbStore> rdbStor
 }
 
 // File-delete-first: delete temp + final redundant file before DB update.
-// Returns true if the record needs a DB update (action != NONE && != SKIP_MESSY).
 static bool DeleteFilesForRecord(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
     const ConsistencyCheck::PhotoRecord &record, LakeRepairAction action)
 {
     if (action == LakeRepairAction::DEDUP_KEEP_STORAGE) {
-        // Keep storage_path, delete data file
         if (MediaFileUtils::DeleteFileSafe(MediaPathUtils::GetTempFilePath(record.data)) == E_OK) {
             MEDIA_INFO_LOG("temp data file deleted, skip final path, id: %{public}d", record.fileId);
             return true;
@@ -88,7 +99,6 @@ static bool DeleteFilesForRecord(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
         return true;
     }
     if (action == LakeRepairAction::DEDUP_KEEP_DATA) {
-        // Keep data, delete storage_path file (with ref check)
         if (MediaFileUtils::DeleteFileSafe(MediaPathUtils::GetTempFilePath(record.storagePath)) == E_OK) {
             MEDIA_INFO_LOG("temp storagePath file deleted, skip final path, id: %{public}d", record.fileId);
             return true;
@@ -98,12 +108,11 @@ static bool DeleteFilesForRecord(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
         }
         return true;
     }
-    // NORMALIZE_TO_LAKE / NORMALIZE_TO_DATA: no file deletion
     return action != LakeRepairAction::NONE && action != LakeRepairAction::SKIP_MESSY;
 }
 
 static int32_t BatchUpdateGroup(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
-    const std::vector<int32_t> &fileIds, const NativeRdb::ValuesBucket &values)
+    const std::vector<int32_t> &fileIds, const NativeRdb::ValuesBucket &values, int32_t &changedRows)
 {
     CHECK_AND_RETURN_RET_LOG(!fileIds.empty(), E_OK, "empty fileIds");
     std::vector<std::string> fileIdStrs;
@@ -113,73 +122,110 @@ static int32_t BatchUpdateGroup(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
     }
     NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
     predicates.In(MediaColumn::MEDIA_ID, fileIdStrs);
-    int32_t changedRows = 0;
+    changedRows = 0;
     int32_t ret = rdbStore->Update(changedRows, values, predicates);
     MEDIA_INFO_LOG("BatchUpdateGroup: count=%{public}zu, changedRows=%{public}d, ret=%{public}d",
         fileIds.size(), changedRows, ret);
     return ret;
 }
 
-static int32_t BatchUpdateDb(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
-    const std::vector<int32_t> &lakeIds, const std::vector<int32_t> &dataHiddenIds,
-    const std::vector<int32_t> &dataNoHiddenIds)
+static NativeRdb::ValuesBucket BuildLakeValues(int64_t now)
 {
-    int64_t now = MediaFileUtils::UTCTimeMilliSeconds();
-    int32_t ret = rdbStore->BeginTransaction();
-    CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, ret, "BeginTransaction failed: %{public}d", ret);
-
-    auto rollback = [&]() {
-        MEDIA_ERR_LOG("BatchUpdateDb rolling back");
-        rdbStore->RollBackTransaction();
-    };
-
-    // Group L: NormalizeToLake (fst=3, hidden=0, hidden_time=0, date_trashed=0, pending=0)
-    if (!lakeIds.empty()) {
-        NativeRdb::ValuesBucket lakeValues;
-        lakeValues.PutInt(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE));
-        lakeValues.PutInt(MediaColumn::MEDIA_HIDDEN, 0);
-        lakeValues.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME, 0);
-        lakeValues.PutLong(MediaColumn::MEDIA_DATE_TRASHED, 0);
-        lakeValues.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
-        lakeValues.PutLong(PhotoColumn::PHOTO_CHANGE_TIME, now);
-        ret = BatchUpdateGroup(rdbStore, lakeIds, lakeValues);
-        if (ret != NativeRdb::E_OK) { rollback(); return ret; }
-    }
-
-    // Group D-hidden: hidden=1, only update fst + pending
-    if (!dataHiddenIds.empty()) {
-        NativeRdb::ValuesBucket dataHiddenValues;
-        dataHiddenValues.PutInt(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceType::MEDIA));
-        dataHiddenValues.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
-        dataHiddenValues.PutLong(PhotoColumn::PHOTO_CHANGE_TIME, now);
-        ret = BatchUpdateGroup(rdbStore, dataHiddenIds, dataHiddenValues);
-        if (ret != NativeRdb::E_OK) { rollback(); return ret; }
-    }
-
-    // Group D-no-hidden: hidden=0, set hidden=1, hidden_time=now
-    if (!dataNoHiddenIds.empty()) {
-        NativeRdb::ValuesBucket dataNoHiddenValues;
-        dataNoHiddenValues.PutInt(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceType::MEDIA));
-        dataNoHiddenValues.PutInt(MediaColumn::MEDIA_HIDDEN, 1);
-        dataNoHiddenValues.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME, now);
-        dataNoHiddenValues.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
-        dataNoHiddenValues.PutLong(PhotoColumn::PHOTO_CHANGE_TIME, now);
-        ret = BatchUpdateGroup(rdbStore, dataNoHiddenIds, dataNoHiddenValues);
-        if (ret != NativeRdb::E_OK) { rollback(); return ret; }
-    }
-
-    ret = rdbStore->Commit();
-    CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, ret, "Commit failed: %{public}d", ret);
-    return E_OK;
+    NativeRdb::ValuesBucket values;
+    values.PutInt(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE));
+    values.PutInt(MediaColumn::MEDIA_HIDDEN, 0);
+    values.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME, 0);
+    values.PutLong(MediaColumn::MEDIA_DATE_TRASHED, 0);
+    values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
+    values.PutLong(PhotoColumn::PHOTO_CHANGE_TIME, now);
+    return values;
 }
 
-static void SendNotifications(const std::vector<int32_t> &fileIds)
+static NativeRdb::ValuesBucket BuildDataHiddenValues(int64_t now)
+{
+    NativeRdb::ValuesBucket values;
+    values.PutInt(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceType::MEDIA));
+    values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
+    values.PutLong(PhotoColumn::PHOTO_CHANGE_TIME, now);
+    return values;
+}
+
+static NativeRdb::ValuesBucket BuildDataNoHiddenValues(int64_t now)
+{
+    NativeRdb::ValuesBucket values;
+    values.PutInt(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceType::MEDIA));
+    values.PutInt(MediaColumn::MEDIA_HIDDEN, 1);
+    values.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME, now);
+    values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
+    values.PutLong(PhotoColumn::PHOTO_CHANGE_TIME, now);
+    return values;
+}
+
+static void UpdateAndAudit(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
+    const std::vector<RepairContext::Entry> &entries, const NativeRdb::ValuesBucket &values)
+{
+    std::vector<int32_t> fileIds;
+    fileIds.reserve(entries.size());
+    for (const auto &entry : entries) {
+        fileIds.push_back(entry.record.fileId);
+    }
+    int32_t changedRows = 0;
+    int32_t ret = BatchUpdateGroup(rdbStore, fileIds, values, changedRows);
+    CHECK_AND_RETURN(ret == NativeRdb::E_OK && changedRows > 0);
+    for (const auto &entry : entries) {
+        AuditLakePhotoAction(entry.record, entry.action);
+    }
+}
+
+static void BatchUpdateDb(std::shared_ptr<NativeRdb::RdbStore> rdbStore, const RepairContext &context)
+{
+    CHECK_AND_RETURN(!context.lakeEntries.empty() || !context.dataHiddenEntries.empty() ||
+        !context.dataNoHiddenEntries.empty());
+    int64_t now = MediaFileUtils::UTCTimeMilliSeconds();
+    UpdateAndAudit(rdbStore, context.lakeEntries, BuildLakeValues(now));
+    UpdateAndAudit(rdbStore, context.dataHiddenEntries, BuildDataHiddenValues(now));
+    UpdateAndAudit(rdbStore, context.dataNoHiddenEntries, BuildDataNoHiddenValues(now));
+}
+
+static void SendNotifications(const std::vector<ConsistencyCheck::PhotoRecord> &records)
 {
     auto watch = MediaLibraryNotify::GetInstance();
     CHECK_AND_PRINT_LOG(watch != nullptr, "MediaLibraryNotify is nullptr");
-    for (auto fileId : fileIds) {
-        watch->Notify(PhotoColumn::PHOTO_URI_PREFIX + std::to_string(fileId), NotifyType::NOTIFY_UPDATE);
+    for (const auto &record : records) {
+        watch->Notify(PhotoColumn::PHOTO_URI_PREFIX + std::to_string(record.fileId), NotifyType::NOTIFY_UPDATE);
     }
+}
+
+// Phase 1: per-record — stat, decide, delete files (file-delete-first), classify into groups.
+static RepairContext ClassifyAndDeleteFiles(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
+    const std::vector<ConsistencyCheck::PhotoRecord> &records)
+{
+    RepairContext context;
+    for (const auto &record : records) {
+        bool isMovingPhoto = MovingPhotoFileUtils::IsMovingPhoto(record.subtype, record.effectMode,
+            record.originalSubType);
+        LakeFileStatus dataPathStatus = CheckPhotoFileStatus(record.data, record.size, isMovingPhoto);
+        LakeFileStatus storagePathStatus = CheckPhotoFileStatus(record.storagePath, record.size, false);
+        LakeRepairAction action = DecideLakeAction(dataPathStatus, storagePathStatus, record);
+
+        MEDIA_INFO_LOG("repair id: %{public}d, dataStatus: %{public}d, storageStatus: %{public}d, action: %{public}d",
+            record.fileId, static_cast<int32_t>(dataPathStatus), static_cast<int32_t>(storagePathStatus),
+            static_cast<int32_t>(action));
+
+        if (action == LakeRepairAction::SKIP_MESSY || action == LakeRepairAction::NONE) {
+            context.skippedCount++;
+            continue;
+        }
+
+        CHECK_AND_CONTINUE(DeleteFilesForRecord(rdbStore, record, action));
+
+        auto &target = (action == LakeRepairAction::NORMALIZE_TO_LAKE ||
+            action == LakeRepairAction::DEDUP_KEEP_STORAGE) ? context.lakeEntries :
+            (record.hidden == 1 ? context.dataHiddenEntries : context.dataNoHiddenEntries);
+        target.push_back({record, action});
+        context.repairedCount++;
+    }
+    return context;
 }
 } // namespace
 
@@ -189,75 +235,23 @@ RepairBatchResult LakeRepairExecutor::RepairBatch(std::shared_ptr<NativeRdb::Rdb
     RepairBatchResult result;
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, result, "rdbStore is nullptr");
 
-    std::vector<int32_t> lakeIds;        // NORMALIZE_TO_LAKE + DEDUP_KEEP_STORAGE
-    std::vector<int32_t> dataHiddenIds;  // NORMALIZE_TO_DATA + DEDUP_KEEP_DATA, hidden=1
-    std::vector<int32_t> dataNoHiddenIds; // NORMALIZE_TO_DATA + DEDUP_KEEP_DATA, hidden=0
+    auto context = ClassifyAndDeleteFiles(rdbStore, records);
+    BatchUpdateDb(rdbStore, context);
 
-    // Phase 1: per-record — stat, decide, delete files (file-delete-first), classify
-    for (const auto &record : records) {
-        bool isMovingPhoto = MovingPhotoFileUtils::IsMovingPhoto(record.subtype, record.effectMode,
-            record.originalSubType);
-        LakeFileStatus dataPathStatus = CheckPhotoFileStatus(record.data, record.size, isMovingPhoto);
-        LakeFileStatus storagePathStatus = CheckPhotoFileStatus(record.storagePath, record.size, false);
-        LakeRepairAction action = DecideLakeAction(dataPathStatus, storagePathStatus, record);
-
-        MEDIA_INFO_LOG("repair id: %{public}d, dataPathStatus: %{public}d, storagePathStatus: %{public}d, "
-            "action: %{public}d",
-            record.fileId, static_cast<int32_t>(dataPathStatus), static_cast<int32_t>(storagePathStatus),
-            static_cast<int32_t>(action));
-
-        if (action == LakeRepairAction::SKIP_MESSY) {
-            MEDIA_WARN_LOG("skip messy, id: %{public}d", record.fileId);
-            result.skippedCount++;
-            continue;
-        }
-        if (action == LakeRepairAction::NONE) {
-            result.skippedCount++;
-            continue;
-        }
-
-        // File-delete-first: delete files before DB update
-        bool needsDbUpdate = DeleteFilesForRecord(rdbStore, record, action);
-        if (!needsDbUpdate) {
-            result.failedCount++;
-            continue;
-        }
-
-        // Audit per record (after file delete, before DB update)
-        AuditLakePhotoAction(record, action);
-
-        // Classify into DB update group
-        if (action == LakeRepairAction::NORMALIZE_TO_LAKE || action == LakeRepairAction::DEDUP_KEEP_STORAGE) {
-            lakeIds.push_back(record.fileId);
-        } else {
-            // NORMALIZE_TO_DATA or DEDUP_KEEP_DATA: 2-case simplified logic
-            if (record.hidden == 1) {
-                dataHiddenIds.push_back(record.fileId);
-            } else {
-                dataNoHiddenIds.push_back(record.fileId);
-            }
-        }
-        result.repairedFileIds.push_back(record.fileId);
-        result.repairedCount++;
+    for (const auto &entry : context.lakeEntries) {
+        result.repairedRecords.push_back(entry.record);
     }
-
-    // Phase 2: batched DB update in one transaction (≤3 UPDATE statements)
-    if (!lakeIds.empty() || !dataHiddenIds.empty() || !dataNoHiddenIds.empty()) {
-        int32_t ret = BatchUpdateDb(rdbStore, lakeIds, dataHiddenIds, dataNoHiddenIds);
-        if (ret != E_OK) {
-            MEDIA_ERR_LOG("BatchUpdateDb failed: %{public}d, repairedCount: %{public}d", ret, result.repairedCount);
-            // DB update failed — file deletions are already done (idempotent on re-run)
-            // Records still have time_pending=-7, so re-run will find and re-decide
-            result.failedCount = result.repairedCount;
-            result.repairedCount = 0;
-            result.repairedFileIds.clear();
-            return result;
-        }
+    for (const auto &entry : context.dataHiddenEntries) {
+        result.repairedRecords.push_back(entry.record);
     }
-
-    // Phase 3: per-asset notifications (after DB commit)
-    if (notify && !result.repairedFileIds.empty()) {
-        SendNotifications(result.repairedFileIds);
+    for (const auto &entry : context.dataNoHiddenEntries) {
+        result.repairedRecords.push_back(entry.record);
+    }
+    result.repairedCount = context.repairedCount;
+    result.skippedCount = context.skippedCount;
+    result.failedCount = context.failedCount;
+    if (notify && !result.repairedRecords.empty()) {
+        SendNotifications(result.repairedRecords);
     }
 
     MEDIA_INFO_LOG("RepairBatch done: repaired=%{public}d, skipped=%{public}d, failed=%{public}d",

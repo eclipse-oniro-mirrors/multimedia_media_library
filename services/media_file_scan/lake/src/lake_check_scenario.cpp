@@ -73,7 +73,7 @@ int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, RunningStatus::NOT_STARTED, "rdbStore is nullptr");
     std::vector<ConsistencyCheck::PhotoRecord> photoRecords;
-    std::vector<int32_t> allRepairedFileIds;
+    std::vector<ConsistencyCheck::PhotoRecord> allRepairedRecords;
 
     do {
         photoRecords = GetLakePhotoRecords(context.progress.lastFileId, BATCH_SIZE);
@@ -81,16 +81,14 @@ int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
             "RunRepairPhoto interrupted, lastFileId: %{public}d", context.progress.lastFileId);
         auto result = repairExecutor_.RepairBatch(rdbStore, photoRecords, true);
         context.dfxCollector.OnPhotoUpdate(result.repairedCount);
-        allRepairedFileIds.insert(allRepairedFileIds.end(),
-            result.repairedFileIds.begin(), result.repairedFileIds.end());
-        if (!photoRecords.empty()) {
-            context.progress.lastFileId = photoRecords.back().fileId;
-        }
+        allRepairedRecords.insert(allRepairedRecords.end(),
+            result.repairedRecords.begin(), result.repairedRecords.end());
+        context.progress.lastFileId = !photoRecords.empty() ? photoRecords.back().fileId : context.progress.lastFileId;
     } while (!context.isInterrupted.load() && photoRecords.size() == BATCH_SIZE);
 
     // End-of-run full album refresh
-    if (!context.isInterrupted.load() && !allRepairedFileIds.empty()) {
-        auto uris = BuildUrisFromFileIds(allRepairedFileIds);
+    if (!context.isInterrupted.load() && !allRepairedRecords.empty()) {
+        auto uris = BuildUrisFromRecords(allRepairedRecords);
         MediaLibraryRdbUtils::UpdateAllAlbums(rdbStore, uris);
     }
 

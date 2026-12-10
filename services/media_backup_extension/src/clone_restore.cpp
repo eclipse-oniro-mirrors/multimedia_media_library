@@ -79,8 +79,6 @@
 #include "field_config/clone_field_registry.h"
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
 #include "media_lake_check.h"
-#include "lake_repair_executor.h"
-#include "medialibrary_rdb_utils.h"
 #endif
 
 using namespace std;
@@ -4959,26 +4957,7 @@ void CloneRestore::DoUpdateAllAlbums()
 void CloneRestore::PreprocessPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore, bool needAlbumRefresh)
 {
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
-    CHECK_AND_RETURN_LOG(rdbStore != nullptr, "rdbStore is nullptr");
-    LakeRepairExecutor executor;
-    constexpr int32_t BATCH_SIZE = 100;
-    int32_t lastFileId = 0;
-    std::vector<ConsistencyCheck::PhotoRecord> records;
-    std::vector<int32_t> allRepairedFileIds;
-    do {
-        records = GetLakePhotoRecords(lastFileId, BATCH_SIZE, {}, rdbStore);
-        auto result = executor.RepairBatch(rdbStore, records, false);
-        allRepairedFileIds.insert(allRepairedFileIds.end(),
-            result.repairedFileIds.begin(), result.repairedFileIds.end());
-        if (!records.empty()) {
-            lastFileId = records.back().fileId;
-        }
-    } while (records.size() == BATCH_SIZE);
-
-    if (needAlbumRefresh && !allRepairedFileIds.empty()) {
-        auto uris = BuildUrisFromFileIds(allRepairedFileIds);
-        MediaLibraryRdbUtils::UpdateAllAlbums(rdbStore, uris);
-    }
+    RepairLakePhotosForClone(rdbStore, needAlbumRefresh);
 #endif
 }
 } // namespace Media

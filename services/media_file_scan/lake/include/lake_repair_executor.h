@@ -32,7 +32,7 @@ class RdbStore;
 namespace Media {
 
 struct RepairBatchResult {
-    std::vector<int32_t> repairedFileIds;
+    std::vector<ConsistencyCheck::PhotoRecord> repairedRecords;
     int32_t repairedCount {0};
     int32_t skippedCount {0};
     int32_t failedCount {0};
