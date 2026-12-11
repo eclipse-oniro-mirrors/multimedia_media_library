@@ -41,6 +41,19 @@ using namespace std;
 
 namespace OHOS {
 namespace Media {
+namespace {
+constexpr int32_t JS_E_CLONE_NO_ENOUGH_SPACE = 23800205;
+}
+
+static void SaveCloneSceneErr(MediaLibraryAsyncContext *ctx, int32_t ret)
+{
+    ctx->SaveSceneErr(ret);
+    if (ret == E_SCENE_NO_ENOUGH_SPACE) {
+        NAPI_ERR_LOG("no enough space, throw business code %{public}d", JS_E_CLONE_NO_ENOUGH_SPACE);
+        ctx->error = JS_E_CLONE_NO_ENOUGH_SPACE;
+    }
+}
+
 static bool CheckPropertyListner(napi_env env, napi_value arg, const string &property, napi_value &listener)
 {
     bool present = false;
@@ -187,17 +200,17 @@ static void ExecuteCloneToAlbum(napi_env env, void *data)
     int32_t ret = IPC::UserDefineIPCClient().SetUserId(ctx->userId).Call(businessCode, reqBody);
     if (ret != E_OK) {
         NAPI_ERR_LOG("IPC call failed: %{public}d", ret);
-        ctx->SaveSceneErr(ret);
+        SaveCloneSceneErr(ctx, ret);
         return;
     }
 
     ret = ctx->cloneCtx.callback->WaitForCloneResult();
     if (ret != E_OK) {
         NAPI_ERR_LOG("wait for failed: %{public}d", ret);
-        ctx->SaveSceneErr(ret);
+        SaveCloneSceneErr(ctx, ret);
         return;
     }
-    ctx->SaveSceneErr(ctx->cloneCtx.callback->GetErrorCode());
+    SaveCloneSceneErr(ctx, ctx->cloneCtx.callback->GetErrorCode());
     NAPI_INFO_LOG("ExecuteCloneToAlbum end error:%{public}d", ctx->cloneCtx.callback->GetErrorCode());
 }
 
@@ -698,17 +711,17 @@ static void ExecuteCloneWithShareAlbum(napi_env env, void *data)
     int32_t ret = IPC::UserDefineIPCClient().SetUserId(ctx->userId).Call(businessCode, reqBody);
     if (ret != E_OK) {
         NAPI_ERR_LOG("IPC call failed: %{public}d", ret);
-        ctx->SaveSceneErr(ret);
+        SaveCloneSceneErr(ctx, ret);
         return;
     }
 
     ret = ctx->cloneCtx.callback->WaitForCloneResult();
     if (ret != E_OK) {
         NAPI_ERR_LOG("wait for failed: %{public}d", ret);
-        ctx->SaveSceneErr(ret);
+        SaveCloneSceneErr(ctx, ret);
         return;
     }
-    ctx->SaveSceneErr(ctx->cloneCtx.callback->GetErrorCode());
+    SaveCloneSceneErr(ctx, ctx->cloneCtx.callback->GetErrorCode());
     NAPI_INFO_LOG("ExecuteCloneWithShareAlbum end error:%{public}d", ctx->cloneCtx.callback->GetErrorCode());
 }
 
