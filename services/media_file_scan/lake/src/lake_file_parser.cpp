@@ -40,14 +40,14 @@ LakeFileParser::LakeFileParser(const std::string &path, ScanMode scanMode)
     : FileParser(path, FileSourceType::MEDIA_HO_LAKE, scanMode)
 {
     ParseFileInfo();
-    MEDIA_INFO_LOG("LakeFileParser: The info is %{public}s", PrintInfo(fileInfo_).c_str());
+    MEDIA_INFO_LOG("LakeFileParser: The info is %{private}s", PrintInfo(fileInfo_).c_str());
 }
 
 LakeFileParser::LakeFileParser(const MediaNotifyInfo &notifyInfo, ScanMode scanMode)
     : FileParser(notifyInfo, FileSourceType::MEDIA_HO_LAKE, scanMode)
 {
     ParseFileInfo();
-    MEDIA_INFO_LOG("LakeFileParser: The info is %{public}s", PrintInfo(fileInfo_).c_str());
+    MEDIA_INFO_LOG("LakeFileParser: The info is %{private}s", PrintInfo(fileInfo_).c_str());
 }
 // 返回当前数据是插入还是更新，还是不进行任何操作
 // 包含判定是否有重复文件，以及判断重复文件是否有变更

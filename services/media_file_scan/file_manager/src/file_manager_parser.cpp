@@ -46,14 +46,14 @@ FileManagerParser::FileManagerParser(const std::string &path, ScanMode scanMode)
     : FileParser(path, FileSourceType::FILE_MANAGER, scanMode)
 {
     ParseFileInfo();
-    MEDIA_INFO_LOG("FileManagerParser: The info is %{public}s", PrintInfo(fileInfo_).c_str());
+    MEDIA_INFO_LOG("FileManagerParser: The info is %{private}s", PrintInfo(fileInfo_).c_str());
 }
 
 FileManagerParser::FileManagerParser(const MediaNotifyInfo &notifyInfo, ScanMode scanMode)
     : FileParser(notifyInfo, FileSourceType::FILE_MANAGER, scanMode)
 {
     ParseFileInfo();
-    MEDIA_INFO_LOG("FileManagerParser: The info is %{public}s", PrintInfo(fileInfo_).c_str());
+    MEDIA_INFO_LOG("FileManagerParser: The info is %{private}s", PrintInfo(fileInfo_).c_str());
 }
 
 bool FileManagerParser::IsFileValidAsset()
