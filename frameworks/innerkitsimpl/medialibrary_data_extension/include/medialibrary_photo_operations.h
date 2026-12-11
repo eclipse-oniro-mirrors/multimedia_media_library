@@ -316,6 +316,9 @@ private:
         const std::string imageId, const int32_t fileId);
     static bool HandleScanFile(std::shared_ptr<Media::Picture> &resultPicture,
         const std::string &fileId);
+    static void CompensateToolMovingPhotoClose(const std::string &uriString,
+        const std::string &pendingStatus, const std::shared_ptr<FileAsset> &fileAsset,
+        const std::string &extraDataPath, int32_t movingPhotoVersion);
     static void HandleContainsAddResource(const std::string &fileId, const std::string containsAddResource);
 
 private:

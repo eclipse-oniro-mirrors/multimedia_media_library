@@ -1004,12 +1004,6 @@ static int32_t CompleteToolMovingPhotoClose(const shared_ptr<FileAsset> &complet
         completedAsset->GetPhotoSubType() == static_cast<int32_t>(PhotoSubType::MOVING_PHOTO), E_HAS_DB_ERROR,
         "Mediatool moving photo scan result invalid, fileId:%{public}d, requestedVersion:%{public}d",
         completedAsset == nullptr ? -1 : completedAsset->GetId(), movingPhotoVersion);
-    const string mimeType = completedAsset->GetMimeType();
-    const int32_t expectedVersion = mimeType == "image/jpeg" ? TOOL_MOVING_PHOTO_JPEG_VERSION :
-        ((mimeType == "image/heic" || mimeType == "image/heif") ? TOOL_MOVING_PHOTO_HEIF_VERSION : 0);
-    CHECK_AND_RETURN_RET_LOG(expectedVersion == movingPhotoVersion, E_INVALID_VALUES,
-        "Mediatool moving photo MIME/version mismatch, fileId:%{public}d, mime:%{public}s, version:%{public}d",
-        completedAsset->GetId(), mimeType.c_str(), movingPhotoVersion);
     uint32_t actualVersion = 0;
     int32_t errCode = MovingPhotoFileUtils::GetExtraDataVersion(extraDataPath, actualVersion);
     CHECK_AND_RETURN_RET_LOG(errCode == E_OK, errCode,
@@ -1031,6 +1025,19 @@ static int32_t CompleteToolMovingPhotoClose(const shared_ptr<FileAsset> &complet
     MEDIA_INFO_LOG("Mediatool moving photo complete, fileId:%{public}d, version:%{public}u",
         completedAsset->GetId(), actualVersion);
     return errCode;
+}
+
+void MediaLibraryPhotoOperations::CompensateToolMovingPhotoClose(const string &uriString,
+    const string &pendingStatus, const shared_ptr<FileAsset> &fileAsset,
+    const string &extraDataPath, int32_t movingPhotoVersion)
+{
+    auto completedAsset = GetFileAssetByUri(uriString, true, PHOTO_COLUMN_VECTOR, pendingStatus);
+    int32_t completeRet = CompleteToolMovingPhotoClose(completedAsset, extraDataPath,
+        movingPhotoVersion);
+    if (completeRet != E_OK) {
+        MEDIA_ERR_LOG("Mediatool moving photo version compensation failed, fileId:%{public}d, "
+            "ret:%{public}d", fileAsset->GetId(), completeRet);
+    }
 }
 
 int32_t MediaLibraryPhotoOperations::Close(MediaLibraryCommand &cmd)
@@ -1075,8 +1082,9 @@ int32_t MediaLibraryPhotoOperations::Close(MediaLibraryCommand &cmd)
         }
         return errCode;
     }
-    auto completedAsset = GetFileAssetByUri(uriString, true, PHOTO_COLUMN_VECTOR, pendingStatus);
-    return CompleteToolMovingPhotoClose(completedAsset, extraDataPath, movingPhotoVersion);
+    CompensateToolMovingPhotoClose(uriString, pendingStatus, fileAsset, extraDataPath,
+        movingPhotoVersion);
+    return errCode;
 }
 
 static inline void SetPhotoTypeByRelativePath(const string &relativePath, FileAsset &fileAsset)
