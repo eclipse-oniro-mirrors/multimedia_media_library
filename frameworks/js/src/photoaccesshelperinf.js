@@ -1209,7 +1209,7 @@ function setPickerOptionParams(params, option) {
   params.showDateOnScrollbar = option.showDateOnScrollbar;
   params.isSelectionNumberVisible = option.isSelectionNumberVisible;
   params.isSelectionOrderAdjustable = option.isSelectionOrderAdjustable;
-  params.sortType = option.SortType;
+  params.sortType = option.sortType;
 }
 
 function parsePhotoPickerSelectOption(args) {
