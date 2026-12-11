@@ -143,10 +143,12 @@ export namespace photoAccessHelper {
   native function getPhotoAccessHelperWithUserIdInner(context: Context, userId: int): PhotoAccessHelper | null;
 
   export function getPhotoAccessHelper(context: Context): PhotoAccessHelper | null {
+    g_PickerContext = context;
     return getPhotoAccessHelperInner(context);
   }
 
   export function getPhotoAccessHelper(context: Context, userId: int): PhotoAccessHelper | null {
+    g_PickerContext = context;
     return getPhotoAccessHelperWithUserIdInner(context, userId);
   }
 
@@ -1975,6 +1977,7 @@ export class ContextRecoveryInfo {
     CHANGE_TIME = 'change_time',
     COVER_URI_SOURCE = 'cover_uri_source',
     FILE_HIDDEN = 'file_hidden',
+    SHARE_ALBUM_OWNER = 'share_album_owner',
   }
 
   export enum HiddenPhotosDisplayMode {
@@ -3044,6 +3047,7 @@ export class ContextRecoveryInfo {
     getLivePhoto4dCapability(bundleName: string): Promise<LivePhoto4dCapability>;
     createAssetWithShortTermPermission(phCreationConfig: PhotoCreationConfig): Promise<string>;
     createAssetWithShortTermPermissionEx(creationSetting: CreationSetting): Promise<string>;
+    getPhotoPickerComponentDefaultAlbumName(): Promise<string>;
     showAssetsCreationDialog(srcFileUris: Array<string>,
       photoCreationConfigs: Array<PhotoCreationConfig>): Promise<Array<string>>;
     showAssetsCreationDialogEx(srcFileUris: Array<string>,
@@ -4302,10 +4306,36 @@ export class ContextRecoveryInfo {
 
     async getPickerAppInfo(): Promise<AppInfo | null> {
       let bundleInfo: bundleManager.BundleInfo | undefined = getBundleInfo();
-      if ((bundleInfo === undefined) || (bundleInfo === null) ||
-          (g_PickerContext === undefined) || (g_PickerContext === null) ||
-          (bundleInfo.appInfo === undefined) || (bundleInfo.hapModulesInfo === null) ||
-          (bundleInfo.hapModulesInfo === undefined) || (bundleInfo.hapModulesInfo === undefined)) {
+       if (bundleInfo === undefined) {
+        console.error('photoAccessHelper getPickerAppInfo guard: bundleInfo undefined.');
+        return null;
+      }
+      if (bundleInfo === null) {
+        console.error('photoAccessHelper getPickerAppInfo guard: bundleInfo null.');
+        return null;
+      }
+      if (g_PickerContext === undefined) {
+        console.error('photoAccessHelper getPickerAppInfo guard: g_PickerContext undefined.');
+        return null;
+      }
+      if (g_PickerContext === null) {
+        console.error('photoAccessHelper getPickerAppInfo guard: g_PickerContext null.');
+        return null;
+      }
+      if (bundleInfo.appInfo === undefined) {
+        console.error('photoAccessHelper getPickerAppInfo guard: bundleInfo.appInfo undefined.');
+        return null;
+      }
+      if (bundleInfo.appInfo === null) {
+        console.error('photoAccessHelper getPickerAppInfo guard: bundleInfo.appInfo null.');
+        return null;
+      }
+      if (bundleInfo.hapModulesInfo === undefined) {
+        console.error('photoAccessHelper getPickerAppInfo guard: bundleInfo.hapModulesInfo undefined.');
+        return null;
+      }
+      if (bundleInfo.hapModulesInfo === null) {
+        console.error('photoAccessHelper getPickerAppInfo guard: bundleInfo.hapModulesInfo null.');
         return null;
       }
       let bundleName = bundleInfo!.name;
@@ -4346,6 +4376,14 @@ export class ContextRecoveryInfo {
     }
 
     showAssetsCreationDialogResult(result: string, reject: RejectString, resolve: (v: string) => void): void {
+      const errSentinelPrefix: string = '__MEDIA_LIBRARY_ERROR__:';
+      if (result !== undefined && typeof result === 'string' && result.startsWith(errSentinelPrefix)) {
+        let codeStr: string = result.substring(errSentinelPrefix.length);
+        let errCode: int = Int.parseInt(codeStr, 10);
+        console.error('photoAccessHelper createAssetWithShortTermPermission failed, errCode: ' + codeStr + '.');
+        reject(businessError<string>(errCode, "medialibrary inner fail"));
+        return;
+      }
       if (result === undefined) {
         result = "";
       }
@@ -4354,6 +4392,15 @@ export class ContextRecoveryInfo {
 
     showAssetsCreationDialogArrayResult(result: Array<string>, reject: RejectString,
       resolve: (v: Array<string>) => void): void {
+      const errSentinelPrefix: string = '__MEDIA_LIBRARY_ERROR__:';
+      if (result !== undefined && result.length > 0 &&
+        typeof result[0] === 'string' && result[0].startsWith(errSentinelPrefix)) {
+        let codeStr: string = result[0].substring(errSentinelPrefix.length);
+        let errCode: int = Int.parseInt(codeStr, 10);
+        console.error('photoAccessHelper showAssetsCreationDialog failed, errCode: ' + codeStr + '.');
+        reject(businessError<string>(errCode, "medialibrary inner fail"));
+        return;
+      }
       if (result === undefined) {
         result = [];
       }
@@ -4400,7 +4447,13 @@ export class ContextRecoveryInfo {
     }
     return this.createAssetWithShortTermPermissionExecute(phCreationConfig);
   }
-
+  getPhotoPickerComponentDefaultAlbumName(): Promise<string> {
+    return new Promise<string>((resolve: (v: string) => void, reject: RejectString) => {
+      this.getPhotoPickerComponentDefaultAlbumNameInner(g_PickerContext!, (retVal: string) => {
+        this.showAssetsCreationDialogResult(retVal, reject, resolve);
+      });
+    });
+  }
   // Mirrors dynamic: createAssetWithShortTermPermissionEx is an alias of createAssetWithShortTermPermission.
   createAssetWithShortTermPermissionEx(creationSetting: CreationSetting): Promise<string> {
     let config: PhotoCreationConfig = {
@@ -5397,6 +5450,8 @@ export class ContextRecoveryInfo {
     native createAssetsHasPermissionInner(): Array<string>;
     native createAssetWithShortTermPermissionInner(context: Context, phCreationConfig: PhotoCreationConfig,
       appInfo: AppInfo, result: (retVal: string) => void): string;
+    native getPhotoPickerComponentDefaultAlbumNameInner(context: Context,
+      result: (retVal: string) => void): string;
     native showAssetsCreationDialogInner(context: Context, srcFileUris: Array<string>,
       photoCreationConfigs: Array<PhotoCreationConfig>, appInfo: AppInfo, isImageFullyDisplayed: boolean,
       result: (retVal: Array<string>) => void): Array<string>;
@@ -5521,7 +5576,6 @@ export class ContextRecoveryInfo {
     SELECT_MODE = 1,
     BROWSER_AND_SELECT_MODE = 2
   }
-
   export enum PickerColorMode {
     AUTO = 0,
     LIGHT = 1,
@@ -7416,7 +7470,7 @@ export class ContextRecoveryInfo {
     private native cancelDownloadCloudMediaInner(): void;
     private native retainCloudMediaAssetInner(retainType: CloudMediaRetainType): void;
     private native getCloudMediaAssetStatusInner(): CloudMediaAssetStatus;
-  }
+}
 
   export enum RankingMethod {
     RANDOM_VOTE

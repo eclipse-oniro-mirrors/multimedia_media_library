@@ -332,6 +332,8 @@ public:
     static ani_object CreateAssetsHasPermission(ani_env *env, ani_object object);
     static ani_object CreateAssetWithShortTermPermission(ani_env *env, ani_object object,
         ani_object context, ani_object photoCreationConfigs, ani_object appInfo, ani_fn_object result);
+    static ani_object GetPhotoPickerComponentDefaultAlbumName(ani_env *env, ani_object object,
+        ani_object context, ani_fn_object result);
     static ani_object ShowAssetsCreationDialog(ani_env *env, ani_object object,
         ani_object context, ani_object srcFileUris, ani_object photoCreationConfigs, ani_object appInfo,
         ani_boolean isImageFullyDisplayed, ani_fn_object result);
