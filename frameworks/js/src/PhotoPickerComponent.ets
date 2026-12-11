@@ -478,6 +478,7 @@ export struct PhotoPickerComponent {
             backgroundOpacity: this.pickerOptions?.backgroundOpacity,
             contextRecoveryInfo: this.pickerOptions?.contextRecoveryInfo,
             textColor: this.pickerOptions?.textColor,
+            sortType: this.pickerOptions?.sortType,
           }
         },
         {
@@ -1524,6 +1525,7 @@ export class UpdatablePickerConfigs {
   appAlbumFilters?: Array<string>;
   backgroundOpacity?: number;
   isDateGroupView?: boolean;
+  sortType?: photoAccessHelper.SortType;
 }
 
 export class GridPinchMode {

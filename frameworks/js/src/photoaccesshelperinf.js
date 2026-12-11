@@ -1209,6 +1209,7 @@ function setPickerOptionParams(params, option) {
   params.showDateOnScrollbar = option.showDateOnScrollbar;
   params.isSelectionNumberVisible = option.isSelectionNumberVisible;
   params.isSelectionOrderAdjustable = option.isSelectionOrderAdjustable;
+  params.sortType = option.SortType;
 }
 
 function parsePhotoPickerSelectOption(args) {
@@ -1694,4 +1695,5 @@ export default {
   ShareAlbumRiskStatus: photoAccessHelper.ShareAlbumRiskStatus,
   MemberInfo: photoAccessHelper.MemberInfo,
   ShareAlbumMemberInfo: photoAccessHelper.ShareAlbumMemberInfo,
+  SortType: photoAccessHelper.SortType,
 };
