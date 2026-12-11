@@ -6739,7 +6739,53 @@ export class ContextRecoveryInfo {
 
   export enum HighlightAlbumInfoType {
     COVER_INFO = 0,
-    PLAY_INFO
+    PLAY_INFO = 1,
+    ALBUM_INFO = 2
+  }
+
+  export type ValueType = int | long | double | string | boolean | Uint8Array | null;
+  export type ValuesBucket = Record<string, ValueType>;
+
+  export class ResultSet {
+    private static readonly cleaner = new FinalizationRegistry<long>((handle: long): void => {
+      ResultSet.releaseInner(handle);
+    });
+    columnCount: int;
+    rowCount: int;
+    rowIndex: int;
+    isAtLastRow: boolean;
+
+    private readonly nativeValue: long;
+
+    private constructor(handle: long, columnCount: int, rowCount: int, rowIndex: int, isAtLastRow: boolean) {
+      this.nativeValue = handle;
+      this.columnCount = columnCount;
+      this.rowCount = rowCount;
+      this.rowIndex = rowIndex;
+      this.isAtLastRow = isAtLastRow;
+      ResultSet.cleaner.register(this, handle);
+    }
+
+    native goToRow(position: int): boolean;
+    native goToFirstRow(): boolean;
+    native goToNextRow(): boolean;
+    native getValue(columnIndex: int): ValueType;
+    native getRow(): ValuesBucket;
+    native close(): void;
+
+    private static native releaseInner(handle: long): void;
+
+    private static wrapBlob(buffer: ArrayBuffer): Uint8Array {
+      return new Uint8Array(buffer);
+    }
+
+    private static createRow(): ValuesBucket {
+      return {};
+    }
+
+    private static setRowValue(row: ValuesBucket, key: string, value: ValueType): void {
+      row[key] = value;
+    }
   }
 
   export enum HighlightUserActionType {
@@ -6864,6 +6910,27 @@ export class ContextRecoveryInfo {
       });
     }
 
+    static getHighlightAlbumInfos(context: Context, type: HighlightAlbumInfoType,
+      uris: string[]): Promise<ResultSet> {
+      return new Promise<ResultSet>((resolve: (v: ResultSet) => void, reject: RejectString): void => {
+        let cb = (): ResultSet | MediaLibraryAniError => {
+          try {
+            return HighlightAlbum.getHighlightAlbumInfosInner(context, type, uris);
+          } catch (e) {
+            return e as MediaLibraryAniError;
+          }
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (ret instanceof MediaLibraryAniError) {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError<string>(err.code as int, err.message));
+          } else {
+            resolve(ret as ResultSet);
+          }
+        });
+      });
+    }
+
     static deleteHighlightAlbums(context: Context, albums: Array<Album>): Promise<int> {
       return new Promise<int>((resolve: (v: int) => void, reject: RejectString) : void => {
         let cb = (): int | MediaLibraryAniError => {
@@ -6896,6 +6963,8 @@ export class ContextRecoveryInfo {
     native setHighlightUserActionDataInner(type: HighlightUserActionType, actionData: int): void;
     native setSubTitleInner(subTitle: string): void;
     native static deleteHighlightAlbumsInner(context: Context, albums: Array<Album>): int;
+    native static getHighlightAlbumInfosInner(context: Context, type: HighlightAlbumInfoType,
+      uris: string[]): ResultSet;
   }
 
   export class AnalysisAlbum {

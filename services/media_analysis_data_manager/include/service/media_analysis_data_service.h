@@ -39,6 +39,7 @@
 #include "query_result_vo.h"
 #include "photo_album.h"
 #include "get_highlight_album_info_vo.h"
+#include "get_highlight_albums_vo.h"
 #include "set_highlight_user_action_data_dto.h"
 #include "change_request_dismiss_assets_dto.h"
 #include "change_request_merge_album_dto.h"
@@ -69,6 +70,7 @@ public:
     int32_t GetAnalysisProcess(GetAnalysisProcessReqBody &reqBody, QueryResultRespBody &respBody);
     int32_t GetFaceId(int32_t albumId, std::string& groupTag);
     int32_t GetHighlightAlbumInfo(GetHighlightAlbumReqBody &reqBody, QueryResultRespBody &respBody);
+    int32_t GetHighlightAlbumInfos(const GetHighlightAlbumsReqBody &reqBody, GetHighlightAlbumsRespBody &respBody);
     int32_t SetHighlightUserActionData(const SetHighlightUserActionDataDto& dto);
     int32_t SetSubtitle(const std::string& highlightAlbumId, const std::string& albumSubtitle);
     int32_t DeleteHighlightAlbums(const std::vector<std::string>& albumIds);

@@ -57,6 +57,7 @@
 #include "image_packer.h"
 #include "media_audio_column.h"
 #include "media_string_utils.h"
+#include "photo_album_column.h"
 #include "media_path_utils.h"
 #include "media_pure_file_utils.h"
 #include "moving_photo_file_utils.h"
@@ -1585,6 +1586,19 @@ std::string MediaFileUtils::StrCreateTimeByMilliseconds(const string &format, in
         MEDIA_ERR_LOG("Time value is negative: %{public}lld", static_cast<long long>(time));
     }
     return strTime;
+}
+
+bool MediaFileUtils::ParseHighlightAlbumUri(const std::string &uri, int32_t &albumId)
+{
+    const auto &prefix = PhotoAlbumColumns::ANALYSIS_ALBUM_URI_PREFIX;
+    if (!MediaStringUtils::StartsWith(uri, prefix)) {
+        return false;
+    }
+
+    const char *begin = uri.data() + prefix.size();
+    const char *end = uri.data() + uri.size();
+    auto [ptr, ec] = std::from_chars(begin, end, albumId);
+    return ec == std::errc{} && ptr == end && albumId > 0;
 }
 
 string MediaFileUtils::GetIdFromUri(const string &uri)

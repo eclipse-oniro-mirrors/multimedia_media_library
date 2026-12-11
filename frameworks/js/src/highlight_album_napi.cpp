@@ -16,6 +16,13 @@
 #define MLOG_TAG "HighlightAlbumNapi"
 
 #include "highlight_album_napi.h"
+
+#include "ability_context.h"
+#include "accesstoken_kit.h"
+#include "ipc_skeleton.h"
+#include "permission_utils.h"
+#include "photo_album_column.h"
+#include "result_set_napi.h"
 #include "medialibrary_client_errno.h"
 #include "medialibrary_tracer.h"
 #include "media_album_change_request_napi.h"
@@ -35,6 +42,7 @@
 #include "set_highlight_user_action_data_vo.h"
 #include "get_order_position_vo.h"
 #include "get_highlight_album_info_vo.h"
+#include "get_highlight_albums_vo.h"
 #include "get_relationship_vo.h"
 #include "query_result_vo.h"
 #include "photo_album_napi.h"
@@ -63,6 +71,7 @@ napi_value HighlightAlbumNapi::Init(napi_env env, napi_value exports)
         .constructor = Constructor,
         .props = {
             DECLARE_NAPI_FUNCTION("getHighlightAlbumInfo", JSGetHighlightAlbumInfo),
+            DECLARE_NAPI_STATIC_FUNCTION("getHighlightAlbumInfos", JSGetHighlightAlbumInfos),
             DECLARE_NAPI_FUNCTION("setHighlightUserActionData", JSSetHighlightUserActionData),
             DECLARE_NAPI_FUNCTION("getHighlightResource", JSGetHighlightResource),
             DECLARE_NAPI_FUNCTION("getOrderPosition", JSGetOrderPosition),
@@ -558,6 +567,155 @@ napi_value HighlightAlbumNapi::JSGetHighlightAlbumInfo(napi_env env, napi_callba
     asyncContext->resultNapiType = ResultNapiType::TYPE_PHOTOACCESS_HELPER;
     return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "JSGetHighlightAlbumInfo",
         JSGetHighlightAlbumInfoExecute, JSGetHighlightAlbumInfoCompleteCallback);
+}
+
+static bool ParseHighlightAlbumUris(napi_env env, napi_value arg, std::vector<int32_t> &albumIds)
+{
+    bool isArray = false;
+    uint32_t count = 0;
+    if (napi_is_array(env, arg, &isArray) != napi_ok || !isArray ||
+        napi_get_array_length(env, arg, &count) != napi_ok || count > MediaFileUtils::HIGHLIGHT_ALBUM_URI_MAX_COUNT) {
+        return false;
+    }
+
+    albumIds.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        napi_value item = nullptr;
+        napi_valuetype type = napi_undefined;
+        size_t length = 0;
+        if (napi_get_element(env, arg, i, &item) != napi_ok ||
+            napi_typeof(env, item, &type) != napi_ok || type != napi_string ||
+            napi_get_value_string_utf8(env, item, nullptr, 0, &length) != napi_ok) {
+            return false;
+        }
+
+        // Use the reported byte count so that an embedded NUL remains part of the URI.
+        std::string uri(length + 1, '\0');
+        int32_t albumId = 0;
+        if (napi_get_value_string_utf8(env, item, uri.data(), uri.size(), &length) != napi_ok) {
+            return false;
+        }
+        uri.resize(length);
+        if (!MediaFileUtils::ParseHighlightAlbumUri(uri, albumId)) {
+            return false;
+        }
+        albumIds.push_back(albumId);
+    }
+    return true;
+}
+
+static bool ParseHighlightAlbumInfosArgs(napi_env env, napi_callback_info info, std::vector<int32_t> &albumIds)
+{
+    napi_value args[ARGS_FOUR] = {};
+    size_t argc = ARGS_FOUR;
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != ARGS_THREE) {
+        return false;
+    }
+
+    double type = 0;
+    auto context = AbilityRuntime::GetStageModeContext(env, args[ARGS_ZERO]);
+    if (context == nullptr || AbilityRuntime::Context::ConvertTo<AbilityRuntime::AbilityContext>(context) == nullptr ||
+        napi_get_value_double(env, args[ARGS_ONE], &type) != napi_ok || type != COVER_INFO) {
+        return false;
+    }
+    return ParseHighlightAlbumUris(env, args[ARGS_TWO], albumIds);
+}
+
+static void ClearHighlightAlbumInfosException(napi_env env)
+{
+    bool pending = false;
+    if (napi_is_exception_pending(env, &pending) == napi_ok && pending) {
+        napi_value exception = nullptr;
+        napi_get_and_clear_last_exception(env, &exception);
+    }
+}
+
+static void RejectHighlightAlbumInfos(napi_env env, napi_deferred deferred, int32_t code)
+{
+    ClearHighlightAlbumInfosException(env);
+    napi_value error = nullptr;
+    MediaLibraryNapiUtils::CreateNapiErrorObject(env, error, code, jsErrMap.at(code), true);
+    if (error != nullptr) {
+        napi_reject_deferred(env, deferred, error);
+    }
+}
+
+static void ExecuteHighlightAlbumInfos(napi_env, void *data)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("JSGetHighlightAlbumInfosExecute");
+
+    auto *context = static_cast<HighlightAlbumInfosContext *>(data);
+    GetHighlightAlbumsReqBody reqBody;
+    reqBody.infoType = COVER_INFO;
+    reqBody.albumIds = context->albumIds;
+    GetHighlightAlbumsRespBody respBody;
+    uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::GET_HIGHLIGHT_ALBUM_INFOS);
+    int32_t ret = IPC::UserDefineIPCClient().Call(businessCode, reqBody, respBody);
+    context->error = respBody.CreateResultSet(ret, context->resultSet);
+    if (context->error != E_OK) {
+        NAPI_ERR_LOG("Failed to get highlight album infos, err: %{public}d", context->error);
+    }
+}
+
+static void CompleteHighlightAlbumInfos(napi_env env, napi_status status, void *data)
+{
+    std::unique_ptr<HighlightAlbumInfosContext> context(static_cast<HighlightAlbumInfosContext *>(data));
+    napi_delete_async_work(env, context->work);
+    if (status != napi_ok || context->error != E_OK) {
+        RejectHighlightAlbumInfos(env, context->deferred, status == napi_ok ? context->error : JS_E_INNER_FAIL);
+        return;
+    }
+
+    JSAsyncContextOutput output;
+    napi_value result = ResultSetNapi::CreateResultSetNapi(env, context->resultSet, output);
+    if (result == nullptr) {
+        RejectHighlightAlbumInfos(env, context->deferred, JS_E_INNER_FAIL);
+        return;
+    }
+    napi_resolve_deferred(env, context->deferred, result);
+}
+
+napi_value HighlightAlbumNapi::JSGetHighlightAlbumInfos(napi_env env, napi_callback_info info)
+{
+    if (!MediaLibraryNapiUtils::IsSystemApp()) {
+        NapiError::ThrowErrorWithIntCode(env, E_CHECK_SYSTEMAPP_FAIL);
+        return nullptr;
+    }
+
+    auto context = std::make_unique<HighlightAlbumInfosContext>();
+    if (!ParseHighlightAlbumInfosArgs(env, info, context->albumIds)) {
+        ClearHighlightAlbumInfosException(env);
+        NapiError::ThrowErrorWithIntCode(env, JS_E_PARAM_INVALID);
+        return nullptr;
+    }
+    if (Security::AccessToken::AccessTokenKit::VerifyAccessToken(IPCSkeleton::GetSelfTokenID(),
+        PERM_READ_IMAGEVIDEO) != Security::AccessToken::PermissionState::PERMISSION_GRANTED) {
+        NapiError::ThrowErrorWithIntCode(env, OHOS_PERMISSION_DENIED_CODE);
+        return nullptr;
+    }
+
+    napi_value resourceName = nullptr;
+    napi_value promise = nullptr;
+    if (napi_create_string_utf8(env, "GetHighlightAlbumInfos", NAPI_AUTO_LENGTH, &resourceName) != napi_ok ||
+        napi_create_promise(env, &context->deferred, &promise) != napi_ok) {
+        ClearHighlightAlbumInfosException(env);
+        NapiError::ThrowErrorWithIntCode(env, JS_E_INNER_FAIL);
+        return nullptr;
+    }
+    if (napi_create_async_work(env, nullptr, resourceName, ExecuteHighlightAlbumInfos, CompleteHighlightAlbumInfos,
+        context.get(), &context->work) != napi_ok) {
+        RejectHighlightAlbumInfos(env, context->deferred, JS_E_INNER_FAIL);
+        return promise;
+    }
+    if (napi_queue_async_work_with_qos(env, context->work, napi_qos_user_initiated) != napi_ok) {
+        napi_delete_async_work(env, context->work);
+        RejectHighlightAlbumInfos(env, context->deferred, JS_E_INNER_FAIL);
+        return promise;
+    }
+
+    context.release();
+    return promise;
 }
 
 napi_value HighlightAlbumNapi::JSSetHighlightUserActionData(napi_env env, napi_callback_info info)

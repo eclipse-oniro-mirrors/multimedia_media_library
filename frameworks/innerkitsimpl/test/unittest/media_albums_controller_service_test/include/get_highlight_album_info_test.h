@@ -16,7 +16,14 @@
 #ifndef GET_HIGHLIGHT_ALBUM_INFO_TEST
 #define GET_HIGHLIGHT_ALBUM_INFO_TEST
  
+#include <cstdint>
+#include <string>
+#include <vector>
+
 #include <gtest/gtest.h>
+
+#include "userfile_manager_types.h"
+#include "value_object.h"
  
 namespace OHOS {
 namespace Media {
@@ -26,6 +33,17 @@ public:
     static void TearDownTestCase(void);
     void SetUp();
     void TearDown();
+};
+class BatchHighlightAlbumInfosTest : public GetHightlightAlbumInfoTest {
+protected:
+    int32_t InsertAlbumWithCovers(PhotoAlbumSubType subtype, const NativeRdb::ValueObject &highlightStatus,
+        const std::vector<std::string> &ratios);
+    void TearDown() override;
+
+private:
+    static void DeleteTestRows(const std::string &table, const std::string &column, int32_t id);
+    std::vector<int32_t> albumIds_;
+    std::vector<int32_t> highlightIds_;
 };
 } // namespace Media
 } // namespace OHOS

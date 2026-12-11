@@ -50,6 +50,8 @@ private:
     static HighlightAlbumAni* Unwrap(ani_env *env, ani_object object);
 
     EXPORT static ani_string GetHighlightAlbumInfo(ani_env *env, ani_object object, ani_enum_item type);
+    static ani_object GetHighlightAlbumInfos(ani_env *env, ani_class cls, ani_object context,
+        ani_enum_item type, ani_object uris);
     EXPORT static ani_object GetHighlightResource(ani_env *env, ani_object object, ani_string resourceUri);
     EXPORT static ani_status SetHighlightUserActionData(ani_env *env, ani_object object, ani_enum_item type,
          ani_int actionDataAni);

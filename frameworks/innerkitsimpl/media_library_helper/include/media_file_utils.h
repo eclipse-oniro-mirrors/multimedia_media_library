@@ -163,6 +163,8 @@ public:
     EXPORT static int64_t UTCTimeMilliSeconds();
     EXPORT static int64_t UTCTimeNanoSeconds();
     EXPORT static std::string GetIdFromUri(const std::string &uri);
+    static constexpr uint32_t HIGHLIGHT_ALBUM_URI_MAX_COUNT = 100;
+    EXPORT static bool ParseHighlightAlbumUri(const std::string &uri, int32_t &albumId);
     EXPORT static std::string GetNetworkIdFromUri(const std::string &uri);
     EXPORT static std::string UpdatePath(const std::string &path, const std::string &uri);
     EXPORT static MediaType GetMediaType(const std::string &filePath);

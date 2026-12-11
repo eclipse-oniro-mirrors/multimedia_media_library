@@ -21,7 +21,9 @@
 #include "datashare_values_bucket.h"
 #include "fetch_result.h"
 #include "file_asset.h"
+#include "medialibrary_client_errno.h"
 #include "napi_error.h"
+#include "result_set.h"
 
 namespace OHOS {
 namespace Media {
@@ -45,6 +47,7 @@ private:
     EXPORT static void Destructor(napi_env env, void *nativeObject, void *finalizeHint);
 
     EXPORT static napi_value JSGetHighlightAlbumInfo(napi_env env, napi_callback_info info);
+    EXPORT static napi_value JSGetHighlightAlbumInfos(napi_env env, napi_callback_info info);
     EXPORT static napi_value JSSetHighlightUserActionData(napi_env env, napi_callback_info info);
     EXPORT static napi_value JSGetHighlightResource(napi_env env, napi_callback_info info);
     EXPORT static napi_value JSGetOrderPosition(napi_env env, napi_callback_info info);
@@ -93,6 +96,14 @@ struct HighlightAlbumNapiAsyncContext : public NapiError {
     napi_value napiArrayBuffer;
 
     HighlightAlbumNapi *objectInfo;
+};
+
+struct HighlightAlbumInfosContext {
+    std::vector<int32_t> albumIds;
+    std::shared_ptr<NativeRdb::ResultSet> resultSet;
+    napi_async_work work = nullptr;
+    napi_deferred deferred = nullptr;
+    int32_t error = JS_E_INNER_FAIL;
 };
 } // namespace Media
 } // namespace OHOS

@@ -144,6 +144,7 @@ const std::vector<MediaLibraryBusinessCode> BUSINESS_CODE_LIST = {
     MediaLibraryBusinessCode::GET_FACE_ID,
     MediaLibraryBusinessCode::GET_PHOTO_INDEX,
     MediaLibraryBusinessCode::GET_HIGHLIGHT_ALBUM_INFO,
+    MediaLibraryBusinessCode::GET_HIGHLIGHT_ALBUM_INFOS,
     MediaLibraryBusinessCode::PAH_GET_PHOTO_ALBUMS,
     MediaLibraryBusinessCode::PAH_GET_PHOTO_ALBUM_ORDER,
     MediaLibraryBusinessCode::PAH_SET_PHOTO_ALBUM_ORDER,

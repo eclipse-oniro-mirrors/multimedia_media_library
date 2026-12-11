@@ -48,6 +48,7 @@
 #include "media_file_utils.h"
 #include "delete_highlight_albums_vo.h"
 #include "parameter_utils.h"
+#include "get_highlight_albums_vo.h"
 #include "change_request_set_is_me_vo.h"
 #include "change_request_set_display_level_vo.h"
 #include "change_request_dismiss_assets_vo.h"
@@ -391,6 +392,33 @@ int32_t MediaAnalysisDataControllerService::GetHighlightAlbumInfo(MessageParcel 
     QueryResultRespBody respBody;
     ret = MediaAnalysisDataService::GetInstance().GetHighlightAlbumInfo(reqBody, respBody);
     return IPC::UserDefineIPC().WriteResponseBody(reply, respBody, ret);
+}
+
+int32_t MediaAnalysisDataControllerService::GetHighlightAlbumInfos(MessageParcel &data, MessageParcel &reply)
+{
+    GetHighlightAlbumsReqBody request;
+    IPC::UserDefineIPC ipc;
+    if (ipc.ReadRequestBody(data, request) != E_OK) {
+        return ipc.WriteResponseBody(reply, E_INVALID_PARAM);
+    }
+
+    GetHighlightAlbumsRespBody response;
+    const int32_t status = MediaAnalysisDataService::GetInstance().GetHighlightAlbumInfos(request, response);
+    if (status != E_OK) {
+        return ipc.WriteResponseBody(reply, status);
+    }
+
+    IPC::MediaRespVo<IPC::MediaEmptyObjVo> header;
+    header.SetErrCode(E_OK);
+    header.SetSuccess(true);
+    const auto writePosition = reply.GetWritePosition();
+    if (!header.Marshalling(reply) || !response.Marshalling(reply)) {
+        if (!reply.RewindWrite(writePosition)) {
+            return E_RDB;
+        }
+        return ipc.WriteResponseBody(reply, E_RDB);
+    }
+    return E_OK;
 }
 
 int32_t MediaAnalysisDataControllerService::SetHighlightUserActionData(MessageParcel &data, MessageParcel &reply)
