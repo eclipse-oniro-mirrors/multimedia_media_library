@@ -26,6 +26,7 @@
 #include "media_thumbnail_acl_task.h"
 #include "media_live_photo_4d_status_task.h"
 #include "media_music_master_mode_task.h"
+#include "media_xt_style_template_task.h"
 #ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
 #include "media_critical_label_task.h"
 #endif
@@ -43,8 +44,12 @@
 #include "dirty_file_report_task.h"
 #include "media_file_manager_offline_cleanup_task.h"
 #include "media_migrate_live_photo_4d_pair_task.h"
+#include "media_moving_photo_dirty_data_correct_task.h"
 #include "media_reverse_clone_marker_aging_task.h"
 #include "media_fix_duplicate_unique_id_task.h"
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+#include "media_lake_size_repair_task.h"
+#endif
 
 namespace OHOS::Media::Background {
 MediaBackgroundTaskFactory::MediaBackgroundTaskFactory()
@@ -56,6 +61,7 @@ MediaBackgroundTaskFactory::MediaBackgroundTaskFactory()
         std::make_shared<MediaFileManagerTempFileAgingTask>(),
         std::make_shared<MediaVideoModeTask>(),
         std::make_shared<MediaMusicMasterModeTask>(),
+        std::make_shared<MediaXtStyleTemplateTask>(),
         std::make_shared<MediaClearInvalidUserCommentTask>(),
         std::make_shared<MediaDeletedFileTask>(),
         std::make_shared<MediaThumbnailAclTask>(),
@@ -77,6 +83,10 @@ MediaBackgroundTaskFactory::MediaBackgroundTaskFactory()
         std::make_shared<MediaFileManagerOfflineCleanupTask>(),
         std::make_shared<MediaMigrateLivePhoto4dPairTask>(),
         std::make_shared<MediaFixDuplicateUniqueIdTask>(),
+        std::make_shared<MediaMovingPhotoDirtyDataCorrectTask>(),
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+        std::make_shared<MediaLakeSizeRepairTask>(),
+#endif
     };
 }
 

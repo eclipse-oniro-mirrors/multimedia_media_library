@@ -18,10 +18,13 @@
 
 #include <vector>
 #include <mutex>
+#include <string>
+#include <unordered_map>
 
 #include "media_assets_dao.h"
 #include "cloud_media_define.h"
 #include "cloud_sync_manager.h"
+#include "asset_uri_result_vo.h"
 
 namespace OHOS::Media::Common {
 using namespace OHOS::Media::ORM;
@@ -39,13 +42,17 @@ public: // constructors
 
 public:
     int32_t DeleteLocalAssets(const std::vector<std::string> &fileIds);
+    int32_t DeleteLocalAssetsAndGetUris(const std::vector<std::string> &fileIds,
+        std::vector<AssetUriResult> &results);
     int32_t DeleteCloudAssets(const std::vector<std::string> &fileIds);
     int32_t DeleteCloudAssetSingle(const PhotosPo &photoInfo, std::optional<PhotosPo> &targetPhotoInfoOp,
         std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh);
 
 private:
-    int32_t BatchCopyAndMoveLocalAssetToTrash(
-        const std::vector<PhotosPo> &photosList, std::vector<std::string> &targetFileIds);
+    int32_t DeleteLocalAssetsInternal(const std::vector<std::string> &fileIds,
+        std::unordered_map<std::string, std::string> &targetUriMap);
+    int32_t BatchCopyAndMoveLocalAssetToTrash(const std::vector<PhotosPo> &photosList,
+        std::vector<std::string> &targetFileIds, std::unordered_map<std::string, std::string> &targetUriMap);
     int32_t BatchCopyAndMoveCloudAssetToTrash(
         const std::vector<PhotosPo> &photoInfoList, std::vector<std::string> &targetFileIds);
     int32_t CopyAndMoveLocalAssetToTrash(const PhotosPo &photoInfo, std::optional<PhotosPo> &targetPhotoInfoOp,
@@ -70,6 +77,7 @@ private:
     int32_t MoveLocalAssetFile(const PhotosPo &photoInfo, const PhotosPo &targetPhotoInfo);
     int32_t CreateCloudTrashedPhotosPo(const PhotosPo &photoInfo, PhotosPo &targetPhotoInfo);
     int32_t CreateCloudAssetThumbnail(const PhotosPo &photoInfo, const PhotosPo &targetPhotoInfo);
+    int32_t CreateCloudAssetEditData(const PhotosPo &photoInfo, const PhotosPo &targetPhotoInfo);
     int32_t CreateCloudAssetWithDentryFile(const PhotosPo &photoInfo, PhotosPo &targetPhotoInfo,
         std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh);
     int32_t ResetPhotosToLocalOnly(
@@ -130,6 +138,7 @@ private:
     int32_t ResetUniqueId(PhotosPo &photoInfo);
     int32_t ResetTransCode(PhotosPo &photoInfo);
     int32_t ResetStoragePath(PhotosPo &photoInfo);
+    int32_t ResetLocalAssetSize(PhotosPo &photoInfo);
 
 private:
     MediaAssetsDao mediaAssetsDao_;

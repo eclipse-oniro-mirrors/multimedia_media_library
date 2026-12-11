@@ -16,6 +16,7 @@
 #define MLOG_TAG "BackupCloneTest"
 
 #include "medialibrary_backup_clone_test.h"
+#include "media_pure_file_utils.h"
 
 #define private public
 #define protected public
@@ -50,6 +51,7 @@
 #undef private
 #include <fstream>
 #include <random>
+#include <algorithm>
 #include "parameters.h"
 #include "media_config_info_column.h"
 #include "values_bucket.h"
@@ -309,13 +311,13 @@ void PrepareFileInfos(const string &tableName, vector<FileInfo> &fileInfos)
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_restore_audio_test_002, TestSize.Level2)
 {
     MEDIA_INFO_LOG("medialibrary_backup_clone_restore_audio_test_002 start");
-    int32_t count = 3;
     CloneSource cloneSource;
     vector<string> tableList = { AudioColumn::AUDIOS_TABLE };
     Init(cloneSource, TEST_BACKUP_DB_PATH, tableList);
     restoreService->mediaRdb_ = cloneSource.cloneStorePtr_;
     restoreService->CheckTableColumnStatus(restoreService->mediaRdb_, CLONE_TABLE_LISTS_AUDIO);
-    EXPECT_EQ(count, EXPECTED_AUDIO_COUNT);
+    EXPECT_EQ(restoreService->tableColumnStatusMap_.count(AudioColumn::AUDIOS_TABLE), 1);
+    EXPECT_TRUE(restoreService->tableColumnStatusMap_[AudioColumn::AUDIOS_TABLE]);
     ClearCloneSource(cloneSource, TEST_BACKUP_DB_PATH);
 }
 
@@ -334,7 +336,10 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_restore_audio_te
     Init(cloneSource, TEST_BACKUP_DB_PATH, tableList);
     restoreService->mediaRdb_ = cloneSource.cloneStorePtr_;
     restoreService->CheckTableColumnStatus(restoreService->mediaRdb_, CLONE_TABLE_LISTS_AUDIO);
-    EXPECT_EQ(count, EXPECTED_AUDIO_COUNT);
+    EXPECT_EQ(restoreService->tableColumnStatusMap_.count(AudioColumn::AUDIOS_TABLE), 1);
+    EXPECT_TRUE(restoreService->tableColumnStatusMap_[AudioColumn::AUDIOS_TABLE]);
+    int32_t audioCountAfter = GetCountByWhereClause(AudioColumn::AUDIOS_TABLE, g_rdbStore->GetRaw());
+    EXPECT_EQ(audioCountAfter, audioCountBefore);
     ClearCloneSource(cloneSource, TEST_BACKUP_DB_PATH);
 }
 
@@ -454,7 +459,8 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_base_set_error_code_00
     restoreService->SetErrorCode(RestoreError::INIT_FAILED);
     MEDIA_INFO_LOG("Get errorCode: %{public}d, errorInfo: %{public}s", restoreService->errorCode_,
         restoreService->errorInfo_.c_str());
-    EXPECT_GT(restoreService->errorInfo_.size(), 0);
+    EXPECT_EQ(restoreService->errorCode_; static_cast<int32_t>(RestoreError::INIT_FAILED));
+    EXPECT_EQ(restoreService->errorInfo_, "RESTORE_INIT_FAILED");
 }
 
 /*
@@ -487,10 +493,12 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_base_update_failed_fil
     restoreService->UpdateFailedFiles(static_cast<int32_t>(MediaType::MEDIA_TYPE_AUDIO), fileInfo,
         RestoreError::PATH_INVALID);
     MEDIA_INFO_LOG("Get failedFilesMap size: %{public}zu", restoreService->failedFilesMap_.size());
-    EXPECT_GT(restoreService->failedFilesMap_.size(), 0);
-    EXPECT_GT(restoreService->failedFilesMap_.count(STAT_TYPE_PHOTO), 0);
-    EXPECT_GT(restoreService->failedFilesMap_.count(STAT_TYPE_VIDEO), 0);
-    EXPECT_GT(restoreService->failedFilesMap_.count(STAT_TYPE_AUDIO), 0);
+    EXPECT_EQ(restoreService->failedFilesMap_.size(), 3);
+    EXPECT_EQ(restoreService->failedFilesMap_.count(STAT_TYPE_PHOTO), 1);
+    EXPECT_EQ(restoreService->failedFilesMap_.count(STAT_TYPE_VIDEO), 1);
+    EXPECT_EQ(restoreService->failedFilesMap_.count(STAT_TYPE_AUDIO), 1);
+    EXPECT_EQ(restoreService->errorCode_, static_cast<int32_t>(RestoreError::PATH_INVALID));
+    EXPECT_EQ(restoreService->errorCode_, "DEVICE_PATH_INVALID");
 }
 
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_get_backup_info_001, TestSize.Level2)
@@ -515,7 +523,9 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_file_get_failed_files_
     };
     string failedFilesStr = BackupFileUtils::GetFailedFilesStr(CLONE_RESTORE_ID, failedFiles, MAX_FAILED_FILES_LIMIT);
     MEDIA_INFO_LOG("Get failedFilesStr: %{public}s", failedFilesStr.c_str());
-    EXPECT_GT(failedFilesStr.size(), 0);
+    EXPECT_EQ(failedFilesStr.front(), '[');
+    EXPECT_EQ(failedFilesStr.back(), ']');
+    EXPECT_EQ(std::count(failedFilesStr.begin(), failedFilesStr.end(), '/'), 3);
 }
 
 /**
@@ -689,7 +699,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_GetCloneD
     unique_ptr<OthersCloneRestore> othersClone = std::make_unique<OthersCloneRestore>(I_PHONE_CLONE_RESTORE,
         "", "{\"type\":\"unicast\",\"details\":[{\"type\":\"iosDeviceType\",\"detail\":\"test\"}]}");
 
-    MediaFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
+    MediaPureFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
     std::string path = CONFIG_DB_DIRECTORY + "/photo_MediaInfo.db";
     NativeRdb::RdbStoreConfig config(path);
     CloneOpenCall helper;
@@ -713,7 +723,9 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_Init_001,
 
     unique_ptr<OthersCloneRestore> othersClone = std::make_unique<OthersCloneRestore>(I_PHONE_CLONE_RESTORE,
         "", "{\"type\":\"unicast\",\"details\":[{\"type\":\"iosDeviceType\",\"detail\":\"test\"}]}");
-    EXPECT_NE(othersClone->Init("/data/photo", "/data/test", true), E_OK);
+        EXPECT_EQ(othersClone->mediaLibraryRdb_, nullptr);
+        EXPECT_EQ(othersClone->Init("/data/photo", "/data/test", true), E_FAIL);
+        EXPECT_EQ(othersClone->errorCode_, 0);
 }
 
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_Init_002, TestSize.Level2)
@@ -722,7 +734,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_Init_002,
     unique_ptr<OthersCloneRestore> othersClone = std::make_unique<OthersCloneRestore>(I_PHONE_CLONE_RESTORE,
         "", "{\"type\":\"unicast\",\"details\":[{\"type\":\"iosDeviceType\",\"detail\":\"test\"}]}");
 
-    MediaFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
+    MediaPureFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
     std::string path = CONFIG_DB_DIRECTORY + "/photo_MediaInfo.db";
     NativeRdb::RdbStoreConfig config(path);
     CloneOpenCall helper;
@@ -731,7 +743,8 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_Init_002,
     shared_ptr<NativeRdb::RdbStore> store = NativeRdb::RdbHelper::GetRdbStore(config, 1, helper, errCode);
     ASSERT_NE(store, nullptr);
     othersClone->mediaLibraryRdb_ = store;
-    EXPECT_NE(othersClone->Init("/data/photo", "/data/test", true), E_OK);
+    EXPECT_TRUE(othersClone->backupRestoreDir_.empty());
+    EXPECT_EQ(othersClone->Init("/data/photo", "/data/test", true), ERR_NOT_ACCESSIBLE);
 }
 
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_Init_003, TestSize.Level2)
@@ -740,7 +753,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_Init_003,
     unique_ptr<OthersCloneRestore> othersClone = std::make_unique<OthersCloneRestore>(I_PHONE_CLONE_RESTORE,
         "", "{\"type\":\"unicast\",\"details\":[{\"type\":\"iosDeviceType\",\"detail\":\"test\"}]}");
 
-    MediaFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
+    MediaPureFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
     std::string path = CONFIG_DB_DIRECTORY + "/photo_MediaInfo.db";
     NativeRdb::RdbStoreConfig config(path);
     CloneOpenCall helper;
@@ -1203,9 +1216,17 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_RestoreAl
     unique_ptr<OthersCloneRestore> othersClone = std::make_unique<OthersCloneRestore>(I_PHONE_CLONE_RESTORE,
         "", "{\"type\":\"unicast\",\"details\":[{\"type\":\"iosDeviceType\",\"detail\":\"test\"}]}");
 
+    EXPECT_EQ(othersClone->mediaLibraryRdb_, nullptr);
+    FileInfo fileInfo;
+    fileInfo.filePath = "test_DYNAMIC.MOV";
+    EXPECT_EQ(fileInfo.otherSubtype, 0);
+    EXPECT_TRUE(fileInfo.lPath.empty());
     std::vector<FileInfo> fileInfos;
+    fileInfos.push_back(fileInfo);
     othersClone->RestoreAlbum(fileInfos);
-    EXPECT_TRUE(othersClone->photoAlbumDao_.mediaLibraryRdb_ == nullptr);
+    ASSERT_EQ(fileInfos.size(), 1);
+    EXPECT_EQ(fileInfos[0].otherSubtype, 13);
+    EXPECT_TRUE(fileInfos[0].lPath.empty());
 }
 
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_RestoreAlbum_002, TestSize.Level2)
@@ -1215,11 +1236,15 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_RestoreAl
     unique_ptr<OthersCloneRestore> othersClone = std::make_unique<OthersCloneRestore>(OTHERS_PHONE_CLONE_RESTORE,
         "", "{\"type\":\"unicast\",\"details\":[{\"type\":\"iosDeviceType\",\"detail\":\"test\"}]}");
 
+    EXPECT_EQ(othersClone->mediaLibraryRdb_, nullptr);
     FileInfo fileInfo;
+    EXPECT_TRUE(fileInfos.filePath.empty());
+    EXPECT_TRUE(fileInfos.lPath.empty());
     std::vector<FileInfo> fileInfos;
     fileInfos.push_back(fileInfo);
     othersClone->RestoreAlbum(fileInfos);
-    EXPECT_TRUE(othersClone->photoAlbumDao_.mediaLibraryRdb_ == nullptr);
+    ASSERT_EQ(fileInfos.size(), 1);
+    EXPECT_EQ(fileInfos[0].lPath, FILE_SEPARATOR);
 }
 
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_HasSameFileForDualClone_001, TestSize.Level2)
@@ -1228,7 +1253,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_HasSameFi
     unique_ptr<OthersCloneRestore> othersClone = std::make_unique<OthersCloneRestore>(OTHERS_PHONE_CLONE_RESTORE,
         "", "{\"type\":\"unicast\",\"details\":[{\"type\":\"iosDeviceType\",\"detail\":\"test\"}]}");
     FileInfo fileInfo;
-    MediaFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
+    MediaPureFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
     std::string path = CONFIG_DB_DIRECTORY + "/photo_MediaInfo.db";
     NativeRdb::RdbStoreConfig config(path);
     CloneOpenCall helper;
@@ -1250,7 +1275,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_HasSameFi
     fileInfo.displayName = "test.jpg";
     fileInfo.fileSize = 100;
 
-    MediaFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
+    MediaPureFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
     std::string path = CONFIG_DB_DIRECTORY + "/photo_MediaInfo.db";
     NativeRdb::RdbStoreConfig config(path);
     CloneOpenCall helper;
@@ -1385,7 +1410,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_HandleSel
     unique_ptr<OthersCloneRestore> othersClone = std::make_unique<OthersCloneRestore>(I_PHONE_CLONE_RESTORE,
         "", "{\"type\":\"unicast\",\"details\":[{\"type\":\"iosDeviceType\",\"detail\":\"test\"}]}");
 
-    MediaFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
+    MediaPureFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
     std::string path = CONFIG_DB_DIRECTORY + "/photo_MediaInfo.db";
     NativeRdb::RdbStoreConfig config(path);
     CloneOpenCall helper;
@@ -1407,7 +1432,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_HandleSel
     unique_ptr<OthersCloneRestore> othersClone = std::make_unique<OthersCloneRestore>(I_PHONE_CLONE_RESTORE,
         "", "{\"type\":\"unicast\",\"details\":[{\"type\":\"iosDeviceType\",\"detail\":\"test\"}]}");
 
-    MediaFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
+    MediaPureFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
     std::string path = CONFIG_DB_DIRECTORY + "/photo_MediaInfo.db";
     NativeRdb::RdbStoreConfig config(path);
     CloneOpenCall helper;
@@ -1437,7 +1462,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_HandleSel
     unique_ptr<OthersCloneRestore> othersClone = std::make_unique<OthersCloneRestore>(OTHERS_PHONE_CLONE_RESTORE,
         "", "{\"type\":\"unicast\",\"details\":[{\"type\":\"iosDeviceType\",\"detail\":\"test\"}]}");
 
-    MediaFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
+    MediaPureFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
     std::string path = CONFIG_DB_DIRECTORY + "/photo_MediaInfo.db";
     NativeRdb::RdbStoreConfig config(path);
     CloneOpenCall helper;
@@ -1498,8 +1523,11 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_service_start_backup_0
     EXPECT_TRUE(OHOS::system::SetParameter(CLOUDSYNC_SWITCH_STATUS_KEY, std::to_string(DEFAULT_TIME_STAMP)));
     instance.restoreService_ = nullptr;
     instance.StartBackup(UPGRADE_RESTORE_ID, EMPTY_STR, EMPTY_STR);
+    EXPECT_EQ(instance.restoreService_, nullptr);
     instance.restoreService_ = nullptr;
     instance.StartBackup(CLONE_RESTORE_ID, EMPTY_STR, EMPTY_STR);
+    EXPECT_NE(instance.restoreService_, nullptr);
+    instance.restoreService_ = nullptr;
 }
 
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_service_start_backup_ex_001, TestSize.Level2)
@@ -1511,10 +1539,14 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_service_start_backup_e
     std::string backupExResult = EMPTY_STR;
     instance.restoreService_ = nullptr;
     instance.StartBackupEx(UPGRADE_RESTORE_ID, EMPTY_STR, EMPTY_STR, EMPTY_STR, backupExResult);
-    EXPECT_NE(backupExResult, EMPTY_STR);
+    EXPECT_NE(backupExResult.find("ErrorInfo"), std::string::npos);
+    EXPECT_NE(backupExResult.find("13500099"), std::string::npos);
     instance.restoreService_ = nullptr;
     instance.StartBackupEx(CLONE_RESTORE_ID, EMPTY_STR, EMPTY_STR, EMPTY_STR, backupExResult);
     EXPECT_NE(backupExResult, EMPTY_STR);
+    ASSERT_NE(instance.restoreService_, nullptr);
+    EXPECT_EQ(instance.restoreService_->sceneCode_, CLONE_RESTORE_ID);
+    instance.restoreService_ = nullptr;
 }
 
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_service_release_001, TestSize.Level2)
@@ -1523,9 +1555,13 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_service_release_001, T
     BackupRestoreService &instance = BackupRestoreService::GetInstance();
     instance.restoreService_ = nullptr;
     instance.Release(nullptr, UPGRADE_RESTORE_ID, RELEASE_SCENE_RESTORE);
+    EXPECT_EQ(OHOS::system::GetParameter("multimedia.medialibrary.cloneFlag", ""), "0");
+    EXPECT_EQ(OHOS::system::GetParameter("multimedia.medialibrary.restoreFlag", ""), "");
 
     instance.restoreService_ = nullptr;
     instance.Release(nullptr, CLONE_RESTORE_ID, RELEASE_SCENE_RESTORE);
+    EXPECT_EQ(OHOS::system::GetParameter("multimedia.medialibrary.cloneFlag", ""), "0");
+    EXPECT_EQ(OHOS::system::GetParameter("multimedia.medialibrary.restoreFlag", ""), "");
 
     instance.restoreService_ = nullptr;
     instance.Release(nullptr, CLONE_RESTORE_ID, RELEASE_SCENE_BACKUP);
@@ -2076,7 +2112,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_restore_classify
 
     cloneRestoreService->RestoreAnalysisClassify();
     int32_t count = GetCountByWhereClause(VISION_LABEL_TABLE, g_rdbStore->GetRaw());
-    EXPECT_GT(count, 0);
+    EXPECT_EQ(count, 1);
 
     ClearCloneSource(cloneSource, TEST_BACKUP_DB_PATH);
     MEDIA_INFO_LOG("End medialibrary_backup_clone_restore_classify_test_007");
@@ -2802,7 +2838,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_start_backup_tes
     restoreService->errorCode_ = RestoreError::SUCCESS;
     restoreService->StartBackup();
     EXPECT_NE(restoreService->errorCode_, RestoreError::SUCCESS);
-    EXPECT_EQ(ret, MediaFileUtils::IsFileExists(CLONE_KVDB_BACKUP_DIR));
+    EXPECT_EQ(ret, MediaPureFileUtils::IsFileExists(CLONE_KVDB_BACKUP_DIR));
 }
 
 
@@ -2816,7 +2852,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_start_backup_tes
     restoreService->errorCode_ = RestoreError::SUCCESS;
     restoreService->StartBackup();
     EXPECT_NE(restoreService->errorCode_, RestoreError::SUCCESS);
-    EXPECT_EQ(ret, MediaFileUtils::IsFileExists(CLONE_KVDB_BACKUP_DIR));
+    EXPECT_EQ(ret, MediaPureFileUtils::IsFileExists(CLONE_KVDB_BACKUP_DIR));
 }
 
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_start_backup_test_003, TestSize.Level2)
@@ -2832,7 +2868,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_start_backup_tes
     restoreService->errorCode_ = RestoreError::SUCCESS;
     restoreService->StartBackup();
     EXPECT_NE(restoreService->errorCode_, RestoreError::SUCCESS);
-    EXPECT_EQ(ret, MediaFileUtils::IsFileExists(CLONE_KVDB_BACKUP_DIR));
+    EXPECT_EQ(ret, MediaPureFileUtils::IsFileExists(CLONE_KVDB_BACKUP_DIR));
     ClearCloneSource(cloneSource, TEST_BACKUP_DB_PATH);
 }
 
@@ -2849,7 +2885,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_start_backup_tes
     restoreService->errorCode_ = RestoreError::SUCCESS;
     restoreService->StartBackup();
     EXPECT_EQ(restoreService->errorCode_, RestoreError::SUCCESS);
-    EXPECT_EQ(ret, MediaFileUtils::IsFileExists(CLONE_KVDB_BACKUP_DIR));
+    EXPECT_EQ(ret, MediaPureFileUtils::IsFileExists(CLONE_KVDB_BACKUP_DIR));
     ClearCloneSource(cloneSource, TEST_BACKUP_DB_PATH);
 }
 
@@ -2884,7 +2920,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_test_geo_knowledge_clo
 
     cloneRestoreService->RestoreAnalysisGeo();
     int32_t count = GetCountByWhereClause(GEO_KNOWLEDGE_TABLE, g_rdbStore->GetRaw());
-    EXPECT_GT(count, 0);
+    EXPECT_EQ(count, 1);
 
     ClearCloneSource(cloneSource, TEST_BACKUP_DB_PATH);
     MEDIA_INFO_LOG("End medialibrary_backup_test_geo_knowledge_clone_test_002");
@@ -2971,7 +3007,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_IsIosMovi
     const std::string testDir = "/data/test/others_clone_dynamic_ut";
     const std::string imagePath = testDir + "/test_DYNAMIC.jpg";
     const std::string videoPath = testDir + "/test_DYNAMIC.mp4";
-    MediaFileUtils::CreateDirectory(testDir);
+    MediaPureFileUtils::CreateDirectory(testDir);
     {
         std::ofstream imageFile(imagePath, std::ios::binary);
         imageFile << "img";
@@ -2998,7 +3034,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_others_clone_IsIosMovi
     const std::string testDir = "/data/test/others_clone_dynamic_ut";
     const std::string imagePath = testDir + "/test_DYNAMIC.jpg";
     const std::string videoPath = testDir + "/test_DYNAMIC.mp4";
-    MediaFileUtils::CreateDirectory(testDir);
+    MediaPureFileUtils::CreateDirectory(testDir);
     {
         std::ofstream imageFile(imagePath, std::ios::binary);
         imageFile << "img";
@@ -3084,7 +3120,10 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_set_visible_files_in_d
     photosDataHandler_.OnStart(UPGRADE_RESTORE_ID, "", g_rdbStore->GetRaw());
     photosDataHandler_.setVisibleFiles_.emplace_back(DIRTY_FILE_ID);
     int32_t count = photosDataHandler_.SetVisibleFilesInDb();
-    EXPECT_GT(count, EXPECTED_COUNT_0);
+    EXPECT_EQ(count, 1);
+    int32_t visibleResult = INVALID_COUNT;
+    QueryDirtyFileCount(visibleResult);
+    EXPECT_EQ(visibleResult, 1);
 }
 
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_delete_dirty_files_in_db_test_001, TestSize.Level2)
@@ -3112,7 +3151,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_delete_dirty_files_in_
 
     int32_t result = INVALID_COUNT;
     QueryDirtyFileCount(result);
-    EXPECT_GT(result, 0);
+    EXPECT_EQ(result, 1);
 }
 
 void MediaLibraryBackupCloneTest::InsertSampleSearchIndexData(const std::shared_ptr<NativeRdb::RdbStore>& db,
@@ -3621,8 +3660,13 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_release_001, Tes
     MEDIA_INFO_LOG("Start medialibrary_backup_clone_release_001");
     unique_ptr<CloneRestore> cloneRestoreService = make_unique<CloneRestore>();
     ASSERT_NE(cloneRestoreService.get(), nullptr);
+    cloneRestoreService->SetErrorCode(RestoreError::INIT_FAILED);
     cloneRestoreService->Release(ReleaseScene::BACKUP);
+    EXPECT_EQ(cloneRestoreService->errorCode_, static_cast<int32_t>(RestoreError::INIT_FAILED));
+    EXPECT_EQ(cloneRestoreService->errorInfo_, "RESTORE_INIT_FAILED");
     cloneRestoreService->Release(ReleaseScene::RESTORE);
+    EXPECT_EQ(cloneRestoreService->errorCode_, static_cast<int32_t>(RestoreError::INIT_FAILED));
+    EXPECT_EQ(cloneRestoreService->errorInfo_, "RESTORE_INIT_FAILED");
 }
 
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_clone_query_old_no_face_status_test_001, TestSize.Level2)
@@ -4823,7 +4867,9 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_get_clone_config_info_from_or
         CONFIG_INFO_CLONE_HDC_DEVICE_ID_KEY, DEFAULT_DEVICE_ID));
     
     CloneRestoreConfigInfo result = restoreService->GetCloneConfigInfoFromOriginDB();
-    EXPECT_FALSE(expectedConfigInfo == result);
+    EXPECT_EQ(result.switchStatus, SwitchStatus::NONE);
+    EXPECT_EQ(result.deviceId, DEFAULT_DEVICE_ID);
+    EXPECT_TRUE(result.isValid);
 
     ClearCloneSource(cloneSource, TEST_BACKUP_DB_PATH);
 }
@@ -5174,7 +5220,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_backup_preprocess_invalidate_
     EXPECT_FALSE(restoreService->BackupPreprocess());
     EXPECT_TRUE(restoreService->dirMappingList_.empty());
     std::string tmpDir = "/data/test/backup/storage/media/local/files/.backup/backup/media_temp_rdb";
-    EXPECT_FALSE(MediaFileUtils::IsFileExists(tmpDir));
+    EXPECT_FALSE(MediaPureFileUtils::IsFileExists(tmpDir));
 
     ClearCloneSource(cloneSource, TEST_BACKUP_DB_PATH);
     restoreService->backupRestoreDir_ = "";
@@ -5296,8 +5342,9 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_get_current_clone_config_info
     MEDIA_INFO_LOG("Start medialibrary_get_current_clone_config_info_001");
     CloneRestoreConfigInfo expectedConfigInfo;
     auto config = restoreService->GetCurrentDeviceCloneConfigInfo();
-    bool flag = !config.isValid || config.switchStatus != SwitchStatus::NONE;
-    EXPECT_TRUE(flag);
+    EXPECT_EQ(config.switchStatus, SwitchStatus::NONE);
+    EXPECT_FALSE(config.isValid);
+    EXPECT_TRUE(config.deviceId.empty());
 }
 
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_get_hdc_device_id_001, TestSize.Level2)
@@ -5305,8 +5352,8 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_get_hdc_device_id_001, TestSi
     MEDIA_INFO_LOG("Start medialibrary_get_hdc_device_id_001");
     std::string deviceId;
     bool ret = SettingsDataManager::GetHdcDeviceId(deviceId);
-    bool flag = ((ret && !deviceId.empty()) || (!ret && deviceId.empty()));
-    EXPECT_TRUE(flag);
+    EXPECT_FALSE(ret);
+    EXPECT_TRUE(deviceId.empty());
 }
 
 HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_deleteExistMapping_test_001, TestSize.Level2) {
@@ -7121,7 +7168,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_get_numbered_path_with_ext_001,
 // Branch: no conflict → return original
 HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_resolve_target_no_conflict_004, TestSize.Level2)
 {
-    MediaFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
     std::string path = LAKE_TEST_DIR + "noconflict.jpg";
     EXPECT_EQ(BackupFileUtils::ResolveLakeTargetStoragePath(path), path);
 }
@@ -7129,7 +7176,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_resolve_target_no_conflict_004,
 // Branch: conflict found → return numbered path
 HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_resolve_target_conflict_found_005, TestSize.Level2)
 {
-    MediaFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
     std::string path = LAKE_TEST_DIR + "conflict.jpg";
     std::string path1 = LAKE_TEST_DIR + "conflict(1).jpg";
     LakeCreateTestFile(path);
@@ -7142,7 +7189,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_resolve_target_conflict_found_0
 // Branch: exhausted → return empty
 HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_resolve_target_exhausted_006, TestSize.Level2)
 {
-    MediaFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
     std::string path = LAKE_TEST_DIR + "exhaust.jpg";
     LakeCreateTestFile(path);
     for (int32_t i = 1; i <= 1000; i++) {
@@ -7281,7 +7328,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_resolve_local_lake_source_015, 
 // Branch: non-lake, no conflict → return original path, no rename
 HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_resolve_local_no_conflict_016, TestSize.Level2)
 {
-    MediaFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
     FileInfo fileInfo;
     fileInfo.needStoreAtStoragePath = true;
     fileInfo.fileSourceType = 0;
@@ -7295,7 +7342,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_resolve_local_no_conflict_016, 
 // Branch: non-lake, conflict found → rename
 HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_resolve_local_conflict_rename_017, TestSize.Level2)
 {
-    MediaFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
     std::string path = LAKE_TEST_DIR + "resolve_conf.jpg";
     std::string path1 = LAKE_TEST_DIR + "resolve_conf(1).jpg";
     LakeCreateTestFile(path);
@@ -7316,7 +7363,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_resolve_local_conflict_rename_0
 // Branch: non-lake, exhausted → return empty
 HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_resolve_local_exhausted_018, TestSize.Level2)
 {
-    MediaFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
     std::string path = LAKE_TEST_DIR + "resolve_exh.jpg";
     LakeCreateTestFile(path);
     for (int32_t i = 1; i <= 1000; i++) {
@@ -7337,7 +7384,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_resolve_local_exhausted_018, Te
 // Branch: new lake file → early return, only update time
 HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_move_pic_new_lake_019, TestSize.Level2)
 {
-    MediaFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
     FileInfo fileInfo;
     fileInfo.fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE);
     fileInfo.storagePath = LAKE_TEST_DIR + "new_lake.jpg";
@@ -7352,7 +7399,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_move_pic_new_lake_019, TestSize
 // Branch: lake source already at dest → update time, no move
 HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_move_pic_already_at_dest_021, TestSize.Level2)
 {
-    MediaFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
     FileInfo fileInfo;
     fileInfo.isNew = false;
     fileInfo.needStoreAtStoragePath = true;
@@ -7369,8 +7416,8 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_move_pic_already_at_dest_021, T
 // Branch: MoveFile (deleteOriginalFile=true, standalone photo)
 HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_move_pic_move_file_022, TestSize.Level2)
 {
-    MediaFileUtils::CreateDirectory(LAKE_TEST_DIR);
-    MediaFileUtils::CreateDirectory(LAKE_TEST_DATA_DIR);
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DATA_DIR);
     FileInfo fileInfo;
     fileInfo.isNew = false;
     fileInfo.isRelatedToPhotoMap = 0;
@@ -7378,10 +7425,10 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_move_pic_move_file_022, TestSiz
     fileInfo.cloudPath = "/storage/cloud/files/Photo/0/movefile.jpg";
     fileInfo.filePath = LAKE_TEST_BACKUP_DIR + "Photo/0/movefile.jpg";
     fileInfo.dateModified = 1000;
-    MediaFileUtils::CreateDirectory(LAKE_TEST_BACKUP_DIR + "Photo/0/");
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_BACKUP_DIR + "Photo/0/");
     LakeCreateTestFile(fileInfo.filePath);
     EXPECT_EQ(restoreService->MovePicture(fileInfo), E_OK);
-    EXPECT_TRUE(MediaFileUtils::IsFileExists(LAKE_TEST_DATA_DIR + "movefile.jpg"));
+    EXPECT_TRUE(MediaPureFileUtils::IsFileExists(LAKE_TEST_DATA_DIR + "movefile.jpg"));
     MediaFileUtils::DeleteFile(fileInfo.filePath);
     MediaFileUtils::DeleteFile(LAKE_TEST_DATA_DIR + "movefile.jpg");
 }
@@ -7389,8 +7436,8 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_move_pic_move_file_022, TestSiz
 // Branch: CopyFile (deleteOriginalFile=false, album photo)
 HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_move_pic_copy_file_023, TestSize.Level2)
 {
-    MediaFileUtils::CreateDirectory(LAKE_TEST_DIR);
-    MediaFileUtils::CreateDirectory(LAKE_TEST_DATA_DIR);
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DATA_DIR);
     FileInfo fileInfo;
     fileInfo.isNew = false;
     fileInfo.isRelatedToPhotoMap = 1;
@@ -7398,11 +7445,11 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_move_pic_copy_file_023, TestSiz
     fileInfo.cloudPath = "/storage/cloud/files/Photo/0/copyfile.jpg";
     fileInfo.filePath = LAKE_TEST_BACKUP_DIR + "Photo/0/copyfile.jpg";
     fileInfo.dateModified = 1000;
-    MediaFileUtils::CreateDirectory(LAKE_TEST_BACKUP_DIR + "Photo/0/");
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_BACKUP_DIR + "Photo/0/");
     LakeCreateTestFile(fileInfo.filePath);
     EXPECT_EQ(restoreService->MovePicture(fileInfo), E_OK);
-    EXPECT_TRUE(MediaFileUtils::IsFileExists(LAKE_TEST_DATA_DIR + "copyfile.jpg"));
-    EXPECT_TRUE(MediaFileUtils::IsFileExists(fileInfo.filePath));
+    EXPECT_TRUE(MediaPureFileUtils::IsFileExists(LAKE_TEST_DATA_DIR + "copyfile.jpg"));
+    EXPECT_TRUE(MediaPureFileUtils::IsFileExists(fileInfo.filePath));
     MediaFileUtils::DeleteFile(fileInfo.filePath);
     MediaFileUtils::DeleteFile(LAKE_TEST_DATA_DIR + "copyfile.jpg");
 }
@@ -7519,9 +7566,105 @@ HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_fill_merged_store_false_029, Te
     EXPECT_FALSE(values.GetObject(PhotoColumn::PHOTO_STORAGE_PATH, dummy));
 }
 
+// Branch: cross-lake (inside lake static → outside moving) → delete source lake file
+HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_cross_lake_delete_source_030, TestSize.Level2)
+{
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    FileInfo fileInfo;
+    fileInfo.needMove = true;
+    fileInfo.subtype = 0;
+    fileInfo.effectMode = 0;
+    fileInfo.fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE);
+    fileInfo.storagePath = LAKE_TEST_DIR + "cross_del.jpg";
+    fileInfo.filePath = LAKE_TEST_DIR + "cross_del.jpg";
+    fileInfo.isStoragePathExistInDb = false;
+    LakeCreateTestFile(fileInfo.filePath);
+    ASSERT_TRUE(MediaPureFileUtils::IsFileExists(fileInfo.filePath));
+    PhotosDao::PhotosRowData rowData;
+    rowData.storagePath = "";
+    rowData.subtype = static_cast<int32_t>(PhotoSubType::MOVING_PHOTO);
+    rowData.effectMode = 0;
+    restoreService->HandleLakeDuplicateMigration(fileInfo, rowData);
+    EXPECT_FALSE(fileInfo.needMove);
+    EXPECT_FALSE(fileInfo.needStoreAtStoragePath);
+    EXPECT_FALSE(fileInfo.needUpdatePositionToLocalAndCloud);
+    EXPECT_TRUE(fileInfo.needMergeThumbnail);
+    EXPECT_FALSE(MediaPureFileUtils::IsFileExists(fileInfo.filePath));
+}
+
+// Branch: cross-lake but isStoragePathExistInDb=true → keep source lake file
+HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_cross_lake_keep_if_in_db_031, TestSize.Level2)
+{
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    FileInfo fileInfo;
+    fileInfo.needMove = true;
+    fileInfo.subtype = 0;
+    fileInfo.effectMode = 0;
+    fileInfo.fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE);
+    fileInfo.storagePath = LAKE_TEST_DIR + "cross_keep.jpg";
+    fileInfo.filePath = LAKE_TEST_DIR + "cross_keep.jpg";
+    fileInfo.isStoragePathExistInDb = true;
+    LakeCreateTestFile(fileInfo.filePath);
+    ASSERT_TRUE(MediaPureFileUtils::IsFileExists(fileInfo.filePath));
+    PhotosDao::PhotosRowData rowData;
+    rowData.storagePath = "";
+    rowData.subtype = static_cast<int32_t>(PhotoSubType::MOVING_PHOTO);
+    rowData.effectMode = 0;
+    restoreService->HandleLakeDuplicateMigration(fileInfo, rowData);
+    EXPECT_FALSE(fileInfo.needMove);
+    EXPECT_TRUE(MediaPureFileUtils::IsFileExists(fileInfo.filePath));
+    MediaFileUtils::DeleteFile(fileInfo.filePath);
+}
+
+// Branch: cross-lake mismatch but source is non-lake → no deletion
+HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_cross_lake_non_lake_source_032, TestSize.Level2)
+{
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_BACKUP_DIR + "Photo/0/");
+    FileInfo fileInfo;
+    fileInfo.needMove = true;
+    fileInfo.subtype = static_cast<int32_t>(PhotoSubType::MOVING_PHOTO);
+    fileInfo.effectMode = 0;
+    fileInfo.fileSourceType = 0;
+    fileInfo.storagePath = "";
+    fileInfo.filePath = LAKE_TEST_BACKUP_DIR + "Photo/0/nondel.jpg";
+    LakeCreateTestFile(fileInfo.filePath);
+    ASSERT_TRUE(MediaPureFileUtils::IsFileExists(fileInfo.filePath));
+    PhotosDao::PhotosRowData rowData;
+    rowData.storagePath = "/mnt/data/100/HO_MEDIA/Pictures/IMG.jpg";
+    rowData.subtype = 0;
+    rowData.effectMode = 0;
+    restoreService->HandleLakeDuplicateMigration(fileInfo, rowData);
+    EXPECT_FALSE(fileInfo.needMove);
+    EXPECT_TRUE(MediaPureFileUtils::IsFileExists(fileInfo.filePath));
+    MediaFileUtils::DeleteFile(fileInfo.filePath);
+}
+
+// Branch: needMove=false (IsSameAssetForCloudIdMove=false), no mismatch → delete source lake file
+HWTEST_F(MediaLibraryBackupCloneTest, lake_clone_cross_lake_content_mismatch_033, TestSize.Level2)
+{
+    MediaPureFileUtils::CreateDirectory(LAKE_TEST_DIR);
+    FileInfo fileInfo;
+    fileInfo.needMove = false;
+    fileInfo.subtype = 0;
+    fileInfo.effectMode = 0;
+    fileInfo.fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE);
+    fileInfo.storagePath = LAKE_TEST_DIR + "content_mismatch.jpg";
+    fileInfo.filePath = LAKE_TEST_DIR + "content_mismatch.jpg";
+    fileInfo.isStoragePathExistInDb = false;
+    LakeCreateTestFile(fileInfo.filePath);
+    ASSERT_TRUE(MediaPureFileUtils::IsFileExists(fileInfo.filePath));
+    PhotosDao::PhotosRowData rowData;
+    rowData.storagePath = "";
+    rowData.subtype = 0;
+    rowData.effectMode = 0;
+    restoreService->HandleLakeDuplicateMigration(fileInfo, rowData);
+    EXPECT_FALSE(fileInfo.needMove);
+    EXPECT_FALSE(MediaPureFileUtils::IsFileExists(fileInfo.filePath));
+}
+
 static shared_ptr<NativeRdb::RdbStore> CreateDualCloneTestStore()
 {
-    MediaFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
+    MediaPureFileUtils::CreateDirectory(CONFIG_DB_DIRECTORY);
     std::string path = CONFIG_DB_DIRECTORY + "/photo_MediaInfo.db";
     NativeRdb::RdbStoreConfig config(path);
     CloneOpenCall helper;
@@ -7848,7 +7991,7 @@ HWTEST_F(MediaLibraryBackupCloneTest, medialibrary_cleanup_temp_backup_dir_001, 
  
     // Branch 2: temp backup dir exists, should be deleted and return true
     std::string tmpDir = std::string(TEST_PATH) + "/storage/media/local/files/.backup/backup/media_temp_rdb";
-    ASSERT_TRUE(MediaFileUtils::CreateDirectory(tmpDir));
+    ASSERT_TRUE(MediaPureFileUtils::CreateDirectory(tmpDir));
     EXPECT_TRUE(MediaFileUtils::IsDirExists(tmpDir));
     EXPECT_TRUE(restoreService->CleanupTempBackupDir());
     EXPECT_FALSE(MediaFileUtils::IsDirExists(tmpDir));

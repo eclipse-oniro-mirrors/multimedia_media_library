@@ -131,11 +131,13 @@ public:
     EXPORT static int32_t ProcessMultistagesPhoto(const std::shared_ptr<FileAsset> &fileAsset,
         const uint8_t *addr, const long bytes);
     EXPORT static void StoreThumbnailSize(const std::string& photoId, const std::string& photoPath);
+    EXPORT static void StoreThumbnailSizeWithThumbAstc(const std::string& photoId, const std::string& photoPath,
+        int32_t thumbAstc);
     EXPORT static void StoreThumbnailSizeAndTime(const std::string& photoId, const std::string& photoPath);
     EXPORT static void StoreThumbnailAndEditSize(const std::string& photoId, const std::string& photoPath,
         EditAndAttachmentUpdateType updateType = EditAndAttachmentUpdateType::EDIT_AND_ATTACHMENT_SIZE);
-    EXPORT static void StorePhotoExtWithLcdStatus(const std::string& photoId, const std::string& photoPath,
-        int32_t lcdUsingStatus);
+    EXPORT static void StorePhotoExtInfo(const std::string& photoId, const std::string& photoPath,
+        int32_t lcdUsingStatus, int32_t thumbAstc);
     EXPORT static bool HasDroppedThumbnailSize(const std::string& photoId);
     EXPORT static bool BatchDropThumbnailSize(const std::vector<std::string>& photoIds);
     EXPORT static int32_t ScanFileWithoutAlbumUpdate(MediaLibraryCommand &cmd);
@@ -145,6 +147,7 @@ public:
         const uint8_t *addr, const long bytes, int32_t fileId);
     EXPORT static int32_t AddFiltersToPicture(std::shared_ptr<Media::Picture>& inPicture,
         const std::string &outputPath, std::string &editdata);
+    EXPORT static int32_t ApplyCameraEditDataToFile(const std::string &assetPath, const std::string &filePath);
     EXPORT static int32_t SavePicture(const int32_t &fileType, const int32_t &fileId, const int32_t getPicRet,
         PhotoExtInfo &photoExtInfo, std::shared_ptr<Media::Picture> &resultPicture);
     EXPORT static int32_t GetPicture(const int32_t &fileId, std::shared_ptr<Media::Picture> &picture,
@@ -167,7 +170,6 @@ public:
         std::string &path, std::string &sourcePath);
     EXPORT static int32_t CopyVideoFile(const std::string& assetPath, bool toSource);
     EXPORT static int32_t ProcessCustomRestore(MediaLibraryCommand &cmd);
-    EXPORT static int32_t ProcessCustomRestoreAsync(MediaLibraryCommand &cmd);
     EXPORT static int32_t CancelCustomRestore(MediaLibraryCommand &cmd);
     EXPORT static int32_t UpdateSupportedWatermarkType(MediaLibraryCommand &cmd);
     EXPORT static int32_t UpdateAppLink(MediaLibraryCommand &cmd);
@@ -215,6 +217,9 @@ public:
     EXPORT static int32_t NotifyAssetSended(const std::string &uri,
         ServiceShareType shareType = ServiceShareType::ASSET_LEVEL);
     EXPORT static void BatchStoreThumbnailSize(const std::vector<std::pair<std::string, std::string>>& photoIdPathList);
+
+    EXPORT static std::shared_ptr<NativeRdb::ResultSet> QueryGeoPhoto(MediaLibraryCommand &cmd,
+        const vector<string> &columns, const DataShare::DataSharePredicates &predicates);
     EXPORT static int32_t FilterSharedAssets(std::vector<std::string> &fileIds, bool excludeShared);
     EXPORT static void HandleIllegalKey(DataShare::DataSharePredicates &predicates);
 

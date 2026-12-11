@@ -22,7 +22,7 @@
 #include "media_itypes_utils.h"
 #include "media_log.h"
 #include "itypes_util.h"
-#include "media_file_utils.h"
+#include "media_path_utils.h"
 
 namespace OHOS::Media::CloudSync {
 bool CloudMdkRecordPhotosVo::MarshallingBasicInfo(Parcel &parcel) const
@@ -54,6 +54,7 @@ bool CloudMdkRecordPhotosVo::MarshallingBasicInfo(Parcel &parcel) const
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(exifRotate), false, "exifRotate");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(movingPhotoEffectMode), false, "movingPhotoEffectMode");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(supportedWatermarkType), false, "supportedWatermarkType");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(xtStyleTemplateNumber), false, "xtStyleTemplateNumber");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(musicMasterMode), false, "musicMasterMode");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(strongAssociation), false, "strongAssociation");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(compressionQuality), false, "compressionQuality");
@@ -132,6 +133,7 @@ bool CloudMdkRecordPhotosVo::ReadBasicInfo(Parcel &parcel)
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(exifRotate), false, "exifRotate");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(movingPhotoEffectMode), false, "movingPhotoEffectMode");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(supportedWatermarkType), false, "supportedWatermarkType");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(xtStyleTemplateNumber), false, "xtStyleTemplateNumber");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(musicMasterMode), false, "musicMasterMode");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(strongAssociation), false, "strongAssociation");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(compressionQuality), false, "compressionQuality");
@@ -202,7 +204,7 @@ bool CloudMdkRecordPhotosVo::Unmarshalling(MessageParcel &parcel)
 void CloudMdkRecordPhotosVo::GetAlbumInfo(std::stringstream &ss) const
 {
     ss << "\"albumCloudId\": \"" << albumCloudId << "\","
-       << "\"albumLPath\": \"" << MediaFileUtils::DesensitizePath(albumLPath) << "\"";
+       << "\"albumLPath\": \"" << MediaPathUtils::DesensitizePath(albumLPath) << "\"";
 }
 
 void CloudMdkRecordPhotosVo::GetBasicInfo(std::stringstream &ss) const
@@ -262,10 +264,11 @@ void CloudMdkRecordPhotosVo::GetAttributesInfo(std::stringstream &ss) const
        << "\"exifRotate\": " << exifRotate << ","
        << "\"movingPhotoEffectMode\": " << movingPhotoEffectMode << ","
        << "\"supportedWatermarkType\": " << supportedWatermarkType << ","
+       << "\"xtStyleTemplateNumber\": " << xtStyleTemplateNumber << ","
         << "\"musicMasterMode\": " << musicMasterMode << ","
 
        << "\"strongAssociation\": " << strongAssociation << ","
-       << "\"data\": \"" << MediaFileUtils::DesensitizePath(data) << "\","
+       << "\"data\": \"" << MediaPathUtils::DesensitizePath(data) << "\","
        << "\"latitude_has_value\": " << (latitude != 0) << ","
        << "\"longitude_has_value\": " << (longitude != 0) << ","
        << "\"height\": " << height << ","

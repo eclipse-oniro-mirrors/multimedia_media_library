@@ -33,10 +33,11 @@ namespace OHOS {
 namespace Media {
 constexpr int32_t SLEEP_TIME = 1;
 static constexpr int32_t EVENTTYPE = 7;
+static std::string LOCAL_FILES_DIR = MediaPathUtils::GetDir(MediaPathType::LOCAL_FILES, AdaptAccount::YES);
 static const std::string DATA_CLONE_DESCRIPTION_JSON =
-    PhotoColumn::FILES_LOCAL_DIR + ".backup/restore/dataclone_description.json";
-const static std::string CLONE_FOLDER_PATH = PhotoColumn::FILES_LOCAL_DIR + ".backup/clone";
-const static std::string RESTORE_FOLDER_PATH = PhotoColumn::FILES_LOCAL_DIR + ".backup/restore";
+    LOCAL_FILES_DIR + ".backup/restore/dataclone_description.json";
+const static std::string CLONE_FOLDER_PATH = LOCAL_FILES_DIR + ".backup/clone";
+const static std::string RESTORE_FOLDER_PATH = LOCAL_FILES_DIR + ".backup/restore";
 const string CLOUD_UPDATE_EVENT = "usual.event.DUE_HAP_CFG_UPDATED";
 const string CLOUD_EVENT_INFO_TYPE = "type";
 const string CLOUD_EVENT_INFO_TYPE_VALUE = "medialibrary_kit_whitelist";
@@ -337,6 +338,27 @@ HWTEST_F(MediaLibraryRdbTest, medialib_StopThumbnailBgOperation_test_001, TestSi
     medialibrarySubscriberPtr->StopThumbnailBgOperation();
     medialibrarySubscriberPtr->GetNowTime();
     EXPECT_EQ(medialibrarySubscriberPtr->agingCount_, 0);
+}
+HWTEST_F(MediaLibraryRdbTest, medialib_BackgroundAdmissionResumed_test, TestSize.Level1)
+{
+    MedialibrarySubscriber subscriber;
+    // Read the current admission without modifying device clone/restore parameters.
+    const bool allowed = MedialibrarySubscriber::IsBackgroundTaskAllowed();
+    subscriber.isBackgroundTaskAllowed_ = false;
+    EXPECT_EQ(subscriber.UpdateGlobalStatusForBgTask(), allowed);
+    EXPECT_EQ(subscriber.isBackgroundTaskAllowed_, allowed);
+    EXPECT_FALSE(subscriber.UpdateGlobalStatusForBgTask());
+}
+
+HWTEST_F(MediaLibraryRdbTest, medialib_BackgroundAdmissionNotResumed_test, TestSize.Level1)
+{
+    MedialibrarySubscriber subscriber;
+    const bool allowed = MedialibrarySubscriber::IsBackgroundTaskAllowed();
+    subscriber.isBackgroundTaskAllowed_ = true;
+    // Neither an unchanged allowed state nor an allowed-to-blocked transition is a resume.
+    EXPECT_FALSE(subscriber.UpdateGlobalStatusForBgTask());
+    EXPECT_EQ(subscriber.isBackgroundTaskAllowed_, allowed);
+    EXPECT_FALSE(subscriber.UpdateGlobalStatusForBgTask());
 }
 } // namespace Media
 } // namespace OHOS

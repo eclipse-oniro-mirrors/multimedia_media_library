@@ -209,6 +209,9 @@ public:
     EXPORT const std::string &GetXtStyleTemplateName() const;
     EXPORT void SetXtStyleTemplateName(const std::string &xtStyleTemplateName);
 
+    EXPORT int32_t GetXtStyleTemplateNumber() const;
+    EXPORT void SetXtStyleTemplateNumber(int32_t xtStyleTemplateNumber);
+
     EXPORT const std::string &GetUserComment() const;
     EXPORT void SetUserComment(const std::string &userComment);
 
@@ -343,6 +346,14 @@ public:
 
     EXPORT void SetIsShared(int32_t isShared);
     EXPORT int32_t GetIsShared() const;
+
+    EXPORT int32_t GetSouthDeviceType() const;
+
+    EXPORT void SetLocalEnhancementAbility(int32_t localEnhancementAbility);
+    EXPORT int32_t GetLocalEnhancementAbility() const;
+
+    EXPORT void SetLocalEnhancementStatus(int32_t localEnhancementStatus);
+    EXPORT int32_t GetLocalEnhancementStatus() const;
 
 private:
     int32_t userId_ = -1;

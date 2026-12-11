@@ -19,7 +19,7 @@
 #include <picture.h>
 #include <pixel_map.h>
 
-#include "medialibrary_rdb_utils.h"
+#include "medialibrary_rdbstore.h"
 #include "thumbnail_const.h"
 
 namespace OHOS {

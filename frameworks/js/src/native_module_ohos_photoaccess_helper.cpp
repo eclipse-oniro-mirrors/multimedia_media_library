@@ -15,6 +15,7 @@
 
 #include "album_order_napi.h"
 #include "cloud_enhancement_task_state_napi.h"
+#include "local_enhancement_task_state_napi.h"
 #include "cloud_enhancement_napi.h"
 #include "cloud_media_asset_manager_napi.h"
 #include "cloud_media_asset_status_napi.h"
@@ -29,9 +30,12 @@
 #include "native_module_ohos_medialibrary.h"
 #include "photo_proxy_napi.h"
 #include "photo_asset_custom_record_manager_napi.h"
+#include "single_file_moving_photo_util_napi.h"
 #include "cloud_media_download_resources_status_napi.h"
 #include "result_set_napi.h"
 #include "task_signal_napi.h"
+#include "member_info_napi.h"
+#include "share_album_member_info_napi.h"
 
 namespace OHOS {
 namespace Media {
@@ -61,12 +65,16 @@ static napi_value PhotoAccessHelperExport(napi_env env, napi_value exports)
     PhotoProxyNapi::Init(env, exports);
     CloudEnhancementNapi::Init(env, exports);
     CloudEnhancementTaskStateNapi::Init(env, exports);
+    LocalEnhancementTaskStateNapi::Init(env, exports);
     CloudMediaAssetManagerNapi::Init(env, exports);
     CloudMediaAssetStatusNapi::Init(env, exports);
     PhotoAssetCustomRecordManager::Init(env, exports);
     PhotoAssetCustomRecordNapi::Init(env, exports);
     CloudMediaDownloadResourcesStatusNapi::Init(env, exports);
     TaskSignalNapi::Init(env, exports);
+    MemberInfoNapi::Init(env, exports);
+    ShareAlbumMemberInfoNapi::Init(env, exports);
+    SingleFileMovingPhotoUtil::Init(env, exports);
     return exports;
 }
 

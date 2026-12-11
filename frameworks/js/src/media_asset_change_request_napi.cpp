@@ -17,7 +17,10 @@
 
 #include "media_asset_change_request_napi.h"
 #include "media_library_napi.h"
+
 #include <sys/sendfile.h>
+#include <optional>
+
 #include "ability_context.h"
 #include "accesstoken_kit.h"
 #include "delete_callback.h"
@@ -43,12 +46,17 @@
 #include "submit_cache_vo.h"
 #include "add_image_vo.h"
 #include "save_camera_photo_vo.h"
-#include "qos.h"
+#include "thread_qos_utils.h"
 #include "media_change_request_utils.h"
+#include "media_time_utils.h"
 #include "moving_photo_file_utils.h"
+#include "single_file_moving_photo_utils.h"
+#include "application_context.h"
 #include "media_asset_rdbstore.h"
 #include "userfilemgr_uri.h"
 #include "validate_latest_pair_vo.h"
+#include "delete_local_assets_and_get_uris_vo.h"
+#include "recover_assets_and_get_uris_vo.h"
 
 using namespace std;
 using namespace OHOS::Security::AccessToken;
@@ -73,6 +81,12 @@ constexpr int32_t MAX_PHOTO_ID_LEN = 32;
 const std::string PAH_SUBTYPE = "subtype";
 const std::string CAMERA_SHOT_KEY = "cameraShotKey";
 const std::string USER_ID = "userId";
+// 合一容器以文件形态落盘时使用的临时文件前缀、拆分产物中缀与默认后缀
+const std::string SINGLE_FILE_TEMP_PREFIX = "sfsrc_";
+const std::string SINGLE_FILE_DECODE_PREFIX = "sf_";
+const std::string SINGLE_FILE_IMAGE_INFIX = "_img";
+const std::string SINGLE_FILE_VIDEO_INFIX = "_video";
+const std::string SINGLE_FILE_DEFAULT_EXTENSION = "jpg";
 const std::map<std::string, std::string> PHOTO_CREATE_OPTIONS_PARAM = {
     { PAH_SUBTYPE, PhotoColumn::PHOTO_SUBTYPE },
     { CAMERA_SHOT_KEY, PhotoColumn::CAMERA_SHOT_KEY },
@@ -191,6 +205,8 @@ napi_value MediaAssetChangeRequestNapi::Init(napi_env env, napi_value exports)
             DECLARE_NAPI_STATIC_FUNCTION("deleteAssetsPermanentlyWithUri", JSDeleteAssetsPermanentlyWithUri),
             DECLARE_NAPI_FUNCTION("setLivePhoto4dStatus", JSSetLivePhoto4dStatus),
             DECLARE_NAPI_FUNCTION("setMovingPhotoVersion", JSSetMovingPhotoVersion),
+            DECLARE_NAPI_STATIC_FUNCTION("deleteLocalAssetsAndGetUris", JSDeleteLocalAssetsAndGetUris),
+            DECLARE_NAPI_STATIC_FUNCTION("recoverAssetsAndGetUris", JSRecoverAssetsAndGetUris),
         } };
     MediaLibraryNapiUtils::NapiDefineClass(env, exports, info);
     return exports;
@@ -257,6 +273,8 @@ void MediaAssetChangeRequestNapi::Destructor(napi_env env, void* nativeObject, v
 
     DeleteCache(assetChangeRequest->cacheFileName_);
     DeleteCache(assetChangeRequest->cacheMovingPhotoVideoName_);
+    // 兜底清理：解析完成后未走到 AddResourceExecute 即析构时，临时容器文件需在此释放
+    assetChangeRequest->DeleteTmpContainerFile();
 
     delete assetChangeRequest;
     assetChangeRequest = nullptr;
@@ -345,9 +363,20 @@ bool MediaAssetChangeRequestNapi::CheckMovingPhotoResource(ResourceType resource
         return false;
     }
 
-    bool isResourceTypeVaild = !ContainsResource(resourceType);
     int addResourceTimes =
         std::count(assetChangeOperations_.begin(), assetChangeOperations_.end(), AssetChangeOperation::ADD_RESOURCE);
+    // The single-file resource can only be added alone and once
+    if (resourceType == ResourceType::PRIVATE_MOVING_PHOTO_RESOURCE) {
+        return !ContainsResource(ResourceType::PRIVATE_MOVING_PHOTO_RESOURCE) &&
+            !ContainsResource(ResourceType::IMAGE_RESOURCE) &&
+            !ContainsResource(ResourceType::VIDEO_RESOURCE) && addResourceTimes == 0;
+    }
+    // No more image or video resource is allowed after the single-file resource is added
+    if (ContainsResource(ResourceType::PRIVATE_MOVING_PHOTO_RESOURCE)) {
+        NAPI_ERR_LOG("The single-file moving photo resource has already been added");
+        return false;
+    }
+    bool isResourceTypeVaild = !ContainsResource(resourceType);
     return isResourceTypeVaild && addResourceTimes <= 1; // currently, add resource no more than once
 }
 
@@ -424,6 +453,12 @@ bool MediaAssetChangeRequestNapi::CheckMovingPhotoWriteOperation()
             AssetChangeOperation::ADD_RESOURCE_FOR_PICKER);
     bool isImageExist = ContainsResource(ResourceType::IMAGE_RESOURCE);
     bool isVideoExist = ContainsResource(ResourceType::VIDEO_RESOURCE);
+    // The single-file resource expands into image and video resources internally.
+    // It can be added only once, no matter through addResource or through addResourceForPicker.
+    if (ContainsResource(ResourceType::PRIVATE_MOVING_PHOTO_RESOURCE)) {
+        int singleFileTimes = addResourceTimes + addResourceForPickerTimes;
+        return singleFileTimes == 1 && isImageExist && isVideoExist;
+    }
     // must add resource 2 times with image and video
     int movingPhotoAddResourceTimes = 2;
     return (addResourceTimes == movingPhotoAddResourceTimes && isImageExist && isVideoExist) ||
@@ -681,6 +716,26 @@ uint32_t MediaAssetChangeRequestNapi::GetMovingPhotoVersion()
     return movingPhotoVersion_;
 }
 
+void MediaAssetChangeRequestNapi::SetSingleFileExtraData(const std::string &extraData)
+{
+    singleFileExtraData_ = extraData;
+}
+
+std::string MediaAssetChangeRequestNapi::GetSingleFileExtraData()
+{
+    return singleFileExtraData_;
+}
+
+void MediaAssetChangeRequestNapi::SetIsSingleFileSource(bool isSingleFileSource)
+{
+    isSingleFileSource_ = isSingleFileSource;
+}
+
+bool MediaAssetChangeRequestNapi::GetIsSingleFileSource()
+{
+    return isSingleFileSource_;
+}
+
 napi_value MediaAssetChangeRequestNapi::JSGetAsset(napi_env env, napi_callback_info info)
 {
     auto asyncContext = make_unique<MediaAssetChangeRequestAsyncContext>();
@@ -883,8 +938,8 @@ static napi_value ParseArgsCreateAssetCommon(
     CHECK_COND_WITH_MESSAGE(env,
         MediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[PARAM2], extension) == napi_ok,
         "The extension parameter must be a string and within 260 characters");
-    CHECK_COND_WITH_MESSAGE(
-        env, mediaType == MediaFileUtils::GetMediaType("." + extension), "The extension does notmatch the photoType");
+    CHECK_COND_WITH_MESSAGE(env, mediaType == MediaFileUtils::GetMediaTypeFromExtension(extension),
+        "The extension does notmatch the photoType");
     context->valuesBucket.Put(CONST_ASSET_EXTENTION, extension);
     context->valuesBucket.Put(CONST_MEDIA_DATA_DB_MEDIA_TYPE, static_cast<int32_t>(mediaType));
 
@@ -990,12 +1045,12 @@ static napi_value ParseFileUri(napi_env env, napi_value arg, MediaType mediaType
     unique_ptr<MediaAssetChangeRequestAsyncContext>& context)
 {
     string fileUriStr;
-    CHECK_COND_WITH_MESSAGE(env, MediaLibraryNapiUtils::GetParamStringPathMax(env, arg, fileUriStr) == napi_ok,
+    CHECK_COND_WITH_MESSAGE(env,
+        MediaLibraryNapiUtils::GetParamStringPathMax(env, arg, fileUriStr) == napi_ok,
         "The fileUri parameter must be a string and within length limit");
     AppFileService::ModuleFileUri::FileUri fileUri(fileUriStr);
     string path = fileUri.GetRealPath();
-    CHECK_COND_WITH_ERR_MESSAGE(env, PathToRealPath(path, context->realPath), JS_ERR_NO_SUCH_FILE,
-        "The file corresponding to the URI is not in the app sandbox");
+    CHECK_COND(env, PathToRealPath(path, context->realPath), JS_ERR_NO_SUCH_FILE);
 
     CHECK_COND_WITH_MESSAGE(env, mediaType == MediaFileUtils::GetMediaType(context->realPath),
         "The file type does not match the expected type");
@@ -1202,7 +1257,8 @@ napi_value MediaAssetChangeRequestNapi::JSDeleteAssets(napi_env env, napi_callba
 #ifdef HAS_ACE_ENGINE_PART
     // Deletion control by ui extension
     CHECK_COND_WITH_ERR_MESSAGE(env, HasWritePermission(), OHOS_PERMISSION_DENIED_CODE,
-        "Permission verification failed. The application does not have permission required to call the API");
+        "The app lacks permission to write image and video assets. (Permission: "
+        + string(PERM_WRITE_IMAGEVIDEO) + ")");
     CHECK_COND_WITH_MESSAGE(
         env, asyncContext->uris.size() <= MAX_DELETE_NUMBER, "No more than 300 assets can be deleted at one time");
     auto context = OHOS::AbilityRuntime::GetStageModeContext(env, asyncContext->argv[PARAM0]);
@@ -1394,7 +1450,7 @@ napi_value MediaAssetChangeRequestNapi::JSSetTitleByFile(napi_env env, napi_call
 
     std::string extension = MediaFileUtils::SplitByChar(changeRequest->GetFileAssetInstance()->GetDisplayName(), '.');
     std::string displayName = title + "." + extension;
-    CHECK_COND_WITH_ERR_MESSAGE(env, MediaFileUtils::CheckDisplayName(displayName, false, true) == E_OK,
+    CHECK_COND_WITH_ERR_MESSAGE(env, MediaFileUtils::CheckDisplayName(displayName, false, false) == E_OK,
         JS_E_PARAM_INVALID, "Invalid display name.");
     changeRequest->GetFileAssetInstance()->SetDisplayName(displayName);
     changeRequest->RecordChangeOperation(AssetChangeOperation::SET_DISPLAY_NAME_BY_FILE);
@@ -1893,6 +1949,7 @@ static ResourceType GetResourceType(int32_t value)
         case static_cast<int32_t>(ResourceType::IMAGE_RESOURCE):
         case static_cast<int32_t>(ResourceType::VIDEO_RESOURCE):
         case static_cast<int32_t>(ResourceType::PHOTO_PROXY):
+        case static_cast<int32_t>(ResourceType::PRIVATE_MOVING_PHOTO_RESOURCE):
             result = static_cast<ResourceType>(value);
             break;
         default:
@@ -2072,6 +2129,150 @@ napi_value MediaAssetChangeRequestNapi::AddMovingPhotoVideoResourceForPicker(nap
     RETURN_NAPI_UNDEFINED(env);
 }
 
+// 把 ArrayBuffer 形态的合一容器写成临时文件，并回填归一化后的真实路径
+bool MediaAssetChangeRequestNapi::WriteTmpContainerFile(const void *dataBuffer, size_t dataSize,
+    std::string &normalizedPath)
+{
+    auto abilityContext = AbilityRuntime::Context::GetApplicationContext();
+    CHECK_COND_RET(abilityContext != nullptr, false, "abilityContext is nullptr");
+    std::string cacheDir = abilityContext->GetCacheDir();
+    CHECK_COND_RET(!cacheDir.empty(), false, "cacheDir is empty");
+    // 写入前先归一化目录，避免用未校验的路径拼接并创建文件
+    std::string normalizedCacheDir;
+    CHECK_COND_RET(SingleFileMovingPhotoUtils::NormalizeOutputDir(cacheDir, normalizedCacheDir) == E_OK, false,
+        "cacheDir is invalid");
+    tmpContainerPath_ = normalizedCacheDir + "/" + SINGLE_FILE_TEMP_PREFIX +
+        std::to_string(MediaTimeUtils::UTCTimeNanoSeconds()) + "." + SINGLE_FILE_DEFAULT_EXTENSION;
+    int32_t tmpFd = open(tmpContainerPath_.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    CHECK_COND_RET(tmpFd >= 0, false, "Failed to create temp container file");
+    UniqueFd uniqueTmpFd(tmpFd);
+    const char *buffer = static_cast<const char*>(dataBuffer);
+    size_t offset = 0;
+    while (offset < dataSize) {
+        ssize_t written = write(uniqueTmpFd.Get(), buffer + offset, dataSize - offset);
+        if (written < 0) {
+            if (errno == EINTR) {  // 被信号中断时重试，不能当成写失败
+                continue;
+            }
+            NAPI_ERR_LOG("Failed to write temp container file, errno: %{public}d", errno);
+            DeleteTmpContainerFile();
+            return false;
+        }
+        offset += static_cast<size_t>(written);
+    }
+    // 落盘后再归一化，确保后续链路拿到的是解析过符号链接的绝对路径
+    if (SingleFileMovingPhotoUtils::NormalizeExistingFile(tmpContainerPath_, normalizedPath) == E_OK) {
+        return true;
+    }
+    DeleteTmpContainerFile();  // 归一化失败时清理临时容器文件，避免残留
+    return false;
+}
+
+// 读取并校验源合一文件末尾的整段 extraData（40B / 60B / 60B+N）；
+// 文件过小或不是有效容器时不透传，交给解码阶段按容器非法统一上报
+static bool PrepareSingleFileExtraData(napi_env env, const std::string &path, int32_t errCode,
+    std::string &extraData)
+{
+    extraData.clear();
+    // 打开前统一归一化并校验：拒绝空路径、../ 与目录；失败时必须抛异常，不能让调用方返回空值
+    std::string absPath;
+    if (SingleFileMovingPhotoUtils::NormalizeExistingFile(path, absPath) != E_OK) {
+        NAPI_ERR_LOG("Invalid path of single file moving photo");
+        NapiError::ThrowError(env, errCode, "The path of the single-file moving photo is invalid");
+        return false;
+    }
+    UniqueFd fd(open(absPath.c_str(), O_RDONLY));
+    CHECK_COND_RET(fd.Get() >= 0, false, "Failed to open single file moving photo");
+    int32_t readRet = MovingPhotoFileUtils::GetWholeExtraData(fd.Get(), extraData);
+    if (readRet != E_OK) {
+        NAPI_INFO_LOG("Skip extra data of source file, ret:%{public}d", readRet);
+        extraData.clear();
+        return true;
+    }
+    if (MovingPhotoFileUtils::CheckExtraData(extraData) != E_OK) {
+        NAPI_ERR_LOG("Invalid extra data of single file moving photo, size:%{public}d",
+            static_cast<int32_t>(extraData.size()));
+        NapiError::ThrowError(env, errCode, "The extra data of the single-file moving photo is invalid");
+        return false;
+    }
+    return true;
+}
+
+// PRIVATE_MOVING_PHOTO_RESOURCE 专用的 URI 解析：参数形态/媒体类型失败用 paramErrCode，
+// 只有 URI 无法解析到沙箱真实路径时才用 uriErrCode，避免影响非 PRIVATE 调用链。
+static napi_value ParseSingleFileUri(napi_env env, napi_value arg,
+    unique_ptr<MediaAssetChangeRequestAsyncContext>& context, int32_t uriErrCode, int32_t paramErrCode)
+{
+    string fileUriStr;
+    CHECK_COND_WITH_ERR_MESSAGE(env,
+        MediaLibraryNapiUtils::GetParamStringPathMax(env, arg, fileUriStr) == napi_ok, paramErrCode,
+        "The fileUri parameter must be a string and within length limit");
+    AppFileService::ModuleFileUri::FileUri fileUri(fileUriStr);
+    string path = fileUri.GetRealPath();
+    CHECK_COND_WITH_ERR_MESSAGE(env, PathToRealPath(path, context->realPath), uriErrCode,
+        "The file corresponding to the URI is not in the app sandbox");
+
+    CHECK_COND_WITH_ERR_MESSAGE(env, MediaFileUtils::GetMediaType(context->realPath) == MediaType::MEDIA_TYPE_IMAGE,
+        paramErrCode, "The file type does not match the expected type");
+    RETURN_NAPI_TRUE(env);
+}
+
+// 解析 PRIVATE_MOVING_PHOTO_RESOURCE 的 value：支持沙箱 file uri 与 ArrayBuffer 两种形态。
+// uriErrCode 仅用于 URI 无法解析到沙箱真实路径；参数形态、文件类型、非普通文件、extraData 非法统一用 paramErrCode。
+napi_value MediaAssetChangeRequestNapi::ParseSingleFileResource(napi_env env,
+    unique_ptr<MediaAssetChangeRequestAsyncContext>& asyncContext, int32_t uriErrCode, int32_t paramErrCode)
+{
+    auto changeRequest = asyncContext->objectInfo;
+    CHECK_COND_RET(changeRequest != nullptr, nullptr, "changeRequest is nullptr");
+    napi_value value = asyncContext->argv[PARAM1];
+    napi_valuetype valueType = napi_undefined;
+    CHECK_COND_WITH_ERR_MESSAGE(env, napi_typeof(env, value, &valueType) == napi_ok, paramErrCode,
+        "Failed to get napi type");
+    std::string extraData;
+    if (valueType == napi_string) {
+        if (ParseSingleFileUri(env, value, asyncContext, uriErrCode, paramErrCode) == nullptr) {
+            return nullptr;
+        }
+        // ParseSingleFileUri 已解析真实路径，这里统一复核路径合法性并归一化
+        std::string normalizedPath;
+        CHECK_COND_WITH_ERR_MESSAGE(env,
+            SingleFileMovingPhotoUtils::NormalizeExistingFile(asyncContext->realPath, normalizedPath) == E_OK,
+            paramErrCode, "The file corresponding to the URI is invalid");
+        // extraData 内容非法属于参数校验失败，与 URI 解析失败区分错误码
+        if (!PrepareSingleFileExtraData(env, normalizedPath, paramErrCode, extraData)) {
+            return nullptr;
+        }
+        changeRequest->realPath_ = normalizedPath;
+        changeRequest->addResourceMode_ = AddResourceMode::SINGLE_FILE_URI;
+        changeRequest->SetIsSingleFileSource(true);
+        changeRequest->SetSingleFileExtraData(extraData);
+        RETURN_NAPI_TRUE(env);
+    }
+    bool isArrayBuffer = false;
+    CHECK_COND_WITH_ERR_MESSAGE(env, napi_is_arraybuffer(env, value, &isArrayBuffer) == napi_ok, paramErrCode,
+        "Failed to check type");
+    CHECK_COND_WITH_ERR_MESSAGE(env, isArrayBuffer, paramErrCode,
+        "The data parameter must be a file uri string or an ArrayBuffer");
+    void* dataBuffer = nullptr;
+    size_t dataSize = 0;
+    CHECK_COND_WITH_ERR_MESSAGE(env,
+        napi_get_arraybuffer_info(env, value, &dataBuffer, &dataSize) == napi_ok && dataSize > 0, paramErrCode,
+        "Failed to get data buffer");
+    // 合一容器需以文件形态解码：先落临时容器文件，再复用既有拆分链路
+    std::string normalizedContainerPath;
+    CHECK_COND_WITH_ERR_MESSAGE(env,
+        changeRequest->WriteTmpContainerFile(dataBuffer, dataSize, normalizedContainerPath), paramErrCode,
+        "Failed to prepare the temp container file");
+    if (!PrepareSingleFileExtraData(env, normalizedContainerPath, paramErrCode, extraData)) {
+        return nullptr;
+    }
+    changeRequest->realPath_ = normalizedContainerPath;
+    changeRequest->addResourceMode_ = AddResourceMode::SINGLE_FILE_URI;
+    changeRequest->SetIsSingleFileSource(true);
+    changeRequest->SetSingleFileExtraData(extraData);
+    RETURN_NAPI_TRUE(env);
+}
+
 napi_value MediaAssetChangeRequestNapi::ParseAddResourceValue(napi_env env,
     unique_ptr<MediaAssetChangeRequestAsyncContext>& asyncContext, const std::shared_ptr<FileAsset>& fileAsset)
 {
@@ -2129,6 +2330,27 @@ napi_value MediaAssetChangeRequestNapi::JSAddResource(napi_env env, napi_callbac
     if (changeRequest->IsMovingPhoto() && resourceType == static_cast<int32_t>(ResourceType::VIDEO_RESOURCE)) {
         return AddMovingPhotoVideoResource(env, info);
     }
+    // The single-file resource carries both image and video, so the media type check only requires an image asset.
+    // It applies to a newly created image asset as well as an existing moving photo asset.
+    if (resourceType == static_cast<int32_t>(ResourceType::PRIVATE_MOVING_PHOTO_RESOURCE)) {
+        CHECK_COND_WITH_MESSAGE(env, fileAsset->GetMediaType() == MediaType::MEDIA_TYPE_IMAGE ||
+            changeRequest->IsMovingPhoto(), "The resourceType does not match the media type of the asset");
+        // 单文件分支的 URI 解析失败与其它参数错误统一按 401 返回
+        if (ParseSingleFileResource(env, asyncContext, OHOS_INVALID_PARAM_CODE, OHOS_INVALID_PARAM_CODE) == nullptr) {
+            return nullptr;
+        }
+        changeRequest->RecordChangeOperation(AssetChangeOperation::ADD_RESOURCE);
+        changeRequest->addResourceTypes_.push_back(ResourceType::PRIVATE_MOVING_PHOTO_RESOURCE);
+        changeRequest->addResourceTypes_.push_back(ResourceType::IMAGE_RESOURCE);
+        changeRequest->addResourceTypes_.push_back(ResourceType::VIDEO_RESOURCE);
+        // 保存合一文件后资产必须是动态照片，后续 video 落库与缓存名下发都依赖该子类型
+        if (!changeRequest->IsMovingPhoto()) {
+            fileAsset->SetPhotoSubType(static_cast<int32_t>(PhotoSubType::MOVING_PHOTO));
+            changeRequest->creationValuesBucket_.Put(PhotoColumn::PHOTO_SUBTYPE,
+                static_cast<int32_t>(PhotoSubType::MOVING_PHOTO));
+        }
+        RETURN_NAPI_UNDEFINED(env);
+    }
     CHECK_COND_WITH_MESSAGE(env, resourceType == static_cast<int32_t>(fileAsset->GetMediaType()) ||
         resourceType == static_cast<int32_t>(ResourceType::PHOTO_PROXY),
         "The resourceType does not match the media type of the asset");
@@ -2139,6 +2361,45 @@ napi_value MediaAssetChangeRequestNapi::JSAddResource(napi_env env, napi_callbac
 
     changeRequest->RecordChangeOperation(AssetChangeOperation::ADD_RESOURCE);
     changeRequest->addResourceTypes_.push_back(GetResourceType(resourceType));
+    RETURN_NAPI_UNDEFINED(env);
+}
+
+// addResourceForPicker 的两条分支共用：根据已解析出的 displayName 补全创建资产所需的 title 与 extension
+static void PreparePickerCreationFields(DataShare::DataShareValuesBucket &valuesBucket)
+{
+    bool isValid = false;
+    string displayName = valuesBucket.Get(CONST_MEDIA_DATA_DB_NAME, isValid);
+    valuesBucket.Put(CONST_MEDIA_DATA_DB_TITLE, MediaFileUtils::GetTitleFromDisplayName(displayName));
+    valuesBucket.Put(CONST_ASSET_EXTENTION, MediaFileUtils::GetExtensionFromPath(displayName));
+}
+
+// addResourceForPicker 的合一文件分支：走与 addResource 相同的单文件链路，
+// 由 AddResourceExecute 拆成图片 + 视频后落库（系统应用专用能力）
+napi_value MediaAssetChangeRequestNapi::AddSingleFileResourceForPicker(napi_env env,
+    unique_ptr<MediaAssetChangeRequestAsyncContext>& asyncContext)
+{
+    auto changeRequest = asyncContext->objectInfo;
+    CHECK_COND(env, changeRequest != nullptr, JS_E_INNER_FAIL);
+    auto fileAsset = changeRequest->GetFileAssetInstance();
+    CHECK_COND(env, fileAsset != nullptr, JS_E_INNER_FAIL);
+    // 合一文件携带图片与视频两份资源，媒体类型只要求是图片资产（新建）或已是动图资产（已存在）
+    CHECK_COND_WITH_ERR_MESSAGE(env, fileAsset->GetMediaType() == MediaType::MEDIA_TYPE_IMAGE ||
+        changeRequest->IsMovingPhoto(), JS_E_PARAM_INVALID,
+        "The resourceType does not match the media type of the asset");
+    if (ParseSingleFileResource(env, asyncContext, JS_E_PARAM_INVALID, JS_E_PARAM_INVALID) == nullptr) {
+        return nullptr;
+    }
+    changeRequest->RecordChangeOperationForPicker(AssetChangeOperation::ADD_RESOURCE_FOR_PICKER);
+    changeRequest->addResourceTypes_.push_back(ResourceType::PRIVATE_MOVING_PHOTO_RESOURCE);
+    changeRequest->addResourceTypes_.push_back(ResourceType::IMAGE_RESOURCE);
+    changeRequest->addResourceTypes_.push_back(ResourceType::VIDEO_RESOURCE);
+    PreparePickerCreationFields(changeRequest->creationValuesBucket_);
+    // 保存合一文件后资产必须是动态照片，后续 video 落库与缓存名下发都依赖该子类型
+    if (!changeRequest->IsMovingPhoto()) {
+        fileAsset->SetPhotoSubType(static_cast<int32_t>(PhotoSubType::MOVING_PHOTO));
+        changeRequest->creationValuesBucket_.Put(PhotoColumn::PHOTO_SUBTYPE,
+            static_cast<int32_t>(PhotoSubType::MOVING_PHOTO));
+    }
     RETURN_NAPI_UNDEFINED(env);
 }
 
@@ -2156,7 +2417,9 @@ napi_value MediaAssetChangeRequestNapi::JSAddResourceForPicker(napi_env env, nap
         NapiError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system apps");
         RETURN_NAPI_UNDEFINED(env);
     }
-    CHECK_COND(env, HasAccessMedialibThumbDbPermission(), OHOS_PERMISSION_DENIED_CODE);
+    CHECK_COND_WITH_ERR_MESSAGE(env, HasAccessMedialibThumbDbPermission(), OHOS_PERMISSION_DENIED_CODE,
+        "The app lacks permission to write image and video assets. (Permission: "
+        + string(PERM_WRITE_IMAGEVIDEO) + ")");
     CHECK_COND_WITH_ERR_MESSAGE(env, fileAsset->GetIsShared() == static_cast<int32_t>(PhotoSharedType::NOT_SHARED),
         JS_E_PARAM_INVALID, "This operation is not supported for assets in shared albums");
 
@@ -2166,6 +2429,10 @@ napi_value MediaAssetChangeRequestNapi::JSAddResourceForPicker(napi_env env, nap
     CHECK_COND(env, CheckWriteOperation(env, changeRequest, GetResourceType(resourceType)), JS_E_INNER_FAIL);
     if (changeRequest->IsMovingPhoto() && resourceType == static_cast<int32_t>(ResourceType::VIDEO_RESOURCE)) {
         return AddMovingPhotoVideoResourceForPicker(env, info);
+    }
+    // 合一文件：type 传 PRIVATE_MOVING_PHOTO_RESOURCE 时走与 addResource 相同的单文件链路
+    if (resourceType == static_cast<int32_t>(ResourceType::PRIVATE_MOVING_PHOTO_RESOURCE)) {
+        return AddSingleFileResourceForPicker(env, asyncContext);
     }
     CHECK_COND_WITH_ERR_MESSAGE(env, resourceType == static_cast<int32_t>(fileAsset->GetMediaType()),
         JS_E_PARAM_INVALID, "Failed to check resourceType");
@@ -2180,11 +2447,7 @@ napi_value MediaAssetChangeRequestNapi::JSAddResourceForPicker(napi_env env, nap
     changeRequest->realPath_ = asyncContext->realPath;
     changeRequest->addResourceMode_ = AddResourceMode::FILE_URI;
 
-    bool isValid = false;
-    string displayName = changeRequest->creationValuesBucket_.Get(CONST_MEDIA_DATA_DB_NAME, isValid);
-    changeRequest->creationValuesBucket_.Put(CONST_MEDIA_DATA_DB_TITLE,
-        MediaFileUtils::GetTitleFromDisplayName(displayName));
-    changeRequest->creationValuesBucket_.Put(CONST_ASSET_EXTENTION, MediaFileUtils::GetExtensionFromPath(displayName));
+    PreparePickerCreationFields(changeRequest->creationValuesBucket_);
 
     changeRequest->RecordChangeOperation(AssetChangeOperation::ADD_RESOURCE_FOR_PICKER);
     changeRequest->addResourceTypes_.push_back(GetResourceType(resourceType));
@@ -2447,15 +2710,27 @@ void HandleValueBucketForSetLocation(std::shared_ptr<FileAsset> fileAsset, DataS
     }
 }
 
+// 合一文件缓存提交的公共字段：视频名、透传的整段 extraData、单文件标记，避免各处重复填充
+void MediaAssetChangeRequestNapi::PutSingleFileCacheFields(DataShare::DataShareValuesBucket &valuesBucket)
+{
+    if (IsMovingPhoto()) {
+        valuesBucket.Put(CONST_CACHE_MOVING_PHOTO_VIDEO_NAME, cacheMovingPhotoVideoName_);
+    }
+    if (!singleFileExtraData_.empty()) {
+        valuesBucket.Put(CONST_CACHE_MOVING_PHOTO_EXTRA_DATA, singleFileExtraData_);
+    }
+    if (isSingleFileSource_) {
+        valuesBucket.Put(CONST_CACHE_IS_SINGLE_FILE, true);
+    }
+}
+
 DataShare::DataShareValuesBucket MediaAssetChangeRequestNapi::GetSubmitCacheValueBucket(
     SubmitCacheConfig submitCacheConfig)
 {
     DataShare::DataShareValuesBucket valuesBucket;
     valuesBucket.Put(PhotoColumn::MEDIA_ID, fileAsset_->GetId());
     valuesBucket.Put(CONST_CACHE_FILE_NAME, cacheFileName_);
-    if (IsMovingPhoto()) {
-        valuesBucket.Put(CONST_CACHE_MOVING_PHOTO_VIDEO_NAME, cacheMovingPhotoVideoName_);
-    }
+    PutSingleFileCacheFields(valuesBucket);
     if (submitCacheConfig.isSetEffectMode) {
         valuesBucket.Put(PhotoColumn::MOVING_PHOTO_EFFECT_MODE, fileAsset_->GetMovingPhotoEffectMode());
         valuesBucket.Put(CONST_CACHE_MOVING_PHOTO_VIDEO_NAME, cacheMovingPhotoVideoName_);
@@ -2484,12 +2759,12 @@ int32_t MediaAssetChangeRequestNapi::SubmitCache(SubmitCacheConfig submitCacheCo
         CHECK_COND_RET(
             isValid && MediaFileUtils::CheckDisplayName(displayName) == E_OK, E_FAIL, "Failed to check displayName");
         creationValuesBucket_.Put(CONST_CACHE_FILE_NAME, cacheFileName_);
-        if (IsMovingPhoto()) {
-            creationValuesBucket_.Put(CONST_CACHE_MOVING_PHOTO_VIDEO_NAME, cacheMovingPhotoVideoName_);
-        }
+        PutSingleFileCacheFields(creationValuesBucket_);
         HandleValueBucketForSetLocation(fileAsset_, creationValuesBucket_, submitCacheConfig.isWriteGpsAdvanced);
         reqBody.values = RdbDataShareAdapter::RdbUtils::ToValuesBucket(creationValuesBucket_);
+        OHOS::Media::ThreadQosUtils::SetThreadQos();
         ret = IPC::UserDefineIPCClient().SetUserId(submitCacheConfig.userId).Call(businessCode, reqBody, respBody);
+        OHOS::Media::ThreadQosUtils::ResetThreadQos();
     } else {
         DataShare::DataShareValuesBucket valuesBucket = GetSubmitCacheValueBucket(submitCacheConfig);
         ret = PutMediaAssetEditData(valuesBucket);
@@ -2497,14 +2772,21 @@ int32_t MediaAssetChangeRequestNapi::SubmitCache(SubmitCacheConfig submitCacheCo
         reqBody.values = RdbDataShareAdapter::RdbUtils::ToValuesBucket(valuesBucket);
         std::unordered_map<std::string, std::string> headerMap{
             {MediaColumn::MEDIA_ID, to_string(fileAsset_->GetId())}, {URI_TYPE, TYPE_PHOTOS}};
+        OHOS::Media::ThreadQosUtils::SetThreadQos();
         ret = IPC::UserDefineIPCClient().SetUserId(submitCacheConfig.userId).SetHeader(headerMap).Call(businessCode,
             reqBody, respBody);
+        OHOS::Media::ThreadQosUtils::ResetThreadQos();
     }
     if (respBody.fileId > 0 && submitCacheConfig.isCreation) {
         SetNewFileAsset(respBody.fileId, respBody.outUri);
     }
     cacheFileName_.clear();
     cacheMovingPhotoVideoName_.clear();
+    if (ret == E_OK) {
+        // 合一文件的透传 extraData 是一次性的，提交成功后清空，避免同一请求二次 apply 时带上旧值
+        singleFileExtraData_.clear();
+        isSingleFileSource_ = false;
+    }
     return ret == E_OK ? respBody.fileId : ret;
 }
 
@@ -2520,33 +2802,38 @@ int32_t MediaAssetChangeRequestNapi::SubmitCacheForPicker(bool isCreation, const
     uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::ASSET_CHANGE_SUBMIT_CACHE_FOR_PICKER);
     if (isCreation) {
         creationValuesBucket_.Put(CONST_CACHE_FILE_NAME, cacheFileName_);
-        if (IsMovingPhoto()) {
-            creationValuesBucket_.Put(CONST_CACHE_MOVING_PHOTO_VIDEO_NAME, cacheMovingPhotoVideoName_);
-        }
+        PutSingleFileCacheFields(creationValuesBucket_);
         creationValuesBucket_.Put(PhotoColumn::PHOTO_FILE_SOURCE_TYPE,
             static_cast<int32_t>(FileSourceTypes::TEMP_FILE_MANAGER));
         reqBody.values = RdbDataShareAdapter::RdbUtils::ToValuesBucket(creationValuesBucket_);
+        OHOS::Media::ThreadQosUtils::SetThreadQos();
         ret = IPC::UserDefineIPCClient().SetUserId(userId).Call(businessCode, reqBody, respBody);
+        OHOS::Media::ThreadQosUtils::ResetThreadQos();
     } else {
         DataShare::DataShareValuesBucket valuesBucket;
         valuesBucket.Put(PhotoColumn::MEDIA_ID, fileAsset_->GetId());
         valuesBucket.Put(CONST_CACHE_FILE_NAME, cacheFileName_);
         ret = PutMediaAssetEditData(valuesBucket);
         CHECK_COND_RET(ret == E_OK, ret, "Failed to put editData");
-        if (IsMovingPhoto()) {
-            valuesBucket.Put(CONST_CACHE_MOVING_PHOTO_VIDEO_NAME, cacheMovingPhotoVideoName_);
-        }
+        PutSingleFileCacheFields(valuesBucket);
         valuesBucket.Put(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int64_t>(FileSourceTypes::TEMP_FILE_MANAGER));
         reqBody.values = RdbDataShareAdapter::RdbUtils::ToValuesBucket(valuesBucket);
         std::unordered_map<std::string, std::string> headerMap{
             {MediaColumn::MEDIA_ID, to_string(fileAsset_->GetId())}, {URI_TYPE, TYPE_PHOTOS}};
+        OHOS::Media::ThreadQosUtils::SetThreadQos();
         ret = IPC::UserDefineIPCClient().SetUserId(userId).SetHeader(headerMap).Call(businessCode, reqBody, respBody);
+        OHOS::Media::ThreadQosUtils::ResetThreadQos();
     }
     if (respBody.fileId > 0 && isCreation) {
         SetNewFileAsset(respBody.fileId, respBody.outUri);
     }
     cacheFileName_.clear();
     cacheMovingPhotoVideoName_.clear();
+    if (ret == E_OK) {
+        // 合一文件的透传 extraData 是一次性的，提交成功后清空，避免同一请求二次 apply 时带上旧值
+        singleFileExtraData_.clear();
+        isSingleFileSource_ = false;
+    }
     return ret == E_OK ? respBody.fileId : ret;
 }
 
@@ -2757,21 +3044,91 @@ static bool CancelProcessCinematicVideo(MediaAssetChangeRequestAsyncContext& con
     return true;
 }
 
-static bool AddResourceExecute(MediaAssetChangeRequestAsyncContext& context)
+// 解析源合一文件布局并按真实内容决定产物后缀，拼出图片与视频两个临时产物路径
+static int32_t ResolveDecodeTmpPaths(const int32_t srcFd, const std::string &cacheDir,
+    const std::string &fileId, std::string &tmpImagePath, std::string &tmpVideoPath)
 {
-    MediaLibraryTracer tracer;
-    tracer.Start("AddResourceExecute");
-    NAPI_INFO_LOG("AddResourceExecute begin.");
-    if (!HasWritePermission()) {
-        return WriteBySecurityComponent(context);
+    SingleFileMovingPhotoInfo info;
+    int32_t parseRet = SingleFileMovingPhotoUtils::ParseSingleFileMovingPhoto(srcFd, info);
+    if (parseRet != E_OK) {
+        NAPI_ERR_LOG("Failed to parse single-file moving photo, err: %{public}d", parseRet);
+        return parseRet == E_HAS_FS_ERROR ? E_HAS_FS_ERROR : E_INVALID_VALUES;
     }
+    string imageExtension;
+    if (SingleFileMovingPhotoUtils::ResolveOutputImageExtension(srcFd, imageExtension) != E_OK) {
+        NAPI_ERR_LOG("Failed to resolve image extension of single-file moving photo");
+        return E_INVALID_VALUES;
+    }
+    string videoExtension;
+    if (SingleFileMovingPhotoUtils::ResolveOutputVideoExtension(srcFd, info.videoOffset, info.videoSize,
+        videoExtension) != E_OK) {
+        NAPI_ERR_LOG("Failed to resolve video extension of single-file moving photo");
+        return E_INVALID_VALUES;
+    }
+    tmpImagePath = cacheDir + "/" + SINGLE_FILE_DECODE_PREFIX + fileId + SINGLE_FILE_IMAGE_INFIX +
+        "." + imageExtension;
+    tmpVideoPath = cacheDir + "/" + SINGLE_FILE_DECODE_PREFIX + fileId + SINGLE_FILE_VIDEO_INFIX +
+        "." + videoExtension;
+    return E_OK;
+}
 
+int32_t MediaAssetChangeRequestNapi::DecodeSingleFileResources(std::string& tmpImagePath, std::string& tmpVideoPath)
+{
+    if (realPath_.empty()) {
+        NAPI_ERR_LOG("The single-file moving photo path is empty");
+        return E_INVALID_VALUES;
+    }
+    auto abilityContext = AbilityRuntime::Context::GetApplicationContext();
+    CHECK_COND_RET(abilityContext != nullptr, E_ERR, "abilityContext is nullptr");
+    string cacheDir = abilityContext->GetCacheDir();
+    CHECK_COND_RET(!cacheDir.empty(), E_ERR, "cacheDir is empty");
+    // 解析阶段与使用阶段之间路径可能被替换，打开前重新归一化并校验
+    string absSrcPath;
+    CHECK_COND_RET(SingleFileMovingPhotoUtils::NormalizeExistingFile(realPath_, absSrcPath) == E_OK,
+        E_HAS_FS_ERROR, "Invalid path of single file moving photo");
+    string normalizedCacheDir;
+    CHECK_COND_RET(SingleFileMovingPhotoUtils::NormalizeOutputDir(cacheDir, normalizedCacheDir) == E_OK,
+        E_HAS_FS_ERROR, "cacheDir is invalid");
+    string fileId = to_string(MediaTimeUtils::UTCTimeNanoSeconds()) + "_" + to_string(FetchAddCacheFileId());
+    UniqueFd srcFd(open(absSrcPath.c_str(), O_RDONLY));
+    CHECK_COND_RET(srcFd.Get() >= 0, E_HAS_FS_ERROR, "Failed to open single-file moving photo");
+    int32_t pathRet = ResolveDecodeTmpPaths(srcFd.Get(), normalizedCacheDir, fileId, tmpImagePath, tmpVideoPath);
+    CHECK_COND_RET(pathRet == E_OK, pathRet, "Failed to resolve decode output paths");
+
+    int32_t err = SingleFileMovingPhotoUtils::DecodeSingleFileMovingPhoto(absSrcPath, tmpImagePath, tmpVideoPath);
+    if (err != E_OK) {
+        NAPI_ERR_LOG("Failed to decode single-file moving photo, err: %{public}d", err);
+        // Invalid container is treated as a parameter error, others as file system errors
+        bool isParamError = (err == E_INVALID_VALUES) || (err == E_INVALID_LIVE_PHOTO) ||
+            (err == E_INVALID_MOVING_PHOTO) || (err == E_OPERATION_NOT_SUPPORT);
+        return isParamError ? E_INVALID_VALUES : E_HAS_FS_ERROR;
+    }
+    // 产物后缀已按真实内容决定，这里只校验视频可解析且时长有效，不再按扩展名白名单限制
+    if (MovingPhotoFileUtils::GetMovingPhotoVideoDuration(tmpVideoPath) <= 0) {
+        NAPI_ERR_LOG("The video of single-file moving photo is invalid");
+        return E_INVALID_VALUES;
+    }
+    // The two decoded files are written through the existing addResource path and stored separately by the server
+    realPath_ = tmpImagePath;
+    addResourceMode_ = AddResourceMode::FILE_URI;
+    movingPhotoVideoRealPath_ = tmpVideoPath;
+    movingPhotoVideoResourceMode_ = AddResourceMode::FILE_URI;
+    return E_OK;
+}
+
+void MediaAssetChangeRequestNapi::DeleteTmpContainerFile()
+{
+    if (!tmpContainerPath_.empty()) {
+        MediaFileUtils::DeleteFile(tmpContainerPath_);
+        tmpContainerPath_.clear();
+    }
+}
+
+// Writes the image and video resources through the existing double-cache path and then submits them
+static bool WriteAddResourceCache(MediaAssetChangeRequestAsyncContext& context)
+{
     auto changeRequest = context.objectInfo;
     CHECK_COND_RET(changeRequest != nullptr, false, "changeRequest is nullptr");
-    if (changeRequest->IsCinematicVideo()) {
-        CancelProcessCinematicVideo(context);
-    }
-
     if (changeRequest->IsMovingPhoto() && HasAddResource(context, ResourceType::VIDEO_RESOURCE) &&
         !AddMovingPhotoVideoExecute(context)) {
         NAPI_ERR_LOG("Faild to write cache file for video of moving photo");
@@ -2796,6 +3153,68 @@ static bool AddResourceExecute(MediaAssetChangeRequestAsyncContext& context)
         return false;
     }
     return SubmitCacheExecute(context);
+}
+
+static void DeleteTempResourceFiles(const std::string& tmpImagePath, const std::string& tmpVideoPath)
+{
+    if (!tmpImagePath.empty()) {
+        MediaFileUtils::DeleteFile(tmpImagePath);
+    }
+    if (!tmpVideoPath.empty()) {
+        MediaFileUtils::DeleteFile(tmpVideoPath);
+    }
+}
+
+// Decodes the single-file moving photo into an image and a video, and fills the addResource paths
+static bool PrepareSingleFileResources(MediaAssetChangeRequestAsyncContext& context,
+    std::string& tmpImagePath, std::string& tmpVideoPath)
+{
+    auto changeRequest = context.objectInfo;
+    CHECK_COND_RET(changeRequest != nullptr, false, "changeRequest is nullptr");
+    int32_t ret = changeRequest->DecodeSingleFileResources(tmpImagePath, tmpVideoPath);
+    if (ret == E_OK) {
+        return true;
+    }
+    DeleteTempResourceFiles(tmpImagePath, tmpVideoPath);
+    // addResourceForPicker 的 d.ts 只声明了 23800151（场景参数校验失败），需要与 addResource 的 401 区分
+    int32_t paramErrCode = IsAddResourceForPicker(context) ? JS_E_PARAM_INVALID : OHOS_INVALID_PARAM_CODE;
+    // Invalid container or invalid video is a parameter error, others are inner failures
+    context.error = (ret == E_INVALID_VALUES) ? paramErrCode : JS_INNER_FAIL;
+    return false;
+}
+
+static bool AddResourceExecute(MediaAssetChangeRequestAsyncContext& context)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("AddResourceExecute");
+    NAPI_INFO_LOG("AddResourceExecute begin.");
+
+    auto changeRequest = context.objectInfo;
+    CHECK_COND_RET(changeRequest != nullptr, false, "changeRequest is nullptr");
+
+    // 合一容器必须先拆成图片与视频：无论走有 WRITE 权限的缓存路径，还是三方应用的安全控件路径，
+    // 后续 CopyToMediaLibrary / CopyMovingPhotoVideo 都只认 FILE_URI / DATA_BUFFER 两种模式。
+    // DecodeSingleFileResources 会把 addResourceMode_ 改成 FILE_URI，并填好 movingPhotoVideo* 两个字段。
+    std::string tmpImagePath;
+    std::string tmpVideoPath;
+    if (changeRequest->GetAddResourceMode() == AddResourceMode::SINGLE_FILE_URI &&
+        !PrepareSingleFileResources(context, tmpImagePath, tmpVideoPath)) {
+        return false;
+    }
+
+    bool result = false;
+    if (!HasWritePermission()) {
+        // 三方应用：SaveButton 安全控件临时授权后由服务端 ASSET_CHANGE_CREATE_ASSET 放行
+        result = WriteBySecurityComponent(context);
+    } else {
+        if (changeRequest->IsCinematicVideo()) {
+            CancelProcessCinematicVideo(context);
+        }
+        result = WriteAddResourceCache(context);
+    }
+    DeleteTempResourceFiles(tmpImagePath, tmpVideoPath);
+    changeRequest->DeleteTmpContainerFile();
+    return result;
 }
 
 static bool UpdateAssetProperty(MediaAssetChangeRequestAsyncContext& context, string uri,
@@ -3144,10 +3563,10 @@ static bool SaveCameraPhotoExecute(MediaAssetChangeRequestAsyncContext &context)
     uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::SAVE_CAMERA_PHOTO);
     std::unordered_map<std::string, std::string> headerMap{
         {MediaColumn::MEDIA_ID, to_string(fileAsset->GetId())}, {URI_TYPE, TYPE_PHOTOS}};
-    OHOS::QOS::SetThreadQos(OHOS::QOS::QosLevel::QOS_USER_INTERACTIVE);
+    OHOS::Media::ThreadQosUtils::SetThreadQos();
     int32_t ret =
         IPC::UserDefineIPCClient().SetUserId(context.userId_).SetHeader(headerMap).Call(businessCode, reqBody);
-    OHOS::QOS::ResetThreadQos();
+    OHOS::Media::ThreadQosUtils::ResetThreadQos();
     if (ret < 0) {
         NAPI_ERR_LOG("save camera photo fail");
     }
@@ -3837,6 +4256,353 @@ napi_value MediaAssetChangeRequestNapi::JSDeleteLocalAssetsWithUri(napi_env env,
     }
     return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "ChangeRequestDeleteLocalAssetsWithUri",
         DeleteLocalAssetsWithUriExecute, DeleteLocalAssetsWithUriCallback);
+}
+
+static napi_value ParseArgsDeleteLocalAssetsAndGetUris(
+    napi_env env, napi_callback_info info, unique_ptr<MediaAssetChangeRequestAsyncContext>& context)
+{
+    if (!MediaLibraryNapiUtils::IsSystemApp()) {
+        NapiError::ThrowErrorWithIntCode(env, E_CHECK_SYSTEMAPP_FAIL,
+            "This interface can be called only by system apps");
+        return nullptr;
+    }
+    constexpr size_t jsArgs = ARGS_TWO;
+    CHECK_WITH_INT_ERR_MESSAGE(env,
+        MediaLibraryNapiUtils::AsyncContextGetArgs(env, info, context, jsArgs, jsArgs) == napi_ok, JS_E_PARAM_INVALID,
+        "Failed to get args");
+    CHECK_COND_WITH_INT(env, MediaAssetChangeRequestNapi::InitUserFileClient(env, info), JS_E_PARAM_INVALID);
+
+    napi_valuetype valueType = napi_undefined;
+    if (napi_typeof(env, context->argv[PARAM0], &valueType) != napi_ok || valueType != napi_object) {
+        NapiError::ThrowErrorWithIntCode(env, JS_E_PARAM_INVALID, "invalid context");
+        return nullptr;
+    }
+
+    vector<napi_value> napiValues;
+    CHECK_WITH_INT_ERR_MESSAGE(env, MediaLibraryNapiUtils::GetNapiValueArray(env, context->argv[PARAM1], napiValues),
+        JS_E_PARAM_INVALID, "Failed to get array");
+    CHECK_WITH_INT_ERR_MESSAGE(env, !napiValues.empty() && napiValues.size() <= BATCH_DELETE_MAX_NUMBER,
+        JS_E_PARAM_INVALID, "size of assetUris is 0 or over 500.");
+
+    vector<string> deleteIds;
+    vector<string> assetUris;
+    for (const auto& napiValue : napiValues) {
+        valueType = napi_undefined;
+        CHECK_ARGS_WITH_CODE(env, napi_typeof(env, napiValue, &valueType), JS_E_PARAM_INVALID);
+        CHECK_WITH_INT_ERR_MESSAGE(env, valueType == napi_string, JS_E_PARAM_INVALID,
+            "Argument must be array of strings");
+        size_t strLength = 0;
+        CHECK_WITH_INT_ERR_MESSAGE(env, napi_get_value_string_utf8(env, napiValue, nullptr, 0, &strLength) == napi_ok,
+            JS_E_PARAM_INVALID, "Failed to get string length");
+        std::vector<char> uriBuffer(strLength + 1);
+        CHECK_WITH_INT_ERR_MESSAGE(env,
+            napi_get_value_string_utf8(env, napiValue, uriBuffer.data(), uriBuffer.size(), nullptr) == napi_ok,
+            JS_E_PARAM_INVALID, "Failed to copy string");
+        int32_t fileId = MediaLibraryNapiUtils::GetFileIdFromPhotoUri(std::string(uriBuffer.data()));
+        CHECK_WITH_INT_ERR_MESSAGE(env, fileId >= 0, JS_E_PARAM_INVALID, "Invalid URI format or empty fileId");
+        deleteIds.emplace_back(std::to_string(fileId));
+        assetUris.emplace_back(uriBuffer.data());
+    }
+    context->fileIds = deleteIds;
+    context->assetUris = assetUris;
+    RETURN_NAPI_TRUE(env);
+}
+
+static void DeleteLocalAssetsAndGetUrisExecute(napi_env env, void *data)
+{
+    NAPI_INFO_LOG("enter DeleteLocalAssetsAndGetUrisExecute.");
+    MediaLibraryTracer tracer;
+    tracer.Start("DeleteLocalAssetsAndGetUrisExecute");
+
+    auto *context = static_cast<MediaAssetChangeRequestAsyncContext *>(data);
+    CHECK_NULL_PTR_RETURN_VOID(context, "context is null");
+    CHECK_IF_EQUAL(!context->fileIds.empty(), "fileIds is empty");
+
+    DeleteLocalAssetsAndGetUrisReqBody reqBody;
+    reqBody.fileIds = context->fileIds;
+    DeleteLocalAssetsAndGetUrisRespBody respBody;
+    uint32_t businessCode =
+        static_cast<uint32_t>(MediaLibraryBusinessCode::ASSET_CHANGE_DELETE_LOCAL_ASSETS_AND_GET_URIS);
+    int32_t ret = IPC::UserDefineIPCClient().Call(businessCode, reqBody, respBody);
+    if (ret < 0) {
+        if (ret == E_PERMISSION_DENIED || ret == -E_CHECK_SYSTEMAPP_FAIL) {
+            context->SaveError(ret);
+        } else if (ret == -EINVAL) {
+            context->error = JS_E_PARAM_INVALID;
+        } else {
+            context->error = JS_E_INNER_FAIL;
+        }
+        NAPI_ERR_LOG("Failed to delete local assets, err: %{public}d", ret);
+        return;
+    }
+    // Align the per-item results with the input fileIds, so that each input uri has exactly one result.
+    std::unordered_map<std::string, AssetUriResult> resultMap;
+    resultMap.reserve(respBody.results.size());
+    for (const auto &item : respBody.results) {
+        resultMap[item.originalFileId] = item;
+    }
+    context->resultUris.assign(context->fileIds.size(), "");
+    context->resultSuccess.assign(context->fileIds.size(), false);
+    for (size_t i = 0; i < context->fileIds.size(); i++) {
+        std::optional<AssetUriResult> result;
+        if (i < respBody.results.size() && respBody.results[i].originalFileId == context->fileIds[i]) {
+            result = respBody.results[i];
+        } else {
+            auto it = resultMap.find(context->fileIds[i]);
+            if (it != resultMap.end()) {
+                result = it->second;
+            }
+        }
+        if (!result.has_value() || !result->isSuccess || result->resultUri.empty()) {
+            NAPI_INFO_LOG("Failed to delete the local asset, fileId: %{public}s, index: %{public}zu",
+                context->fileIds[i].c_str(), i);
+            continue;
+        }
+        context->resultUris[i] = result->resultUri;
+        context->resultSuccess[i] = true;
+    }
+}
+
+// Builds one AssetUriResult object, returns nullptr when any NAPI call fails.
+static napi_value BuildAssetUriResult(napi_env env, const std::string &originalUri,
+    const std::string &resultUri, bool isSuccess)
+{
+    napi_value resultObj = nullptr;
+    if (napi_create_object(env, &resultObj) != napi_ok) {
+        NAPI_ERR_LOG("Failed to create the asset uri result object");
+        return nullptr;
+    }
+    napi_value value = nullptr;
+    if (napi_create_string_utf8(env, originalUri.c_str(), NAPI_AUTO_LENGTH, &value) != napi_ok ||
+        napi_set_named_property(env, resultObj, "originalUri", value) != napi_ok) {
+        NAPI_ERR_LOG("Failed to set originalUri");
+        return nullptr;
+    }
+    if (napi_create_string_utf8(env, resultUri.c_str(), NAPI_AUTO_LENGTH, &value) != napi_ok ||
+        napi_set_named_property(env, resultObj, "resultUri", value) != napi_ok) {
+        NAPI_ERR_LOG("Failed to set resultUri");
+        return nullptr;
+    }
+    if (napi_get_boolean(env, isSuccess, &value) != napi_ok ||
+        napi_set_named_property(env, resultObj, "isSuccess", value) != napi_ok) {
+        NAPI_ERR_LOG("Failed to set isSuccess");
+        return nullptr;
+    }
+    return resultObj;
+}
+
+// Builds the AssetUriResult array aligned with the input assetUris, returns nullptr when any NAPI call fails.
+static napi_value BuildAssetUriResultArray(napi_env env, const MediaAssetChangeRequestAsyncContext &context)
+{
+    napi_value resultArray = nullptr;
+    if (napi_create_array_with_length(env, context.resultUris.size(), &resultArray) != napi_ok) {
+        NAPI_ERR_LOG("Failed to create the asset uri result array");
+        return nullptr;
+    }
+    for (size_t i = 0; i < context.resultUris.size(); i++) {
+        std::string originalUri = i < context.assetUris.size() ? context.assetUris[i] : std::string();
+        bool isSuccess = i < context.resultSuccess.size() ? context.resultSuccess[i] : false;
+        napi_value item = BuildAssetUriResult(env, originalUri, context.resultUris[i], isSuccess);
+        if (item == nullptr || napi_set_element(env, resultArray, i, item) != napi_ok) {
+            NAPI_ERR_LOG("Failed to build the asset uri result, index: %{public}zu", i);
+            return nullptr;
+        }
+    }
+    return resultArray;
+}
+
+static void DeleteLocalAssetsAndGetUrisCallback(napi_env env, napi_status status, void* data)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("DeleteLocalAssetsAndGetUrisCallback");
+    auto* context = static_cast<MediaAssetChangeRequestAsyncContext*>(data);
+    CHECK_NULL_PTR_RETURN_VOID(context, "Async context is null");
+    auto jsContext = make_unique<JSAsyncContextOutput>();
+    jsContext->status = false;
+    napi_get_undefined(env, &jsContext->data);
+    napi_get_undefined(env, &jsContext->error);
+    if (context->error == ERR_DEFAULT) {
+        napi_value resultArray = BuildAssetUriResultArray(env, *context);
+        if (resultArray != nullptr) {
+            jsContext->data = resultArray;
+            jsContext->status = true;
+        } else {
+            MediaLibraryNapiUtils::CreateNapiErrorObject(env, jsContext->error, JS_E_INNER_FAIL,
+                "Failed to create asset uri result array", true);
+        }
+    } else {
+        context->HandleError(env, jsContext->error, true);
+    }
+
+    if (context->work != nullptr) {
+        MediaLibraryNapiUtils::InvokeJSAsyncMethod(
+            env, context->deferred, context->callbackRef, context->work, *jsContext);
+    }
+    delete context;
+}
+
+napi_value MediaAssetChangeRequestNapi::JSDeleteLocalAssetsAndGetUris(napi_env env, napi_callback_info info)
+{
+    NAPI_INFO_LOG("enter JSDeleteLocalAssetsAndGetUris.");
+    auto asyncContext = make_unique<MediaAssetChangeRequestAsyncContext>();
+    if (!ParseArgsDeleteLocalAssetsAndGetUris(env, info, asyncContext)) {
+        NAPI_ERR_LOG("Failed to parse args");
+        return nullptr;
+    }
+    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "ChangeRequestDeleteLocalAssetsAndGetUris",
+        DeleteLocalAssetsAndGetUrisExecute, DeleteLocalAssetsAndGetUrisCallback);
+}
+
+static napi_value ParseArgsRecoverAssetsAndGetUris(
+    napi_env env, napi_callback_info info, unique_ptr<MediaAssetChangeRequestAsyncContext>& context)
+{
+    NAPI_INFO_LOG("enter ParseArgsRecoverAssetsAndGetUris.");
+    if (!MediaLibraryNapiUtils::IsSystemApp()) {
+        NapiError::ThrowErrorWithIntCode(env, E_CHECK_SYSTEMAPP_FAIL,
+            "This interface can be called only by system apps");
+        return nullptr;
+    }
+    constexpr size_t jsArgs = ARGS_TWO;
+    CHECK_WITH_INT_ERR_MESSAGE(env,
+        MediaLibraryNapiUtils::AsyncContextGetArgs(env, info, context, jsArgs, jsArgs) == napi_ok, JS_E_PARAM_INVALID,
+        "Failed to get args");
+    CHECK_COND_WITH_INT(env, MediaAssetChangeRequestNapi::InitUserFileClient(env, info), JS_E_PARAM_INVALID);
+
+    napi_valuetype valueType = napi_undefined;
+    if (napi_typeof(env, context->argv[PARAM0], &valueType) != napi_ok || valueType != napi_object) {
+        NapiError::ThrowErrorWithIntCode(env, JS_E_PARAM_INVALID, "invalid context");
+        return nullptr;
+    }
+
+    vector<napi_value> napiValues;
+    CHECK_WITH_INT_ERR_MESSAGE(env, MediaLibraryNapiUtils::GetNapiValueArray(env, context->argv[PARAM1], napiValues),
+        JS_E_PARAM_INVALID, "Failed to get array");
+    CHECK_WITH_INT_ERR_MESSAGE(env, !napiValues.empty() && napiValues.size() <= BATCH_DELETE_MAX_NUMBER,
+        JS_E_PARAM_INVALID, "size of assetUris is 0 or over 500.");
+
+    vector<string> fileIds;
+    vector<string> assetUris;
+    fileIds.reserve(napiValues.size());
+    assetUris.reserve(napiValues.size());
+    for (const auto& napiValue : napiValues) {
+        valueType = napi_undefined;
+        CHECK_ARGS_WITH_CODE(env, napi_typeof(env, napiValue, &valueType), JS_E_PARAM_INVALID);
+        CHECK_WITH_INT_ERR_MESSAGE(env, valueType == napi_string, JS_E_PARAM_INVALID,
+            "Argument must be array of strings");
+        size_t strLength = 0;
+        CHECK_WITH_INT_ERR_MESSAGE(env, napi_get_value_string_utf8(env, napiValue, nullptr, 0, &strLength) == napi_ok,
+            JS_E_PARAM_INVALID, "Failed to get string length");
+        std::vector<char> uriBuffer(strLength + 1);
+        CHECK_WITH_INT_ERR_MESSAGE(env,
+            napi_get_value_string_utf8(env, napiValue, uriBuffer.data(), uriBuffer.size(), nullptr) == napi_ok,
+            JS_E_PARAM_INVALID, "Failed to copy string");
+        int32_t fileId = MediaLibraryNapiUtils::GetFileIdFromPhotoUri(std::string(uriBuffer.data()));
+        CHECK_WITH_INT_ERR_MESSAGE(env, fileId >= 0, JS_E_PARAM_INVALID, "Invalid URI format or empty fileId");
+        fileIds.emplace_back(std::to_string(fileId));
+        assetUris.emplace_back(uriBuffer.data());
+    }
+    context->fileIds = std::move(fileIds);
+    context->assetUris = std::move(assetUris);
+    NAPI_INFO_LOG("ParseArgsRecoverAssetsAndGetUris completed, size: %{public}zu", context->fileIds.size());
+    RETURN_NAPI_TRUE(env);
+}
+
+static void RecoverAssetsAndGetUrisExecute(napi_env env, void *data)
+{
+    NAPI_INFO_LOG("enter RecoverAssetsAndGetUrisExecute.");
+    MediaLibraryTracer tracer;
+    tracer.Start("RecoverAssetsAndGetUrisExecute");
+
+    auto *context = static_cast<MediaAssetChangeRequestAsyncContext *>(data);
+    CHECK_NULL_PTR_RETURN_VOID(context, "context is null");
+    CHECK_IF_EQUAL(!context->assetUris.empty(), "assetUris is empty");
+
+    RecoverAssetsAndGetUrisReqBody reqBody;
+    reqBody.assets = context->assetUris;
+    RecoverAssetsAndGetUrisRespBody respBody;
+    uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::ASSET_CHANGE_RECOVER_ASSETS_AND_GET_URIS);
+    int32_t ret = IPC::UserDefineIPCClient().Call(businessCode, reqBody, respBody);
+    if (ret < 0) {
+        if (ret == E_PERMISSION_DENIED || ret == -E_CHECK_SYSTEMAPP_FAIL) {
+            context->SaveError(ret);
+        } else if (ret == -EINVAL) {
+            context->error = JS_E_PARAM_INVALID;
+        } else {
+            context->error = JS_E_INNER_FAIL;
+        }
+        NAPI_ERR_LOG("Failed to recover assets, err: %{public}d", ret);
+        return;
+    }
+    // Align the per-item results with the input fileIds, so that each input uri has exactly one result.
+    std::unordered_map<std::string, AssetUriResult> resultMap;
+    resultMap.reserve(respBody.results.size());
+    for (const auto &item : respBody.results) {
+        resultMap[item.originalFileId] = item;
+    }
+    context->resultUris.assign(context->fileIds.size(), "");
+    context->resultSuccess.assign(context->fileIds.size(), false);
+    for (size_t i = 0; i < context->fileIds.size(); i++) {
+        std::optional<AssetUriResult> result;
+        if (i < respBody.results.size() && respBody.results[i].originalFileId == context->fileIds[i]) {
+            result = respBody.results[i];
+        } else {
+            auto it = resultMap.find(context->fileIds[i]);
+            if (it != resultMap.end()) {
+                result = it->second;
+            }
+        }
+        if (!result.has_value() || !result->isSuccess || result->resultUri.empty()) {
+            NAPI_DEBUG_LOG("Failed to recover the asset, fileId: %{public}s, index: %{public}zu",
+                context->fileIds[i].c_str(), i);
+            continue;
+        }
+        context->resultUris[i] = result->resultUri;
+        context->resultSuccess[i] = true;
+    }
+    NAPI_INFO_LOG("RecoverAssetsAndGetUrisExecute completed, results: %{public}zu", respBody.results.size());
+}
+
+static void RecoverAssetsAndGetUrisCallback(napi_env env, napi_status status, void* data)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("RecoverAssetsAndGetUrisCallback");
+    auto* context = static_cast<MediaAssetChangeRequestAsyncContext*>(data);
+    CHECK_NULL_PTR_RETURN_VOID(context, "Async context is null");
+    auto jsContext = make_unique<JSAsyncContextOutput>();
+    jsContext->status = false;
+    napi_get_undefined(env, &jsContext->data);
+    napi_get_undefined(env, &jsContext->error);
+    if (context->error == ERR_DEFAULT) {
+        napi_value resultArray = BuildAssetUriResultArray(env, *context);
+        if (resultArray != nullptr) {
+            jsContext->data = resultArray;
+            jsContext->status = true;
+        } else {
+            MediaLibraryNapiUtils::CreateNapiErrorObject(env, jsContext->error, JS_E_INNER_FAIL,
+                "Failed to create asset uri result array", true);
+        }
+    } else {
+        context->HandleError(env, jsContext->error, true);
+    }
+
+    if (context->work != nullptr) {
+        MediaLibraryNapiUtils::InvokeJSAsyncMethod(
+            env, context->deferred, context->callbackRef, context->work, *jsContext);
+    }
+    delete context;
+    NAPI_INFO_LOG("RecoverAssetsAndGetUrisCallback completed.");
+}
+
+napi_value MediaAssetChangeRequestNapi::JSRecoverAssetsAndGetUris(napi_env env, napi_callback_info info)
+{
+    NAPI_INFO_LOG("enter JSRecoverAssetsAndGetUris.");
+    auto asyncContext = make_unique<MediaAssetChangeRequestAsyncContext>();
+    if (!ParseArgsRecoverAssetsAndGetUris(env, info, asyncContext)) {
+        NAPI_ERR_LOG("Failed to parse args");
+        return nullptr;
+    }
+    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "ChangeRequestRecoverAssetsAndGetUris",
+        RecoverAssetsAndGetUrisExecute, RecoverAssetsAndGetUrisCallback);
 }
 
 static void DeleteCloudAssetsWithUriExecute(napi_env env, void *data)

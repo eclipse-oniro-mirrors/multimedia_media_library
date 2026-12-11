@@ -25,6 +25,7 @@
 #include "background_generate_manager.h"
 #undef private
 #include "media_file_utils.h"
+#include "media_pure_file_utils.h"
 #include "medialibrary_db_const_sqls.h"
 #include "medialibrary_unistore_manager.h"
 #include "medialibrary_unittest_utils.h"
@@ -138,7 +139,7 @@ void MediaLibraryThumbnailServiceTest::SetUp()
     }
     serverTest = ThumbnailService::GetInstance();
     shared_ptr<OHOS::AbilityRuntime::Context> context;
-    serverTest->Init(storePtr, context);
+    serverTest->Init(context);
 }
 
 void MediaLibraryThumbnailServiceTest::TearDown(void)
@@ -158,7 +159,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_GetThumbnail_test_001, TestS
     fd = serverTest->GetThumbnailFd(uri);
     EXPECT_LT(fd, 0);
     shared_ptr<OHOS::AbilityRuntime::Context> context;
-    serverTest->Init(storePtr, context);
+    serverTest->Init(context);
     fd = serverTest->GetThumbnailFd(uri);
     EXPECT_LT(fd, 0);
     serverTest->ReleaseService();
@@ -178,35 +179,6 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_GetKeyFrameThumbnail_test_00
     serverTest->ReleaseService();
 }
 
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_LcdAging_test_001, TestSize.Level1)
-{
-    ASSERT_NE(storePtr, nullptr);
-    shared_ptr<ThumbnailService> serverTest = ThumbnailService::GetInstance();
-    int32_t ret = serverTest->LcdAging();
-    EXPECT_EQ(ret, 0);
-    shared_ptr<OHOS::AbilityRuntime::Context> context;
-    serverTest->Init(storePtr, context);
-    ret = serverTest->LcdAging();
-    EXPECT_EQ(ret, 0);
-    serverTest->ReleaseService();
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_GenerateThumbnailBackground_test_001, TestSize.Level1)
-{
-    ASSERT_NE(storePtr, nullptr);
-    shared_ptr<ThumbnailService> serverTest = ThumbnailService::GetInstance();
-    int32_t ret = serverTest->GenerateThumbnailBackground();
-    EXPECT_EQ(ret <= 0, true);
-    shared_ptr<OHOS::AbilityRuntime::Context> context;
-    serverTest->Init(nullptr, context);
-    ret = serverTest->GenerateThumbnailBackground();
-    EXPECT_NE(ret, 0);
-    serverTest->Init(storePtr, context);
-    ret = serverTest->GenerateThumbnailBackground();
-    EXPECT_NE(ret, 0);
-    serverTest->ReleaseService();
-}
-
 HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_InterruptBgworker_test_001, TestSize.Level1)
 {
     ASSERT_NE(storePtr, nullptr);
@@ -214,7 +186,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_InterruptBgworker_test_001, 
     EXPECT_NE(serverTest, nullptr);
     serverTest->InterruptBgworker();
     shared_ptr<OHOS::AbilityRuntime::Context> context;
-    serverTest->Init(storePtr, context);
+    serverTest->Init(context);
     serverTest->InterruptBgworker();
     serverTest->ReleaseService();
 }
@@ -226,7 +198,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_StopAllWorker_test_001, Test
     EXPECT_NE(serverTest, nullptr);
     serverTest->StopAllWorker();
     shared_ptr<OHOS::AbilityRuntime::Context> context;
-    serverTest->Init(storePtr, context);
+    serverTest->Init(context);
     serverTest->StopAllWorker();
     serverTest->ReleaseService();
 }
@@ -246,7 +218,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_CreateAstcBatchOnDemand_test
     ASSERT_NE(storePtr, nullptr);
     shared_ptr<ThumbnailService> serverTest = ThumbnailService::GetInstance();
     shared_ptr<OHOS::AbilityRuntime::Context> context;
-    serverTest->Init(storePtr, context);
+    serverTest->Init(context);
 
     NativeRdb::RdbPredicates predicate { PhotoColumn::PHOTOS_TABLE };
     int32_t requestId = 1;
@@ -261,7 +233,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_CancelAstcBatchTask_test_001
     shared_ptr<ThumbnailService> serverTest = ThumbnailService::GetInstance();
     EXPECT_NE(serverTest, nullptr);
     shared_ptr<OHOS::AbilityRuntime::Context> context;
-    serverTest->Init(storePtr, context);
+    serverTest->Init(context);
 
     NativeRdb::RdbPredicates predicate { PhotoColumn::PHOTOS_TABLE };
     int32_t requestId = 1;
@@ -333,72 +305,6 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_013, T
     EXPECT_EQ(res, false);
 }
 
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_014, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::THUMB;
-    auto res = IThumbnailHelper::GenThumbnail(opts, data, type);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_015, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::LCD;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    auto res = IThumbnailHelper::GenThumbnail(opts, data, type);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_016, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::THUMB;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    auto res = IThumbnailHelper::GenThumbnail(opts, data, type);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_017, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::THUMB_ASTC;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    auto res = IThumbnailHelper::GenThumbnail(opts, data, type);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_018, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::MTH_ASTC;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    data.dateTaken = "default value";
-    auto res = IThumbnailHelper::GenThumbnail(opts, data, type);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_019, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::YEAR_ASTC;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    data.dateTaken = "default value";
-    auto res = IThumbnailHelper::GenThumbnail(opts, data, type);
-    EXPECT_EQ(res, false);
-}
-
 HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_020, TestSize.Level1)
 {
     ThumbRdbOpt opts;
@@ -413,14 +319,6 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_021, T
     ThumbRdbOpt opts;
     ThumbnailData data;
     auto res = IThumbnailHelper::GenThumbnailEx(opts, data);
-    EXPECT_NE(res, true);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_022, TestSize.Level1)
-{
-    ThumbnailData data;
-    ThumbnailType type = ThumbnailType::LCD;
-    auto res = IThumbnailHelper::GenMonthAndYearAstcData(data, type);
     EXPECT_NE(res, true);
 }
 
@@ -456,27 +354,6 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_026, T
     std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
     data.source.SetPixelMap(pixelMap);
     auto res = IThumbnailHelper::DoRotateThumbnail(opts, data);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_027, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    auto res = IThumbnailHelper::DoCreateAstc(opts, data);
-    EXPECT_EQ(res, false);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_028, TestSize.Level1)
-{
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    std::shared_ptr<PixelMap> pixelMap = make_shared<PixelMap>();
-    data.source.SetPixelMap(pixelMap);
-    data.loaderOpts.needUpload = true;
-    auto res = IThumbnailHelper::DoCreateAstc(opts, data);
     EXPECT_EQ(res, false);
 }
 
@@ -732,7 +609,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, GenerateHighlightThumbnailBackground_
 HWTEST_F(MediaLibraryThumbnailServiceTest, GenerateHighlightThumbnailBackground_test_002, TestSize.Level1)
 {
     ThumbRdbOpt opts;
-    opts.store = ThumbnailService::GetInstance()->rdbStorePtr_;
+    opts.store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     opts.table = "tab_analysis_video_label";
     auto res = ThumbnailGenerateHelper::GenerateHighlightThumbnailBackground(opts);
     EXPECT_EQ(res < 0, true);
@@ -781,7 +658,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumnail_utils_cancelAfterPa
 {
     std::string tempOutputPath = "path";
     ThumbnailUtils::CancelAfterPacking(tempOutputPath);
-    auto res = MediaFileUtils::IsFileExists(tempOutputPath);
+    auto res = MediaPureFileUtils::IsFileExists(tempOutputPath);
     EXPECT_EQ(res, false);
 }
 
@@ -881,7 +758,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, thumbnail_generate_helper_test_007, T
 HWTEST_F(MediaLibraryThumbnailServiceTest, thumbnail_generate_helper_test_008, TestSize.Level1)
 {
     ThumbRdbOpt opts;
-    opts.store = storePtr;
+    opts.store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     opts.table = "test";
     auto res = ThumbnailGenerateHelper::UpgradeThumbnailBackground(opts, false);
     EXPECT_NE(res, E_OK);
@@ -1033,7 +910,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, GetKeyFrameThumbFd_test_001, TestSize
     int32_t type = 1;
     shared_ptr<ThumbnailService> serverTest = ThumbnailService::GetInstance();
     shared_ptr<OHOS::AbilityRuntime::Context> context;
-    serverTest->Init(storePtr, context);
+    serverTest->Init(context);
     int32_t res = serverTest->GetKeyFrameThumbFd(path, table, id, uri, beginStamp, type);
     EXPECT_NE(res, E_OK);
 }
@@ -1068,9 +945,9 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumnail_utils_test_031, Tes
 
 HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumnail_utils_test_033, TestSize.Level1)
 {
-    ThumbnailData data;
+    std::shared_ptr<PixelMap> pixelMap = nullptr;
     Size desiredSize;
-    auto res = ThumbnailUtils::GenTargetPixelmap(data, desiredSize);
+    auto res = ThumbnailUtils::GenTargetPixelmap(pixelMap, desiredSize);
     EXPECT_EQ(res, false);
 }
 
@@ -1132,7 +1009,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, thumbnail_generate_helper_test_015, T
     ThumbRdbOpt opts;
     auto res = ThumbnailGenerateHelper::CheckLcdSizeAndUpdateStatus(opts);
     EXPECT_NE(res, E_OK);
-    opts.store = ThumbnailService::GetInstance()->rdbStorePtr_;
+    opts.store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     res = ThumbnailGenerateHelper::CheckLcdSizeAndUpdateStatus(opts);
     EXPECT_NE(res, E_OK);
 }
@@ -1167,16 +1044,6 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, thumbnail_generate_helper_test_020, T
     ThumbRdbOpt opts;
     auto res = ThumbnailGenerateHelper::RegenerateThumbnailFromCloud(opts);
     EXPECT_EQ(res, E_OK);
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_utils_test_031, TestSize.Level1)
-{
-    ThumbnailData data;
-    ThumbRdbOpt opts;
-    opts.store = storePtr;
-    int32_t err = E_ERR;
-    auto res = ThumbnailUtils::UpdateLcdReadyStatus(opts, data, err, LcdReady::GENERATE_LCD_COMPLETED);
-    EXPECT_NE(res, true);
 }
 
 HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_utils_test_036, TestSize.Level1)
@@ -1306,7 +1173,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_utils_CacheLcdInfo
 {
     ThumbRdbOpt opts;
     opts.row = "a";
-    opts.store = ThumbnailService::GetInstance()->rdbStorePtr_;
+    opts.store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     opts.table = "tab_analysis_video_label";
     ThumbnailData data;
     auto res = ThumbnailUtils::CacheLcdInfo(opts, data);
@@ -1382,18 +1249,6 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, thumbnail_restore_manager_test_002, T
     thumbnailRestoreManager.AddCompletedTasks(COMPLETEDTASKS);
     thumbnailRestoreManager.AddCompletedTasks(COMPLETEDTASKS);
     EXPECT_EQ(thumbnailRestoreManager.completedTasks_.load(), TOTALTASKS);
-    thumbnailRestoreManager.Reset();
-}
-
-HWTEST_F(MediaLibraryThumbnailServiceTest, thumbnail_restore_manager_test_003, TestSize.Level0)
-{
-    auto& thumbnailRestoreManager = ThumbnailRestoreManager::GetInstance();
-    thumbnailRestoreManager.StartProgressReporting(SLEEP_FIVE_MS);
-    thumbnailRestoreManager.isReporting_.store(true);
-
-    thumbnailRestoreManager.StartProgressReporting(SLEEP_FIVE_MS);
-    std::this_thread::sleep_for(std::chrono::seconds(SLEEP_FIVE_SECONDS));
-    EXPECT_EQ(thumbnailRestoreManager.isReporting_.load(), true);
     thumbnailRestoreManager.Reset();
 }
 
@@ -1687,7 +1542,9 @@ static void CreatePhotosTableForLimitTest()
         "clean_flag INTEGER DEFAULT 0,"
         "is_temp INTEGER DEFAULT 0,"
         "thumbnail_ready INTEGER DEFAULT 0,"
-        "thumb_status INTEGER DEFAULT 0);";
+        "thumb_status INTEGER DEFAULT 0, "
+        "is_shared INTEGER DEFAULT 0);";
+    storePtr->ExecuteSql("DROP TABLE IF EXISTS Photos;");
     storePtr->ExecuteSql(createSql);
 }
 
@@ -1853,7 +1710,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, MultipleInterrupt_service_001, TestSi
 
     shared_ptr<ThumbnailService> serverTest = ThumbnailService::GetInstance();
     shared_ptr<OHOS::AbilityRuntime::Context> context;
-    serverTest->Init(storePtr, context);
+    serverTest->Init(context);
 
     for (int round = 0; round < 3; round++) {
         serverTest->GenerateThumbnailBackground();
@@ -1873,7 +1730,7 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, BatchQueryInterrupt_no_deadlock_001, 
 
     shared_ptr<ThumbnailService> serverTest = ThumbnailService::GetInstance();
     shared_ptr<OHOS::AbilityRuntime::Context> context;
-    serverTest->Init(storePtr, context);
+    serverTest->Init(context);
 
     serverTest->GenerateThumbnailBackground();
     serverTest->InterruptBgworker();

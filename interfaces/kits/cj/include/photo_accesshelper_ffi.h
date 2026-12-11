@@ -45,6 +45,8 @@ FFI_EXPORT void FfiPhotoAccessHelperShowAssetsCreationDialog(int64_t id, CArrStr
     PhotoCreationConfigs photoCreationConfigs, int64_t funcId, FfiBundleInfo cBundleInfo, int32_t *errCode);
 FFI_EXPORT PhotoSelectResult FfiPhotoAccessHelperStartPhotoPicker(int64_t id,
     PhotoSelectOptions option, int32_t *errCode);
+FFI_EXPORT PhotoSelectResult FfiPhotoAccessHelperStartPhotoPickerV3(
+    PhotoSelectOptions option, int32_t *errCode);
 
 // PhotoAsset
 FFI_EXPORT char* FfiPhotoAssetGetFileDisplayName(int64_t id);

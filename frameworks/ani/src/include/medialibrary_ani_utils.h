@@ -255,6 +255,9 @@ public:
             {PhotoColumn::PHOTO_OWNER_ALBUM_ID, {TYPE_INT32, "ownerAlbumId"}},
             {PhotoColumn::ATTACHMENT_SIZE, {TYPE_INT64, "attachmentSize"}},
             {PhotoColumn::MUSIC_MASTER_MODE, {TYPE_INT32, "musicMasterMode"}},
+            {PhotoColumn::LOCAL_ENHANCEMENT_ABILITY, {TYPE_INT32, "localEnhancementAbility"}},
+            {PhotoColumn::LOCAL_ENHANCEMENT_STATUS, {TYPE_INT32, "localEnhancementStatus"}},
+            {PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER, {TYPE_INT32, "xtStyleTemplateNumber"}},
             {CONST_MEDIA_DATA_DB_COUNT, {TYPE_INT32, "count"}},
             {PhotoAlbumColumns::ALBUM_ID, {TYPE_INT32, "albumId"}},
             {PhotoAlbumColumns::ALBUM_TYPE, {TYPE_INT32, "albumType"}},
@@ -353,6 +356,8 @@ public:
         ani_object &aniArray);
     static ani_status ToFileAssetAniPtr(ani_env *env, std::unique_ptr<FetchResult<FileAsset>> fileAsset,
         ani_object &aniPtr);
+    static ani_status ToAssetUriResultAniArray(ani_env *env, const std::vector<std::string> &originalUris,
+        const std::vector<std::string> &resultUris, const std::vector<bool> &successFlags, ani_object &aniArray);
 
     static ani_status GetPhotoAlbumAniArray(ani_env *env, ani_object arg, std::vector<PhotoAlbumAni*> &array);
     static ani_status ToPhotoAlbumAniArray(ani_env *env, std::vector<unique_ptr<PhotoAlbum>> &array,
@@ -417,6 +422,7 @@ public:
     template <class AniContext>
     static bool HandleSpecialPredicate(AniContext &context,
         DataShare::DataSharePredicates *predicate, FetchOptionType fetchOptType);
+    static bool IsUnionOnlyQuery(const DataShare::DataSharePredicates &predicates);
 
     template <class AniContext>
     static bool ProcessPredicateItems(AniContext& context, const vector<DataShare::OperationItem>& items,
@@ -444,7 +450,8 @@ public:
 
     static int TransErrorCode(const std::string &Name, int error);
 
-    static void HandleError(ani_env *env, int error, ani_object &errorObj, const std::string &Name);
+    static void HandleError(ani_env *env, int error, ani_object &errorObj, const std::string &Name,
+        int32_t realErr = 0, const std::string &errorMsg = "");
 
     static ani_status CreateAniErrorObject(ani_env *env, ani_object &errorObj, const int32_t errCode,
         const std::string &errMsg);
@@ -458,6 +465,8 @@ public:
     static int32_t GetSystemAlbumPredicates(const PhotoAlbumSubType subType,
         DataShare::DataSharePredicates &predicates, const bool hiddenOnly);
     static int32_t GetUserAlbumPredicates(const int32_t albumId,
+        DataShare::DataSharePredicates &predicates, const bool hiddenOnly);
+    static int32_t GetShareAlbumPredicates(const int32_t albumId,
         DataShare::DataSharePredicates &predicates, const bool hiddenOnly);
     static int32_t GetAnalysisAlbumPredicates(const int32_t albumId, DataShare::DataSharePredicates &predicates);
     static int32_t GetFeaturedSinglePortraitAlbumPredicates(

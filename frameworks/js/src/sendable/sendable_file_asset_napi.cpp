@@ -41,6 +41,7 @@
 #include "sendable_medialibrary_napi_utils.h"
 #include "file_asset_napi.h"
 #include "ipc_skeleton.h"
+#include "permission_utils.h"
 
 using OHOS::HiviewDFX::HiLog;
 using OHOS::HiviewDFX::HiLogLabel;
@@ -936,6 +937,8 @@ static int32_t CheckSystemApiKeys(napi_env env, const string &key)
         PhotoColumn::PHOTO_HIDDEN_TIME,
         PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_STATUS,
         PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_LATEST_PAIR,
+        PhotoColumn::LOCAL_ENHANCEMENT_ABILITY,
+        PhotoColumn::LOCAL_ENHANCEMENT_STATUS,
         PhotoColumn::PHOTO_LCD_FILE_SIZE,
         PhotoColumn::PHOTO_THUMB_STATUS,
         PhotoColumn::PHOTO_RISK_STATUS,
@@ -1329,6 +1332,8 @@ static void PhotoAccessHelperRequestSourceExecute(napi_env env, void *data)
     if (retVal <= 0) {
         if (retVal == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to open file. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(retVal);
         }

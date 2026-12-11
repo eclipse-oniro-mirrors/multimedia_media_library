@@ -87,7 +87,13 @@ function getBundleInfo() {
     bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_HAP_MODULE | // for appName
     bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_SIGNATURE_INFO | // for appId
     bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION; // for appInfo
-  let bundleInfo = bundleManager.getBundleInfoForSelfSync(flags);
+  let bundleInfo: bundleManager.BundleInfo;
+  try {
+    bundleInfo = bundleManager.getBundleInfoForSelfSync(flags);
+  } catch (error) {
+    console.error('photoAccessHelper failed to get bundle info.');
+    return undefined;
+  }
   if (((bundleInfo === undefined) || (bundleInfo.name === undefined)) ||
       ((bundleInfo.hapModulesInfo === undefined) || (bundleInfo.hapModulesInfo.length === 0)) ||
       (bundleInfo.signatureInfo === undefined) || (bundleInfo.appInfo === undefined)) {
@@ -802,6 +808,10 @@ export class ContextRecoveryInfo {
       });
     }
 
+    static loadSingleFileMovingPhoto(singleFileMovingPhotoUri: string): MovingPhoto {
+      return MediaAssetManager.loadSingleFileMovingPhotoInner(singleFileMovingPhotoUri);
+    }
+
     native static requestImageInner(context: Context, asset: PhotoAsset, requestOptions: RequestOptions,
       dataHandler: MediaAssetDataHandler<image.ImageSource>): string;
     native static quickRequestImageInner(context: Context, asset: PhotoAsset, requestOptions: RequestOptions,
@@ -815,6 +825,53 @@ export class ContextRecoveryInfo {
     native static cancelRequestInner(context: Context, requestId: string): void;
     native static requestVideoFileInner(context: Context, param: requestVideoFileParam): string;
     native static loadMovingPhotoInner(context: Context, imageFileUri: string, videoFileUri: string): MovingPhoto;
+    native static loadSingleFileMovingPhotoInner(singleFileMovingPhotoUri: string): MovingPhoto;
+  }
+
+  export class SingleFileMovingPhotoUtil {
+
+    constructor() {}
+    /**
+     * 识别文件是否为单文件动态照片。入参须为应用沙箱 file uri；
+     * 媒体库 uri 直接返回 false；入参为空/非字符串/无法打开时抛出 23800151。
+     */
+    static isSingleFileMovingPhoto(movingPhotoFileUri: string): boolean {
+      return SingleFileMovingPhotoUtil.isSingleFileMovingPhotoInner(movingPhotoFileUri);
+    }
+
+    /**
+     * 将单文件动态照片拆分为静态图与视频两份文件，返回 [图片路径, 视频路径]。
+     * 输出入参为父目录，图片命名为“源文件主名_decode + 图片后缀”，视频为“源文件主名_decode + .mp4”；
+     * 目录内已存在同名文件时追加 _时间戳(ms)。
+     */
+    static unpackingSingleFileMovingPhoto(movingPhotoFileUri: string, outImageParentFolder: string,
+      outVideoParentFolder: string): Array<string> {
+      return SingleFileMovingPhotoUtil.unpackingSingleFileMovingPhotoInner(movingPhotoFileUri,
+        outImageParentFolder, outVideoParentFolder);
+    }
+
+    /**
+     * 将静态图与视频打包为单文件动态照片，返回生成的合一文件路径。
+     * 输出入参为父目录，输出文件命名为图片原名；目录内已存在同名文件时追加 _时间戳(ms)。
+     * 图片后缀仅支持 jpg/jpeg/heic/heif，视频后缀仅支持 mp4（大小写不敏感）。
+     */
+    static packingSingleFileMovingPhoto(imageUri: string, videoUri: string,
+      outParentFolder: string): string {
+      return SingleFileMovingPhotoUtil.packingSingleFileMovingPhotoInner(imageUri, videoUri, outParentFolder);
+    }
+
+    /** 获取视频段在合一文件中的起始字节偏移；入参须为应用沙箱 file uri，媒体库 uri 抛出 23800151。 */
+    static getVideoOffset(movingPhotoFileUri: string): int {
+      // native 侧返回 ani_long，需显式窄化为 int（'as int' 对数值类型已废弃）
+      return Long.toInt(SingleFileMovingPhotoUtil.getVideoOffsetInner(movingPhotoFileUri));
+    }
+
+    static native isSingleFileMovingPhotoInner(movingPhotoFileUri: string): boolean;
+    static native unpackingSingleFileMovingPhotoInner(movingPhotoFileUri: string, outImageParentFolder: string,
+      outVideoParentFolder: string): Array<string>;
+    static native packingSingleFileMovingPhotoInner(imageUri: string, videoUri: string,
+      outParentFolder: string): string;
+    static native getVideoOffsetInner(movingPhotoFileUri: string): long;
   }
 
   export type MemberType = int | long | double | string | boolean;
@@ -1837,6 +1894,9 @@ export class ContextRecoveryInfo {
     FILE_HIDDEN = 'file_hidden',
     ATTACHMENT_SIZE = 'attachment_size',
     MUSIC_MASTER_MODE = 'music_master_mode',
+    LOCAL_ENHANCEMENT_ABILITY = 'local_enhancement_ability',
+    LOCAL_ENHANCEMENT_STATUS = 'local_enhancement_status',
+    PHOTO_XT_STYLE_TEMPLATE_NUMBER = 'xt_style_template_number',
   }
 
   export enum AlbumKeys {
@@ -2862,6 +2922,7 @@ export class ContextRecoveryInfo {
     cancelPhotoUriPermission(tokenId: long, uri: string,
       photoPermissionType: PhotoPermissionType): Promise<int>;
     checkPhotoUrisReadPermission(uris: Array<string>): Promise<Map<string, MediaAssetPermissionState>>;
+    verifyPhotoAssetUris(uris: Array<string>): Map<string, boolean>;
     getPhotoIndex(photoUri: string, albumUri: string, options: FetchOptions,
         callback: AsyncCallback<int | undefined>): void;
     getPhotoIndex(photoUri: string, albumUri: string, options: FetchOptions): Promise<int>;
@@ -3971,6 +4032,10 @@ export class ContextRecoveryInfo {
       });
     }
 
+    verifyPhotoAssetUris(uris: Array<string>): Map<string, boolean> {
+      return this.verifyPhotoAssetUrisInner(uris);
+    }
+
     getSupportedPhotoFormats(photoType: PhotoType): Promise<Array<string>> {
       return new Promise<Array<string>>((resolve: (v: Array<string>) => void, reject: RejectString) => {
         let cb = (): Array<string> | MediaLibraryAniError => {
@@ -5074,6 +5139,7 @@ export class ContextRecoveryInfo {
     native cancelPhotoUriPermissionInner(tokenId: long, uri: string,
       photoPermissionType: PhotoPermissionType): int;
     native checkPhotoUrisReadPermissionInner(uris: Array<string>): Map<string, MediaAssetPermissionState>;
+    native verifyPhotoAssetUrisInner(uris: Array<string>): Map<string, boolean>;
     native getPhotoIndexInner(photoUri: string, albumUri: string, options: FetchOptions): int;
     native PhotoAccessRemoveFormInfo(info: FormInfo): void;
     native removeGalleryFormInfoInner(info: GalleryFormInfo): void;
@@ -5602,6 +5668,18 @@ export class ContextRecoveryInfo {
 
   export type AssetType = PhotoAsset | string;
 
+  export interface AssetUriResult {
+    originalUri: string;
+    resultUri: string;
+    isSuccess: boolean;
+  };
+
+  class AssetUriResultHandle implements AssetUriResult {
+    originalUri: string = "";
+    resultUri: string = "";
+    isSuccess: boolean = false;
+  }
+
   export class MediaAssetChangeRequest implements MediaChangeRequest {
     readonly comment: string = "";
     private nativeHandle: long = 0;
@@ -5793,6 +5871,58 @@ export class ContextRecoveryInfo {
       });
     }
 
+    static deleteLocalAssetsAndGetUris(context: Context,
+      assetUris: Array<string>): Promise<Array<AssetUriResult>> {
+      return new Promise<Array<AssetUriResult>>((resolve: (v: Array<AssetUriResult>) => void,
+        reject: (e: BusinessError<void>) => void): void => {
+        let cb = (): MediaLibraryAniError | Array<AssetUriResult> => {
+          try {
+            return MediaAssetChangeRequest.deleteLocalAssetsAndGetUrisSync(context, assetUris);
+          } catch(e) {
+            return e as MediaLibraryAniError;
+          }
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (ret instanceof MediaLibraryAniError) {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError(err.code as int, err.message));
+          } else {
+            if (isNullish(ret)) {
+              reject(businessError(-1, "Operation failed"));
+            } else {
+              resolve(ret as Array<AssetUriResult>);
+            }
+          }
+        });
+      });
+    }
+
+    static recoverAssetsAndGetUris(context: Context,
+      assetUris: Array<string>): Promise<Array<AssetUriResult>> {
+      return new Promise<Array<AssetUriResult>>((resolve: (v: Array<AssetUriResult>) => void,
+        reject: (e: BusinessError<void>) => void): void => {
+        let cb = (): MediaLibraryAniError | Array<AssetUriResult> => {
+          try {
+            return MediaAssetChangeRequest.recoverAssetsAndGetUrisSync(context, assetUris);
+          } catch(e) {
+            return e as MediaLibraryAniError;
+          }
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (ret instanceof MediaLibraryAniError) {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError(err.code as int, err.message));
+          } else {
+            if (isNullish(ret)) {
+              reject(businessError(-1, "Operation failed"));
+            } else {
+              resolve(ret as Array<AssetUriResult>);
+            }
+          }
+        });
+      });
+    }
+
     private create(nativePointer: long): void {
       if (this.nativeHandle == 0) {
         this.nativeHandle = nativePointer;
@@ -5808,6 +5938,10 @@ export class ContextRecoveryInfo {
     private native static deleteLocalAssetsPermanentlySync(context: Context, assets: Array<PhotoAsset>): void;
     private native static deleteLocalAssetsPermanentlyWithUriSync(context: Context, assetUris: Array<string>): void;
     private native static deleteAssetsPermanentlyWithUriSync(context: Context, assetUris: Array<string>): void;
+    private native static deleteLocalAssetsAndGetUrisSync(context: Context,
+      assetUris: Array<string>): Array<AssetUriResult>;
+    private native static recoverAssetsAndGetUrisSync(context: Context,
+      assetUris: Array<string>): Array<AssetUriResult>;
   }
 
   export class MediaAssetsChangeRequest implements MediaChangeRequest {
@@ -5920,6 +6054,8 @@ export class ContextRecoveryInfo {
 
     native mergeAlbum(album: Album): void;
 
+    native absorbAlbum(album: Album): void;
+
     native placeBefore(album: Album): void;
 
     native dismiss(): void;
@@ -5972,6 +6108,7 @@ export class ContextRecoveryInfo {
     EXTRA_INFO_ATTR = "extra_info",
     FRIEND_ID_ATTR = "friend_id",
     CONTACT_INFO_ATTR = "contact_info",
+    HIDDEN_ATTR = "hidden",
   }
 
   export interface AlbumAttributeInfo {
@@ -6507,6 +6644,10 @@ export class ContextRecoveryInfo {
     readonly statusCode?: int;
   }
 
+  export interface LocalEnhancementTaskState {
+    readonly progress: int;
+  }
+
   class CloudEnhancementTaskStateHandle implements CloudEnhancementTaskState {
     readonly taskStage: CloudEnhancementTaskStage = CloudEnhancementTaskStage.TASK_STAGE_EXCEPTION;
     readonly transferredFileSize: int | undefined = undefined;
@@ -6531,6 +6672,20 @@ export class ContextRecoveryInfo {
     private native getTotalFileSize(): int;
     private native getExpectedDuration(): int;
     private native getStatusCode(): int;
+  }
+
+  class LocalEnhancementTaskStateHandle implements LocalEnhancementTaskState {
+    readonly progress: int = 0;
+    private nativeHandle: long = 0;
+
+    private constructor(nativePointer: long) {
+      if (this.nativeHandle == 0) {
+        this.nativeHandle = nativePointer;
+        this.progress = this.getProgress();
+      }
+    }
+
+    private native getProgress(): int;
   }
 
   export class CloudEnhancement {
@@ -6677,6 +6832,33 @@ export class ContextRecoveryInfo {
       });
     }
 
+    queryLocalEnhancementTaskState(photoAsset: PhotoAsset): Promise<LocalEnhancementTaskState> {
+      return new Promise<LocalEnhancementTaskState>((
+        resolve: (v: LocalEnhancementTaskState) => void, reject: RejectString) => {
+        let cb = (): LocalEnhancementTaskState | MediaLibraryAniError => {
+          let result: LocalEnhancementTaskState | MediaLibraryAniError;
+          try {
+            result = this.queryLocalEnhancementTaskStateSync(photoAsset);
+          } catch(e) {
+            result = e as MediaLibraryAniError;
+          }
+          return result;
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if(ret instanceof MediaLibraryAniError) {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError<string>(err.code as int, err.message));
+          } else {
+            if (isNullish(ret)) {
+              reject(businessError<string>(-1, "Operation failed"));
+            } else {
+              resolve(ret as LocalEnhancementTaskState);
+            }
+          }
+        });
+      });
+    }
+
     syncCloudEnhancementTaskStatus(): Promise<void> {
       return new Promise<void>((resolve: (v: undefined) => void, reject: (e: BusinessError<void>) => void): void => {
         let cb = (): MediaLibraryAniError | undefined => {
@@ -6730,6 +6912,7 @@ export class ContextRecoveryInfo {
     private native cancelCloudEnhancementTasksSync(photoAssets: Array<PhotoAsset>): void;
     private native cancelAllCloudEnhancementTasksSync(): void;
     private native queryCloudEnhancementTaskStateSync(photoAsset: PhotoAsset): CloudEnhancementTaskState;
+    private native queryLocalEnhancementTaskStateSync(photoAsset: PhotoAsset): LocalEnhancementTaskState;
     private native syncCloudEnhancementTaskStatusSync(): void;
     private native getCloudEnhancementPairSync(asset: PhotoAsset): PhotoAsset;
   }

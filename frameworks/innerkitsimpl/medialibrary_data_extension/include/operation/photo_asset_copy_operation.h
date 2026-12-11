@@ -28,11 +28,13 @@ public:
     PhotoAssetCopyOperation &SetTargetPhotoInfo(const std::shared_ptr<NativeRdb::ResultSet> &resultSet);
     PhotoAssetCopyOperation &SetTargetAlbumId(const int32_t targetAlbumId);
     PhotoAssetCopyOperation &SetDisplayName(const std::string &displayName);
+    PhotoAssetCopyOperation &SetCheckVisibleOnly(bool checkVisibleOnly);
     bool CheckDisplayNameRenamed();
     void CopyPhotoAsset(const std::shared_ptr<MediaLibraryRdbStore> &rdbStore, NativeRdb::ValuesBucket &values);
 
 private:
     PhotoAssetInfo photoAssetInfo_;
+    bool checkVisibleOnly_ = false;
 };
 }  // namespace OHOS::Media
 #endif  // OHOS_MEDIA_PHOTO_ASSET_COPY_OPERATIOIN_H

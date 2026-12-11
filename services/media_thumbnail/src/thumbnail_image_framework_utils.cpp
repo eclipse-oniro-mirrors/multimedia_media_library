@@ -405,6 +405,26 @@ bool ThumbnailImageFrameWorkUtils::ConvertPixelMapToSdrAndFormatRGBA8888(std::sh
     return true;
 }
 
+bool ThumbnailImageFrameWorkUtils::NormalizePixelMapToSdrWithYuv420OrRgba8888Format(
+    std::shared_ptr<PixelMap> &pixelMap)
+{
+        CHECK_AND_RETURN_RET_LOG(pixelMap != nullptr, false, "PixelMap is nullptr");
+    if (pixelMap->IsHdr()) {
+        uint32_t ret = pixelMap->ToSdr();
+        CHECK_AND_RETURN_RET_LOG(ret == 0, false, "Failed to transform to sdr");
+    }
+
+    auto pixelFormat = pixelMap->GetPixelFormat();
+    if (pixelFormat == PixelFormat::NV21 || pixelFormat == PixelFormat::NV12 ||
+        pixelFormat == PixelFormat::RGBA_8888) {
+        return true;
+    }
+    uint32_t ret = ImageFormatConvert::ConvertImageFormat(pixelMap, PixelFormat::RGBA_8888);
+    CHECK_AND_RETURN_RET_LOG(ret == E_OK, false,
+        "Failed to convert image format to rgba8888, format: %{public}d", pixelFormat);
+    return true;
+}
+
 bool ThumbnailImageFrameWorkUtils::ResizePicture(PicturePtr &picture, const Size &targetSize)
 {
     CHECK_AND_RETURN_RET_LOG(IsPictureValid(picture), false, "Invalid picture");

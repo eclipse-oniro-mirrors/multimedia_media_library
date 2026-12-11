@@ -234,6 +234,7 @@ public:
     // PhotoAccessHelper
     static ani_object GetPhotoAlbums([[maybe_unused]] ani_env *env, [[maybe_unused]] ani_object object,
         ani_enum_item albumTypeAni, ani_enum_item albumSubtypeAni, ani_object fetchOptions);
+    static ani_object GetShareAlbums(ani_env *env, ani_object object, ani_object fetchOptions);
     static ani_object GetHiddenAlbums([[maybe_unused]] ani_env *env, [[maybe_unused]] ani_object object,
         ani_enum_item albumModeAni, ani_object fetchOptions);
     static ani_status Release([[maybe_unused]] ani_env *env, [[maybe_unused]] ani_object object);
@@ -279,6 +280,7 @@ public:
     static ani_int PhotoAccessCancelPhotoUriPermission(ani_env *env, ani_object object, ani_long aniTokenId,
         ani_string aniUri, ani_enum_item photoPermissionType);
     static ani_object PhotoAccessCheckPhotoUrisReadPermission(ani_env *env, ani_object object, ani_object uris);
+    static ani_object PhotoAccessVerifyPhotoAssetUris(ani_env *env, ani_object object, ani_object uris);
     static ani_int PhotoAccessGetPhotoIndex([[maybe_unused]] ani_env *env, [[maybe_unused]] ani_object object,
         ani_string photoUri, ani_string albumUri, ani_object options);
     static ani_object PhotoAccessGetSupportedPhotoFormats(ani_env *env, ani_object object, ani_enum_item photoTypeAni);
@@ -565,6 +567,9 @@ struct MediaLibraryAsyncContext : public AniError {
     bool isAsyncRefreshAlbum = false;
     bool canDeepOptimize = false;
     int64_t lcdOptimizableSize = 0;
+    bool getAssetsAsUri = false;
+    bool isUnionOnlyQuery = false;
+    bool allowSharedAssetInUnionOnly = false;
 };
 } // namespace Media
 } // namespace OHOS

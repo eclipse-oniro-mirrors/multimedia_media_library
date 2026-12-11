@@ -18,6 +18,9 @@
 
 #include <atomic>
 #include <safe_map.h>
+#include <map>
+#include <set>
+#include <tuple>
 
 #include "medialibrary_kvstore.h"
 #include "timer.h"
@@ -31,20 +34,18 @@ constexpr size_t CLOSE_KVSTORE_TIME_INTERVAL = 270000;
 
 class MediaLibraryKvStoreManager {
 public:
-    EXPORT static MediaLibraryKvStoreManager &GetInstance()
-    {
-        static MediaLibraryKvStoreManager instance;
-        return instance;
-    }
+    EXPORT static MediaLibraryKvStoreManager &GetInstance();
 
     EXPORT std::shared_ptr<MediaLibraryKvStore> InitKvStore(const KvStoreRoleType &roleType,
         const KvStoreValueType &valueType);
     EXPORT std::shared_ptr<MediaLibraryKvStore> GetKvStore(
         const KvStoreRoleType &roleType, const KvStoreValueType &valueType);
+    EXPORT void EnsureKvStoreFresh(const KvStoreRoleType &roleType, const KvStoreValueType &valueType);
     EXPORT bool InitMonthAndYearKvStore(const KvStoreRoleType &roleType);
     EXPORT bool CloseKvStore(const KvStoreValueType &valueType);
     EXPORT void CloseAllKvStore();
     EXPORT void TryCloseAllKvStore();
+    EXPORT bool ForceCloseAllKvStore();
     EXPORT bool IsKvStoreValid(const KvStoreValueType &valueType);
     EXPORT int32_t RebuildInvalidKvStore(const KvStoreValueType &valueType);
     EXPORT std::shared_ptr<MediaLibraryKvStore> GetSingleKvStore(const KvStoreRoleType &roleType,
@@ -52,13 +53,35 @@ public:
     EXPORT int32_t CloneKvStore(const std::string &oldKvStoreId, const std::string &oldBaseDir,
         const std::string &newKvStoreId, const std::string &newBaseDir);
 
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    EXPORT static bool ResolveRoute(MediaLibraryKvStoreRoute &route);
+    EXPORT std::shared_ptr<MediaLibraryKvStore> GetKvStore(const KvStoreRoleType &roleType,
+        const KvStoreValueType &valueType, const MediaLibraryKvStoreRoute &route);
+    EXPORT bool InitAccountKvStores(int32_t accountId);
+    EXPORT std::shared_ptr<MediaLibraryKvStore> GetKvStoreForPath(const KvStoreValueType &valueType,
+        const std::string &path);
+    EXPORT int32_t DeleteAccountKvStores(const MediaLibraryKvStoreRoute &route);
+#endif
+
 private:
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    using AccountStoreKey = std::tuple<int32_t, KvStoreRoleType, KvStoreValueType>;
+    std::map<AccountStoreKey, KvStoreSharedPtr> accountStores_;
+    std::set<int32_t> deletingAccounts_;
+    std::set<int32_t> deletedAccounts_;
+    KvStoreSharedPtr GetAccountStoreLocked(const KvStoreRoleType &roleType,
+        const KvStoreValueType &valueType, const MediaLibraryKvStoreRoute &route);
+    bool CloseAccountStoresLocked(int32_t accountId);
+#endif
+    void DoRefreshKvStore(int64_t markerMtimeMs);
     MediaLibraryKvStoreManager() = default;
     ~MediaLibraryKvStoreManager() = default;
 
     SafeMap<KvStoreValueType, KvStoreSharedPtr> kvStoreMap_;
     std::mutex mutex_;
     std::atomic<int64_t> kvStoreEvokedTimeStamp_{0};
+    std::atomic<int64_t> clientOpenKvdbTime_{0};
+    std::mutex kvdbMutex_;
 };
 } // namespace Media
 } // namespace OHOS

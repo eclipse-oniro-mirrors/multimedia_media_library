@@ -612,6 +612,17 @@ void FileAsset::SetXtStyleTemplateName(const string &xtStyleTemplateName)
     member_[PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME] = xtStyleTemplateName;
 }
 
+int32_t FileAsset::GetXtStyleTemplateNumber() const
+{
+    return GetInt32Member(PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER);
+}
+
+void FileAsset::SetXtStyleTemplateNumber(int32_t xtStyleTemplateNumber)
+{
+    std::unique_lock<std::shared_mutex> sharedLock(memberMapMutex_);
+    member_[PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER] = xtStyleTemplateNumber;
+}
+
 const std::string &FileAsset::GetUserComment() const
 {
     return GetStrMember(PhotoColumn::PHOTO_USER_COMMENT);
@@ -1187,6 +1198,33 @@ void FileAsset::SetIsShared(int32_t isShared)
 int32_t FileAsset::GetIsShared() const
 {
     return GetInt32Member(PhotoColumn::PHOTO_IS_SHARED);
+}
+
+int32_t FileAsset::GetLocalEnhancementAbility() const
+{
+    return GetInt32Member(PhotoColumn::LOCAL_ENHANCEMENT_ABILITY);
+}
+
+void FileAsset::SetLocalEnhancementAbility(int32_t localEnhancementAbility)
+{
+    std::unique_lock<std::shared_mutex> sharedLock(memberMapMutex_);
+    member_[PhotoColumn::LOCAL_ENHANCEMENT_ABILITY] = localEnhancementAbility;
+}
+
+int32_t FileAsset::GetLocalEnhancementStatus() const
+{
+    return GetInt32Member(PhotoColumn::LOCAL_ENHANCEMENT_STATUS);
+}
+
+void FileAsset::SetLocalEnhancementStatus(int32_t localEnhancementStatus)
+{
+    std::unique_lock<std::shared_mutex> sharedLock(memberMapMutex_);
+    member_[PhotoColumn::LOCAL_ENHANCEMENT_STATUS] = localEnhancementStatus;
+}
+
+int32_t FileAsset::GetSouthDeviceType() const
+{
+    return GetInt32Member(PhotoColumn::PHOTO_SOUTH_DEVICE_TYPE);
 }
 }  // namespace Media
 }  // namespace OHOS

@@ -28,6 +28,7 @@
 #include "media_app_uri_permission_column.h"
 #include "media_cloud_permission_check.h"
 #include "media_datashare_stub_impl.h"
+#include "media_pure_file_utils.h"
 #include "media_scanner_manager.h"
 #include "medialibrary_appstate_observer.h"
 #include "medialibrary_data_manager.h"
@@ -70,10 +71,9 @@
 #include "product_info.h"
 #include "photo_album_upload_status_operation.h"
 #include "media_audio_column.h"
-#include "qos.h"
-#include "concurrent_task_client.h"
 #include "media_string_utils.h"
 #include "media_share_assets_service.h"
+#include "media_path_utils.h"
 
 using namespace std;
 using namespace OHOS::AppExecFwk;
@@ -270,8 +270,9 @@ static bool CheckUnlockScene(int64_t startTime)
         DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance()->KillApplicationSelf();
         return false;
     }
-
-    bool isMediaPathExists = MediaFileUtils::IsDirectory(ROOT_MEDIA_DIR);
+    // todo: 这里优先不适配多账号
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::NO);
+    bool isMediaPathExists = MediaPureFileUtils::IsDirectory(cloudFilesDir);
     if (!isMediaPathExists) {
         DfxReporter::ReportStartResult(DfxType::CHECK_MEDIA_PATH_UNLOCK_FAIL, 0, startTime);
         MEDIA_INFO_LOG("%{public}s Killing self caused by media path unmounted", __func__);
@@ -293,27 +294,6 @@ static void RestartCloudMediaAssetDownload()
         }
         CloudMediaAssetManager::GetInstance().StartDownloadCloudAsset(CloudMediaDownloadType::DOWNLOAD_GENTLE);
     }).detach();
-}
-
-static void SetThreadQos()
-{
-    std::unordered_map<std::string, std::string> payload;
-    payload["pid"] = std::to_string(getpid());
-    OHOS::ConcurrentTask::ConcurrentTaskClient::GetInstance().RequestAuth(payload);
-    int32_t err = OHOS::QOS::SetThreadQos(QOS::QosLevel::QOS_USER_INTERACTIVE);
-    MEDIA_INFO_LOG("set qos level result: %{public}d", err);
-    OHOS::QOS::QosLevel qosLevel = OHOS::QOS::QosLevel::QOS_BACKGROUND;
-    GetThreadQos(qosLevel);
-    MEDIA_INFO_LOG("set qos level: %{public}d", static_cast<int>(qosLevel));
-}
-
-static void ResetThreadQos()
-{
-    int err = OHOS::QOS::ResetThreadQos();
-    MEDIA_INFO_LOG("set qos level result: %{public}d", err);
-    OHOS::QOS::QosLevel qosLevel = OHOS::QOS::QosLevel::QOS_BACKGROUND;
-    GetThreadQos(qosLevel);
-    MEDIA_INFO_LOG("set qos level reset: %{public}d", static_cast<int>(qosLevel));
 }
 
 void MediaDataShareExtAbility::OnStart(const AAFwk::Want &want)
@@ -768,6 +748,61 @@ static int32_t CheckPermFromUri(MediaLibraryCommand &cmd, bool isWrite)
     return E_SUCCESS;
 }
 
+static void WrapPredicatesWithOwnerCheck(DataSharePredicates &predicates, const std::string& clientAppid)
+{
+    const auto &oldOps = predicates.GetOperationList();
+    const std::string oldClause = predicates.GetWhereClause();
+    const std::vector<std::string> oldArgs = predicates.GetWhereArgs();
+
+    if (!oldOps.empty()) {
+        constexpr size_t WRAP_OP_COUNT = 4;
+        std::vector<OperationItem> newOps;
+        newOps.reserve(oldOps.size() + WRAP_OP_COUNT);
+        OperationItem beginWrap{};
+        beginWrap.operation = BEGIN_WARP;
+        newOps.push_back(beginWrap);
+
+        newOps.insert(newOps.end(), oldOps.begin(), oldOps.end());
+
+        OperationItem endWrap{};
+        endWrap.operation = END_WARP;
+        newOps.push_back(endWrap);
+
+        OperationItem andOp{};
+        andOp.operation = AND;
+        newOps.push_back(andOp);
+
+        OperationItem ownerOp{};
+        ownerOp.operation = EQUAL_TO;
+        ownerOp.singleParams.push_back(SingleValue("owner_appid").value);
+        ownerOp.singleParams.push_back(SingleValue(clientAppid).value);
+        newOps.push_back(ownerOp);
+
+        predicates = DataSharePredicates(std::move(newOps));
+        predicates.SetSettingMode(PREDICATES_METHOD);
+        return;
+    }
+
+    if (!oldClause.empty()) {
+        std::string newClause = "(" + oldClause + ") AND owner_appid = ?";
+        std::vector<std::string> newArgs = oldArgs;
+        newArgs.push_back(clientAppid);
+        predicates = DataSharePredicates();
+        predicates.SetWhereClause(newClause);
+        predicates.SetWhereArgs(newArgs);
+        return;
+    }
+
+    std::vector<OperationItem> newOps;
+    OperationItem ownerOp{};
+    ownerOp.operation = EQUAL_TO;
+    ownerOp.singleParams.push_back(SingleValue("owner_appid").value);
+    ownerOp.singleParams.push_back(SingleValue(clientAppid).value);
+    newOps.push_back(ownerOp);
+    predicates = DataSharePredicates(std::move(newOps));
+    predicates.SetSettingMode(PREDICATES_METHOD);
+}
+
 static bool AddOwnerCheck(MediaLibraryCommand &cmd, DataSharePredicates &appidPredicates)
 {
     bool cond = (cmd.GetTableName() != PhotoColumn::PHOTOS_TABLE &&
@@ -777,7 +812,7 @@ static bool AddOwnerCheck(MediaLibraryCommand &cmd, DataSharePredicates &appidPr
     if (clientAppId.empty()) {
         return false;
     }
-    appidPredicates.And()->EqualTo("owner_appid", clientAppId);
+    WrapPredicatesWithOwnerCheck(appidPredicates, clientAppId);
     return true;
 }
 

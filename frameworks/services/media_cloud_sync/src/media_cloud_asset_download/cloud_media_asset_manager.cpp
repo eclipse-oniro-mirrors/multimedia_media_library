@@ -26,6 +26,7 @@
 #include "cloud_sync_notify_handler.h"
 #include "cloud_sync_helper.h"
 #include "media_analysis_helper.h"
+#include "media_pure_file_utils.h"
 #include "medialibrary_album_fusion_utils.h"
 #include "medialibrary_asset_operations.h"
 #ifdef META_RECOVERY_SUPPORT
@@ -34,9 +35,13 @@
 #include "medialibrary_tracer.h"
 #include "medialibrary_notify.h"
 #include "parameters.h"
+#include "preferences.h"
+#include "preferences_errno.h"
+#include "preferences_helper.h"
 #include "rdb_utils.h"
 #include "result_set_utils.h"
 #include "thumbnail_service.h"
+#include "thumbnail_file_utils.h"
 #include "dfx_const.h"
 #include "medialibrary_subscriber.h"
 #include "background_cloud_batch_selected_file_processor.h"
@@ -63,8 +68,6 @@ using namespace OHOS::RdbDataShareAdapter;
 static const std::string UNKNOWN_VALUE = "NA";
 // batch limit count of update cloud data
 constexpr int32_t BATCH_UPDATE_LIMIT_COUNT = 500;
-// batch limit count of delete cloud data
-constexpr int32_t BATCH_DELETE_LIMIT_COUNT = 300;
 static const int32_t CYCLE_NUMBER = 5000;
 static const int32_t SLEEP_FOR_DELETE = 600;
 static const int32_t BATCH_NOTIFY_CLOUD_FILE = 2000;
@@ -88,6 +91,19 @@ const std::string SQL_DELETE_EMPTY_CLOUD_ALBUMS = "DELETE " + SQL_CONDITION_EMPT
 const std::string SQL_DELETE_ALL_ALBUM_ORDER_BACK =
     "DELETE FROM " + ALBUM_ORDER_BACK_TABLE;
 
+static const std::string REVERSE_RESTORE_MARKER_XML =
+    "/data/storage/el2/base/preferences/reverse_restore_marker.xml";
+static const std::string REVERSE_RESTORE_STAGE_KEY = "stage";
+static constexpr int32_t REVERSE_RESTORE_STAGE_NOT_STARTED = 0;
+static constexpr int32_t REVERSE_RESTORE_STAGE_COMPLETED = 8;
+static const std::string CLOUD_MEDIA_DELETE_STATUS_XML =
+    "/data/storage/el2/base/preferences/cloud_media_delete_status.xml";
+static const std::string CLOUD_MEDIA_DELETE_START_TIME_KEY = "start_time";
+static constexpr int64_t CLOUD_MEDIA_DELETE_IDLE_TIME = 0;
+static constexpr int32_t WAIT_DELETE_IDLE_MAX_RETRY = 10;
+static constexpr int32_t WAIT_DELETE_IDLE_INTERVAL_MS = 1000;
+static constexpr int64_t DELETE_RUNNING_TIMEOUT_MS = 10 * 1000;
+
 // 持久化清除状态, 防止重启后清除错误服务端的图片数据: 时间戳|0
 static const std::string CLOUD_RETIAN_STATUS_KEY = "persist.multimedia.medialibrary.retain.cloud.status";
 static const std::string HDC_RETIAN_STATUS_KEY = "persist.multimedia.medialibrary.retain.hdc.status";
@@ -103,6 +119,56 @@ static constexpr int64_t SOUTH_DEVICE_CLEAN_DATA_TIMEOUT_MILLISECOND = 12 * 60 *
 static constexpr int64_t FORCE_RETAIN_CLOUD_MEDIA_WAIT_RESTORE_TIMEOUT_SECOND = 6 * 60 * 60;
 static constexpr int64_t FORCE_RETAIN_CLOUD_MEDIA_WAIT_BACKUP_TIMEOUT_SECOND = 2 * 60 * 60;
 static constexpr int64_t FORCE_RETAIN_CLOUD_MEDIA_WAIT_BACKUP_OR_RESTORE_SLEEP_TIME_MILLISECOND = 15000;
+
+static std::shared_ptr<NativePreferences::Preferences> ReloadPreferences(const std::string &path, int32_t &errCode)
+{
+    NativePreferences::PreferencesHelper::RemovePreferencesFromCache(path);
+    return NativePreferences::PreferencesHelper::GetPreferences(path, errCode);
+}
+
+static bool IsReverseRestoreInProgress()
+{
+    if (!MediaPureFileUtils::IsFileExists(REVERSE_RESTORE_MARKER_XML)) {
+        return false;
+    }
+
+    int32_t errCode = 0;
+    auto prefs = ReloadPreferences(REVERSE_RESTORE_MARKER_XML, errCode);
+    CHECK_AND_RETURN_RET_LOG(prefs != nullptr && errCode == NativePreferences::E_OK, false,
+        "get reverse restore marker prefs failed, err=%{public}d", errCode);
+    int32_t stage = prefs->GetInt(REVERSE_RESTORE_STAGE_KEY, -1);
+    return stage >= REVERSE_RESTORE_STAGE_NOT_STARTED && stage < REVERSE_RESTORE_STAGE_COMPLETED;
+}
+
+static bool SetCloudMediaDeleteStartTime(int64_t startTime)
+{
+    int32_t errCode = 0;
+    auto prefs = ReloadPreferences(CLOUD_MEDIA_DELETE_STATUS_XML, errCode);
+    CHECK_AND_RETURN_RET_LOG(prefs != nullptr && errCode == NativePreferences::E_OK, false,
+        "get cloud media delete status prefs failed, err=%{public}d", errCode);
+    int32_t ret = prefs->PutLong(CLOUD_MEDIA_DELETE_START_TIME_KEY, startTime);
+    CHECK_AND_RETURN_RET_LOG(ret == NativePreferences::E_OK, false,
+        "put cloud media delete start time failed, ret=%{public}d", ret);
+    ret = prefs->FlushSync();
+    CHECK_AND_RETURN_RET_LOG(ret == NativePreferences::E_OK, false,
+        "flush cloud media delete status failed, ret=%{public}d", ret);
+    return true;
+}
+
+class CloudMediaDeleteStatusGuard {
+public:
+    CloudMediaDeleteStatusGuard()
+    {
+        CHECK_AND_PRINT_LOG(SetCloudMediaDeleteStartTime(MediaFileUtils::UTCTimeMilliSeconds()),
+            "mark cloud media delete running failed");
+    }
+
+    ~CloudMediaDeleteStatusGuard()
+    {
+        CHECK_AND_PRINT_LOG(SetCloudMediaDeleteStartTime(CLOUD_MEDIA_DELETE_IDLE_TIME),
+            "reset cloud media delete status idle failed");
+    }
+};
 
 static bool SetSystemParameter(const std::string& key, int64_t value)
 {
@@ -308,6 +374,37 @@ int32_t CloudMediaAssetManager::CancelDownloadCloudAsset()
     return ret;
 }
 
+void CloudMediaAssetManager::WaitDeleteCloudMediaAssetsIdleOrTimeout()
+{
+    for (int32_t retry = 0; retry < WAIT_DELETE_IDLE_MAX_RETRY; retry++) {
+        if (!MediaPureFileUtils::IsFileExists(CLOUD_MEDIA_DELETE_STATUS_XML)) {
+            return;
+        }
+
+        int32_t errCode = 0;
+        auto prefs = ReloadPreferences(CLOUD_MEDIA_DELETE_STATUS_XML, errCode);
+        CHECK_AND_RETURN_LOG(prefs != nullptr && errCode == NativePreferences::E_OK,
+            "get cloud media delete status prefs failed, err=%{public}d", errCode);
+        int64_t startTime = prefs->GetLong(CLOUD_MEDIA_DELETE_START_TIME_KEY, CLOUD_MEDIA_DELETE_IDLE_TIME);
+        if (startTime <= CLOUD_MEDIA_DELETE_IDLE_TIME ||
+            MediaFileUtils::UTCTimeMilliSeconds() - startTime >= DELETE_RUNNING_TIMEOUT_MS) {
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(WAIT_DELETE_IDLE_INTERVAL_MS));
+    }
+    MEDIA_WARN_LOG("wait cloud media delete idle timeout, continue reverse restore");
+}
+
+std::unique_lock<std::mutex> CloudMediaAssetManager::AcquireDeleteCloudMediaAssetsLock()
+{
+    return std::unique_lock<std::mutex>(deleteMutex_);
+}
+
+void CloudMediaAssetManager::WaitDeleteCloudMediaAssetsOperationFinish()
+{
+    auto deleteLock = AcquireDeleteCloudMediaAssetsLock();
+}
+
 void CloudMediaAssetManager::StartDeleteCloudMediaAssets()
 {
     TaskDeleteState expect = TaskDeleteState::IDLE;
@@ -363,7 +460,7 @@ int32_t CloudMediaAssetManager::ReadyDataForDelete(std::vector<std::string> &fil
     queryPredicates.EndWrap();
     queryPredicates.EndWrap();
 
-    queryPredicates.Limit(BATCH_DELETE_LIMIT_COUNT);
+    queryPredicates.Limit(CLOUD_MEDIA_DELETE_BATCH_LIMIT);
     vector<string> columns = {MediaColumn::MEDIA_ID, MediaColumn::MEDIA_FILE_PATH, MediaColumn::MEDIA_DATE_TAKEN,
         PhotoColumn::PHOTO_REAL_LCD_VISIT_TIME,
         PhotoColumn::PHOTO_SUBTYPE};
@@ -378,7 +475,7 @@ int32_t CloudMediaAssetManager::ReadyDataForDelete(std::vector<std::string> &fil
             MEDIA_WARN_LOG("Failed to get path!");
             continue;
         }
-        MEDIA_DEBUG_LOG("get path: %{public}s.", MediaFileUtils::DesensitizePath(path).c_str());
+        MEDIA_DEBUG_LOG("get path: %{public}s.", MediaPathUtils::DesensitizePath(path).c_str());
         fileIds.emplace_back(GetStringVal(MediaColumn::MEDIA_ID, resultSet));
         paths.emplace_back(path);
         dateTakens.emplace_back(GetStringVal(MediaColumn::MEDIA_DATE_TAKEN, resultSet));
@@ -389,11 +486,38 @@ int32_t CloudMediaAssetManager::ReadyDataForDelete(std::vector<std::string> &fil
     return E_OK;
 }
 
+bool CloudMediaAssetManager::CleanupRetiredCloudMediaAssets(const CloudMediaAssetDeleteData &data,
+    const std::unordered_set<std::string> &referencedIds,
+    const std::unordered_set<std::string> &referencedPaths)
+{
+    std::vector<std::string> retiredIds;
+    for (const auto &item : data.Items()) {
+        retiredIds.emplace_back(item.fileId);
+    }
+    // Retire old events before cleanup: they must not replay against the final resource paths.
+    if (!retiredIds.empty()) {
+        MediaLibraryAssetOperations::ClearDeletedFile(retiredIds, PhotoColumn::PHOTOS_TABLE);
+    }
+
+    ThumbnailDataBatch retiredKvData;
+    for (const auto &item : data.Items()) {
+        if (!item.path.empty() && referencedPaths.count(item.path) == 0) {
+            CleanUpFileData(item.path);
+        }
+        if (referencedIds.count(item.fileId) == 0) {
+            retiredKvData.ids.emplace_back(item.fileId);
+            retiredKvData.dateTakens.emplace_back(item.dateTaken);
+        }
+    }
+
+    return retiredKvData.ids.empty() || ThumbnailFileUtils::BatchDeleteMonthAndYearAstc(retiredKvData);
+}
+
 int32_t CloudMediaAssetManager::DeleteEditdata(const std::string &path)
 {
-    string editDataDirPath = MediaEditUtils::GetEditDataDir(path);
+    string editDataDirPath = MediaEditUtils::GetEditDataDirForCloud(path);
     CHECK_AND_RETURN_RET_LOG(!editDataDirPath.empty(), E_ERR, "Cannot get editPath, path: %{private}s", path.c_str());
-    if (MediaFileUtils::IsFileExists(editDataDirPath)) {
+    if (MediaPureFileUtils::IsFileExists(editDataDirPath)) {
         CHECK_AND_RETURN_RET_LOG(MediaFileUtils::DeleteDir(editDataDirPath), E_ERR,
             "Failed to delete edit data, path: %{private}s", editDataDirPath.c_str());
     }
@@ -454,6 +578,7 @@ void CloudMediaAssetManager::DeleteAllCloudMediaAssetsOperation()
     MediaLibraryTracer tracer;
     tracer.Start("DeleteAllCloudMediaAssetsOperation");
 
+    CloudMediaDeleteStatusGuard statusGuard;
     std::vector<std::string> fileIds;
     std::vector<std::string> paths;
     std::vector<std::string> dateTakens;
@@ -462,6 +587,10 @@ void CloudMediaAssetManager::DeleteAllCloudMediaAssetsOperation()
 
     int32_t cycleNumber = 0;
     while (doDeleteTask_.load() > TaskDeleteState::IDLE && cycleNumber++ <= CYCLE_NUMBER) {
+        if (IsReverseRestoreInProgress()) {
+            MEDIA_WARN_LOG("reverse restore in progress, stop delete cloud media assets operation");
+            break;
+        }
         int32_t ret = ReadyDataForDelete(fileIds, paths, dateTakens, lcdVisitTimes, subTypes);
         if (ret != OHOS::Media::E_OK || fileIds.empty()) {
             MEDIA_WARN_LOG("ReadyDataForDelete failed or no assets left, ret: %{public}d", ret);
@@ -1334,6 +1463,10 @@ bool CloudMediaAssetManager::SetBgDownloadPermission(const bool &flag)
 
 void CloudMediaAssetManager::RestartForceRetainCloudAssets()
 {
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    MEDIA_INFO_LOG("multi acount not support cloud");
+    return;
+#endif
     std::thread([&] {
         MEDIA_INFO_LOG("enter RestartForceRetainCloudAssets.");
         auto mode = GetSmartDataProcessingMode();

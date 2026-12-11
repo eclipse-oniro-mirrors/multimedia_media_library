@@ -137,6 +137,7 @@ public:
     int32_t SetAppLink(const int32_t fileId, const std::string appLink);
     int32_t SetSupportedWatermarkType(const int32_t fileId, const int32_t watermarkType);
     std::shared_ptr<DataShare::DataShareResultSet> GetAssets(GetAssetsDto &dto, int32_t passCode = 0);
+    std::shared_ptr<DataShare::DataShareResultSet> GetBurstAssets(GetAssetsDto &dto, int32_t passCode = 0);
     std::shared_ptr<DataShare::DataShareResultSet> GetAllDuplicateAssets(GetAssetsDto &dto);
     std::shared_ptr<DataShare::DataShareResultSet> GetDuplicateAssetsToDelete(GetAssetsDto &dto);
     int32_t CreateAsset(CreateAssetDto &dto);
@@ -190,7 +191,6 @@ public:
     int32_t GetUrisByOldUrisInner(GetUrisByOldUrisInnerDto& getUrisByOldUrisInnerDto);
     int32_t GetClonedAssetUrisInner(GetUrisByOldUrisInnerDto &getClonedAssetUrisInnerDto);
     int32_t Restore(const RestoreDto &dto);
-    int32_t AsyncRestore(const RestoreDto &dto);
     int32_t StopRestore(const std::string &keyPath);
     int32_t StartDownloadCloudMedia(CloudMediaDownloadType downloadType);
     int32_t PauseDownloadCloudMedia();

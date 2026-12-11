@@ -27,6 +27,7 @@
 #include "vision_column.h"
 #include "settings_data_manager.h"
 #include "media_audio_column.h"
+#include "clone_restore_define.h"
 
 namespace OHOS {
 namespace Media {
@@ -125,14 +126,8 @@ struct ReverseRestoreReportInfo {
     int32_t migratedNonHoLakeVideoCount{0};
 };
 
-const std::string RESTORE_FILES_CLOUD_DIR = "/storage/cloud/files/";
-const std::string RESTORE_FILES_LOCAL_DIR = "/storage/media/local/files/";
-const std::string RESTORE_CLOUD_DIR = "/storage/cloud/files/Photo";
 const std::string RESTORE_DENTRY_DIR = "/storage/media/cloud/files/Photo";
-const std::string RESTORE_AUDIO_CLOUD_DIR = "/storage/cloud/files/Audio";
-const std::string RESTORE_THUMB_CLOUD_DIR = "/storage/cloud/files/.thumbs/Photo";
 const std::string RESTORE_THUMB_DENTRY_DIR = "/storage/media/cloud/files/.thumbs/Photo";
-const std::string RESTORE_LOCAL_DIR = "/storage/media/local/files/Photo";
 const std::string RESTORE_MUSIC_LOCAL_DIR = "/storage/media/local/files/Docs/UpdateBackup/";
 const std::string UPGRADE_FILE_DIR = "/storage/media/local/files/data";
 const std::string GARBLE_DUAL_FRAME_CLONE_DIR = "/storage/media/local/files/.backup/restore/storage/emulated";
@@ -300,6 +295,7 @@ const std::string CLONE_KVSTORE_MONTH_STOREID = "medialibrary_month_astc_data_cl
 const std::string CLONE_KVSTORE_YEAR_STOREID = "medialibrary_year_astc_data_clone";
 const std::string MEDIA_KVDB_DIR = "/data/storage/el2/database";
 const std::string CLONE_KVDB_BACKUP_DIR = "/storage/media/local/files/.backup/backup/media_temp_kvdb";
+const std::string REVERSE_KVDB_TEMP_DIR = "/data/storage/el2/database/media_kvdb_temp";
 
 constexpr int64_t ROM_LOW_SPACE_THRESHOLD = 3LL * 1024 * 1024 * 1024;
 constexpr int32_t ROM_DROP_ANALYSIS_BATCH_ROWS = 1000;
@@ -562,12 +558,16 @@ struct FileInfo {
     int64_t thumbnailReady {0};
     int32_t lcdVisitTime {0};
     int32_t lcdUsingStatus {0};
+    int32_t thumbAstc {0};
     int32_t strongAssociation {0};
     int32_t position {1};
     int32_t cloudVersion {0};
     int32_t compositeDisplayStatus {0};
     int32_t effectMode {0};
     int32_t photoRiskStatus {0};
+    int64_t dateTrashedNew {0};
+    int32_t hiddenNew {0};
+    bool isCloneFailed {false};
     std::unordered_map<std::string, std::variant<int32_t, int64_t, double, std::string>> valMap;
     std::unordered_map<std::string, std::unordered_set<int32_t>> tableAlbumSetMap;
     /**
@@ -627,6 +627,7 @@ struct FileInfo {
     bool hasMergedThmThumbnail {false};
     bool needMergeThumbnail {false};
     int32_t lcdUsingStatusOld {0};
+    int32_t thumbAstcOld {0};
     int32_t newEffectMode {0};
     int64_t newMediaSize {0};
     std::string newPackageName;
@@ -645,6 +646,7 @@ struct AlbumInfo {
     PhotoAlbumType albumType;
     PhotoAlbumSubType albumSubType;
     std::string lPath;
+    std::string oldAlbumCoverUri;
     std::unordered_map<std::string, std::variant<int32_t, int64_t, double, std::string>> valMap;
     int64_t dateModified {0};
     int32_t uploadStatus {0};
@@ -857,6 +859,44 @@ struct ImageFaceTbl {
 struct AnalysisPhotoMapTbl {
     std::optional<int32_t> mapAlbum;
     std::optional<int32_t> mapAsset;
+};
+
+struct SmartAlbumRelation {
+    int32_t oldFileId;
+    int32_t newFileId;
+    std::vector<AnalysisAlbumTbl> oldAlbums;
+    std::vector<AnalysisAlbumTbl> newAlbums;
+    int32_t oldHidden;
+    int32_t newHidden;
+    int64_t oldDateTrashed;
+    int64_t newDateTrashed;
+    bool isNew {true};
+    bool isCloneFailed {false};
+};
+ 
+struct DuplicateSmartAlbum {
+    int32_t oldAlbumId;
+    int32_t newAlbumId;
+    int32_t albumType;
+    int32_t albumSubtype;
+    std::string albumName;
+    std::string groupTag;
+    std::string tagId;
+    int32_t oldHidden;
+    int32_t newHidden;
+    int64_t oldDateTrashed;
+    int64_t newDateTrashed;
+    int32_t oldAlbumCount;
+    int32_t newAlbumCount;
+    int32_t oldCoverId {0};
+    int32_t newCoverId {0};
+    bool isNew {true};
+    bool isCloneFailed {false};
+    bool isSame {true};
+};
+ 
+struct SmartAlbumCompareResult {
+    std::vector<DuplicateSmartAlbum> duplicateAlbums;
 };
 
 struct AlbumCoverInfo {

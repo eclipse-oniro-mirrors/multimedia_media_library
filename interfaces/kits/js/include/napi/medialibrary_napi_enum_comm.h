@@ -241,6 +241,10 @@ const std::vector<std::string> deepOptimizeStateEnum {
     "RUNNING", "COMPLETED", "FAILED", "STOPPED", "INTERRUPTED"
 };
 
+const std::vector<std::string> shareAlbumRiskStatusEnum {
+    "UNDER_REVIEW", "LOW_REVIEW_RISK", "HIGH_REVIEW_RISK"
+};
+
 const std::vector<std::pair<std::string, int32_t>> PHOTO_SUB_TYPE_ENUM_PROPERTIES = {
     std::make_pair("DEFAULT",           static_cast<int32_t>(PhotoSubType::DEFAULT)),
     std::make_pair("SCREENSHOT",        static_cast<int32_t>(PhotoSubType::SCREENSHOT)),
@@ -378,6 +382,16 @@ const std::vector<std::pair<std::string, std::string>> IMAGEVIDEOKEY_ENUM_PROPER
     std::make_pair("ATTACHMENT_SIZE",           PhotoColumn::ATTACHMENT_SIZE),
     std::make_pair("LCD_FILE_SIZE",             PhotoColumn::PHOTO_LCD_FILE_SIZE),
     std::make_pair("THUMB_STATUS",              PhotoColumn::PHOTO_THUMB_STATUS),
+    std::make_pair("XT_STYLE_TEMPLATE_NUMBER",  PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER),
+    std::make_pair("LOCAL_ENHANCEMENT_ABILITY", PhotoColumn::LOCAL_ENHANCEMENT_ABILITY),
+    std::make_pair("LOCAL_ENHANCEMENT_STATUS",  PhotoColumn::LOCAL_ENHANCEMENT_STATUS),
+    std::make_pair("SHARE_OWNER_INFO",          PhotoColumn::PHOTO_SHARE_OWNER_INFO),
+    std::make_pair("SHARE_RISK_STATUS",         PhotoColumn::PHOTO_SHARE_RISK_STATUS),
+    std::make_pair("PHOTO_VISIBILITY",          PhotoColumn::PHOTO_VISIBILITY),
+    std::make_pair("SHARE_GROUP",               PhotoColumn::PHOTO_SHARE_GROUP),
+    std::make_pair("SHARE_RISK_TYPE",           PhotoColumn::PHOTO_SHARE_RISK_TYPE),
+    std::make_pair("SHARE_DATE_DAY",            PhotoColumn::PHOTO_SHARE_DATE_DAY),
+    //If you have added a public key, please also add it to PUBLIC_PHOTO_KEYS
 };
 
 const std::vector<std::pair<std::string, std::string>> ALBUMKEY_ENUM_PROPERTIES = {
@@ -393,6 +407,10 @@ const std::vector<std::pair<std::string, std::string>> ALBUMKEY_ENUM_PROPERTIES 
     std::make_pair("UPLOAD_STATUS",             PhotoAlbumColumns::UPLOAD_STATUS),
     std::make_pair("HIDDEN",                    PhotoAlbumColumns::ALBUM_HIDDEN),
     std::make_pair("FILE_HIDDEN",               PhotoAlbumColumns::ALBUM_FILE_HIDDEN),
+    std::make_pair("SHARE_RISK_STATUS",         PhotoAlbumColumns::SHARE_RISK_STATUS),
+    std::make_pair("SHARE_RISK_TYPE",           PhotoAlbumColumns::SHARE_RISK_TYPE),
+    std::make_pair("CLOUD_ID",                  PhotoAlbumColumns::ALBUM_CLOUD_ID),
+    std::make_pair("SHARE_ALBUM_OWNER",         PhotoAlbumColumns::SHARE_ALBUM_OWNER),
 };
 
 const std::vector<std::pair<std::string, std::string>> DEFAULT_URI_ENUM_PROPERTIES = {
@@ -408,6 +426,7 @@ const std::vector<std::pair<std::string, std::string>> ALBUM_ATTRIBUTE_ENUM_PROP
     std::make_pair("EXTRA_INFO_ATTR", "extra_info"),
     std::make_pair("FRIEND_ID_ATTR", "friend_id"),
     std::make_pair("CONTACT_INFO_ATTR", "contact_info"),
+    std::make_pair("HIDDEN_ATTR", "hidden"),
 };
 
 const std::vector<std::pair<std::string, std::string>> ALBUM_OPERATION_TYPE_ENUM_PROPERTIES = {

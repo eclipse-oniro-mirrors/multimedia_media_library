@@ -16,6 +16,7 @@
 #define MLOG_TAG "ImagePipeline"
 
 #include "image_pipeline.h"
+#include "media_path_utils.h"
 
 #include "camera_mapper.h"
 #include "camera_path_utils.h"
@@ -23,12 +24,14 @@
 #include "high_quality_scan_file_callback.h"
 #include "media_change_effect.h"
 #include "media_log.h"
+#include "media_pure_file_utils.h"
 #include "media_string_utils.h"
 #include "media_values_bucket_utils.h"
 #include "medialibrary_asset_operations.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_object_utils.h"
 #include "medialibrary_tracer.h"
+#include "scan_config_builder.h"
 #include "userfile_manager_types.h"
 #include "c2pa_utils.h"
 
@@ -74,7 +77,7 @@ bool ImagePipeline::CloseCameraFileFdWithMutex(const std::string& realPath, cons
     return CameraPathUtils::SaveTemporaryImage(realPath, tempPath);
 }
 
-void ImagePipeline::OnDelivery(std::shared_ptr<Media::Picture> picture)
+void ImagePipeline::OnDelivery(std::shared_ptr<Media::Picture> picture, const MediaDpsMetadata &metadata)
 {
 }
 
@@ -94,7 +97,7 @@ int32_t ImagePipeline::AddFiltersToPhoto(const std::string& sourcePath, const st
     MediaLibraryTracer tracer;
     tracer.Start("ImagePipeline::AddFiltersToPhoto");
     MEDIA_INFO_LOG("AddFiltersToPhoto sourcePath: %{private}s, tempFilterPath: %{private}s",
-        MediaFileUtils::DesensitizePath(sourcePath).c_str(), MediaFileUtils::DesensitizePath(tempFilterPath).c_str());
+        MediaPathUtils::DesensitizePath(sourcePath).c_str(), MediaPathUtils::DesensitizePath(tempFilterPath).c_str());
 
     auto assetInfo = GetAssetInfo();
     std::string info = editData;
@@ -110,7 +113,7 @@ int32_t ImagePipeline::AddFiltersToPhoto(const std::string& sourcePath, const st
     ret = MediaChangeEffect::TakeEffect(sourcePath, tempFilterPath, info, quality);
     auto c2paConfigInfo = assetInfo.GetC2PAConfigInfo();
     if (c2paConfigInfo.enableC2PA) {
-        C2paUtils::SignForCreate(tempFilterPath, c2paConfigInfo.authorId, c2paConfigInfo.authorName);
+        C2paUtils::SignForCreateByFd(tempFilterPath, c2paConfigInfo.authorId, c2paConfigInfo.authorName);
     }
     tracer.Finish();
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_ERR, "Failed to TakeEffect, ret: %{public}d.", ret);
@@ -167,7 +170,7 @@ void ImagePipeline::SaveImageForStageInternal(const SaveCameraPhotoDto& dto)
     std::string assetPath = assetInfo.GetPath();
     std::string editDataCameraPath;
     CameraPathUtils::GetCameraPath(CameraPathType::EDIT_DATA_CAMERA_PATH, assetPath, editDataCameraPath);
-    if (!MediaFileUtils::IsFileExists(editDataCameraPath)) {
+    if (!MediaPureFileUtils::IsFileExists(editDataCameraPath)) {
         MEDIA_INFO_LOG("No need SaveImageForStageInternal, editDataCameraPath not exist.");
         return;
     }
@@ -312,7 +315,7 @@ int32_t ImagePipeline::ProcessMultistagesPhotoInternal(const std::shared_ptr<Fil
     // 图片没编辑过
     std::string editDataCameraPath;
     CameraPathUtils::GetCameraPath(CameraPathType::EDIT_DATA_CAMERA_PATH, path, editDataCameraPath);
-    if (!MediaFileUtils::IsFileExists(editDataCameraPath)) {
+    if (!MediaPureFileUtils::IsFileExists(editDataCameraPath)) {
         // 没有editdata_camera，只落盘在Photo目录
         return SaveOneImageForOnProcess(sourceImage, path);
     } else {
@@ -421,14 +424,21 @@ int32_t ImagePipeline::SaveTwoImageForOnProcess(const ImageFileMapper& sourceIma
     return E_OK;
 }
 
-void ImagePipeline::ScanFileForOnProcessInternal()
+void ImagePipeline::AsyncScanFileForCamera(ScanQuality scanQuality)
 {
     auto assetInfo = GetAssetInfo();
-    int32_t fileId = assetInfo.GetFileId();
+    MEDIA_INFO_LOG("AsyncScanFileForCamera without picture.");
 
-    MEDIA_INFO_LOG("ScanFileForOnProcessInternal without picture.");
-    MediaLibraryObjectUtils::ScanFileAsync(assetInfo.GetPath(), to_string(fileId),
-        MediaLibraryApi::API_10, assetInfo.IsMovingPhoto(), nullptr, HighQualityScanFileCallback::Create(fileId));
+    DefaultScanInfo scanInfo;
+    scanInfo.SetFilePath(assetInfo.GetPath());
+    scanInfo.SetFileId(assetInfo.GetFileId());
+    scanInfo.SetIsMovingPhoto(assetInfo.IsMovingPhoto());
+    ScanConfig config = ScanConfigBuilder()
+        .UseCameraShotPreset(ScanQuality::FULL)
+        .SetDefaultScanInfo(scanInfo)
+        .UseThumbnailCallbackPreset(false, true, nullptr, HighQualityScanFileCallback::Create(assetInfo.GetFileId()))
+        .Build();
+    MediaLibraryObjectUtils::ScanFileAsync(config);
 }
 } // Media
 } // OHOS

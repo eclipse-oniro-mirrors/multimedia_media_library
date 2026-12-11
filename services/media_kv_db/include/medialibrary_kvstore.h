@@ -18,6 +18,8 @@
 
 #include "distributed_kv_data_manager.h"
 
+#include <mutex>
+
 namespace OHOS {
 namespace Media {
 #define EXPORT __attribute__ ((visibility ("default")))
@@ -25,6 +27,8 @@ const std::string MEDIA_LIBRARY_DB_DIR = "/data/medialibrary/database";
 const std::string KV_STORE_OWNER_DIR = MEDIA_LIBRARY_DB_DIR;
 const std::string KV_STORE_VISITOR_DIR = MEDIA_LIBRARY_DB_DIR;
 const std::string KV_STORE_OWNER_DIR_OLD_VERSION = "/storage/cloud/files/.thumbs/Photo";
+const std::string KVDB_SWAP_MARKER_FILE = std::string(MEDIA_LIBRARY_DB_DIR) +
+    "/kvdb/kvdb_reverse_restore_marker.xml";
 
 enum class KvStoreRoleType : int32_t {
     OWNER,
@@ -37,6 +41,14 @@ enum class KvStoreValueType : int32_t {
     MONTH_ASTC_OLD_VERSION,
     YEAR_ASTC_OLD_VERSION,
 };
+
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+// Account-scoped route
+struct MediaLibraryKvStoreRoute {
+    bool multiAccountEnabled = false;
+    int32_t accountId = -1;
+};
+#endif
 
 class MediaLibraryKvStore {
 public:
@@ -57,12 +69,21 @@ public:
     EXPORT int32_t InitSingleKvstore(const KvStoreRoleType &roleType,
         const std::string &storeId, const std::string &baseDir);
     EXPORT int32_t PutAllValueToNewKvStore(std::shared_ptr<MediaLibraryKvStore> &newKvstore);
+    EXPORT int32_t DeleteKvStoreByStoreId(const std::string &storeId, const std::string &baseDir);
+
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    EXPORT static std::string GetStoreId(const KvStoreValueType &valueType,
+        const MediaLibraryKvStoreRoute &route);
+    EXPORT int32_t RebuildKvStore(const KvStoreValueType &valueType, const std::string &baseDir,
+        const MediaLibraryKvStoreRoute &route);
+#endif
 
 private:
     bool GetKvStoreOption(DistributedKv::Options &options, const KvStoreRoleType &roleType, const std::string &baseDir);
 
     std::shared_ptr<DistributedKv::SingleKvStore> kvStorePtr_ = nullptr;
     DistributedKv::DistributedKvDataManager dataManager_;
+    std::recursive_mutex storeMutex_;
 };
 } // namespace Media
 } // namespace OHOS

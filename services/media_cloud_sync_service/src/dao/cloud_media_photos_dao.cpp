@@ -26,6 +26,8 @@
 #include "photos_po_writer.h"
 #include "photo_album_po_writer.h"
 #include "cloud_sync_convert.h"
+#include "media_path_utils.h"
+#include "media_pure_file_utils.h"
 #include "medialibrary_rdb_transaction.h"
 #include "medialibrary_rdb_utils.h"
 #include "scanner_utils.h"
@@ -636,10 +638,9 @@ int32_t CloudMediaPhotosDao::GetSourceAlbumForMerge(const CloudMediaPullDataDto 
         return E_INVALID_VALUES;
     }
     if (isHidden) {
-        MEDIA_INFO_LOG("FixData:ishidden");
         std::string lPath = CloudMediaSyncUtils::GetLpath(pullData);
         std::transform(lPath.begin(), lPath.end(), lPath.begin(), ::tolower);
-        MEDIA_INFO_LOG("FixData:GetLpath %{public}s", MediaFileUtils::DesensitizePath(lPath).c_str());
+        MEDIA_INFO_LOG("FixData: ishidden, GetLpath %{public}s", MediaPathUtils::DesensitizePath(lPath).c_str());
         std::pair<int32_t, std::string> val;
         if (lpathToIdMap.Find(lPath, val)) {
             MEDIA_INFO_LOG("FixData: findlpath %{public}s", (val.second).c_str());
@@ -692,7 +693,7 @@ int32_t CloudMediaPhotosDao::FixAlbumIdToBeOtherAlbumId(int32_t &albumId)
         albumId = val.first;
     }
     MEDIA_INFO_LOG("FixAlbumId Lpath %{public}s, albumId %{public}d",
-        MediaFileUtils::DesensitizePath(lPath).c_str(), albumId);
+        MediaPathUtils::DesensitizePath(lPath).c_str(), albumId);
     return E_OK;
 }
 
@@ -709,7 +710,7 @@ void CloudMediaPhotosDao::GetSourceAlbumFromPath(const CloudMediaPullDataDto &pu
         albumId = val.first;
     }
     MEDIA_INFO_LOG("GetSourceAlbumFromPath Lpath %{public}s, albumId %{public}d",
-        MediaFileUtils::DesensitizePath(lPath).c_str(), albumId);
+        MediaPathUtils::DesensitizePath(lPath).c_str(), albumId);
 }
 
 std::shared_ptr<NativeRdb::ResultSet> CloudMediaPhotosDao::GetAllSysAlbumsQuery(
@@ -1000,14 +1001,9 @@ int32_t CloudMediaPhotosDao::GetLocalKeyData(KeyData &localKeyData, std::shared_
     return E_OK;
 }
 
-bool CloudMediaPhotosDao::JudgeConflict(
-    const CloudMediaPullDataDto &pullData, const KeyData &localKeyData, const KeyData &cloudKeyData)
+bool CloudMediaPhotosDao::IsSizeOrRotateMatch(
+    const KeyData &localKeyData, const KeyData &cloudKeyData, const std::string &cloudId)
 {
-    if (localKeyData.displayName != cloudKeyData.displayName) {
-        return false;
-    }
-    MEDIA_INFO_LOG(
-        "Judge duplicate files %{public}s", MediaFileUtils::DesensitizeName(localKeyData.displayName).c_str());
     if ((localKeyData.isize != cloudKeyData.isize) ||
         ((cloudKeyData.mediaType == MediaType::MEDIA_TYPE_IMAGE) &&
             (localKeyData.exifRotateValue != cloudKeyData.exifRotateValue))) {
@@ -1017,20 +1013,40 @@ bool CloudMediaPhotosDao::JudgeConflict(
             (long)cloudKeyData.isize,
             localKeyData.exifRotateValue,
             cloudKeyData.exifRotateValue);
+        HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_MERGE_SKIP", "sizeOrRotate", 1, cloudId);
+        return false;
+    }
+    return true;
+}
+
+bool CloudMediaPhotosDao::JudgeConflict(
+    const CloudMediaPullDataDto &pullData, const KeyData &localKeyData, const KeyData &cloudKeyData)
+{
+    if (localKeyData.displayName != cloudKeyData.displayName) {
+        return false;
+    }
+    MEDIA_INFO_LOG(
+        "Judge duplicate files %{public}s", MediaFileUtils::DesensitizeName(localKeyData.displayName).c_str());
+    if (!IsSizeOrRotateMatch(localKeyData, cloudKeyData, pullData.cloudId)) {
         return false;
     }
     if (localKeyData.sourceAlbum.empty() || pullData.attributesSrcAlbumIds.empty()) {
         MEDIA_INFO_LOG("JudgeConflict sourceAlbum empty: %{public}d, attributesSrcAlbumIds empty: %{public}d,"
             " local lPath: %{public}s, cloud lPath: %{public}s",
             localKeyData.sourceAlbum.empty(), pullData.attributesSrcAlbumIds.empty(),
-            MediaFileUtils::DesensitizePath(localKeyData.lPath).c_str(),
-            MediaFileUtils::DesensitizePath(cloudKeyData.lPath).c_str());
-        return localKeyData.lPath == cloudKeyData.lPath;
+            MediaPathUtils::DesensitizePath(localKeyData.lPath).c_str(),
+            MediaPathUtils::DesensitizePath(cloudKeyData.lPath).c_str());
+        bool lPathMatch = localKeyData.lPath == cloudKeyData.lPath;
+        if (!lPathMatch) {
+            HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_MERGE_SKIP", "lPath", 1, pullData.cloudId);
+        }
+        return lPathMatch;
     } else {
         SafeMap<std::string, std::pair<int32_t, std::string>> albumLPathToIdMap = GetAlbumLPathToIdMap();
         std::vector<std::string> albumCloudIds;
         if (GetSourceAlbumForMerge(pullData, albumCloudIds, albumLPathToIdMap) != E_OK) {
             MEDIA_INFO_LOG("get source album for merge error");
+            HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_MERGE_SKIP", "noAlbum", 1, pullData.cloudId);
             return false;
         }
         for (const auto &albumCloudId : albumCloudIds) {
@@ -1045,6 +1061,7 @@ bool CloudMediaPhotosDao::JudgeConflict(
         for (const auto &albumCloudId : albumCloudIds) {
             MEDIA_INFO_LOG("album cloud ids %{public}s", albumCloudId.c_str());
         }
+        HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_MERGE_SKIP", "noAlbumOrLPath", 1, pullData.cloudId);
         return false;
     }
     return true;  // never execute
@@ -1065,6 +1082,20 @@ int32_t CloudMediaPhotosDao::GetRetryRecords(std::vector<PhotosPo> &photoInfoLis
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_RESULT_SET_NULL, "GetRetryRecords resultset is null");
     int32_t ret = ResultSetReader<PhotosPoWriter, PhotosPo>(resultSet).ReadRecords(photoInfoList);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "GetRetryRecords ReadRecords failed, ret: %{public}d", ret);
+    return E_OK;
+}
+
+int32_t CloudMediaPhotosDao::GetShareDirtyPhotos(std::vector<PhotosPo> &photoList)
+{
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_RDB_STORE_NULL, "GetShareDirtyPhotos Failed to get rdbStore.");
+    NativeRdb::AbsRdbPredicates predicates = NativeRdb::AbsRdbPredicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(PhotoColumn::PHOTO_IS_SHARED, 1);
+    predicates.In(PhotoColumn::PHOTO_DIRTY, std::vector<std::string> {"2", "3"});
+    auto resultSet = rdbStore->Query(predicates, {});
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_RESULT_SET_NULL, "GetShareDirtyPhotos Failed to query.");
+    photoList = ResultSetReader<PhotosPoWriter, PhotosPo>(resultSet).ReadRecords();
+    resultSet->Close();
     return E_OK;
 }
 
@@ -1096,7 +1127,7 @@ int32_t CloudMediaPhotosDao::GetCreatedRecords(int32_t size, std::vector<PhotosP
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_DB_FAIL, "GetCreatedRecords Failed to get rdbStore.");
     /* build predicates */
-    std::string fileIdNotIn = CloudMediaDaoUtils::ToStringWithComma(this->photoCreateFailSet_.ToVector());
+    std::string fileIdNotIn = MediaStringUtils::ToStringWithComma(this->photoCreateFailSet_.ToVector());
     MEDIA_INFO_LOG("GetCreatedRecords fileIdNotIn:%{public}s", fileIdNotIn.c_str());
     bool notSupport = !PhotoAlbumUploadStatusOperation::IsSupportUploadStatus();
     std::vector<std::string> params = {
@@ -1137,7 +1168,7 @@ int32_t CloudMediaPhotosDao::GetMetaModifiedRecords(int32_t size, std::vector<Ph
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_DB_FAIL, "GetMetaModifiedRecords Failed to get rdbStore.");
     /* build predicates */
-    std::string cloudIdNotIn = CloudMediaDaoUtils::ToStringWithCommaAndQuote(this->photoModifyFailSet_.ToVector());
+    std::string cloudIdNotIn = MediaStringUtils::ToStringWithCommaAndQuote(this->photoModifyFailSet_.ToVector());
     MEDIA_INFO_LOG("GetMetaModifiedRecords cloudIdNotIn:%{public}s", cloudIdNotIn.c_str());
     std::vector<NativeRdb::ValueObject> bindArgs = {size};
     std::string execSql;
@@ -1186,7 +1217,7 @@ int32_t CloudMediaPhotosDao::GetFileModifiedRecords(int32_t size, std::vector<Ph
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_DB_FAIL, "GetFileModifiedRecords Failed to get rdbStore.");
     /* build predicates */
-    std::string cloudIdNotIn = CloudMediaDaoUtils::ToStringWithCommaAndQuote(this->photoModifyFailSet_.ToVector());
+    std::string cloudIdNotIn = MediaStringUtils::ToStringWithCommaAndQuote(this->photoModifyFailSet_.ToVector());
     MEDIA_INFO_LOG("GetFileModifiedRecords cloudIdNotIn:%{public}s", cloudIdNotIn.c_str());
     std::vector<NativeRdb::ValueObject> bindArgs = {size};
     std::string execSql;
@@ -1238,7 +1269,7 @@ int32_t CloudMediaPhotosDao::GetDeletedRecordsAsset(int32_t size, std::vector<Ph
     }
     queryPredicates.EqualTo(PhotoColumn::PHOTO_IS_SHARED, CloudMediaContext::GetInstance().GetSceneType());
     queryPredicates.Limit(size);
-    std::string cloudIdNotIn = CloudMediaDaoUtils::ToStringWithCommaAndQuote(this->photoModifyFailSet_.ToVector());
+    std::string cloudIdNotIn = MediaStringUtils::ToStringWithCommaAndQuote(this->photoModifyFailSet_.ToVector());
     MEDIA_INFO_LOG("GetDeletedRecordsAsset cloudIdNotIn:%{public}s", cloudIdNotIn.c_str());
     /* query */
     std::vector<string> queryColums = {};
@@ -1261,7 +1292,7 @@ int32_t CloudMediaPhotosDao::GetCopyRecords(int32_t size, std::vector<PhotosPo> 
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_DB_FAIL, "GetCopyRecords Failed to get rdbStore.");
     /* build predicates */
-    std::string fileIdNotIn = CloudMediaDaoUtils::ToStringWithComma(this->photoCopyFailSet_.ToVector());
+    std::string fileIdNotIn = MediaStringUtils::ToStringWithComma(this->photoCopyFailSet_.ToVector());
     MEDIA_DEBUG_LOG("GetCopyRecords fileIdNotIn:%{public}s", fileIdNotIn.c_str());
     std::vector<NativeRdb::ValueObject> bindArgs = {size};
     std::string execSql = MediaStringUtils::FillParams(this->SQL_PHOTOS_GET_COPY_RECORDS, {fileIdNotIn});
@@ -1547,6 +1578,10 @@ int32_t CloudMediaPhotosDao::OnCopyPhotoRecord(
 int32_t CloudMediaPhotosDao::ClearCloudInfo(
     const std::string &cloudId, std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh)
 {
+    if (CloudMediaContext::GetInstance().GetSceneType() == static_cast<int32_t>(SceneType::SHARE)) {
+        MEDIA_INFO_LOG("ClearCloudInfo not in share scene, do nothing.");
+        return E_OK;
+    }
     CHECK_AND_RETURN_RET_LOG(photoRefresh != nullptr, E_RDB_STORE_NULL, "ClearCloudInfo Failed to get rdbStore.");
 
     NativeRdb::AbsRdbPredicates predicates = NativeRdb::AbsRdbPredicates(PhotoColumn::PHOTOS_TABLE);
@@ -1577,7 +1612,7 @@ int32_t CloudMediaPhotosDao::DeleteFileNotExistPhoto(
     MEDIA_INFO_LOG("deletedRows: %{public}d, ret: %{public}d, path: %{public}s",
                    deletedRows,
                    ret,
-                   MediaFileUtils::DesensitizePath(path).c_str());
+                   MediaPathUtils::DesensitizePath(path).c_str());
     return ret;
 }
 
@@ -2063,8 +2098,8 @@ bool CloudMediaPhotosDao::IsLocalFileExists(const PhotosDto &record)
 #endif
     bool isValid = !cloudFilePath.empty();
     CHECK_AND_RETURN_RET_LOG(isValid, false, "cloudFilePath empty, record: %{public}s", record.ToString().c_str());
-    std::string localFilePath = CloudMediaSyncUtils::GetLocalPath(cloudFilePath);
-    return MediaFileUtils::IsFileExists(localFilePath);
+    std::string localFilePath = MediaPathUtils::ConvertCloudPathToLocalPath(cloudFilePath);
+    return MediaPureFileUtils::IsFileExists(localFilePath);
 }
 
 int32_t CloudMediaPhotosDao::OnFdirtyHandlePosition(const PhotosDto &record, NativeRdb::ValuesBucket &valuesBucket)

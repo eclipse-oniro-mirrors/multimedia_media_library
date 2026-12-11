@@ -29,6 +29,7 @@
 #include "media_container_types.h"
 #include "media_file_utils.h"
 #include "media_log.h"
+#include "media_pure_file_utils.h"
 #include "medialibrary_bundle_manager.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_type_const.h"
@@ -266,6 +267,7 @@ static int32_t OpenFilterProxyFd(const string &path, const string &mode, const P
 {
     MediaLibraryTracer tracer;
     tracer.Start("MediaPrivacyManager::OpenFilterProxyFd");
+    MEDIA_DEBUG_LOG("OpenFilterProxyFd");
     CHECK_AND_RETURN_RET_LOG(CheckFsMounted(FS_TYPE_EPFS, EPFS_MOUNT_POINT),
         OpenOriginFd(path, mode, clientBundle, fuseFlag),
         "Epfs is currently not supported yet");
@@ -487,7 +489,7 @@ string tempImagePath;
         path_ = MediaFileAccessUtils::GetAssetRealPath(path_);
     }
 #endif
-    if (!MediaFileUtils::IsFileExists(path_) && !fileId_.empty()) {
+    if (!MediaPureFileUtils::IsFileExists(path_) && !fileId_.empty()) {
         OHOS::Media::CloudDentryHelper::CreateDentryForOrigin(fileId_, path_);
     }
     int err = GetPrivacyRanges();

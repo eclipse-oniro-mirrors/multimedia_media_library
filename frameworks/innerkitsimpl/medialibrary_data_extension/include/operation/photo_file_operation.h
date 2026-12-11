@@ -59,7 +59,7 @@ public:
     int32_t MovePhoto(const PhotosPo &sourcePhotosPo, const PhotosPo &targetPhotosPo);
     int32_t CopyPhoto(const PhotosPo &sourcePhotosPo, const PhotosPo &targetPhotosPo);
     int32_t CopyThumbnail(const std::shared_ptr<NativeRdb::ResultSet> &resultSet, const std::string &targetPath,
-        int64_t &newAssetId, bool skipYearMonthAstc = false);
+        int64_t &newAssetId, bool skipYearMonthAstc = false, bool useLocalSourcePath = false);
     int32_t CopyThumbnail(const PhotosPo &sourcePhotosPo, const PhotosPo &targetPhotosPo, bool withAstcData = true);
     int32_t ConvertFormatPhoto(const std::shared_ptr<NativeRdb::ResultSet> &resultSet, const std::string &targetPath,
         const std::string &extension);
@@ -69,6 +69,7 @@ public:
     int32_t DeleteThumbnail(const PhotosPo &photoInfo);
     std::string GetAuditLog() const;
     int32_t CopyLocalThumbnail(const PhotosPo &sourcePhotosPo, const PhotosPo &targetPhotosPo);
+    int32_t CopyCloudAssetEditData(const PhotosPo &sourcePhotosPo, const PhotosPo &targetPhotosPo);
 
 private:
     std::string GetVideoFilePath(const PhotoAssetInfo &photoInfo);

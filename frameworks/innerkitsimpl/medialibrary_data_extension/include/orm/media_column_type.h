@@ -114,6 +114,7 @@ static const std::map<std::string, DataType> PHOTOS_COLUMNS = {
     {PhotoColumn::PHOTO_IS_AUTO, DataType::INT},
     {MediaColumn::MEDIA_ID, DataType::INT},
     {PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, DataType::STRING},
+    {PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER, DataType::INT},
     {"album_cloud_id", DataType::STRING},
     {"lpath", DataType::STRING},
     {PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, DataType::INT},
@@ -140,6 +141,8 @@ static const std::map<std::string, DataType> PHOTOS_COLUMNS = {
     {PhotoColumn::PHOTO_SHARE_RISK_STATUS, DataType::INT},
     {PhotoColumn::PHOTO_SHARE_RISK_TYPE, DataType::STRING},
     {PhotoColumn::PHOTO_EDIT_DATA_EXIST, DataType::INT},
+    {PhotoColumn::LOCAL_ENHANCEMENT_ABILITY, DataType::INT},
+    {PhotoColumn::LOCAL_ENHANCEMENT_STATUS, DataType::INT},
 };
 
 static const std::map<std::string, DataType> PHOTO_ALBUM_COLUMNS = {

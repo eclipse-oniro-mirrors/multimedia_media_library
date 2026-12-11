@@ -100,6 +100,7 @@ const std::unordered_map<std::string, ResultSetDataType> &MediaResultTypeMapUtil
         {CustomRecordsColumns::LCD_JUMP_COUNT, TYPE_INT32},
         {PhotoColumn::PHOTO_EXIST_COMPATIBLE_DUPLICATE, TYPE_INT32},
         {PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, TYPE_STRING},
+        {PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER, TYPE_INT32},
         {PhotoColumn::PHOTO_EXIF_ROTATE, TYPE_INT32},
         {PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, TYPE_INT32},
         {PhotoColumn::DEFERRED_EFFECT_STATUS, TYPE_INT32},
@@ -125,6 +126,14 @@ const std::unordered_map<std::string, ResultSetDataType> &MediaResultTypeMapUtil
         {PhotoColumn::PHOTO_LCD_FILE_SIZE, TYPE_INT32},
         {PhotoColumn::COMPRESSION_QUALITY, TYPE_INT32},
         {PhotoColumn::PHOTO_IS_SHARED, TYPE_INT32},
+        {PhotoColumn::LOCAL_ENHANCEMENT_ABILITY, TYPE_INT32},
+        {PhotoColumn::LOCAL_ENHANCEMENT_STATUS, TYPE_INT32},
+        {PhotoColumn::PHOTO_SHARE_OWNER_INFO, TYPE_STRING},
+        {PhotoColumn::PHOTO_SHARE_RISK_STATUS, TYPE_INT32},
+        {PhotoColumn::PHOTO_VISIBILITY, TYPE_INT32},
+        {PhotoColumn::PHOTO_SHARE_GROUP, TYPE_INT64},
+        {PhotoColumn::PHOTO_SHARE_RISK_TYPE, TYPE_STRING},
+        {PhotoColumn::PHOTO_SHARE_DATE_DAY, TYPE_INT64},
     };
     return RESULT_TYPE_MAP;
 }

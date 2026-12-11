@@ -26,6 +26,8 @@
 #include "media_string_utils.h"
 #include "medialibrary_helper_container.h"
 #include "media_account_utils.h"
+#include "media_path_utils.h"
+#include "media_pure_file_utils.h"
 
 using namespace std;
 namespace OHOS {
@@ -527,7 +529,7 @@ void MediaFileUri::GetTimeIdFromUri(const std::vector<std::string> &uriBatch, st
             timeIdBatch.emplace_back(uri.substr(indexStart + string(CONST_ML_URI_TIME_ID).length(), timeIdLen));
         }
         if (indexEnd + string(CONST_ML_URI_OFFSET).length() <= uri.size()) {
-            if (!MediaFileUtils::IsValidInteger(uri.substr(indexEnd + string(CONST_ML_URI_OFFSET).length()))) {
+            if (!MediaStringUtils::IsValidInteger(uri.substr(indexEnd + string(CONST_ML_URI_OFFSET).length()))) {
                 return;
             }
             offset.emplace_back(stoi(uri.substr(indexEnd + string(CONST_ML_URI_OFFSET).length())));
@@ -606,15 +608,66 @@ string MediaFileUri::GetPathFromUri(const string &uri, bool isPhoto)
         return "";
     }
 
-    string path = ROOT_MEDIA_DIR;
+    string path;
     if (isPhoto) {
-        path += PHOTO_BUCKET + "/" + to_string(bucketNum) + "/" + realTitle + "." + ext;
+        path = MediaPathUtils::GetDir(MediaPathType::CLOUD_PHOTO, AdaptAccount::YES)
+               + to_string(bucketNum) + "/" + realTitle + "." + ext;
     } else {
-        path += AUDIO_BUCKET + "/" + to_string(bucketNum) + "/" + realTitle + "." + ext;
+        path = MediaPathUtils::GetDir(MediaPathType::CLOUD_AUDIO, AdaptAccount::YES)
+               + to_string(bucketNum) + "/" + realTitle + "." + ext;
     }
-    if (!MediaFileUtils::IsFileExists(path)) {
+    if (!MediaPureFileUtils::IsFileExists(path)) {
         MEDIA_ERR_LOG("file not exist, path=%{private}s", path.c_str());
         return "";
+    }
+    return path;
+}
+
+string MediaFileUri::GetPathWithOrgSubFixFromUri(const string &uri, bool isPhoto)
+{
+    size_t index = uri.rfind('/');
+    if (index == string::npos) {
+        MEDIA_ERR_LOG("index invalid %{private}s", uri.c_str());
+        return "";
+    }
+    string realTitle = uri.substr(0, index);
+    index = realTitle.rfind('/');
+    if (index == string::npos) {
+        MEDIA_ERR_LOG("invalid realTitle %{private}s", uri.c_str());
+        return "";
+    }
+    realTitle = realTitle.substr(index + 1);
+    index = realTitle.rfind('_');
+    if (index == string::npos) {
+        MEDIA_ERR_LOG("realTitle can not find _ %{private}s", uri.c_str());
+        return "";
+    }
+    string fileId = realTitle.substr(index + 1);
+    if (!all_of(fileId.begin(), fileId.end(), ::isdigit)) {
+        MEDIA_ERR_LOG("fileId invalid %{private}s", uri.c_str());
+        return "";
+    }
+    int32_t fileUniqueId = 0;
+    if (!StrToInt(fileId, fileUniqueId)) {
+        MEDIA_ERR_LOG("invalid fileuri %{private}s", uri.c_str());
+        return "";
+    }
+    int32_t bucketNum = 0;
+    CreateAssetBucket(fileUniqueId, bucketNum);
+ 
+    string ext = MediaFileUtils::GetExtensionFromPath(uri);
+    if (ext.empty()) {
+        MEDIA_ERR_LOG("invalid ext %{private}s", uri.c_str());
+        return "";
+    }
+ 
+    string path;
+    if (isPhoto) {
+        path = MediaPathUtils::GetDir(MediaPathType::CLOUD_PHOTO, AdaptAccount::YES)
+               + to_string(bucketNum) + "/" + realTitle + "." + ext;
+    } else {
+        path = MediaPathUtils::GetDir(MediaPathType::CLOUD_AUDIO, AdaptAccount::YES)
+               + to_string(bucketNum) + "/" + realTitle + "." + ext;
     }
     return path;
 }

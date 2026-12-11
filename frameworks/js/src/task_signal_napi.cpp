@@ -88,7 +88,7 @@ int32_t CancelTask(int32_t requestId)
 {
     std::lock_guard<std::mutex> lock(taskCancelMutex_);
     auto it = taskCancelMap_.find(requestId);
-    if (it != taskCancelMap_.end() && !it->second) {
+    if (it != taskCancelMap_.end() && it->second != nullptr) {
         *(it->second) = true;
         NAPI_INFO_LOG("Task cancelled: %{public}d", requestId);
     }

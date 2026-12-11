@@ -17,6 +17,7 @@
 #define FRAMEWORKS_SERVICES_THUMBNAIL_SERVICE_INCLUDE_THUMBNAIL_CONST_H_
 
 #include "medialibrary_db_const.h"
+#include "media_path_utils.h"
 
 #include <unordered_map>
 #include <unordered_set>
@@ -79,6 +80,7 @@ enum class ThumbnailQuality : uint8_t {
     MID = 70,
     GOOD = 80,
     DEFAULT = 90,
+    ASTC_6_6_QUALITY = 92,
     HIGH = 100,
 };
 
@@ -91,6 +93,7 @@ enum class GenThumbScene : uint32_t {
     NO_THUMB_AND_GEN_IT_BACKGROUND,
     NO_LCD_AND_GEN_IT_BACKGROUND,
     NO_HIGHLIGHT_THUMB_AND_GEN_IT_BACKGROUND,
+    ASTC_SILENT_UPGRADE_BACKGROUND,
     CLONE_OR_DUAL_FRAME_UPGRADE,
     ADD_OR_UPDATE_MEDIA,
     FILM_MEDIA_GEN_THUMB_BY_PICTURE,
@@ -177,8 +180,17 @@ constexpr int32_t CLOUD_THUMB_STATUS_DOWNLOAD = 0;
 constexpr int32_t CLOUD_THUMBNAIL_DOWNLOAD_FINISH_NUMBER = 1000;
 
 constexpr int32_t THUMBNAIL_FREE_SIZE_LIMIT_1 = 1;
+constexpr int32_t THUMBNAIL_FREE_SIZE_LIMIT_2 = 2;
 constexpr int32_t THUMBNAIL_FREE_SIZE_LIMIT_5 = 5;
 constexpr int32_t THUMBNAIL_FREE_SIZE_LIMIT_10 = 10;
+
+// thumb_astc（tab_photos_ext）缩略图日视图 astc 静默升级状态值契约
+enum class ThumbAstcState : int32_t {
+    ASTC_6X6_FAILED = -1,       // 6*6 生成失败（终态；重新生成 4*4 时会被 1 覆盖自愈）
+    DEFAULT = 0,                // 默认值：未生成 4*4（存量图片升级后即此值，不参与 6*6 升级）
+    THUMB_4X4_GENERATED = 1,    // 4*4 生成成功，待静默升级 6*6
+    ASTC_6X6_GENERATED = 2,     // 6*6 生成成功
+};
 
 // LCD that is over 2MB would not be uploaded
 constexpr size_t LCD_UPLOAD_LIMIT_SIZE = 2048000;
@@ -213,8 +225,6 @@ const std::string THUMBNAIL_LCD_EX_SUFFIX = "THM_EX/LCD";
 const std::string THUMBNAIL_THUMB_EX_SUFFIX = "THM_EX/THM";
 
 const std::string FILE_URI_PREX = "file://";
-const std::string LOCAL_MEDIA_PREFIX = "/storage/media/local/files/";
-
 const std::string PHOTO_URI_PREFIX = "file://media/Photo/";
 
 const std::string THUMBNAIL_FORMAT = "image/jpeg";
@@ -234,25 +244,27 @@ std::string GetGenThumbSceneName(const GenThumbScene &scene);
 
 static inline std::string GetThumbnailPath(const std::string &path, const std::string &key)
 {
-    if (path.length() <= ROOT_MEDIA_DIR.length() ||
-        path.substr(0, ROOT_MEDIA_DIR.length()) != ROOT_MEDIA_DIR ||
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
+    if (path.length() <= cloudFilesDir.length() ||
+        path.substr(0, cloudFilesDir.length()) != cloudFilesDir ||
         ("/" + path + "/").find("/../") != std::string::npos) {
         return "";
     }
     std::string suffix = (key == "THM_ASTC") ? ".astc" : ".jpg";
-    return ROOT_MEDIA_DIR + ".thumbs/" + path.substr(ROOT_MEDIA_DIR.length()) + "/" + key + suffix;
+    return cloudFilesDir + ".thumbs/" + path.substr(cloudFilesDir.length()) + "/" + key + suffix;
 }
 
 static inline std::string GetThumbnailPathHighlight(const std::string &path, const std::string &key,
     const std::string &timeStamp)
 {
-    if (path.length() <= ROOT_MEDIA_DIR.length() ||
-        path.substr(0, ROOT_MEDIA_DIR.length()) != ROOT_MEDIA_DIR ||
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
+    if (path.length() <= cloudFilesDir.length() ||
+        path.substr(0, cloudFilesDir.length()) != cloudFilesDir ||
         ("/" + path + "/").find("/../") != std::string::npos) {
         return "";
     }
     std::string suffix = (key == "THM_ASTC") ? ".astc" : ".jpg";
-    return ROOT_MEDIA_DIR + ".thumbs/" + path.substr(ROOT_MEDIA_DIR.length()) +
+    return cloudFilesDir + ".thumbs/" + path.substr(cloudFilesDir.length()) +
         "/beginTimeStamp" + timeStamp + "/" + key + suffix;
 }
 
@@ -304,24 +316,26 @@ static inline ThumbnailType GetThumbType(const int32_t width, const int32_t heig
 
 static inline std::string GetSandboxPath(const std::string &path, ThumbnailType type)
 {
-    if (path.length() < ROOT_MEDIA_DIR.length()) {
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
+    if (path.length() < cloudFilesDir.length()) {
         return "";
     }
     std::string suffix = (type == ThumbnailType::THUMB_ASTC) ? ".astc" : ".jpg";
-    std::string suffixStr = path.substr(ROOT_MEDIA_DIR.length()) + "/" + GetThumbSuffix(type) + suffix;
+    std::string suffixStr = path.substr(cloudFilesDir.length()) + "/" + GetThumbSuffix(type) + suffix;
     return ROOT_SANDBOX_DIR + ".thumbs/" + suffixStr;
 }
 
 static inline std::string GetKeyFrameSandboxPath(const std::string &path, const int32_t &beginStamp,
     const int32_t &type)
 {
-    if (path.length() < ROOT_MEDIA_DIR.length()) {
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
+    if (path.length() < cloudFilesDir.length()) {
         return "";
     }
     std::string suffix = (type == KEY_FRAME_THM_ASTC) ? ".astc" : ".jpg";
-    std::string suffixStr = path.substr(ROOT_MEDIA_DIR.length()) + "/beginTimeStamp" + std::to_string(beginStamp) +
+    std::string suffixStr = path.substr(cloudFilesDir.length()) + "/beginTimeStamp" + std::to_string(beginStamp) +
         "/" + GetKeyFrameThumbSuffix(type) + suffix;
-    return ROOT_MEDIA_DIR + ".thumbs/" + suffixStr;
+    return cloudFilesDir + ".thumbs/" + suffixStr;
 }
 
 static inline bool IsThumbnail(const int32_t width, const int32_t height)

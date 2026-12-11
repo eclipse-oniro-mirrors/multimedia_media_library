@@ -38,6 +38,7 @@
 #include <utime.h>
 
 #include "avmetadatahelper.h"
+#include "c2pa_utils.h"
 #include "directory_ex.h"
 #include "hmdfs.h"
 #include "ipc_skeleton.h"
@@ -57,6 +58,7 @@
 #include "media_audio_column.h"
 #include "media_string_utils.h"
 #include "media_path_utils.h"
+#include "media_pure_file_utils.h"
 #include "moving_photo_file_utils.h"
 #include "photo_file_utils.h"
 #include "media_edit_utils.h"
@@ -64,7 +66,6 @@
 using namespace std;
 // LCOV_EXCL_START
 namespace OHOS::Media {
-static const mode_t CHOWN_RWX_USR_GRP = 02771;
 static const mode_t CHOWN_RO_USR_GRP = 0644;
 constexpr size_t DISPLAYNAME_MAX = 255;
 constexpr int32_t HAS_APPLINK_MIN = 0;
@@ -80,14 +81,12 @@ constexpr unsigned short MAX_RECURSION_DEPTH = 4;
 constexpr size_t DEFAULT_TIME_SIZE = 32;
 constexpr int32_t CROSS_POLICY_ERR = 18;
 const int32_t HMFS_MONITOR_FL = 2;
-const std::string LISTENING_BASE_PATH = "/storage/media/local/files/";
 const std::string PHOTO_DIR = "Photo";
 const std::string AUDIO_DIR = "Audio";
 const std::string THUMBS_DIR = ".thumbs";
 const std::string EDIT_DATA_DIR = ".editData";
 const std::string THUMBS_PHOTO_DIR = ".thumbs/Photo";
 const std::string EDIT_DATA_PHOTO_DIR = ".editData/Photo";
-const std::string CLOUD_FILE_PATH = "/storage/cloud/files";
 const std::string TMP_SUFFIX = "tmp";
 const std::vector<std::string> SET_LISTEN_DIR = {
     PHOTO_DIR, AUDIO_DIR, THUMBS_DIR, EDIT_DATA_DIR, THUMBS_PHOTO_DIR, EDIT_DATA_PHOTO_DIR
@@ -120,10 +119,6 @@ const int32_t ASPECT_RATIO_MAX = 1000;
 const double ASPECT_RATIO_MIN = 0.001;
 const double ASPECT_RATIO_PRECISION = 1000.0;
 const size_t BUFFER_SIZE = 4 * 1024 * 1024;
-const size_t MAX_SENDFILE_SIZE = 0x7FFFF000;
-
-const UChar MASK = 0x002A;  // '*'
-const UChar DOT = 0x002E;   // '.'
 
 std::mutex MediaFileUtils::cancelMutex_;
 std::unordered_set<std::string> MediaFileUtils::requestIdSet_ = {};
@@ -183,138 +178,14 @@ int32_t MediaFileUtils::RemoveDirectory(const string &path)
     return nftw(path.c_str(), UnlinkCb, OPEN_FDS, FTW_DEPTH | FTW_PHYS);
 }
 
-std::string MediaFileUtils::DesensitizePath(const std::string &path)
-{
-    string result = path;
-    CHECK_AND_RETURN_RET(result.length() > CLOUD_FILE_PATH.length(), result);
-    return result.replace(0, CLOUD_FILE_PATH.length(), "*");
-}
-
 std::string MediaFileUtils::DesensitizeName(const std::string &name)
 {
-    CHECK_AND_RETURN_RET_LOG(!name.empty(), name, "name is empty");
-
-    UErrorCode status = U_ZERO_ERROR;
-    const icu::Normalizer2 *normalizer = icu::Normalizer2::getNFCInstance(status);
-    CHECK_AND_RETURN_RET_LOG(
-        normalizer != nullptr && !U_FAILURE(status), name, "getNFCInstance failed, status:%{public}d", status);
-
-    icu::UnicodeString uName = icu::UnicodeString::fromUTF8(icu::StringPiece(name.data(), (int32_t)name.length()));
-    CHECK_AND_RETURN_RET_LOG(!uName.isBogus(), name, "uName is Bogus");
-
-    icu::UnicodeString norm;
-    normalizer->normalize(uName, norm, status);
-    CHECK_AND_RETURN_RET_LOG(
-        !U_FAILURE(status) && !norm.isBogus(), name, "normalize failed, status:%{public}d", status);
-
-    const int32_t dotPos = norm.lastIndexOf(DOT);
-    const bool hasExt = (dotPos > 0 && dotPos < norm.length() - 1);
-    const int32_t baseEnd = hasExt ? dotPos : norm.length();
-
-    std::unique_ptr<icu::BreakIterator> it(icu::BreakIterator::createCharacterInstance(icu::Locale::getRoot(), status));
-    CHECK_AND_RETURN_RET_LOG(
-        it != nullptr && !U_FAILURE(status), name, "create character iterator failed, status:%{public}d", status);
-
-    it->setText(norm);
-
-    std::vector<int32_t> boundaries;
-    for (int32_t pos = it->first(); pos != icu::BreakIterator::DONE && pos <= baseEnd; pos = it->next()) {
-        boundaries.push_back(pos);
-    }
-    const int32_t clusterCount = static_cast<int32_t>(boundaries.size()) - 1;
-    CHECK_AND_RETURN_RET_LOG(clusterCount > 0, name, "clusterCount is zero");
-
-    // desensitization strategy (1,2,3 -> 1*; 4 -> 2*; 5+ -> 3*)
-    const int32_t maskCount = (clusterCount >= 5) ? 3 : (clusterCount == 4 ? 2 : 1);
-    const int32_t displayCount = clusterCount - maskCount;
-    const int32_t prefixCount = displayCount / 2;
-    const int32_t suffixCount = displayCount - prefixCount;
-
-    icu::UnicodeString out;
-    if (prefixCount > 0) {
-        out.append(norm.tempSubStringBetween(0, boundaries[prefixCount]));
-    }
-
-    out.append(icu::UnicodeString(maskCount, MASK, maskCount));
-
-    if (suffixCount > 0) {
-        out.append(norm.tempSubStringBetween(boundaries[clusterCount - suffixCount], baseEnd));
-    }
-
-    if (hasExt) {
-        out.append(norm.tempSubString(dotPos));
-    }
-
-    std::string result;
-    out.toUTF8String(result);
-    return result;
-}
-
-void MediaFileUtils::PrintStatInformation(const std::string& path)
-{
-    struct stat statInfo {};
-    if ((stat(path.c_str(), &statInfo)) == E_SUCCESS) {
-        MEDIA_INFO_LOG("path:%{public}s uid:%{public}d, gid:%{public}d, mode:%{public}d",
-            DesensitizePath(path).c_str(), statInfo.st_uid, statInfo.st_gid, statInfo.st_mode);
-    } else {
-        MEDIA_INFO_LOG("path:%{public}s is not exist", DesensitizePath(path).c_str());
-    }
-}
-
-bool MediaFileUtils::Mkdir(const string &subStr, shared_ptr<int> errCodePtr)
-{
-    mode_t mask = umask(0);
-    if (mkdir(subStr.c_str(), CHOWN_RWX_USR_GRP) == -1) {
-        if (errCodePtr != nullptr) {
-            *errCodePtr = errno;
-        }
-        int err = errno;
-        MEDIA_ERR_LOG("Failed to create directory %{public}d, path:%{public}s", err, DesensitizePath(subStr).c_str());
-        if (err == EACCES) {
-            PrintStatInformation(GetParentPath(subStr));
-        }
-        umask(mask);
-        return (err == EEXIST) ? true : false;
-    }
-    umask(mask);
-    return true;
-}
-
-bool MediaFileUtils::CreateDirectory(const string &dirPath, shared_ptr<int> errCodePtr)
-{
-    string subStr;
-    string segment;
-
-    /*  Create directory and its sub directories if does not exist
-     *  take each string after '/' create directory if does not exist.
-     *  Created directory will be the base path for the next sub directory.
-     */
-
-    stringstream folderStream(dirPath);
-    while (getline(folderStream, segment, '/')) {
-        if (segment.empty()) {    // skip the first "/" in case of "/storage/cloud/files"
-            continue;
-        }
-
-        subStr.append(SLASH_CHAR + segment);
-        if (!IsDirectory(subStr, errCodePtr)) {
-            CHECK_AND_RETURN_RET(Mkdir(subStr, errCodePtr), false);
-        }
-    }
-
-    return true;
-}
-
-bool MediaFileUtils::IsFileExists(const string &fileName)
-{
-    struct stat statInfo {};
-
-    return ((stat(fileName.c_str(), &statInfo)) == E_SUCCESS);
+    return MediaPathUtils::DesensitizeName(name);
 }
 
 bool MediaFileUtils::IsFileExistsWithExtRetry(const string &fileName)
 {
-    if (IsFileExists(fileName)) {
+    if (MediaPureFileUtils::IsFileExists(fileName)) {
         return true;
     }
 
@@ -329,14 +200,14 @@ bool MediaFileUtils::IsFileExistsWithExtRetry(const string &fileName)
         "IsFileExistsWithExtRetry first attempt failed, fallbackPath is empty");
 
     MEDIA_INFO_LOG("IsFileExistsWithExtRetry first attempt failed, try fallback path %{public}s",
-        MediaFileUtils::DesensitizePath(fallbackPath).c_str());
-    if (!fallbackPath.empty() && fallbackPath != fileName && IsFileExists(fallbackPath)) {
+        MediaPathUtils::DesensitizePath(fileName).c_str());
+    if (!fallbackPath.empty() && fallbackPath != fileName && MediaPureFileUtils::IsFileExists(fallbackPath)) {
         return true;
     }
     MEDIA_INFO_LOG("IsFileExistsWithExtRetry both original and fallback paths not found, "
         "original=%{public}s, fallback=%{public}s",
-        MediaFileUtils::DesensitizePath(fileName).c_str(),
-        MediaFileUtils::DesensitizePath(fallbackPath).c_str());
+        MediaPathUtils::DesensitizePath(fileName).c_str(),
+        MediaPathUtils::DesensitizePath(fallbackPath).c_str());
     return false;
 }
 
@@ -430,24 +301,6 @@ int32_t MediaFileUtils::CreateAssetRealName(int32_t fileId, int32_t mediaType,
     return E_OK;
 }
 
-bool MediaFileUtils::IsDirectory(const string &dirName, shared_ptr<int> errCodePtr)
-{
-    struct stat statInfo {};
-
-    int32_t ret = stat(dirName.c_str(), &statInfo);
-    if (ret == E_SUCCESS) {
-        if (statInfo.st_mode & S_IFDIR) {
-            return true;
-        }
-    } else if (errCodePtr != nullptr) {
-        *errCodePtr = errno;
-        MEDIA_ERR_LOG("ret: %{public}d, errno: %{public}d", ret, errno);
-        return false;
-    }
-    MEDIA_ERR_LOG("ret: %{public}d, errno: %{public}d", ret, errno);
-    return false;
-}
-
 bool MediaFileUtils::CreateFile(const string &filePath)
 {
     bool state = false;
@@ -456,7 +309,7 @@ bool MediaFileUtils::CreateFile(const string &filePath)
         MEDIA_ERR_LOG("Invalid file path");
         return state;
     }
-    if (IsFileExists(filePath)) {
+    if (MediaPureFileUtils::IsFileExists(filePath)) {
         MEDIA_ERR_LOG("file already exists");
         return state;
     }
@@ -486,7 +339,7 @@ bool MediaFileUtils::DeleteFileWithRetry(const string &fileName)
     while (!isDeleted && retryCount < maxRetryCount) {
         retryCount++;
         isRemoved = DeleteFile(fileName);
-        isExists = IsFileExists(fileName);
+        isExists = MediaPureFileUtils::IsFileExists(fileName);
         isDeleted = isRemoved && !isExists;
         CHECK_AND_PRINT_LOG(isDeleted,
             "DeleteFileWithRetry fail, retryCount: %{public}d, "
@@ -503,7 +356,7 @@ bool MediaFileUtils::DeleteDir(const string &dirName)
 {
     bool errRet = false;
 
-    if (IsDirectory(dirName)) {
+    if (MediaPureFileUtils::IsDirectory(dirName)) {
         errRet = (RemoveDirectory(dirName) == E_SUCCESS);
     }
 
@@ -512,7 +365,7 @@ bool MediaFileUtils::DeleteDir(const string &dirName)
 
 bool MediaFileUtils::CopyFileAndDelSrc(const std::string &srcFile, const std::string &destFile, bool skipCheckPermit)
 {
-    bool fileExist = IsFileExists(destFile);
+    bool fileExist = MediaPureFileUtils::IsFileExists(destFile);
     if (fileExist) {
         MEDIA_INFO_LOG("destFile:%{private}s already exists", destFile.c_str());
         CHECK_AND_RETURN_RET_LOG(CopyFileUtil(destFile, destFile + TMP_SUFFIX), false,
@@ -557,8 +410,8 @@ bool MediaFileUtils::CopyDirAndDelSrc(const std::string &srcPath, const std::str
     CHECK_AND_RETURN_RET_LOG(srcDir != nullptr, false,
         "open srcDir:%{private}s failed,errno:%{public}d", srcPath.c_str(), errno);
 
-    if (!IsFileExists(destPath)) {
-        if (!CreateDirectory(destPath)) {
+    if (!MediaPureFileUtils::IsFileExists(destPath)) {
+        if (!MediaPureFileUtils::CreateDirectory(destPath)) {
             MEDIA_ERR_LOG("create destPath:%{private}s failed", srcPath.c_str());
             closedir(srcDir);
             return false;
@@ -590,19 +443,21 @@ bool MediaFileUtils::CopyDirAndDelSrc(const std::string &srcPath, const std::str
 
 void MediaFileUtils::BackupPhotoDir()
 {
-    string dirPath = ROOT_MEDIA_DIR + PHOTO_BUCKET;
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
+    std::string dirPath = cloudFilesDir + PHOTO_BUCKET;
     // check whether dir empty
     if (!IsDirEmpty(dirPath)) {
         MEDIA_INFO_LOG("backup for: %{private}s", dirPath.c_str());
-        string suffixName = dirPath.substr(ROOT_MEDIA_DIR.length());
-        CreateDirectory(ROOT_MEDIA_DIR + MEDIALIBRARY_TEMP_DIR);
-        CopyDirAndDelSrc(dirPath, ROOT_MEDIA_DIR + MEDIALIBRARY_TEMP_DIR + SLASH_STR + suffixName);
+        string suffixName = dirPath.substr(cloudFilesDir.length());
+        MediaPureFileUtils::CreateDirectory(cloudFilesDir + MEDIALIBRARY_TEMP_DIR);
+        CopyDirAndDelSrc(dirPath, cloudFilesDir + MEDIALIBRARY_TEMP_DIR + SLASH_STR + suffixName);
     }
 }
 
 void MediaFileUtils::RecoverMediaTempDir()
 {
-    string recoverPath = ROOT_MEDIA_DIR + MEDIALIBRARY_TEMP_DIR + SLASH_STR + PHOTO_BUCKET;
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
+    std::string recoverPath = cloudFilesDir + MEDIALIBRARY_TEMP_DIR + SLASH_STR + PHOTO_BUCKET;
     if (!IsDirEmpty(recoverPath)) {
         DIR *dir = opendir((recoverPath).c_str());
         if (dir == nullptr) {
@@ -623,9 +478,9 @@ void MediaFileUtils::RecoverMediaTempDir()
                 return;
             }
             string suffixName = fullPath.substr((recoverPath).length());
-            CopyDirAndDelSrc(fullPath, ROOT_MEDIA_DIR + PHOTO_BUCKET + suffixName);
+            CopyDirAndDelSrc(fullPath, cloudFilesDir + PHOTO_BUCKET + suffixName);
         }
-        DeleteDir(ROOT_MEDIA_DIR + MEDIALIBRARY_TEMP_DIR);
+        DeleteDir(cloudFilesDir + MEDIALIBRARY_TEMP_DIR);
         closedir(dir);
     }
 }
@@ -633,7 +488,7 @@ void MediaFileUtils::RecoverMediaTempDir()
 bool MediaFileUtils::MoveFile(const string &oldPath, const string &newPath, bool isSupportCrossPolicy)
 {
     bool errRet = false;
-    if (!IsFileExists(oldPath) || IsFileExists(newPath)) {
+    if (!MediaPureFileUtils::IsFileExists(oldPath) || MediaPureFileUtils::IsFileExists(newPath)) {
         return errRet;
     }
 
@@ -647,7 +502,7 @@ bool MediaFileUtils::MoveFile(const string &oldPath, const string &newPath, bool
 bool MediaFileUtils::MoveFileWithExtRetry(const string &srcPath, const string &destPath)
 {
     bool ret = MoveFile(srcPath, destPath, true);
-    if (!ret && errno == ENOENT && IsFileExists(srcPath)) {
+    if (!ret && errno == ENOENT && MediaPureFileUtils::IsFileExists(srcPath)) {
         string fallbackDestPath = destPath;
         if (destPath.find(JPG_EXT) != string::npos) {
             fallbackDestPath = MediaFileUtils::SwapExtensionInPath(destPath, JPG_EXT, HEIC_EXT);
@@ -655,10 +510,10 @@ bool MediaFileUtils::MoveFileWithExtRetry(const string &srcPath, const string &d
             fallbackDestPath = MediaFileUtils::SwapExtensionInPath(destPath, HEIC_EXT, JPG_EXT);
         }
         MEDIA_INFO_LOG("MoveFileWithExtRetry retry with fallback destPath: %{public}s",
-            MediaFileUtils::DesensitizePath(fallbackDestPath).c_str());
+            MediaPathUtils::DesensitizePath(fallbackDestPath).c_str());
         ret = MoveFile(srcPath, fallbackDestPath, true);
         CHECK_AND_PRINT_LOG(ret, "MoveFileWithExtRetry both attempts failed, destPath: %{public}s",
-            MediaFileUtils::DesensitizePath(fallbackDestPath).c_str());
+            MediaPathUtils::DesensitizePath(fallbackDestPath).c_str());
     }
     return ret;
 }
@@ -677,7 +532,7 @@ int32_t MediaFileUtils::OpenFileWithExtRetry(const std::string &filePath, std::s
     }
 
     MEDIA_INFO_LOG("OpenFileWithExtRetry first attempt failed, try fallback for %{public}s, errno: %{public}d",
-        MediaFileUtils::DesensitizePath(filePath).c_str(), errno);
+        MediaPathUtils::DesensitizePath(filePath).c_str(), errno);
     string fallbackPath = filePath;
     if (filePath.find(JPG_EXT) != string::npos) {
         fallbackPath = MediaFileUtils::SwapExtensionInPath(filePath, JPG_EXT, HEIC_EXT);
@@ -685,9 +540,9 @@ int32_t MediaFileUtils::OpenFileWithExtRetry(const std::string &filePath, std::s
         fallbackPath = MediaFileUtils::SwapExtensionInPath(filePath, HEIC_EXT, JPG_EXT);
     }
 
-    if (!IsFileExists(fallbackPath)) {
+    if (!MediaPureFileUtils::IsFileExists(fallbackPath)) {
         MEDIA_ERR_LOG("OpenFileWithExtRetry fallback path not exists: %{public}s",
-            MediaFileUtils::DesensitizePath(fallbackPath).c_str());
+            MediaPathUtils::DesensitizePath(fallbackPath).c_str());
         return E_ERR;
     }
 
@@ -697,13 +552,13 @@ int32_t MediaFileUtils::OpenFileWithExtRetry(const std::string &filePath, std::s
         if (fd != E_ERR) {
             absFilePath = absFallbackPath;
             MEDIA_INFO_LOG("OpenFileWithExtRetry fallback succeeded, path: %{public}s",
-                MediaFileUtils::DesensitizePath(fallbackPath).c_str());
+                MediaPathUtils::DesensitizePath(fallbackPath).c_str());
             return fd;
         }
     }
     MEDIA_ERR_LOG("OpenFileWithExtRetry both attempts failed, original: %{public}s, fallback: %{public}s",
-        MediaFileUtils::DesensitizePath(filePath).c_str(),
-        MediaFileUtils::DesensitizePath(fallbackPath).c_str());
+        MediaPathUtils::DesensitizePath(filePath).c_str(),
+        MediaPathUtils::DesensitizePath(fallbackPath).c_str());
     return E_ERR;
 }
 
@@ -725,12 +580,12 @@ static int32_t CheckFilePathAndGetFd(const string &filePath)
     string absFilePath;
     if (!PathToRealPath(filePath, absFilePath)) {
         MEDIA_ERR_LOG("file is not real path, file path: %{public}s",
-            MediaFileUtils::DesensitizePath(filePath).c_str());
+            MediaPathUtils::DesensitizePath(filePath).c_str());
         return errCode;
     }
     if (absFilePath.empty()) {
         MEDIA_ERR_LOG("Failed to obtain the canonical path for source path:%{public}s %{public}d",
-            MediaFileUtils::DesensitizePath(filePath).c_str(), errno);
+            MediaPathUtils::DesensitizePath(filePath).c_str(), errno);
         return errCode;
     }
     return open(absFilePath.c_str(), O_RDONLY);
@@ -741,7 +596,7 @@ static int32_t CheckDestPathAndGetFd(const string &destPath)
     auto normalizedPath = std::filesystem::absolute(destPath).lexically_normal();
     if (normalizedPath.empty()) {
         MEDIA_ERR_LOG("Failed to normalize dest path:%{public}s",
-            MediaFileUtils::DesensitizePath(destPath).c_str());
+            MediaPathUtils::DesensitizePath(destPath).c_str());
         return -1;
     }
     return open(normalizedPath.c_str(), O_WRONLY | O_CREAT, CHOWN_RO_USR_GRP);
@@ -805,72 +660,9 @@ int32_t MediaFileUtils::SegmentedCopyFileUtile(const string &filePath, const str
     return errCode;
 }
 
-static bool SendFileWithRetry(int32_t dest, int32_t source, off_t totalSize, off_t &copied)
-{
-    while (copied < totalSize) {
-        off_t leftSize = totalSize - copied;
-        const off_t maxSendfileSize = static_cast<off_t>(MAX_SENDFILE_SIZE);
-        size_t sendSize = static_cast<size_t>(leftSize > maxSendfileSize ? maxSendfileSize : leftSize);
-        ssize_t ret = sendfile(dest, source, &copied, sendSize);
-        if (ret == E_ERR) {
-            CHECK_AND_CONTINUE(errno != EINTR);
-            MEDIA_ERR_LOG("Failed to sendfile, errno: %{public}d", errno);
-            return false;
-        }
-        CHECK_AND_RETURN_RET_LOG(ret != 0, false,
-            "sendfile returned 0 before copy finished, copied: %{public}lld, total: %{public}lld",
-            static_cast<long long>(copied), static_cast<long long>(totalSize));
-    }
-    return true;
-}
-
 bool MediaFileUtils::CopyFileUtil(const string &filePath, const string &newPath, bool skipCheckPermit)
 {
-    struct stat fst{};
-    bool errCode = false;
-    if (filePath.size() >= PATH_MAX) {
-        MEDIA_ERR_LOG("File path too long %{public}d", static_cast<int>(filePath.size()));
-        return errCode;
-    }
-    MEDIA_DEBUG_LOG("File path is %{public}s", MediaFileUtils::DesensitizePath(filePath).c_str());
-    string absFilePath;
-    if (!PathToRealPath(filePath, absFilePath)) {
-        MEDIA_ERR_LOG("file is not real path, file path: %{public}s",
-            MediaFileUtils::DesensitizePath(filePath).c_str());
-        return errCode;
-    }
-    if (absFilePath.empty()) {
-        MEDIA_ERR_LOG("Failed to obtain the canonical path for source path:%{public}s %{public}d",
-            MediaFileUtils::DesensitizePath(filePath).c_str(), errno);
-        return errCode;
-    }
-
-    int32_t source = open(absFilePath.c_str(), O_RDONLY);
-    UniqueFd srcFd(source);
-    CHECK_AND_RETURN_RET_LOG(srcFd.Get() != -1, errCode, "Open failed for source file, errno: %{public}d", errno);
-
-    CHECK_AND_RETURN_RET_LOG(!newPath.empty(), errCode, "dest path is empty, safety check");
-    int32_t dest = open(newPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, CHOWN_RO_USR_GRP);
-    UniqueFd destFd(dest);
-    CHECK_AND_RETURN_RET_LOG(destFd.Get() != -1, errCode, "Open failed for destination file %{public}d", errno);
-
-    CHECK_AND_RETURN_RET_LOG(fstat(srcFd.Get(), &fst) == E_SUCCESS, errCode,
-        "Failed to fstat source file, errno: %{public}d", errno);
-
-    off_t total_size = fst.st_size;
-    off_t copied = 0;
-    CHECK_AND_RETURN_RET_LOG(SendFileWithRetry(destFd.Get(), srcFd.Get(), total_size, copied), errCode,
-        "Failed to copy content by sendfile");
-
-    if (copied == total_size) {
-        errCode = true;
-        if (skipCheckPermit) {
-            MEDIA_ERR_LOG("Open failed for destination file %{public}d", errno);
-            errCode = true;
-        }
-    }
-
-    return errCode;
+    return MediaPureFileUtils::CopyFileUtil(filePath, newPath, skipCheckPermit);
 }
 
 static std::unique_ptr<Picture> DecodeAsset(int32_t fd, int32_t width, int32_t height)
@@ -990,16 +782,68 @@ bool MediaFileUtils::ConvertFormatCopy(const std::string &srcFile, const std::st
 
 static bool IsTranscodeFile(const std::string &filePath)
 {
-    std::string displayName = filePath;
-    size_t pos = filePath.find_last_of("/");
-    if (pos != std::string::npos) {
-        displayName = filePath.substr(pos + 1);
+    return MediaPathUtils::IsTranscodeFile(filePath);
+}
+
+static int32_t ConvertFormatDirEntry(const std::filesystem::directory_entry &entry,
+    const std::string &srcFilePath, const std::string &dstFilePath, const std::string &dstDir,
+    const std::string &extension, const std::string &sourceFilePath)
+{
+    std::error_code entryEc;
+    if (entry.is_directory(entryEc)) {
+        if (!MediaPureFileUtils::CreateDirectory(dstFilePath)) {
+            MEDIA_ERR_LOG("Create dir:%{public}s failed", MediaPathUtils::DesensitizePath(dstFilePath).c_str());
+            return E_FAIL;
+        }
+        return E_OK;
     }
-    if (displayName == "transcode.jpg" && filePath.find(".editData") != std::string::npos) {
-        MEDIA_INFO_LOG("displayname %{public}s, success", MediaFileUtils::DesensitizeName(displayName).c_str());
-        return true;
+    if (!entryEc && entry.is_regular_file(entryEc)) {
+        if (IsTranscodeFile(srcFilePath)) {
+            return E_OK;
+        }
+        error_code ec;
+        bool isEqual = std::filesystem::equivalent(srcFilePath, sourceFilePath, ec);
+        bool ret = false;
+        if (isEqual) {
+            std::string convertedPath = dstDir + "/source." + extension;
+            ret = MediaFileUtils::ConvertFormatCopy(srcFilePath, convertedPath, extension);
+            C2paUtils::SignForTranscode(srcFilePath, convertedPath);
+        } else {
+            ret = MediaFileUtils::CopyFileUtil(srcFilePath, dstFilePath);
+        }
+        CHECK_AND_RETURN_RET_LOG(ret, E_FAIL, "copyFile failed, isSrcFile: %{public}d", isEqual);
+        return E_OK;
     }
-    return false;
+    if (entryEc) {
+        MEDIA_ERR_LOG("Stat %{public}s failed: %{public}s", MediaPathUtils::DesensitizePath(srcFilePath).c_str(),
+            entryEc.message().c_str());
+        return E_FAIL;
+    }
+    MEDIA_ERR_LOG("Unhandled path type, path:%{public}s", MediaPathUtils::DesensitizePath(srcFilePath).c_str());
+    return E_FAIL;
+}
+
+static int32_t ConvertFormatDirectoryByEntry(const std::string &srcDir, const std::string &dstDir,
+    const std::string &extension, const std::string &sourceFilePath)
+{
+    std::error_code iterEc;
+    auto iter = std::filesystem::recursive_directory_iterator(srcDir, iterEc);
+    CHECK_AND_RETURN_RET_LOG(!iterEc, E_FAIL, "Iterator creation failed: %{public}s", iterEc.message().c_str());
+    for (; iter != std::filesystem::recursive_directory_iterator(); iter.increment(iterEc)) {
+        if (iterEc) {
+            MEDIA_ERR_LOG("Iteration error: %{public}s", iterEc.message().c_str());
+            continue;
+        }
+        const auto &entry = *iter;
+        std::string srcFilePath = entry.path();
+        std::string tmpFilePath = srcFilePath;
+        std::string dstFilePath = tmpFilePath.replace(0, srcDir.length(), dstDir);
+        int32_t ret = ConvertFormatDirEntry(entry, srcFilePath, dstFilePath, dstDir, extension, sourceFilePath);
+        CHECK_AND_RETURN_RET(ret == E_OK, ret);
+    }
+    CHECK_AND_RETURN_RET_LOG(!iterEc, E_FAIL, "Iterate %{public}s failed: %{public}s",
+        MediaPathUtils::DesensitizePath(srcDir).c_str(), iterEc.message().c_str());
+    return E_OK;
 }
 
 bool MediaFileUtils::ConvertFormatExtraDataDirectory(const std::string &srcDir, const std::string &dstDir,
@@ -1007,44 +851,19 @@ bool MediaFileUtils::ConvertFormatExtraDataDirectory(const std::string &srcDir, 
 {
     bool cond = (srcDir.empty() || dstDir.empty());
     CHECK_AND_RETURN_RET_LOG(!cond, E_MODIFY_DATA_FAIL, "srcDir or dstDir is empty");
-    if (!IsFileExists(srcDir)) {
+    if (!MediaPureFileUtils::IsFileExists(srcDir)) {
         MEDIA_ERR_LOG("SrcDir: %{public}s is not exist", srcDir.c_str());
         return E_NO_SUCH_FILE;
     }
-    if (IsFileExists(dstDir)) {
+    if (MediaPureFileUtils::IsFileExists(dstDir)) {
         MEDIA_ERR_LOG("DstDir: %{public}s exists", dstDir.c_str());
         return E_FILE_EXIST;
     }
-    cond = (!IsDirectory(srcDir) || !CreateDirectory(dstDir));
+    cond = (!MediaPureFileUtils::IsDirectory(srcDir) || !MediaPureFileUtils::CreateDirectory(dstDir));
     CHECK_AND_RETURN_RET_LOG(!cond, E_FAIL, "srcDir is not directory or Create dstDir failed");
     std::string sourceFilePath = srcDir + "/source." + GetExtensionFromPath(srcDir);
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(srcDir)) {
-        std::string srcFilePath = entry.path();
-        std::string tmpFilePath = srcFilePath;
-        std::string dstFilePath = tmpFilePath.replace(0, srcDir.length(), dstDir);
-        if (entry.is_directory()) {
-            if (!CreateDirectory(dstFilePath)) {
-                MEDIA_ERR_LOG("Create dir:%{public}s failed", DesensitizePath(dstFilePath).c_str());
-                return E_FAIL;
-            }
-        } else if (entry.is_regular_file()) {
-            CHECK_AND_CONTINUE(!IsTranscodeFile(srcFilePath));
-            error_code ec;
-            bool ret = false;
-            bool isEqual = std::filesystem::equivalent(srcFilePath, sourceFilePath, ec);
-            if (isEqual) {
-                dstFilePath = dstDir + "/source." + extension;
-                ret = ConvertFormatCopy(srcFilePath, dstFilePath, extension);
-            } else {
-                ret = CopyFileUtil(srcFilePath, dstFilePath);
-            }
-            CHECK_AND_RETURN_RET_LOG(ret, E_FAIL, "copyFile failed, isSrcFile: %{public}d", isEqual);
-        } else {
-            MEDIA_ERR_LOG("Unhandled path type, path:%{public}s", DesensitizePath(srcFilePath).c_str());
-            return E_FAIL;
-        }
-    }
-    return E_OK;
+    // 返回值语义沿用原实现：bool 承载错误码，true 表示失败
+    return ConvertFormatDirectoryByEntry(srcDir, dstDir, extension, sourceFilePath) != E_OK;
 }
 
 bool MediaFileUtils::CopyFileSafe(const string &filePath, const string &newPath)
@@ -1085,9 +904,9 @@ bool MediaFileUtils::CopyFileSafeWithExtRetry(const string &filePath, const stri
         } else if (filePath.find(HEIC_EXT) != string::npos) {
             fallbackFilePath = SwapExtensionInPath(filePath, HEIC_EXT, JPG_EXT);
         }
-        if (!IsFileExists(fallbackFilePath)) {
+        if (!MediaPureFileUtils::IsFileExists(fallbackFilePath)) {
             MEDIA_ERR_LOG("CopyFileSafeWithExtRetry fallback source not exists: %{public}s",
-                DesensitizePath(fallbackFilePath).c_str());
+                MediaPathUtils::DesensitizePath(fallbackFilePath).c_str());
             return false;
         }
     } else {
@@ -1096,15 +915,16 @@ bool MediaFileUtils::CopyFileSafeWithExtRetry(const string &filePath, const stri
         } else if (newPath.find(HEIC_EXT) != string::npos) {
             fallbackNewPath = SwapExtensionInPath(newPath, HEIC_EXT, JPG_EXT);
         }
-        if (!IsFileExists(filePath)) {
+        if (!MediaPureFileUtils::IsFileExists(filePath)) {
             MEDIA_ERR_LOG("CopyFileSafeWithExtRetry source not exists: %{public}s",
-                DesensitizePath(filePath).c_str());
+                MediaPathUtils::DesensitizePath(filePath).c_str());
             return false;
         }
     }
 
     MEDIA_INFO_LOG("CopyFileSafeWithExtRetry retry with fallback src=%{public}s, dst=%{public}s",
-        DesensitizePath(fallbackFilePath).c_str(), DesensitizePath(fallbackNewPath).c_str());
+        MediaPathUtils::DesensitizePath(fallbackFilePath).c_str(),
+        MediaPathUtils::DesensitizePath(fallbackNewPath).c_str());
 
     return CopyFileSafe(fallbackFilePath, fallbackNewPath);
 }
@@ -1140,7 +960,7 @@ void MediaFileUtils::MediaFileDeletionRecord()
     DIR* fileDir;
     MEDIA_INFO_LOG("Set DeletionRecord for directory");
     for (auto &dir : SET_LISTEN_DIR) {
-        path = LISTENING_BASE_PATH + dir;
+        path = MediaPathUtils::GetDir(MediaPathType::LOCAL_FILES, AdaptAccount::YES) + dir;
         fd = open(path.c_str(), O_RDONLY);
         if (fd < 0) {
             MEDIA_ERR_LOG("Failed to open the Dir, errno is %{public}d, %{public}s", errno, dir.c_str());
@@ -1183,27 +1003,27 @@ bool MediaFileUtils::WriteStrToFile(const string &filePath, const string &str)
         return false;
     }
 
-    if (!IsFileExists(filePath)) {
-        MEDIA_ERR_LOG("Can not get FilePath %{public}s", MediaFileUtils::DesensitizePath(filePath).c_str());
+    if (!MediaPureFileUtils::IsFileExists(filePath)) {
+        MEDIA_ERR_LOG("Can not get FilePath %{public}s", MediaPathUtils::DesensitizePath(filePath).c_str());
         return false;
     }
 
     string absFilePath;
     if (!PathToRealPath(filePath, absFilePath)) {
         MEDIA_ERR_LOG("file is not real path, file path: %{public}s",
-            MediaFileUtils::DesensitizePath(filePath).c_str());
+            MediaPathUtils::DesensitizePath(filePath).c_str());
         return false;
     }
     ofstream file(absFilePath);
     if (!file.is_open()) {
-        MEDIA_ERR_LOG("Can not open FilePath %{public}s", MediaFileUtils::DesensitizePath(absFilePath).c_str());
+        MEDIA_ERR_LOG("Can not open FilePath %{public}s", MediaPathUtils::DesensitizePath(absFilePath).c_str());
         return false;
     }
 
     file << str;
     file.close();
     if (!file.good()) {
-        MEDIA_ERR_LOG("Can not write FilePath %{public}s", MediaFileUtils::DesensitizePath(absFilePath).c_str());
+        MEDIA_ERR_LOG("Can not write FilePath %{public}s", MediaPathUtils::DesensitizePath(absFilePath).c_str());
         return false;
     }
     return true;
@@ -1215,21 +1035,21 @@ bool MediaFileUtils::ReadStrFromFile(const std::string &filePath, std::string &f
         MEDIA_ERR_LOG("FilePath is empty");
         return false;
     }
-    if (!IsFileExists(filePath)) {
-        MEDIA_ERR_LOG("Can not get FilePath %{public}s", MediaFileUtils::DesensitizePath(filePath).c_str());
+    if (!MediaPureFileUtils::IsFileExists(filePath)) {
+        MEDIA_ERR_LOG("Can not get FilePath %{public}s", MediaPathUtils::DesensitizePath(filePath).c_str());
         return false;
     }
 
     string absFilePath;
     if (!PathToRealPath(filePath, absFilePath)) {
         MEDIA_ERR_LOG("Failed to open a nullptr path %{public}s, errno=%{public}d",
-            MediaFileUtils::DesensitizePath(filePath).c_str(), errno);
+            MediaPathUtils::DesensitizePath(filePath).c_str(), errno);
         return false;
     }
 
     ifstream file(absFilePath);
     if (!file.is_open()) {
-        MEDIA_ERR_LOG("Can not open FilePath %{public}s", MediaFileUtils::DesensitizePath(absFilePath).c_str());
+        MEDIA_ERR_LOG("Can not open FilePath %{public}s", MediaPathUtils::DesensitizePath(absFilePath).c_str());
         return false;
     }
     char ch;
@@ -1262,7 +1082,7 @@ bool MediaFileUtils::ReadStrFromFileWithExtRetry(const std::string &filePath, st
     }
 
     MEDIA_INFO_LOG("ReadStrFromFileWithExtRetry first attempt failed, try fallback path for %{public}s",
-        MediaFileUtils::DesensitizePath(filePath).c_str());
+        MediaPathUtils::DesensitizePath(filePath).c_str());
     std::string fallbackPath;
     if (filePath.find(JPG_EXT) != std::string::npos) {
         fallbackPath = MediaFileUtils::SwapExtensionInPath(filePath, JPG_EXT, HEIC_EXT);
@@ -1270,24 +1090,24 @@ bool MediaFileUtils::ReadStrFromFileWithExtRetry(const std::string &filePath, st
         fallbackPath = MediaFileUtils::SwapExtensionInPath(filePath, HEIC_EXT, JPG_EXT);
     } else {
         MEDIA_ERR_LOG("ReadStrFromFileWithExtRetry no jpg/heic extension found in path %{public}s",
-            MediaFileUtils::DesensitizePath(filePath).c_str());
+            MediaPathUtils::DesensitizePath(filePath).c_str());
         return false;
     }
 
-    if (!IsFileExists(fallbackPath)) {
+    if (!MediaPureFileUtils::IsFileExists(fallbackPath)) {
         MEDIA_ERR_LOG("ReadStrFromFileWithExtRetry fallback path not exists: %{public}s",
-            MediaFileUtils::DesensitizePath(fallbackPath).c_str());
+            MediaPathUtils::DesensitizePath(fallbackPath).c_str());
         return false;
     }
 
     if (ReadStrFromFile(fallbackPath, fileContent)) {
         MEDIA_INFO_LOG("ReadStrFromFileWithExtRetry fallback succeeded with path %{public}s",
-            MediaFileUtils::DesensitizePath(fallbackPath).c_str());
+            MediaPathUtils::DesensitizePath(fallbackPath).c_str());
         return true;
     }
     MEDIA_ERR_LOG("ReadStrFromFileWithExtRetry both original and fallback paths failed, original=%{public}s, "
-        "fallback=%{public}s", MediaFileUtils::DesensitizePath(filePath).c_str(),
-        MediaFileUtils::DesensitizePath(fallbackPath).c_str());
+        "fallback=%{public}s", MediaPathUtils::DesensitizePath(filePath).c_str(),
+        MediaPathUtils::DesensitizePath(fallbackPath).c_str());
     return false;
 }
 
@@ -1327,7 +1147,7 @@ bool MediaFileUtils::RenameDir(const string &oldPath, const string &newPath)
 {
     bool errRet = false;
 
-    if (IsDirectory(oldPath)) {
+    if (MediaPureFileUtils::IsDirectory(oldPath)) {
         errRet = (rename(oldPath.c_str(), newPath.c_str()) == E_SUCCESS);
         if (!errRet) {
             MEDIA_ERR_LOG("Failed RenameDir errno %{public}d", errno);
@@ -1381,6 +1201,26 @@ int32_t MediaFileUtils::CheckTitleCompatible(const string& title)
     return E_OK;
 }
 
+int32_t MediaFileUtils::CheckTitleForPhoto(const string& title)
+{
+    if (title.empty()) {
+        MEDIA_ERR_LOG("Title is empty.");
+        return -EINVAL;
+    }
+    // 禁止以.开头
+    if (title.at(0) == '.') {
+        MEDIA_ERR_LOG("Photo title starts with dot: %{private}s", title.c_str());
+        return -EINVAL;
+    }
+    // 图片标题非法字符：\ / : * ? " ' ` < > | { } [ ] （不含.，允许标题中包含.）
+    static const string titleRegexCheck = R"([\\/:*?"'`<>|{}\[\]])";
+    if (RegexCheck(title, titleRegexCheck)) {
+        MEDIA_ERR_LOG("Failed to check photo title regex: %{private}s", title.c_str());
+        return -EINVAL;
+    }
+    return E_OK;
+}
+
 int32_t MediaFileUtils::CheckTitleAndExtensionSize(const string &title, const string &extension)
 {
     CHECK_AND_RETURN_RET_LOG(title.length() <= DISPLAYNAME_MAX, -ENAMETOOLONG,
@@ -1413,24 +1253,21 @@ int32_t MediaFileUtils::CheckDisplayName(const string &displayName, const bool c
     if (err < 0) {
         return err;
     }
-    if (useDotCompatibleRule) {
-        if (displayName.find("..") != string::npos) {
-            MEDIA_ERR_LOG("Failed to check displayname dot rules: %{private}s", displayName.c_str());
-            return -EINVAL;
-        }
-    } else {
-        if (displayName.at(0) == '.') {
-            return -EINVAL;
-        }
+    // 统一点号规则：禁止以 '.' 开头、禁止整体为 "." / ".."；允许中间包含 '.'.
+    if (displayName.at(0) == '.') {
+        return -EINVAL;
     }
+
+    // 无扩展名时 GetTitleFromDisplayName 返回空串，按非法 displayName 拒绝
     string title = GetTitleFromDisplayName(displayName);
     if (title.empty()) {
         return -EINVAL;
     }
 
+    // 保留历史入口的字符集差异：兼容入口沿用 CheckTitleCompatible 的字符集（仅放开中间 '.'），
+    // 宽松入口沿用 CheckTitle，避免影响音频等历史调用方。
     if (compatibleCheckTitle) {
-        // 为了向前兼容，此处进行老版本的title校验
-        return CheckTitleCompatible(title);
+        return CheckTitleForPhoto(title);
     }
     return CheckTitle(title);
 }
@@ -1516,10 +1353,11 @@ string MediaFileUtils::GetHighlightPath(const string &uri)
     }
 
     string path;
-    if (IsFileExists(ROOT_MEDIA_DIR + HIGHLIGHT_INFO_OLD)) {
-        path = "/storage/cloud/files/.thumbs" + pathSuffix;
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::NO, AppendSlash::NO);
+    if (MediaPureFileUtils::IsFileExists(cloudFilesDir + HIGHLIGHT_INFO_OLD)) {
+        path = MediaPathUtils::GetDir(MediaPathType::CLOUD_THUMB, AdaptAccount::NO) + pathSuffix;
     } else {
-        path = "/storage/cloud/files" + pathSuffix;
+        path = cloudFilesDir + pathSuffix;
     }
     
     return path;
@@ -1669,17 +1507,6 @@ int32_t MediaFileUtils::CheckDentryName(const string &dentryName)
     return E_OK;
 }
 
-string MediaFileUtils::GetParentPath(const string &path)
-{
-    string name;
-    size_t slashIndex = path.rfind("/");
-    if (slashIndex != string::npos) {
-        name = path.substr(0, slashIndex);
-    }
-
-    return name;
-}
-
 string MediaFileUtils::GetTitleFromDisplayName(const string &displayName)
 {
     string title;
@@ -1827,6 +1654,17 @@ MediaType MediaFileUtils::GetMediaTypeNotSupported(const string &filePath)
     return MimeTypeUtils::GetMediaTypeFromMimeType(mimeType);
 }
 
+MediaType MediaFileUtils::GetMediaTypeFromExtension(const string &extension)
+{
+    if (extension.empty()) {
+        return MEDIA_TYPE_ALL;
+    }
+
+    // The extension is an argument, not a path: no splitting, match the whole string exactly.
+    string mimeType = MimeTypeUtils::GetMimeTypeFromExtension(extension, MediaMapConstUtils::GetMimeTypeMap());
+    return MimeTypeUtils::GetMediaTypeFromMimeType(mimeType);
+}
+
 bool MediaFileUtils::IsSupportedMediaExtension(const std::string &displayName)
 {
     size_t pos = displayName.find_last_of('.');
@@ -1908,6 +1746,11 @@ int32_t MediaFileUtils::OpenFile(const string &filePath, const string &mode, con
     }
     MEDIA_DEBUG_LOG("File absFilePath is %{private}s", absFilePath.c_str());
     int32_t fd = open(absFilePath.c_str(), MEDIA_OPEN_MODE_MAP.at(mode));
+    if (fd >= 0) {
+        MEDIA_DEBUG_LOG("File fd succ %{private}d", fd);
+    } else {
+        MEDIA_ERR_LOG("File fd %{private}d", fd);
+    }
     if (clientbundleName.empty()) {
         MEDIA_DEBUG_LOG("ClientbundleName is empty,failed to to set caller_info to fd");
     } else {
@@ -1928,8 +1771,8 @@ int32_t MediaFileUtils::CreateAsset(const string &filePath)
         return E_VIOLATION_PARAMETERS;
     }
 
-    if (IsFileExists(filePath)) {
-        MEDIA_ERR_LOG("the file exists path: %{public}s", MediaFileUtils::DesensitizePath(filePath).c_str());
+    if (MediaPureFileUtils::IsFileExists(filePath)) {
+        MEDIA_ERR_LOG("the file exists path: %{public}s", MediaPathUtils::DesensitizePath(filePath).c_str());
         return E_FILE_EXIST;
     }
 
@@ -1965,11 +1808,11 @@ int32_t MediaFileUtils::ModifyAsset(const string &oldPath, const string &newPath
             oldPath.c_str(), newPath.c_str());
         return err;
     }
-    if (!IsFileExists(oldPath)) {
+    if (!MediaPureFileUtils::IsFileExists(oldPath)) {
         MEDIA_ERR_LOG("Failed to modify asset, oldPath: %{private}s does not exist!", oldPath.c_str());
         return E_NO_SUCH_FILE;
     }
-    if (IsFileExists(newPath)) {
+    if (MediaPureFileUtils::IsFileExists(newPath)) {
         MEDIA_ERR_LOG("Failed to modify asset, newPath: %{private}s is already exist!", newPath.c_str());
         return E_FILE_EXIST;
     }
@@ -1977,10 +1820,11 @@ int32_t MediaFileUtils::ModifyAsset(const string &oldPath, const string &newPath
     if (err < 0) {
         int errorno = errno;
         MEDIA_ERR_LOG("Failed rename, errno: %{public}d, old path: %{public}s exists: %{public}d, "
-            "new path: %{public}s exists: %{public}d", errorno, DesensitizePath(oldPath).c_str(),
-            IsFileExists(oldPath), DesensitizePath(newPath).c_str(), IsFileExists(newPath));
+            "new path: %{public}s exists: %{public}d", errorno, MediaPathUtils::DesensitizePath(oldPath).c_str(),
+            MediaPureFileUtils::IsFileExists(oldPath), MediaPathUtils::DesensitizePath(newPath).c_str(),
+            MediaPureFileUtils::IsFileExists(newPath));
         if (errorno == EACCES) {
-            PrintStatInformation(GetParentPath(oldPath));
+            MediaPathUtils::PrintStatInformation(MediaPathUtils::GetParentPath(oldPath));
         }
         return E_FILE_OPER_FAIL;
     }
@@ -2294,7 +2138,8 @@ bool MediaFileUtils::IsUriV10(const string &mediaType)
 
 bool MediaFileUtils::IsFileTablePath(const string &path)
 {
-    if (path.empty() || path.size() <= ROOT_MEDIA_DIR.size()) {
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::NO);
+    if (path.empty() || path.size() <= cloudFilesDir.size()) {
         return false;
     }
 
@@ -2302,7 +2147,7 @@ bool MediaFileUtils::IsFileTablePath(const string &path)
         return false;
     }
 
-    string relativePath = path.substr(ROOT_MEDIA_DIR.size());
+    string relativePath = path.substr(cloudFilesDir.size());
     if ((relativePath.find(DOCS_PATH) == 0)) {
         return true;
     }
@@ -2311,7 +2156,8 @@ bool MediaFileUtils::IsFileTablePath(const string &path)
 
 bool MediaFileUtils::IsPhotoTablePath(const string &path)
 {
-    if (path.empty() || path.size() <= ROOT_MEDIA_DIR.size()) {
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::NO);
+    if (path.find(cloudFilesDir) == string::npos) {
         return false;
     }
 
@@ -2538,12 +2384,12 @@ bool MediaFileUtils::GetFileSize(const std::string& filePath, size_t& size)
     struct stat statbuf;
     if (lstat(filePath.c_str(), &statbuf) == -1) {
         MEDIA_WARN_LOG("Failed to get file size, errno: %{public}d, path: %{private}s", errno,
-            MediaFileUtils::DesensitizePath(filePath).c_str());
+            MediaPathUtils::DesensitizePath(filePath).c_str());
         size = 0;
         return false;
     }
     if (statbuf.st_size < 0) {
-        MEDIA_WARN_LOG("File size is negative, path: %{public}s", MediaFileUtils::DesensitizePath(filePath).c_str());
+        MEDIA_WARN_LOG("File size is negative, path: %{public}s", MediaPathUtils::DesensitizePath(filePath).c_str());
         size = 0;
         return false;
     }
@@ -2556,12 +2402,12 @@ bool MediaFileUtils::GetFileSizeAndTime(const std::string &filePath, size_t &siz
     struct stat statbuf;
     if (lstat(filePath.c_str(), &statbuf) == -1) {
         MEDIA_WARN_LOG("Failed to get file size, errno: %{public}d, path: %{private}s", errno,
-            MediaFileUtils::DesensitizePath(filePath).c_str());
+            MediaPathUtils::DesensitizePath(filePath).c_str());
         size = 0;
         return false;
     }
     if (statbuf.st_size < 0) {
-        MEDIA_WARN_LOG("File size is negative, path: %{public}s", MediaFileUtils::DesensitizePath(filePath).c_str());
+        MEDIA_WARN_LOG("File size is negative, path: %{public}s", MediaPathUtils::DesensitizePath(filePath).c_str());
         size = 0;
         return false;
     }
@@ -2595,20 +2441,20 @@ void MediaFileUtils::CheckDirStatus(const std::unordered_set<std::string> &dirCh
     if (dirCheckSet.count(dir) == 0) {
         return;
     }
-    PrintStatInformation(dir);
+    MediaPathUtils::PrintStatInformation(dir);
 }
 
 int32_t MediaFileUtils::CreateDirectoryAndCopyFiles(const std::string &srcDir, const std::string &dstDir)
 {
-    if (!MediaFileUtils::IsFileExists(srcDir)) {
+    if (!MediaPureFileUtils::IsFileExists(srcDir)) {
         MEDIA_WARN_LOG("%{public}s doesn't exist, skip.", srcDir.c_str());
         return E_OK;
     }
-    if (!MediaFileUtils::IsDirectory(srcDir)) {
+    if (!MediaPureFileUtils::IsDirectory(srcDir)) {
         MEDIA_WARN_LOG("%{public}s is not an directory, skip.", srcDir.c_str());
         return E_OK;
     }
-    if (!MediaFileUtils::CreateDirectory(dstDir)) {
+    if (!MediaPureFileUtils::CreateDirectory(dstDir)) {
         MEDIA_ERR_LOG("Create dstDir %{public}s failed", dstDir.c_str());
         return E_FAIL;
     }
@@ -2649,49 +2495,62 @@ bool MediaFileUtils::CheckSupportedWatermarkType(int32_t watermarkType)
 
 int32_t MediaFileUtils::CopyDirectory(const std::string &srcDir, const std::string &dstDir)
 {
-    if (srcDir.empty() || dstDir.empty()) {
-        MEDIA_ERR_LOG("Failed to copy directory, srcDir:%{public}s or newPath:%{public}s is empty!",
-            DesensitizePath(srcDir).c_str(), DesensitizePath(dstDir).c_str());
-        return E_MODIFY_DATA_FAIL;
+    return MediaPathUtils::CopyDirectory(srcDir, dstDir);
+}
+
+static int32_t MoveDirEntry(const std::filesystem::directory_entry &entry, const std::string &srcFilePath,
+    const std::string &dstFilePath)
+{
+    std::error_code entryEc;
+    if (entry.is_directory(entryEc)) {
+        CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::CreateDirectory(dstFilePath), E_FAIL,
+            "Create dir:%{public}s failed", MediaPathUtils::DesensitizePath(dstFilePath).c_str());
+        return E_OK;
     }
-    if (!IsFileExists(srcDir)) {
-        MEDIA_ERR_LOG("SrcDir:%{public}s is not exist", DesensitizePath(srcDir).c_str());
-        return E_NO_SUCH_FILE;
+    if (!entryEc && entry.is_regular_file(entryEc)) {
+        if (srcFilePath.find("editdata_camera") != std::string::npos ||
+            srcFilePath.find("source_back") != std::string::npos) {
+            CHECK_AND_RETURN_RET_LOG(MediaFileUtils::CopyFileUtil(srcFilePath, dstFilePath), E_FAIL,
+                "Copy editdata_camera from %{public}s to %{public}s failed.",
+                MediaPathUtils::DesensitizePath(srcFilePath).c_str(),
+                MediaPathUtils::DesensitizePath(dstFilePath).c_str());
+            return E_OK;
+        }
+        CHECK_AND_RETURN_RET_LOG(MediaFileUtils::MoveFile(srcFilePath, dstFilePath), E_FAIL,
+            "Copy file from %{public}s to %{public}s failed.",
+            MediaPathUtils::DesensitizePath(srcFilePath).c_str(),
+            MediaPathUtils::DesensitizePath(dstFilePath).c_str());
+        return E_OK;
     }
-    if (!IsDirectory(srcDir)) {
-        MEDIA_ERR_LOG("SrcDir:%{public}s is not directory", DesensitizePath(srcDir).c_str());
+    if (entryEc) {
+        MEDIA_ERR_LOG("Stat %{public}s failed: %{public}s", MediaPathUtils::DesensitizePath(srcFilePath).c_str(),
+            entryEc.message().c_str());
         return E_FAIL;
     }
-    if (IsFileExists(dstDir)) {
-        MEDIA_ERR_LOG("DstDir:%{public}s exists", DesensitizePath(dstDir).c_str());
-        return E_FILE_EXIST;
-    }
-    if (!CreateDirectory(dstDir)) {
-        MEDIA_ERR_LOG("Create dstDir:%{public}s failed", DesensitizePath(dstDir).c_str());
-        return E_FAIL;
-    }
- 
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(srcDir)) {
+    MEDIA_ERR_LOG("Unhandled path type, path:%{public}s", MediaPathUtils::DesensitizePath(srcFilePath).c_str());
+    return E_FAIL;
+}
+
+static int32_t MoveDirectoryByEntry(const std::string &srcDir, const std::string &dstDir)
+{
+    std::error_code ec;
+    auto iter = std::filesystem::recursive_directory_iterator(srcDir, ec);
+    CHECK_AND_RETURN_RET_LOG(!ec, E_FAIL, "Iterator creation failed: %{public}s", ec.message().c_str());
+    for (; iter != std::filesystem::recursive_directory_iterator(); iter.increment(ec)) {
+        if (ec) {
+            MEDIA_ERR_LOG("Iteration error: %{public}s", ec.message().c_str());
+            continue;
+        }
+        const auto &entry = *iter;
         std::string srcFilePath = entry.path();
         std::string tmpFilePath = srcFilePath;
         std::string dstFilePath = tmpFilePath.replace(0, srcDir.length(), dstDir);
-        if (entry.is_directory()) {
-            if (!CreateDirectory(dstFilePath)) {
-                MEDIA_ERR_LOG("Create dir:%{public}s failed", DesensitizePath(dstFilePath).c_str());
-                return E_FAIL;
-            }
-        } else if (entry.is_regular_file()) {
-            CHECK_AND_CONTINUE(!IsTranscodeFile(srcFilePath));
-            if (!CopyFileUtil(srcFilePath, dstFilePath)) {
-                MEDIA_ERR_LOG("Copy file from %{public}s to %{public}s failed.",
-                    DesensitizePath(srcFilePath).c_str(), DesensitizePath(dstFilePath).c_str());
-                return E_FAIL;
-            }
-        } else {
-            MEDIA_ERR_LOG("Unhandled path type, path:%{public}s", DesensitizePath(srcFilePath).c_str());
-            return E_FAIL;
-        }
+        CHECK_AND_CONTINUE_DEBUG_LOG(srcFilePath.find("transcode.jpg") == std::string::npos, "skip transcode.jpg");
+        int32_t ret = MoveDirEntry(entry, srcFilePath, dstFilePath);
+        CHECK_AND_RETURN_RET(ret == E_OK, ret);
     }
+    CHECK_AND_RETURN_RET_LOG(!ec, E_FAIL, "Iterate %{public}s failed: %{public}s",
+        MediaPathUtils::DesensitizePath(srcDir).c_str(), ec.message().c_str());
     return E_OK;
 }
 
@@ -2700,47 +2559,18 @@ int32_t MediaFileUtils::MoveDirectory(const std::string &srcDir, const std::stri
     CHECK_AND_RETURN_RET_LOG(!srcDir.empty() && !dstDir.empty(),
         E_MODIFY_DATA_FAIL,
         "Failed to copy directory, srcDir:%{public}s or newPath:%{public}s is empty!",
-        DesensitizePath(srcDir).c_str(),
-        DesensitizePath(dstDir).c_str());
-    CHECK_AND_RETURN_RET_LOG(
-        IsFileExists(srcDir), E_NO_SUCH_FILE, "SrcDir:%{public}s is not exist", DesensitizePath(srcDir).c_str());
-    CHECK_AND_RETURN_RET_LOG(
-        IsDirectory(srcDir), E_FAIL, "SrcDir:%{public}s is not directory", DesensitizePath(srcDir).c_str());
-    CHECK_AND_RETURN_RET_LOG(
-        !IsFileExists(dstDir), E_FILE_EXIST, "DstDir:%{public}s exists", DesensitizePath(dstDir).c_str());
-    CHECK_AND_RETURN_RET_LOG(
-        CreateDirectory(dstDir), E_FAIL, "Create dstDir:%{public}s failed", DesensitizePath(dstDir).c_str());
+        MediaPathUtils::DesensitizePath(srcDir).c_str(),
+        MediaPathUtils::DesensitizePath(dstDir).c_str());
+    CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::IsFileExists(srcDir),
+        E_NO_SUCH_FILE, "SrcDir:%{public}s is not exist", MediaPathUtils::DesensitizePath(srcDir).c_str());
+    CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::IsDirectory(srcDir), E_FAIL, "SrcDir:%{public}s is not directory",
+        MediaPathUtils::DesensitizePath(srcDir).c_str());
+    CHECK_AND_RETURN_RET_LOG(!MediaPureFileUtils::IsFileExists(dstDir),
+        E_FILE_EXIST, "DstDir:%{public}s exists", MediaPathUtils::DesensitizePath(dstDir).c_str());
+    CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::CreateDirectory(dstDir), E_FAIL, "Create dstDir:%{public}s failed",
+        MediaPathUtils::DesensitizePath(dstDir).c_str());
 
-    for (const auto &entry : std::filesystem::recursive_directory_iterator(srcDir)) {
-        std::string srcFilePath = entry.path();
-        std::string tmpFilePath = srcFilePath;
-        std::string dstFilePath = tmpFilePath.replace(0, srcDir.length(), dstDir);
-        CHECK_AND_CONTINUE_DEBUG_LOG(srcFilePath.find("transcode.jpg") == std::string::npos, "skip transcode.jpg");
-        if (entry.is_directory()) {
-            CHECK_AND_RETURN_RET_LOG(CreateDirectory(dstFilePath),
-                E_FAIL,
-                "Create dir:%{public}s failed",
-                DesensitizePath(dstFilePath).c_str());
-        } else if (entry.is_regular_file()) {
-            if (srcFilePath.find("editdata_camera") != std::string::npos ||
-                srcFilePath.find("source_back") != std::string::npos) {
-                CHECK_AND_RETURN_RET_LOG(MediaFileUtils::CopyFileUtil(srcFilePath, dstFilePath),
-                    E_FAIL, "Copy editdata_camera from %{public}s to %{public}s failed.",
-                    DesensitizePath(srcFilePath).c_str(),
-                    DesensitizePath(dstFilePath).c_str());
-                continue;
-            }
-            CHECK_AND_RETURN_RET_LOG(MoveFile(srcFilePath, dstFilePath),
-                E_FAIL,
-                "Copy file from %{public}s to %{public}s failed.",
-                DesensitizePath(srcFilePath).c_str(),
-                DesensitizePath(dstFilePath).c_str());
-        } else {
-            MEDIA_ERR_LOG("Unhandled path type, path:%{public}s", DesensitizePath(srcFilePath).c_str());
-            return E_FAIL;
-        }
-    }
-    return E_OK;
+    return MoveDirectoryByEntry(srcDir, dstDir);
 }
 
 bool MediaFileUtils::CheckCompositeDisplayMode(int32_t compositeDisplayMode)
@@ -2772,17 +2602,6 @@ bool MediaFileUtils::GenerateKvStoreKey(const std::string &fileId, const std::st
     key = KVSTORE_DATE_KEY_TEMPLATE.substr(dateKey.length()) + dateKey +
           KVSTORE_FILE_ID_TEMPLATE.substr(fileId.length()) + fileId;
     return true;
-}
-
-// 需要兼容1.000, -2147483648等场景， 目前实现为ConvertToInt不完全消费场景.
-bool MediaFileUtils::IsValidInteger(const std::string &value)
-{
-    int convetValue = 0;
-    if (value.empty()) {
-        return false;
-    }
-    auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), convetValue);
-    return ec == std::errc{};
 }
 
 bool MediaFileUtils::IsParamNullish(void *env, void *arg)
@@ -2922,7 +2741,7 @@ std::string MediaFileUtils::DesensitizeUri(const std::string &fileUri)
 
 bool MediaFileUtils::DeleteFileOrFolder(const std::string &path, bool isFile)
 {
-    CHECK_AND_RETURN_RET(MediaFileUtils::IsFileExists(path), true);
+    CHECK_AND_RETURN_RET(MediaPureFileUtils::MediaPureFileUtils::IsFileExists(path), true);
     return isFile ? MediaFileUtils::DeleteFile(path) : MediaFileUtils::DeleteDir(path);
 }
 
@@ -2975,9 +2794,9 @@ int32_t MediaFileUtils::UpdateModifyTimeInMsec(const std::string &localPath, int
 {
     CHECK_AND_RETURN_RET_LOG(localMtimeInMsec > 0, E_VIOLATION_PARAMETERS,
         "ModifyTime %{public}" PRId64 "<= 0, localPath: %{public}s",
-        localMtimeInMsec, DesensitizePath(localPath).c_str());
+        localMtimeInMsec, MediaPathUtils::DesensitizePath(localPath).c_str());
     CHECK_AND_RETURN_RET_LOG(access(localPath.c_str(), F_OK) == 0, E_NO_SUCH_FILE,
-        "File not exist, localPath: %{public}s", DesensitizePath(localPath).c_str());
+        "File not exist, localPath: %{public}s", MediaPathUtils::DesensitizePath(localPath).c_str());
 
     struct timeval times[2];
     // set atime
@@ -2987,7 +2806,7 @@ int32_t MediaFileUtils::UpdateModifyTimeInMsec(const std::string &localPath, int
     times[1] = times[0];
 
     CHECK_AND_RETURN_RET_LOG(utimes(localPath.c_str(), times) >= 0, errno,
-        "utimes failed %{public}d, localPath: %{public}s", errno, DesensitizePath(localPath).c_str());
+        "utimes failed %{public}d, localPath: %{public}s", errno, MediaPathUtils::DesensitizePath(localPath).c_str());
     return E_OK;
 }
 
@@ -3007,18 +2826,8 @@ double MediaFileUtils::CalculateAspectRatio(int32_t height, int32_t width)
     }
 }
 
-std::string MediaFileUtils::GetLocalPath(const std::string &path)
-{
-    std::string localPath = path;
-    size_t pos = localPath.find(PhotoColumn::FILES_CLOUD_DIR);
-    if (pos != std::string::npos) {
-        localPath.replace(pos, PhotoColumn::FILES_CLOUD_DIR.length(), PhotoColumn::FILES_LOCAL_DIR);
-    }
-    return localPath;
-}
-
-int32_t MediaFileUtils::FindNormalPhotoAttachments(const std::string &cloudPath,
-    std::vector<std::string> &cloudPathList)
+int32_t MediaFileUtils::FindNormalPhotoAttachments(const std::string& cloudPath,
+                                                   std::vector<std::string>& cloudPathList)
 {
     std::vector<std::string> attachmentPathList = {
         // Note. attachment does not include cloudPath.
@@ -3060,25 +2869,49 @@ bool MediaFileUtils::IsValidUuid(const std::string& uuidStr)
 
 void MediaFileUtils::GetFolderListUnderPath(const std::filesystem::path &path, std::vector<std::string> &folders)
 {
-    if (std::filesystem::exists(path) && std::filesystem::is_directory(path)) {
-        for (const auto& entry : std::filesystem::directory_iterator(path)) {
-            // 检查是否为目录且非隐藏（不以.开头）
-            if (entry.is_directory() && entry.path().filename().string()[0] != '.') {
-                folders.push_back(entry.path().filename().string());
-            }
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec || !std::filesystem::is_directory(path, ec) || ec) {
+        if (ec) {
+            MEDIA_WARN_LOG("Check path failed, path: %{public}s, ec: %{public}d",
+                MediaPathUtils::DesensitizePath(path.string()).c_str(), ec.value());
+        }
+        return;
+    }
+    for (auto it = std::filesystem::directory_iterator(path, ec);
+        !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+        // 检查是否为目录且非隐藏（不以.开头）
+        std::string fileName = it->path().filename().string();
+        if (it->is_directory(ec) && !ec && !fileName.empty() && fileName[0] != '.') {
+            folders.push_back(fileName);
+        }
+        if (ec) {
+            MEDIA_WARN_LOG("Iterate dir failed, path: %{public}s, ec: %{public}d",
+                MediaPathUtils::DesensitizePath(path.string()).c_str(), ec.value());
+            break;
         }
     }
 }
 
 void MediaFileUtils::GetAllFileNameListUnderPath(const std::filesystem::path &path, std::vector<std::string> &fileNames)
 {
-    if (std::filesystem::exists(path) && std::filesystem::is_directory(path)) {
-        for (const auto& entry : std::filesystem::directory_iterator(path)) {
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec) && !ec && std::filesystem::is_directory(path, ec) && !ec) {
+        for (auto it = std::filesystem::directory_iterator(path, ec);
+            !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
             // 仅获取普通文件，排除目录
-            if (std::filesystem::is_regular_file(entry) && entry.path().filename().string()[0] != '.') {
-                fileNames.push_back(entry.path().filename().string());
+            std::string fileName = it->path().filename().string();
+            if (!ec && it->is_regular_file(ec) && !ec && !fileName.empty() && fileName[0] != '.') {
+                fileNames.push_back(fileName);
+            }
+            if (ec) {
+                MEDIA_WARN_LOG("Iterate dir failed, path: %{public}s, ec: %{public}d",
+                    MediaPathUtils::DesensitizePath(path.string()).c_str(), ec.value());
+                break;
             }
         }
+    } else if (ec) {
+        MEDIA_WARN_LOG("Check path failed, path: %{public}s, ec: %{public}d",
+            MediaPathUtils::DesensitizePath(path.string()).c_str(), ec.value());
     }
     std::sort(fileNames.begin(), fileNames.end());
 }
@@ -3099,6 +2932,28 @@ string MediaFileUtils::RemoveExtension(const string &path)
     bool cond = (splitIndex == string::npos || (lastSlashIndex != string::npos && lastSlashIndex > splitIndex));
     CHECK_AND_RETURN_RET(!cond, "");
     return path.substr(0, splitIndex);
+}
+
+bool MediaFileUtils::GetFileStat(const std::string &path, FileStatInfo &out)
+{
+    struct stat statbuf;
+    if (lstat(path.c_str(), &statbuf) == -1) {
+        MEDIA_WARN_LOG("Failed to get file stat, errno: %{public}d, path: %{private}s", errno,
+            MediaPathUtils::DesensitizePath(path).c_str());
+        out = FileStatInfo{};
+        return false;
+    }
+    if (statbuf.st_size < 0) {
+        MEDIA_WARN_LOG("File size is negative, path: %{public}s", MediaPathUtils::DesensitizePath(path).c_str());
+        out = FileStatInfo{};
+        return false;
+    }
+    out.exists = true;
+    out.size = static_cast<int64_t>(statbuf.st_size);
+    out.ctimeMs = Timespec2Millisecond(statbuf.st_ctim);
+    out.mtimeMs = Timespec2Millisecond(statbuf.st_mtim);
+    out.atimeMs = Timespec2Millisecond(statbuf.st_atim);
+    return true;
 }
 } // namespace OHOS::Media
 // LCOV_EXCL_STOP

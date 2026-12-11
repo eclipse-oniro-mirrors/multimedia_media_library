@@ -13,6 +13,8 @@
  * limitations under the License.
  */
 #include "command_line.h"
+#include "media_path_utils.h"
+#include "media_pure_file_utils.h"
 
 #include <cstddef>
 #include <string>
@@ -48,6 +50,7 @@ const std::string SEND_CREATE_THUMBNAIL_SYNC = "-ts";
 const std::string SEND_CREATE_THUMBNAIL_ASYNC = "-tas";
 const std::string SEND_CREATE_REMOVE_ORIGIN_FILE = "-rf";
 const std::string SEND_CREATE_UNREMOVE_ORIGIN_FILE = "-urf";
+const std::string SEND_RECOGNIZE_MOVING_PHOTO = "-im";
 
 const std::string DELETE_ONLY_DATABASE = "-db";
 
@@ -55,9 +58,9 @@ static void ShowUsage(bool isRoot)
 {
     std::string str;
     str.append("usage:\n");
+    str.append("  send file from path to medialibrary\n");
+    str.append("    command: mediatool send <file-or-dir-path> [-ts] [-tas] [-rf] [-urf] [-im]\n");
     if (isRoot) {
-        str.append("  send file from path to medialibrary\n");
-        str.append("    command: mediatool send <file-or-dir-path> [-ts] [-tas] [-rf] [-urf]\n");
         str.append("  list media assets in medialibrary\n");
         str.append("    command: mediatool list <media-uri>\n");
     }
@@ -103,10 +106,10 @@ static bool CheckRecvPath(ExecEnv &env)
         path = ExtractFilePath(env.recvParam.recvPath);
     }
 
-    if (!MediaFileUtils::IsDirectory(path)) {
+    if (!MediaPureFileUtils::IsDirectory(path)) {
         ForceCreateDirectory(path);
     }
-    if (!MediaFileUtils::IsDirectory(path)) {
+    if (!MediaPureFileUtils::IsDirectory(path)) {
         MEDIA_ERR_LOG("recv path issue. path: %{public}s", path.c_str());
         printf("%s path issue. path:%s\n", STR_FAIL.c_str(), path.c_str());
         return false;
@@ -187,6 +190,9 @@ static void CheckExtraArgsInSend(ExecEnv &env)
         if (param == SEND_CREATE_UNREMOVE_ORIGIN_FILE) {
             env.sendParam.isRemoveOriginFileInSend = false;
         }
+        if (param == SEND_RECOGNIZE_MOVING_PHOTO) {
+            env.sendParam.isRecognizeMovingPhotoInSend = true;
+        }
     }
 }
 
@@ -200,9 +206,9 @@ static bool CheckSend(ExecEnv &env)
         printf("%s path issue. errno:%d, path:%s.\n", STR_FAIL.c_str(), errno, env.optArgs.path.c_str());
         return false;
     }
-    if (!MediaFileUtils::IsDirectory(env.sendParam.sendPath)) {
+    if (!MediaPureFileUtils::IsDirectory(env.sendParam.sendPath)) {
         env.sendParam.isFile = true;
-    } else if (MediaFileUtils::IsDirectory(env.sendParam.sendPath)) {
+    } else if (MediaPureFileUtils::IsDirectory(env.sendParam.sendPath)) {
         env.sendParam.sendPath = IncludeTrailingPathDelimiter(env.sendParam.sendPath);
         env.sendParam.isFile = false;
     } else {
@@ -211,6 +217,11 @@ static bool CheckSend(ExecEnv &env)
         return false;
     }
     CheckExtraArgsInSend(env);
+    if (env.sendParam.isRecognizeMovingPhotoInSend && env.sendParam.isFile) {
+        printf("%s moving photo recognition requires a directory. path:%s\n", STR_FAIL.c_str(),
+            env.sendParam.sendPath.c_str());
+        return false;
+    }
     return true;
 }
 

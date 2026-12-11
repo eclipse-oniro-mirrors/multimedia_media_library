@@ -19,6 +19,8 @@
 #include "dfx_reporter.h"
 #include "hi_audit.h"
 #include "map_operation_flag.h"
+#include "media_path_utils.h"
+#include "media_pure_file_utils.h"
 #include "medialibrary_album_operations.h"
 #include "medialibrary_formmap_operations.h"
 #include "medialibrary_notify.h"
@@ -145,6 +147,7 @@ static unordered_map<string, ResultSetDataType> commonColumnTypeMap = {
     {PhotoColumn::MOVING_PHOTO_EFFECT_MODE, ResultSetDataType::TYPE_INT32},
     {PhotoColumn::PHOTO_FRONT_CAMERA, ResultSetDataType::TYPE_STRING},
     {PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, ResultSetDataType::TYPE_STRING},
+    {PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER, ResultSetDataType::TYPE_INT32},
     {PhotoColumn::PHOTO_BURST_COVER_LEVEL, ResultSetDataType::TYPE_INT32},
     {PhotoColumn::SUPPORTED_WATERMARK_TYPE, ResultSetDataType::TYPE_INT32},
     {PhotoColumn::PHOTO_MEDIA_SUFFIX, ResultSetDataType::TYPE_STRING},
@@ -462,11 +465,11 @@ static std::string getThumbnailPathFromOrignalPath(std::string srcPath)
 
 int32_t CopyDirectory(const std::string &srcDir, const std::string &dstDir)
 {
-    if (!MediaFileUtils::CreateDirectory(dstDir)) {
+    if (!MediaPureFileUtils::CreateDirectory(dstDir)) {
         MEDIA_ERR_LOG("Create dstDir %{public}s failed", dstDir.c_str());
         return E_FAIL;
     }
-    if (!MediaFileUtils::IsFileExists(srcDir)) {
+    if (!MediaPureFileUtils::IsFileExists(srcDir)) {
         MEDIA_WARN_LOG("%{public}s doesn't exist, skip.", srcDir.c_str());
         return E_OK;
     }
@@ -474,7 +477,7 @@ int32_t CopyDirectory(const std::string &srcDir, const std::string &dstDir)
         std::string srcFilePath = dirEntry.path();
         std::string tmpFilePath = srcFilePath;
         std::string dstFilePath = tmpFilePath.replace(0, srcDir.length(), dstDir);
-        if (!MediaFileUtils::IsFileExists(srcFilePath) || !MediaFileUtils::IsFileValid(srcFilePath)) {
+        if (!MediaPureFileUtils::IsFileExists(srcFilePath) || !MediaFileUtils::IsFileValid(srcFilePath)) {
             MEDIA_ERR_LOG("Copy file from %{public}s failed , because of thumbnail is invalid", srcFilePath.c_str());
         }
         if (!MediaFileUtils::CopyFileUtil(srcFilePath, dstFilePath)) {
@@ -667,18 +670,20 @@ struct MediaAssetCopyInfo {
     std::string shareAlbumOwner = "";
     int64_t shareDateDay {0};
     int64_t shareGroup {0};
+    bool keepBurstSubtype {false};
+    bool checkVisibleOnly {false};
     MediaAssetCopyInfo(const std::string& targetPath, bool isCopyThumbnail, int32_t ownerAlbumId,
         const std::string& displayName = "", bool isCopyDateAdded = true, bool isCopyCeAvailable = false,
         bool isCopyPackageName = true, bool isCopyOwnerPackage = true, bool isCopyFileManger = false,
         const std::string& targetRealPath = "", bool supportRename = true, bool isShareAlbum = false,
         const std::string& shareOwnerInfo = "", const std::string& shareAlbumOwner = "",
-        int64_t shareDateDay = 0, int64_t shareGroup = 0)
+        int64_t shareDateDay = 0, int64_t shareGroup = 0, bool keepBurstSubtype = false)
         : targetPath(targetPath), isCopyThumbnail(isCopyThumbnail), ownerAlbumId(ownerAlbumId),
         displayName(displayName), isCopyDateAdded(isCopyDateAdded), isCopyCeAvailable(isCopyCeAvailable),
         isCopyPackageName(isCopyPackageName), isCopyOwnerPackage(isCopyOwnerPackage),
         isCopyFileManger(isCopyFileManger), targetRealPath(targetRealPath), supportRename(supportRename),
         isShareAlbum(isShareAlbum), shareOwnerInfo(shareOwnerInfo), shareAlbumOwner(shareAlbumOwner),
-        shareDateDay(shareDateDay), shareGroup(shareGroup) {}
+        shareDateDay(shareDateDay), shareGroup(shareGroup), keepBurstSubtype(keepBurstSubtype) {}
 };
 
 static void HandleLowQualityAssetValuesBucket(shared_ptr<NativeRdb::ResultSet>& resultSet,
@@ -742,11 +747,11 @@ static string GetOwnerPackage()
 }
 
 static void HandleBurstPhotoSubtype(shared_ptr<NativeRdb::ResultSet>& resultSet,
-    NativeRdb::ValuesBucket& values, bool isShareAlbum)
+    NativeRdb::ValuesBucket& values, bool isShareAlbum, bool keepBurstSubtype = false)
 {
     int32_t subType = -1;
     GetIntValueFromResultSet(resultSet, PhotoColumn::PHOTO_SUBTYPE, subType);
-    if (subType == static_cast<int32_t>(PhotoSubType::BURST) && !isShareAlbum) {
+    if (subType == static_cast<int32_t>(PhotoSubType::BURST) && !isShareAlbum && !keepBurstSubtype) {
         values.Put(PhotoColumn::PHOTO_SUBTYPE, static_cast<int32_t>(PhotoSubType::DEFAULT));
     }
 }
@@ -811,6 +816,7 @@ static int32_t HandleAssteCopyOperation(const std::shared_ptr<MediaLibraryRdbSto
     op->SetTargetPhotoInfo(resultSet)
         .SetTargetAlbumId(copyInfo.ownerAlbumId)
         .SetDisplayName(copyInfo.displayName)
+        .SetCheckVisibleOnly(copyInfo.checkVisibleOnly)
         .CopyPhotoAsset(rdbStore, values);
     if (op->CheckDisplayNameRenamed() && !copyInfo.supportRename) {
         MEDIA_ERR_LOG("not support rename, failed to copy asset");
@@ -864,6 +870,10 @@ static void HandleShareAlbumValuesBucket(NativeRdb::ValuesBucket &values,
     values.PutInt(PhotoColumn::PHOTO_ASSOCIATE_FILE_ID, 0);
     values.Delete(PhotoColumn::PHOTO_HAS_CLOUD_WATERMARK);
     values.PutInt(PhotoColumn::PHOTO_HAS_CLOUD_WATERMARK, 0);
+    values.Delete(PhotoColumn::SUPPORTED_WATERMARK_TYPE);
+    values.PutInt(PhotoColumn::SUPPORTED_WATERMARK_TYPE, 0);
+    values.Delete(PhotoColumn::MEDIA_IS_FAV);
+    values.PutInt(PhotoColumn::MEDIA_IS_FAV, 0);
 
     HandleShareAlbumSubtype(values, resultSet);
 
@@ -907,17 +917,21 @@ static void HandleCopyFieldOverrides(NativeRdb::ValuesBucket &values,
     values.PutString(PhotoColumn::UNIQUE_ID, MediaFileUtils::GenerateUUID());
 }
 
+static std::string GetOriginalAssetCloudId(shared_ptr<NativeRdb::ResultSet> &resultSet)
+{
+    std::string cloudId = "";
+    GetStringValueFromResultSet(resultSet, PhotoColumn::PHOTO_CLOUD_ID, cloudId);
+    if (cloudId.empty()) {
+        GetStringValueFromResultSet(resultSet, PhotoColumn::PHOTO_ORIGINAL_ASSET_CLOUD_ID, cloudId);
+    }
+    return cloudId;
+}
+
 static void HandleCloudCopyFields(NativeRdb::ValuesBucket &values,
     shared_ptr<NativeRdb::ResultSet> &resultSet)
 {
     // Indicate original file cloud_id for cloud copy
-    std::string cloudId = "";
-    GetStringValueFromResultSet(resultSet, PhotoColumn::PHOTO_CLOUD_ID, cloudId);
-    if (cloudId.empty()) {
-        // copy from copyed asset, may not synced, need copy from original asset
-        GetStringValueFromResultSet(resultSet, PhotoColumn::PHOTO_ORIGINAL_ASSET_CLOUD_ID, cloudId);
-    }
-    values.PutString(PhotoColumn::PHOTO_ORIGINAL_ASSET_CLOUD_ID, cloudId);
+    values.PutString(PhotoColumn::PHOTO_ORIGINAL_ASSET_CLOUD_ID, GetOriginalAssetCloudId(resultSet));
     values.PutInt(PhotoColumn::PHOTO_POSITION, POSITION_CLOUD_FLAG);
     values.PutInt(PhotoColumn::PHOTO_DIRTY, CLOUD_COPY_DIRTY_FLAG);
 }
@@ -951,7 +965,7 @@ static int32_t BuildInsertValuesBucket(const std::shared_ptr<MediaLibraryRdbStor
         HandleCloudCopyFields(values, resultSet);
     }
     HandleCopyFieldOverrides(values, resultSet, copyInfo);
-    HandleBurstPhotoSubtype(resultSet, values, copyInfo.isShareAlbum);
+    HandleBurstPhotoSubtype(resultSet, values, copyInfo.isShareAlbum, copyInfo.keepBurstSubtype);
     HandleLowQualityAssetValuesBucket(resultSet, values);
     HandleTempFileAssetValuesBucket(resultSet, values);
     HandleCeAvailableValuesBucket(copyInfo, resultSet, values);
@@ -963,11 +977,17 @@ static int32_t BuildInsertValuesBucket(const std::shared_ptr<MediaLibraryRdbStor
 }
 
 static int32_t copyMetaData(const std::shared_ptr<MediaLibraryRdbStore> rdbStore, int64_t &newAssetId,
-    NativeRdb::ValuesBucket &values)
+    NativeRdb::ValuesBucket &values,
+    std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> assetRefresh = nullptr)
 {
-    int32_t ret = rdbStore->Insert(newAssetId, PhotoColumn::PHOTOS_TABLE, values);
+    int32_t ret = -1;
+    if (assetRefresh != nullptr) {
+        ret = assetRefresh->Insert(newAssetId, PhotoColumn::PHOTOS_TABLE, values);
+    } else {
+        ret = rdbStore->Insert(newAssetId, PhotoColumn::PHOTOS_TABLE, values);
+    }
     if (ret != NativeRdb::E_OK) {
-        MEDIA_ERR_LOG("upgradeStore->Insert failed, ret = %{public}d", ret);
+        MEDIA_ERR_LOG("copy meta data Insert failed, ret = %{public}d", ret);
         return E_HAS_DB_ERROR;
     }
     MEDIA_DEBUG_LOG("Insert copy meta data success, rowId=%{public}" PRId64", ret=%{public}d", newAssetId, ret);
@@ -990,6 +1010,8 @@ struct MediaAssetInfo {
     int32_t ownerAlbumId = -1;
     std::string targetPath = "";
     bool isShareAlbum = false;
+    int32_t position = -1;
+    bool isSupportCloudClone = false;
 };
 
 static int32_t UpdateRelationship(const std::shared_ptr<MediaLibraryRdbStore> rdbStore, const MediaAssetInfo &assetInfo,
@@ -1101,8 +1123,8 @@ static int32_t CopyLocalFile(shared_ptr<NativeRdb::ResultSet> &resultSet, const 
         return E_INVALID_PATH;
     }
     MEDIA_INFO_LOG("begin copy local file, scrPath is %{public}s, and target path is %{public}s",
-        MediaFileUtils::DesensitizePath(srcPath).c_str(),
-        MediaFileUtils::DesensitizePath(targetPath).c_str());
+        MediaPathUtils::DesensitizePath(srcPath).c_str(),
+        MediaPathUtils::DesensitizePath(targetPath).c_str());
     int32_t err;
     if (targetAssetInfo.isShareAlbumTarget) {
         err = PhotoFileOperation().CopyPhotoForShareAlbum(resultSet, targetPath, targetAssetInfo);
@@ -1296,6 +1318,7 @@ static int32_t PrepareCloneTargetAndPending(ClonePrepareContext &context, CloneP
         context.targetAssetInfo.supportRename, context.targetAssetInfo.isShareAlbumTarget,
         context.targetAssetInfo.shareOwnerInfo, context.targetAssetInfo.shareAlbumOwner,
         context.targetAssetInfo.shareDateDay, context.targetAssetInfo.shareGroup);
+    copyInfo.checkVisibleOnly = context.targetAssetInfo.checkVisibleOnly;
     SetCopyInfoForFileManage(copyInfo, context.targetAssetInfo.cloneCallbackType);
     int32_t err = InsertAssetCopy(context.assetRefresh, context.upgradeStore,
         copyInfo, context.resultSet, context.targetAssetInfo);
@@ -1319,10 +1342,17 @@ static void BindClonePendingTouchUpdater(MediaLibraryAlbumFusionUtils::TargetAss
     };
 }
 
+struct CloneThumbnailOptions {
+    bool isShareAlbumTarget = false;
+    bool useLocalSourcePath = false;
+};
+
 static int32_t CopyCloneThumbnail(shared_ptr<NativeRdb::ResultSet> &resultSet, const std::string &targetPath,
-    int64_t &newAssetId, const std::shared_ptr<MediaLibraryRdbStore> &upgradeStore)
+    int64_t &newAssetId, const std::shared_ptr<MediaLibraryRdbStore> &upgradeStore,
+    const CloneThumbnailOptions &options)
 {
-    int32_t err = PhotoFileOperation().CopyThumbnail(resultSet, targetPath, newAssetId, false);
+    int32_t err = PhotoFileOperation().CopyThumbnail(resultSet, targetPath, newAssetId,
+        options.isShareAlbumTarget, options.useLocalSourcePath);
     if (err != E_OK && GenerateThumbnail(newAssetId, targetPath, resultSet, true) != E_SUCCESS) {
         MediaLibraryRdbUtils::UpdateThumbnailRelatedDataToDefault(upgradeStore, newAssetId);
         MEDIA_ERR_LOG("Copy thumbnail failed, targetPath = %{public}s, ret = %{public}d, newAssetId = %{public}" PRId64,
@@ -1359,14 +1389,20 @@ static int32_t CopyLocalSingleFileSync(shared_ptr<AccurateRefresh::AssetAccurate
 
     //刷新状态
     err = UpdateCopyInfo(upgradeStore, {prepareResult.assetId, targetAssetInfo.newAssetId, ownerAlbumId,
-	    targetAssetInfo.targetRealPath, targetAssetInfo.isShareAlbumTarget}, targetAssetInfo.cloneCallbackType,
-        resultSet, assetRefresh);
+	    targetAssetInfo.targetRealPath, targetAssetInfo.isShareAlbumTarget, targetAssetInfo.position,
+	    targetAssetInfo.isSupportCloudClone},
+        targetAssetInfo.cloneCallbackType, resultSet, assetRefresh);
     CHECK_AND_RETURN_RET_LOG(err == E_OK, FinishCloneWithCleanup(upgradeStore, prepareResult.pendingFileId, E_OK),
         "Failed to update copy info, assetId: %{public}d, targetAssetInfo.newAssetId: %{public}" PRId64
         "ownerAlbumId: %{public}d, ret = %{public}d", prepareResult.assetId, targetAssetInfo.newAssetId,
         ownerAlbumId, err);
 
-    err = CopyCloneThumbnail(resultSet, prepareResult.targetPath, targetAssetInfo.newAssetId, upgradeStore);
+    CloneThumbnailOptions options;
+    options.isShareAlbumTarget = targetAssetInfo.isShareAlbumTarget;
+    options.useLocalSourcePath = targetAssetInfo.cloneCallbackType ==
+        static_cast<int32_t>(CloneCallbackType::PHOTOASSET);
+    err = CopyCloneThumbnail(resultSet, prepareResult.targetPath, targetAssetInfo.newAssetId, upgradeStore,
+        options);
     CHECK_AND_RETURN_RET(err == E_OK,
         FinishCloneWithCleanup(upgradeStore, prepareResult.pendingFileId, err));
 
@@ -1381,18 +1417,21 @@ void MediaLibraryAlbumFusionUtils::SetRefreshAlbum(bool needRefresh)
 }
 
 int32_t MediaLibraryAlbumFusionUtils::CopyCloudSingleFile(const std::shared_ptr<MediaLibraryRdbStore> upgradeStore,
-    const int32_t &assetId, const int32_t &ownerAlbumId, shared_ptr<NativeRdb::ResultSet> &resultSet,
-    int64_t &newAssetId)
+    CloudCopyParam &param, shared_ptr<NativeRdb::ResultSet> &resultSet,
+    shared_ptr<AccurateRefresh::AssetAccurateRefresh> assetRefresh, bool useLocalSourcePath)
 {
     if (upgradeStore == nullptr) {
         MEDIA_INFO_LOG("fail to get rdbstore");
         return E_DB_FAIL;
     }
     MEDIA_INFO_LOG("Begin copy cloud file, fileId is %{public}d, and target album is %{public}d",
-        assetId, ownerAlbumId);
+        param.assetId, param.ownerAlbumId);
     std::string srcPath = "";
     std::string targetPath = "";
     GetSourceFilePath(srcPath, resultSet);
+    if (useLocalSourcePath) {
+        srcPath = MediaPathUtils::ConvertCloudPathToLocalPath(srcPath);
+    }
 
     std::string displayName;
     int32_t mediaType;
@@ -1404,11 +1443,13 @@ int32_t MediaLibraryAlbumFusionUtils::CopyCloudSingleFile(const std::shared_ptr<
         return E_INVALID_PATH;
     }
     MEDIA_INFO_LOG("Begin copy thumbnail original scrPath is %{public}s, and target path is %{public}s",
-        MediaFileUtils::DesensitizePath(srcPath).c_str(), MediaFileUtils::DesensitizePath(targetPath).c_str());
+        MediaPathUtils::DesensitizePath(srcPath).c_str(), MediaPathUtils::DesensitizePath(targetPath).c_str());
     int32_t err = CopyOriginThumbnail(srcPath, targetPath);
     CHECK_AND_RETURN_RET(err == E_OK, err);
 
-    MediaAssetCopyInfo copyInfo(targetPath, true, ownerAlbumId);
+    MediaAssetCopyInfo copyInfo(targetPath, true, param.ownerAlbumId, "", true, false, true, true, false, "", true,
+        false, "", "", 0, 0, param.keepBurstSubtype);
+    copyInfo.checkVisibleOnly = param.checkVisibleOnly;
     NativeRdb::ValuesBucket values;
     err = BuildInsertValuesBucket(upgradeStore, values, resultSet, copyInfo);
     if (err != E_OK) {
@@ -1416,17 +1457,22 @@ int32_t MediaLibraryAlbumFusionUtils::CopyCloudSingleFile(const std::shared_ptr<
         DeleteThumbnail(targetPath);
         return err;
     }
-    err = copyMetaData(upgradeStore, newAssetId, values);
+    err = copyMetaData(upgradeStore, param.newAssetId, values, assetRefresh);
     if (err != E_OK) {
         // If insert fails, delete the moved file to avoid wasted space
         MEDIA_ERR_LOG("Build meta data fail and delete migrated file %{public}s ", targetPath.c_str());
         DeleteThumbnail(targetPath);
         return err;
     }
-    ThumbnailService::GetInstance()->CreateAstcCloudDownload(to_string(newAssetId), true);
-    err = UpdateRelationship(upgradeStore, {assetId, newAssetId, ownerAlbumId});
+    if (assetRefresh != nullptr) {
+        err = UpdateCopyInfo(upgradeStore, {param.assetId, param.newAssetId, param.ownerAlbumId, targetPath, false},
+            static_cast<int32_t>(CloneCallbackType::PHOTOASSET), resultSet, assetRefresh);
+        CHECK_AND_RETURN_RET(err == E_OK, err);
+    }
+    ThumbnailService::GetInstance()->CreateAstcCloudDownload(to_string(param.newAssetId), true);
+    err = UpdateRelationship(upgradeStore, {param.assetId, param.newAssetId, param.ownerAlbumId}, assetRefresh);
     CHECK_AND_RETURN_RET(err == E_OK, err);
-    UpdateCoverInfoForAlbum(upgradeStore, assetId, ownerAlbumId, newAssetId, targetPath);
+    UpdateCoverInfoForAlbum(upgradeStore, param.assetId, param.ownerAlbumId, param.newAssetId, targetPath);
     return E_OK;
 }
 
@@ -1506,8 +1552,8 @@ int32_t MediaLibraryAlbumFusionUtils::CloneSingleAsset(const int64_t &assetId, c
     GetIntValueFromResultSet(resultSet, PhotoColumn::PHOTO_OWNER_ALBUM_ID, ownerAlbumId);
     std::string targetPath = GetRealPath(rdbStore, ownerAlbumId, targetAssetInfo.displayName);
     if (!targetPath.empty()) {
-        std::string parentDir = MediaFileUtils::GetParentPath(targetPath);
-        CHECK_AND_RETURN_RET_LOG(MediaFileUtils::CreateDirectory(parentDir), E_FAIL,
+        std::string parentDir = MediaPathUtils::GetParentPath(targetPath);
+        CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::CreateDirectory(parentDir), E_FAIL,
             "CloneSingleAsset create dir failed, dir: %{public}s", parentDir.c_str());
     }
     targetAssetInfo.targetRealPath = targetPath;
@@ -1597,7 +1643,7 @@ static void SaveDefaultMetaData(NativeRdb::ValuesBucket &values, shared_ptr<Nati
         values.Put(PhotoColumn::PHOTO_ORIGINAL_SUBTYPE, static_cast<int32_t>(PhotoSubType::DEFAULT));
     }
     if (!sourcePath.empty()) {
-        std::string newSourcePath = MediaFileUtils::GetParentPath(sourcePath) + "/" + displayName;
+        std::string newSourcePath = MediaPathUtils::GetParentPath(sourcePath) + "/" + displayName;
         values.Put(PhotoColumn::PHOTO_SOURCE_PATH, newSourcePath);
     }
 }
@@ -1669,7 +1715,7 @@ static int32_t ConvertFormatFileSync(const std::shared_ptr<MediaLibraryRdbStore>
     MediaLibraryAlbumFusionUtils::BuildTargetFilePath(targetPath, displayName, mediaType);
     std::string extension = MediaFileUtils::GetExtensionFromPath(displayName);
     MEDIA_INFO_LOG("ConvertFormatPhoto failed, displayName: %{public}s, targetPath: %{public}s",
-        MediaFileUtils::DesensitizeName(displayName).c_str(), MediaFileUtils::DesensitizePath(targetPath).c_str());
+        MediaFileUtils::DesensitizeName(displayName).c_str(), MediaPathUtils::DesensitizePath(targetPath).c_str());
     if (!MoveConvertFormatFileToDocRealPath(resultSet, targetPath, displayName)) {
         MEDIA_ERR_LOG("MoveConvertFormatFileToDocRealPath failed");
         DeleteFile(targetPath);
@@ -1854,7 +1900,10 @@ int32_t MediaLibraryAlbumFusionUtils::HandleRestData(const std::shared_ptr<Media
         MEDIA_INFO_LOG("file is cloud asset %{public}d", assetId);
         // skip first one, already handled
         for (size_t i = 0; i < restOwnerAlbumIds.size(); i++) {
-            int32_t err = CopyCloudSingleFile(upgradeStore, assetId, restOwnerAlbumIds[i], resultSet, newAssetId);
+            MediaLibraryAlbumFusionUtils::CloudCopyParam param;
+            param.assetId = assetId;
+            param.ownerAlbumId = restOwnerAlbumIds[i];
+            int32_t err = CopyCloudSingleFile(upgradeStore, param, resultSet);
             if (err != E_OK) {
                 MEDIA_WARN_LOG("Copy cloud file fails, fileId is %{public}d", assetId);
                 continue;
@@ -1902,7 +1951,11 @@ int32_t MediaLibraryAlbumFusionUtils::HandleSingleFileCopy(const shared_ptr<Medi
     if (isLocalAsset(resultSet)) {
         err = CopyLocalSingleFile(upgradeStore, ownerAlbumId, resultSet, newAssetId);
     } else {
-        err = CopyCloudSingleFile(upgradeStore, assetId, ownerAlbumId, resultSet, newAssetId);
+        MediaLibraryAlbumFusionUtils::CloudCopyParam param;
+        param.assetId = assetId;
+        param.ownerAlbumId = ownerAlbumId;
+        err = CopyCloudSingleFile(upgradeStore, param, resultSet);
+        newAssetId = param.newAssetId;
     }
     CHECK_AND_RETURN_RET_LOG(err == E_OK, err, "Copy file fails, is file local : %{public}d,"
         " fileId is %{public}d", isLocalAsset(resultSet), assetId);
@@ -1985,7 +2038,7 @@ static void QuerySourceAlbumLPath(const std::shared_ptr<MediaLibraryRdbStore> up
     if (lPath.empty()) {
         lPath = "/Pictures/" + album_name;
     }
-    MEDIA_ERR_LOG("Album lPath is %{public}s", MediaFileUtils::DesensitizePath(lPath).c_str());
+    MEDIA_ERR_LOG("Album lPath is %{public}s", MediaPathUtils::DesensitizePath(lPath).c_str());
 }
 
 void MediaLibraryAlbumFusionUtils::BuildAlbumInsertValuesSetName(
@@ -2457,7 +2510,7 @@ int32_t MediaLibraryAlbumFusionUtils::CompensateLpathForLocalAlbum(
             } else {
                 lpath = "/Pictures/Users/" + album_name;
                 MEDIA_INFO_LOG("Album type is user type and lPath is %{public}s!!!",
-                    MediaFileUtils::DesensitizePath(lpath).c_str());
+                    MediaPathUtils::DesensitizePath(lpath).c_str());
             }
         }
 
@@ -2620,8 +2673,10 @@ static void HandleNewCloudDirtyDataImp(const std::shared_ptr<MediaLibraryRdbStor
         MEDIA_INFO_LOG("File is cloud asset %{public}d", assetId);
         // skip first one, already handled
         for (size_t i = 0; i < restOwnerAlbumIds.size(); i++) {
-            int32_t err = MediaLibraryAlbumFusionUtils::CopyCloudSingleFile(upgradeStore,
-                assetId, restOwnerAlbumIds[i], resultSet, newAssetId);
+            MediaLibraryAlbumFusionUtils::CloudCopyParam param;
+            param.assetId = assetId;
+            param.ownerAlbumId = restOwnerAlbumIds[i];
+            int32_t err = MediaLibraryAlbumFusionUtils::CopyCloudSingleFile(upgradeStore, param, resultSet);
             if (err != E_OK) {
                 MEDIA_WARN_LOG("Copy cloud file fails, fileId is %{public}d", assetId);
                 continue;
@@ -3150,6 +3205,9 @@ int32_t MediaLibraryAlbumFusionUtils::CloneProgressAsset(const CloneAssetInfo &c
     targetAssetInfo.shareAlbumOwner = cloneAssetInfo.shareAlbumOwner;
     targetAssetInfo.shareDateDay = cloneAssetInfo.shareDateDay;
     targetAssetInfo.shareGroup = cloneAssetInfo.shareGroup;
+    targetAssetInfo.position = cloneAssetInfo.position;
+    targetAssetInfo.isSupportCloudClone = cloneAssetInfo.isSupportCloudClone;
+    targetAssetInfo.checkVisibleOnly = cloneAssetInfo.checkVisibleOnly;
     err = CopyLocalSingleFileSync(assetRefresh, targetAlbumId, resultSet, targetAssetInfo);
     CHECK_AND_RETURN_RET_LOG(err == E_OK, err,
         "Clone local asset failed, ret = %{public}d, assetId = %{public}" PRId64, err, cloneAssetInfo.fileId);
@@ -3160,6 +3218,56 @@ int32_t MediaLibraryAlbumFusionUtils::CloneProgressAsset(const CloneAssetInfo &c
     SendNewAssetNotify(newFileAssetUri, rdbStore, assetRefresh);
     newAssetIds = std::to_string(targetAssetInfo.newAssetId);
     MEDIA_INFO_LOG("End clone asset, newAssetId = %{public}lld", (long long)targetAssetInfo.newAssetId);
+    return E_OK;
+}
+
+int32_t MediaLibraryAlbumFusionUtils::CloneCloudAsset(const CloneAssetInfo &cloneAssetInfo, int64_t &newAssetId)
+{
+    auto upgradeStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(upgradeStore != nullptr, E_DB_FAIL, "fail to get rdbstore");
+
+    const std::string queryAssetSql = "SELECT * FROM Photos WHERE file_id = ?";
+    std::vector<NativeRdb::ValueObject> params = { cloneAssetInfo.fileId };
+    std::shared_ptr<NativeRdb::ResultSet> resultSet = upgradeStore->QuerySql(queryAssetSql, params);
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr && resultSet->GoToFirstRow() == NativeRdb::E_OK, E_DB_FAIL,
+        "Query clone cloud asset failed, assetId: %{public}" PRId64, cloneAssetInfo.fileId);
+    int32_t position = GetInt32Val(PhotoColumn::PHOTO_POSITION, resultSet);
+    if (position != POSITION_CLOUD_FLAG) {
+        resultSet->Close();
+        MEDIA_ERR_LOG("Asset is not pure cloud, position: %{public}d, assetId: %{public}" PRId64,
+            position, cloneAssetInfo.fileId);
+        return E_SCENE_PARAM_INVALID;
+    }
+
+    // 纯云资产（position = 2）走云端复制，真实文件由云侧直接复制
+    auto assetRefresh = std::make_shared<AccurateRefresh::AssetAccurateRefresh>(
+        AccurateRefresh::CLONE_SINGLE_ASSET_BUSSINESS_NAME);
+    CloudCopyParam param;
+    param.assetId = static_cast<int32_t>(cloneAssetInfo.fileId);
+    param.ownerAlbumId = cloneAssetInfo.albumId;
+    param.keepBurstSubtype = true;
+    param.checkVisibleOnly = cloneAssetInfo.checkVisibleOnly;
+    int32_t err = CopyCloudSingleFile(upgradeStore, param, resultSet, assetRefresh, true);
+    newAssetId = param.newAssetId;
+    resultSet->Close();
+    CHECK_AND_RETURN_RET_LOG(err == E_OK, err, "Copy cloud single file failed, ret = %{public}d", err);
+    MEDIA_INFO_LOG("Clone cloud asset success, srcAssetId: %{public}" PRId64 ", newAssetId: %{public}" PRId64,
+        cloneAssetInfo.fileId, newAssetId);
+    if (newAssetId > 0) {
+        const std::string queryNewAssetSql = "SELECT * FROM Photos WHERE file_id = ?";
+        std::vector<NativeRdb::ValueObject> newParams = { newAssetId };
+        std::shared_ptr<NativeRdb::ResultSet> newResultSet = upgradeStore->QuerySql(queryNewAssetSql, newParams);
+        if (newResultSet != nullptr && newResultSet->GoToFirstRow() == NativeRdb::E_OK) {
+            std::string newFilePath = GetStringVal(PhotoColumn::MEDIA_FILE_PATH, newResultSet);
+            std::string newDisplayName = GetStringVal(MediaColumn::MEDIA_NAME, newResultSet);
+            std::string newFileAssetUri = MediaFileUtils::GetFileAssetUri(
+                newFilePath, newDisplayName, static_cast<int32_t>(newAssetId));
+            SendNewAssetNotify(newFileAssetUri, upgradeStore, assetRefresh);
+        }
+        if (newResultSet != nullptr) {
+            newResultSet->Close();
+        }
+    }
     return E_OK;
 }
 

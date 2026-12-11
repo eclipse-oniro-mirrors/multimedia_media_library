@@ -26,6 +26,12 @@ PhotoDisplayNameOperation &PhotoDisplayNameOperation::SetTargetPhotoInfo(const P
     return *this;
 }
 
+PhotoDisplayNameOperation &PhotoDisplayNameOperation::SetCheckVisibleOnly(bool checkVisibleOnly)
+{
+    this->checkVisibleOnly_ = checkVisibleOnly;
+    return *this;
+}
+
 std::string PhotoDisplayNameOperation::FindDisplayName(const std::shared_ptr<MediaLibraryRdbStore> &rdbStore)
 {
     return this->FindDislayName(rdbStore, this->photoAssetInfo_);
@@ -51,9 +57,9 @@ std::string PhotoDisplayNameOperation::FindDislayName(
         }
     }
     if (photoAssetInfo.displayName != displayName) {
-        MEDIA_INFO_LOG("displayName changed from %{public}s to %{public}s",
+        MEDIA_INFO_LOG("displayName changed from %{public}s to %{public}s, checkVisibleOnly: %{public}d",
             MediaFileUtils::DesensitizeName(photoAssetInfo.displayName).c_str(),
-            MediaFileUtils::DesensitizeName(displayName).c_str());
+            MediaFileUtils::DesensitizeName(displayName).c_str(), this->checkVisibleOnly_);
     }
     return displayName;
 }
@@ -64,7 +70,8 @@ bool PhotoDisplayNameOperation::IsDisplayNameExists(
     if (ownerAlbumId <= 0 || displayName.empty() || rdbStore == nullptr) {
         return false;
     }
-    std::string querySql = this->SQL_PHOTOS_TABLE_QUERY_DISPLAY_NAME;
+    std::string querySql = this->checkVisibleOnly_ ? this->SQL_PHOTOS_TABLE_QUERY_VISIBLE_DISPLAY_NAME
+        : this->SQL_PHOTOS_TABLE_QUERY_DISPLAY_NAME;
     const std::vector<NativeRdb::ValueObject> bindArgs = {displayName};
     auto resultSet = rdbStore->QuerySql(querySql, bindArgs);
     if (resultSet == nullptr) {

@@ -24,6 +24,8 @@ ohos_unittest("medialibrary_thumbnail_service_test") {
   module_out_path = "media_library/medialibrary-album"
   include_dirs = [
     "${MEDIALIB_INNERKITS_PATH}/media_library_helper/include",
+    "${MEDIALIB_THUMBNAIL_PATH}/thumbnail_helper/helper_encoder",
+    "${MEDIALIB_THUMBNAIL_PATH}/infrastructure/image_framework/encoder",
     "./include",
     "../medialibrary_unittest_utils/include",
     "../medialibrary_utils_test/include",
@@ -46,6 +48,10 @@ ohos_unittest("medialibrary_thumbnail_service_test") {
     "./src/medialibrary_thumbnail_utils_test.cpp",
     "./src/medialibrary_thumbnail_worker_test.cpp",
     "./src/medialibrary_thumbnail_double_upgrade_config_manager_test.cpp",
+    "./src/thumbnail_helper_encoder_test.cpp",
+    "./src/thumbnail_encoder_test.cpp",
+    "${MEDIALIB_THUMBNAIL_PATH}/thumbnail_helper/helper_encoder/thumbnail_helper_encoder.cpp",
+    "${MEDIALIB_THUMBNAIL_PATH}/infrastructure/image_framework/encoder/encoder.cpp",
   ]
   deps = [
     "${MEDIALIB_INNERKITS_PATH}/media_library_helper:media_library",
@@ -98,6 +104,7 @@ ohos_unittest("medialibrary_thumbnail_service_test") {
     "window_manager:libdm",
     "graphic_surface:surface",
     "os_account:os_account_innerkits",
+    "googletest:gmock",
   ]
 
   sanitize = {

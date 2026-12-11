@@ -16,10 +16,13 @@
 #define MLOG_TAG "Media_Cloud_Service"
 
 #include "cloud_media_photos_rename_service.h"
+#include "media_path_utils.h"
 
 #include "media_log.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_unistore_manager.h"
+#include "hi_audit.h"
+#include "media_file_utils.h"
 
 namespace OHOS::Media::CloudSync {
 const int32_t FILE_SOURCE_TYPE_MEDIA = 0;
@@ -68,8 +71,8 @@ int32_t CloudMediaPhotosRenameService::FindNextStoragePath(
         errno);
     nextStoragePath = newStoragePath;
     MEDIA_INFO_LOG("FindNextStoragePath, rename lake asset, storagePath:%{public}s, newStoragePath: %{public}s",
-        MediaFileUtils::DesensitizePath(storagePath).c_str(),
-        MediaFileUtils::DesensitizePath(newStoragePath).c_str());
+        MediaPathUtils::DesensitizePath(storagePath).c_str(),
+        MediaPathUtils::DesensitizePath(newStoragePath).c_str());
     return E_OK;
 }
 
@@ -106,6 +109,36 @@ int32_t CloudMediaPhotosRenameService::RenameAsset(const PhotosPo &photoInfo, co
     return isSuccess ? E_OK : E_DATA;
 }
 
+void CloudMediaPhotosRenameService::RecordSameNamePhotosAudit(const PhotosPo &photoInfo)
+{
+    std::vector<PhotosPo> sameNamePhotos;
+    int32_t ret = commonDao_.QueryPhotosByDisplayNameAndAlbum(
+        photoInfo.displayName.value_or(""), photoInfo.ownerAlbumId.value_or(0), sameNamePhotos);
+    CHECK_AND_RETURN_LOG(ret == E_OK, "Query same name photos for audit failed, ret: %{public}d", ret);
+
+    std::string displayName = MediaFileUtils::DesensitizeName(photoInfo.displayName.value_or(""));
+    std::string extend;
+    uint32_t noCloudIdCount = 0;
+    for (const auto &photo : sameNamePhotos) {
+        std::string cloudId = photo.cloudId.value_or("");
+        if (cloudId.empty()) {
+            noCloudIdCount++;
+            continue;
+        }
+        if (!extend.empty()) {
+            extend += ";";
+        }
+        extend += cloudId + "|" + std::to_string(photo.size.value_or(0)) +
+            "|" + std::to_string(photo.orientation.value_or(0));
+    }
+    if (!extend.empty()) {
+        extend += ";";
+    }
+    extend += "nocloudid:" + std::to_string(noCloudIdCount);
+    HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_RENAME", "audit",
+        static_cast<uint32_t>(sameNamePhotos.size()), displayName + ";" + extend);
+}
+
 int32_t CloudMediaPhotosRenameService::HandleSameNameRename(
     const PhotosDto &photo, std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh)
 {
@@ -117,6 +150,7 @@ int32_t CloudMediaPhotosRenameService::HandleSameNameRename(
     std::string nextDisplayName;
     int32_t ret = this->FindNextDisplayName(photoInfo, nextDisplayName);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "FindNextDisplayName error, ret: %{public}d", ret);
+    RecordSameNamePhotosAudit(photoInfo);
     // Rename displayName of Asset.
     ret = this->RenameAsset(photoInfo, nextDisplayName, photoRefresh);
     MEDIA_INFO_LOG("HandleSameNameRename completed, "

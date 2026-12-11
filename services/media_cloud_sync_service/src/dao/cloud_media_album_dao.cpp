@@ -282,17 +282,17 @@ bool CloudMediaAlbumDao::ReplaceCoverUriCondition(const std::string &coverUri, c
     if (DEFAULT_SCREENRECORDS_LPATH_LOWER.compare(lPathLower) == 0 &&
         SCREENSHOT_VIDEO_EXTENSION.compare(extension) != 0) {
         MEDIA_INFO_LOG("Not Allow Replace CoverUri lPath:%{public}s, coverUri:%{public}s",
-            MediaFileUtils::DesensitizePath(lPath).c_str(), coverUri.c_str());
+            MediaPathUtils::DesensitizePath(lPath).c_str(), coverUri.c_str());
         return false;
     }
     if (DEFAULT_SCREENSHOT_LPATH_LOWER.compare(lPathLower) == 0 &&
         SCREENSHOT_VIDEO_EXTENSION.compare(extension) == 0) {
         MEDIA_INFO_LOG("Not Allow Replace CoverUri lPath:%{public}s, coverUri:%{public}s",
-            MediaFileUtils::DesensitizePath(lPath).c_str(), coverUri.c_str());
+            MediaPathUtils::DesensitizePath(lPath).c_str(), coverUri.c_str());
         return false;
     }
     MEDIA_DEBUG_LOG("IsCoverIdExist:coverUri:%{public}s, lPath:%{public}s",
-        coverUri.c_str(), MediaFileUtils::DesensitizePath(lPath).c_str());
+        coverUri.c_str(), MediaPathUtils::DesensitizePath(lPath).c_str());
     return true;
 }
 
@@ -328,8 +328,8 @@ void CloudMediaAlbumDao::FillAlbumBaseValues(const PhotoAlbumDto &record, Native
     values.PutInt(PhotoAlbumColumns::ALBUM_PRIORITY, 1);
     values.PutInt(PhotoAlbumColumns::ALBUM_TYPE, record.albumType);
     values.PutInt(PhotoAlbumColumns::ALBUM_SUBTYPE, record.albumSubType);
-    values.PutLong(PhotoAlbumColumns::ALBUM_DATE_ADDED, record.albumDateAdded);
-    values.PutLong(PhotoAlbumColumns::ALBUM_DATE_MODIFIED, record.albumDateModified);
+    this->HandleDateAdded(record, values);
+    this->HandleDateModified(record, values);
     values.PutString(PhotoAlbumColumns::ALBUM_LOCAL_LANGUAGE, record.localLanguage);
     values.PutInt(PhotoAlbumColumns::ALBUM_DIRTY, static_cast<int32_t>(DirtyType::TYPE_SYNCED));
     values.PutString(PhotoAlbumColumns::ALBUM_CLOUD_ID, record.cloudId);
@@ -511,6 +511,7 @@ int32_t CloudMediaAlbumDao::OnCreateRecords(const std::vector<PhotoAlbumDto> &al
 
 int32_t CloudMediaAlbumDao::IsEmptyAlbum(std::shared_ptr<MediaLibraryRdbStore> rdbStore, const std::string &cloudId)
 {
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_ERR, "IsEmptyAlbum Failed to get rdbStore.");
     NativeRdb::RdbPredicates predicates = NativeRdb::RdbPredicates(PhotoColumn::PHOTOS_TABLE);
     predicates.InnerJoin(PhotoAlbumColumns::TABLE)
         ->On({PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::PHOTO_OWNER_ALBUM_ID + " = " + PhotoAlbumColumns::TABLE +
@@ -520,6 +521,10 @@ int32_t CloudMediaAlbumDao::IsEmptyAlbum(std::shared_ptr<MediaLibraryRdbStore> r
     predicates.EqualTo(PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_DATE_TRASHED, 0);
     predicates.EqualTo(PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::PHOTO_CLEAN_FLAG, 0);
     auto resultSet = rdbStore->Query(predicates, {});
+    if (resultSet == nullptr) {
+        MEDIA_ERR_LOG("IsEmptyAlbum query Failed");
+        return E_ERR;
+    }
     int32_t rowCount = -1;
     int32_t ret = resultSet->GetRowCount(rowCount);
     MEDIA_INFO_LOG("IsEmptyAlbum rowCount: %{public}d, cloudId: %{public}s", rowCount, cloudId.c_str());
@@ -717,8 +722,8 @@ void CloudMediaAlbumDao::SetAlbumBasicInfo(const PhotoAlbumDto &record, NativeRd
     values.PutInt(PhotoAlbumColumns::ALBUM_PRIORITY, 1);
     values.PutInt(PhotoAlbumColumns::ALBUM_TYPE, record.albumType);
     values.PutInt(PhotoAlbumColumns::ALBUM_SUBTYPE, record.albumSubType);
-    values.PutLong(PhotoAlbumColumns::ALBUM_DATE_ADDED, record.albumDateAdded);
-    values.PutLong(PhotoAlbumColumns::ALBUM_DATE_MODIFIED, record.albumDateModified);
+    this->HandleDateAdded(record, values);
+    this->HandleDateModified(record, values);
     values.PutString(PhotoAlbumColumns::ALBUM_LOCAL_LANGUAGE, record.localLanguage);
     values.PutInt(PhotoAlbumColumns::ALBUM_DIRTY, static_cast<int32_t>(DirtyType::TYPE_SYNCED));
     values.PutString(PhotoAlbumColumns::ALBUM_CLOUD_ID, record.cloudId);
@@ -748,7 +753,7 @@ int32_t CloudMediaAlbumDao::InsertAlbums(const PhotoAlbumDto &record,
     if (record.coverUriSource == CoverUriSource::MANUAL_CLOUD_COVER &&
         IsNeedPullCoverByDateModified(record.lPath, record.coverCloudId)) {
         MEDIA_DEBUG_LOG("IsNeedPullCover:lPath:%{public}s, coverCloudId:%{public}s",
-            MediaFileUtils::DesensitizePath(record.lPath).c_str(), record.coverCloudId.c_str());
+            MediaPathUtils::DesensitizePath(record.lPath).c_str(), record.coverCloudId.c_str());
         string coverUri;
         if (IsCoverIdExist(record.coverCloudId) && GetCoverUriFromCoverCloudId(record.coverCloudId, coverUri)) {
             values.PutInt(PhotoAlbumColumns::COVER_URI_SOURCE, record.coverUriSource);
@@ -838,6 +843,23 @@ int32_t CloudMediaAlbumDao::ResetAlbumDirty(
     return E_OK;
 }
 
+int32_t CloudMediaAlbumDao::ResetAlbumDirtyByAlbumId(int32_t albumId, DirtyType dirty)
+{
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_RDB_STORE_NULL, "ResetAlbumDirtyByAlbumId get rdbStore failed");
+    NativeRdb::ValuesBucket values;
+    values.PutInt(PhotoAlbumColumns::ALBUM_DIRTY, static_cast<int32_t>(dirty));
+    int32_t changedRows = -1;
+    int32_t ret = rdbStore->Update(changedRows, PhotoAlbumColumns::TABLE, values,
+        PhotoAlbumColumns::ALBUM_ID + "=?", {std::to_string(albumId)});
+    MEDIA_INFO_LOG("ResetAlbumDirtyByAlbumId changedRows: %{public}d, ret: %{public}d, albumId: %{public}d",
+        changedRows, ret, albumId);
+    if (ret != NativeRdb::E_OK || changedRows <= 0) {
+        return E_ERR;
+    }
+    return E_OK;
+}
+
 int32_t CloudMediaAlbumDao::QueryDeleteAlbums(int32_t size, std::vector<PhotoAlbumPo> &resultList)
 {
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
@@ -883,6 +905,12 @@ int32_t CloudMediaAlbumDao::GetDeletedRecordsAlbum(int32_t size, std::vector<Pho
     /* results to records */
     cloudRecordPoList.reserve(tempList.size());
     for (const auto &record : tempList) {
+        if (CloudMediaContext::GetInstance().GetSceneType() == static_cast<int32_t>(SceneType::SHARE)) {
+            MEDIA_INFO_LOG("share scene skip delete album, cloudId: %{public}s",
+                record.cloudId.value_or("").c_str());
+            cloudRecordPoList.emplace_back(move(record));
+            continue;
+        }
         // dirty为delete的相册如果非空，则不删除，设置相册dirty为new
         std::string albumCloudId = record.cloudId.value_or("");
         if (IsEmptyAlbum(rdbStore, albumCloudId) != E_OK) {
@@ -952,8 +980,8 @@ int32_t CloudMediaAlbumDao::QueryCreatedAlbums(int32_t size, std::vector<PhotoAl
 {
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_RDB_STORE_NULL, "Failed to get rdbStore.");
-    std::string cloudIdNotIn = CloudMediaDaoUtils::ToStringWithCommaAndQuote(this->albumCreateFailSet_);
-    std::string lpathNotIn = CloudMediaDaoUtils::ToStringWithCommaAndQuote(this->albumInsertFailSet_);
+    std::string cloudIdNotIn = MediaStringUtils::ToStringWithCommaAndQuote(this->albumCreateFailSet_);
+    std::string lpathNotIn = MediaStringUtils::ToStringWithCommaAndQuote(this->albumInsertFailSet_);
     bool notSupport = !PhotoAlbumUploadStatusOperation::IsSupportUploadStatus();
     std::vector<std::string> params = {
         cloudIdNotIn,
@@ -1056,7 +1084,7 @@ void CloudMediaAlbumDao::InsertAlbumModifyFailedRecord(const std::string &cloudI
 
 void CloudMediaAlbumDao::InsertAlbumInsertFailedRecord(const std::string &lPath)
 {
-    MEDIA_WARN_LOG("albumInsertFailSet_ add lPath: %{public}s", MediaFileUtils::DesensitizePath(lPath).c_str());
+    MEDIA_WARN_LOG("albumInsertFailSet_ add lPath: %{public}s", MediaPathUtils::DesensitizePath(lPath).c_str());
     albumInsertFailSet_.push_back(lPath);
 }
 
@@ -1360,7 +1388,7 @@ bool CloudMediaAlbumDao::IsCloudCoverDateModifiedUpdated(const std::string &lPat
     int64_t dateModifiedLocal = GetDateModified(coverCloudIdFromLocal);
 
     MEDIA_INFO_LOG("lPath:%{public}s, Cloud:%{public}s, Local:%{public}s",
-        MediaFileUtils::DesensitizePath(lPath).c_str(),
+        MediaPathUtils::DesensitizePath(lPath).c_str(),
         to_string(dateModifiedCloud).c_str(),
         to_string(dateModifiedLocal).c_str());
     return dateModifiedCloud > dateModifiedLocal;
@@ -1431,5 +1459,49 @@ int32_t CloudMediaAlbumDao::GetShareAlbumsIsSdirty(std::vector<int32_t> &albumId
     MEDIA_INFO_LOG("GetShareAlbumsIsSdirty albumIds size: %{public}zu", albumIds.size());
     return E_OK;
 }
+
+int32_t CloudMediaAlbumDao::GetShareDirtyAlbums(std::vector<PhotoAlbumPo> &albumList)
+{
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_RDB_STORE_NULL, "GetShareDirtyAlbums Failed to get rdbStore.");
+    NativeRdb::AbsRdbPredicates predicates = NativeRdb::AbsRdbPredicates(PhotoAlbumColumns::TABLE);
+    predicates.EqualTo(PhotoAlbumColumns::ALBUM_TYPE, static_cast<int32_t>(Media::PhotoAlbumType::SHARE));
+    predicates.In(PhotoAlbumColumns::ALBUM_DIRTY, std::vector<std::string> {"2", "3"});
+    auto resultSet = rdbStore->Query(predicates, QUERY_ALBUM_COLUMNS);
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_RESULT_SET_NULL, "GetShareDirtyAlbums Failed to query.");
+    albumList = ResultSetReader<PhotoAlbumPoWriter, PhotoAlbumPo>(resultSet).ReadRecords();
+    resultSet->Close();
+    return E_OK;
+}
+void CloudMediaAlbumDao::HandleDateAdded(const PhotoAlbumDto &record, NativeRdb::ValuesBucket &values)
+{
+    int64_t dateAdded = record.albumDateAdded;
+    const bool isCreatedTimeValid = dateAdded <= 0 && record.albumDateCreated > 0;
+    dateAdded = isCreatedTimeValid ? record.albumDateCreated : record.albumDateAdded;
+    values.PutLong(PhotoAlbumColumns::ALBUM_DATE_ADDED, dateAdded);
+
+    CHECK_AND_PRINT_LOG(!isCreatedTimeValid,
+        "date_added invalid, use createdTime instead. "
+        "cloudId: %{public}s, dateAdded: %{public}s, createdTime: %{public}s",
+        record.cloudId.c_str(),
+        std::to_string(record.albumDateAdded).c_str(),
+        std::to_string(record.albumDateCreated).c_str());
+}
+
+void CloudMediaAlbumDao::HandleDateModified(const PhotoAlbumDto &record, NativeRdb::ValuesBucket &values)
+{
+    int64_t dateModified = record.albumDateModified;
+    const bool isCreatedTimeValid = dateModified <= 0 && record.albumDateCreated > 0;
+    dateModified = isCreatedTimeValid ? record.albumDateCreated : record.albumDateModified;
+    values.PutLong(PhotoAlbumColumns::ALBUM_DATE_MODIFIED, dateModified);
+
+    CHECK_AND_PRINT_LOG(!isCreatedTimeValid,
+        "date_modified invalid, use createdTime instead. "
+        "cloudId: %{public}s, dateModified: %{public}s, createdTime: %{public}s",
+        record.cloudId.c_str(),
+        std::to_string(record.albumDateModified).c_str(),
+        std::to_string(record.albumDateCreated).c_str());
+}
+
 // LCOV_EXCL_STOP
 }  // namespace OHOS::Media::CloudSync

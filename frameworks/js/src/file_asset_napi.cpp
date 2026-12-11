@@ -1336,7 +1336,7 @@ static bool CheckDisplayNameInCommitModify(FileAssetAsyncContext *context)
             }
         }
     } else {
-        if (MediaFileUtils::CheckTitleCompatible(context->objectPtr->GetTitle()) != E_OK) {
+        if (MediaFileUtils::CheckTitleForPhoto(context->objectPtr->GetTitle()) != E_OK) {
             context->error = JS_E_DISPLAYNAME;
             context->errorMsg = "The title contains unsupported characters or exceeds the length limit";
             return false;
@@ -3233,6 +3233,15 @@ namespace {
             PhotoColumn::PHOTO_TRANS_CODE_FILE_SIZE,
             PhotoColumn::PHOTO_TRANSCODE_TIME,
             PhotoColumn::MUSIC_MASTER_MODE,
+            PhotoColumn::LOCAL_ENHANCEMENT_ABILITY,
+            PhotoColumn::LOCAL_ENHANCEMENT_STATUS,
+            PhotoColumn::PHOTO_SHARE_OWNER_INFO,
+            PhotoColumn::PHOTO_SHARE_RISK_STATUS,
+            PhotoColumn::PHOTO_VISIBILITY,
+            PhotoColumn::PHOTO_SHARE_GROUP,
+            PhotoColumn::PHOTO_SHARE_RISK_TYPE,
+            PhotoColumn::PHOTO_SHARE_DATE_DAY,
+            PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER,
         };
         return SYSTEM_API_KEYS;
     }
@@ -3241,6 +3250,8 @@ namespace {
     {
         static const set<string> SYSTEM_API_KEYS_SINCE_API26 = {
             PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_LATEST_PAIR,
+            PhotoColumn::LOCAL_ENHANCEMENT_ABILITY,
+            PhotoColumn::LOCAL_ENHANCEMENT_STATUS,
         };
         return SYSTEM_API_KEYS_SINCE_API26;
     }
@@ -3932,7 +3943,8 @@ napi_value FileAssetNapi::JSGetReadOnlyFdWithCached(napi_env env, napi_callback_
     }
     if (!HasReadPermission()) {
         NapiError::ThrowErrorWithIntCode(env, OHOS_PERMISSION_DENIED_CODE,
-            "Permission verification failed. The application does not have permission required to call the API");
+            "The app lacks permission to read image and video asset. (Permission: "
+            + string(PERM_READ_IMAGEVIDEO) + ")");
         return nullptr;
     }
 
@@ -4446,7 +4458,7 @@ static void PhotoAccessHelperOpenCallbackComplete(napi_env env, napi_status stat
         return;
     }
     NAPI_INFO_LOG("FileAssetAsyncContext fd: %{public}d, uri: %{public}s", context->fd,
-        MediaFileUtils::DesensitizePath(context->objectPtr->GetUri()).c_str());
+        MediaPathUtils::DesensitizePath(context->objectPtr->GetUri()).c_str());
 
     unique_ptr<JSAsyncContextOutput> jsContext = make_unique<JSAsyncContextOutput>();
     jsContext->status = false;
@@ -4585,7 +4597,7 @@ napi_value FileAssetNapi::PhotoAccessHelperClose(napi_env env, napi_callback_inf
     }
     asyncContext->objectPtr = asyncContext->objectInfo->fileAssetPtr;
     NAPI_INFO_LOG("FileAssetAsyncContext fd: %{public}d, uri: %{public}s", asyncContext->fd,
-        MediaFileUtils::DesensitizePath(asyncContext->objectPtr->GetUri()).c_str());
+        MediaPathUtils::DesensitizePath(asyncContext->objectPtr->GetUri()).c_str());
 
     return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "PhotoAccessHelperClose",
         PhotoAccessHelperCloseExecute, PhotoAccessHelperCloseCallbackComplete);
@@ -5348,6 +5360,8 @@ static void PhotoAccessHelperSetPendingExecute(napi_env env, void *data)
     if (changedRows < 0) {
         if (changedRows == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to update asset. (Permission: "
+                + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(changedRows);
         }
@@ -5671,6 +5685,8 @@ static void PhotoAccessHelperIsEditedExecute(napi_env env, void *data)
     if (!GetEditTimeFromResultSet(finalResultSet, editTime)) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to get edit time. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(E_FAIL);
         }
@@ -5839,6 +5855,8 @@ static void PhotoAccessHelperRequestEditDataExecute(napi_env env, void *data)
     if (uniqueFd.Get() <= 0) {
         if (uniqueFd.Get() == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to request edit data. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(uniqueFd.Get());
         }
@@ -5878,6 +5896,8 @@ static void PhotoAccessHelperGetEditDataExecute(napi_env env, void *data)
     if (uniqueFd.Get() <= 0) {
         if (uniqueFd.Get() == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to request edit data. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(uniqueFd.Get());
         }
@@ -6060,6 +6080,8 @@ static void PhotoAccessHelperRequestSourceExecute(napi_env env, void *data)
     if (retVal <= 0) {
         if (retVal == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to request edit data. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(retVal);
         }
@@ -6141,6 +6163,8 @@ static void CommitEditSetError(FileAssetAsyncContext *context, int32_t ret)
     if (ret != E_SUCCESS) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to commit edit. (Permission: "
+                + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(ret);
         }
@@ -6188,6 +6212,8 @@ static void PhotoAccessHelperCommitEditExecute(napi_env env, void *data)
         context->SaveRealErr(realErr);
         if (fd.Get() == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to open file. (Permission: "
+                + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(fd.Get());
         }
@@ -6305,6 +6331,8 @@ static void PhotoAccessHelperRevertToOriginalExecute(napi_env env, void *data)
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to revert to original. (Permission: "
+                + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(ret);
         }

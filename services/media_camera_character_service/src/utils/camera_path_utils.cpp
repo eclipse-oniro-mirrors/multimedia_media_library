@@ -18,6 +18,7 @@
 #include "camera_path_utils.h"
 
 #include "media_file_utils.h"
+#include "media_pure_file_utils.h"
 #include "media_log.h"
 #include "media_path_utils.h"
 #include "medialibrary_db_const.h"
@@ -46,6 +47,9 @@ void CameraPathUtils::GetCameraPath(const CameraPathType& type, const std::strin
             break;
         case CameraPathType::EDIT_DATA_CAMERA_PATH:
             GetEditDataCameraPath(inputPath, outputPath);
+            break;
+        case CameraPathType::EDIT_DATA_SOURCE_BACK_PATH:
+            GetEditDataSourceBackPath(inputPath, outputPath);
             break;
         case CameraPathType::TEMP_LOW_PATH:
             GetTempLowPath(inputPath, outputPath);
@@ -149,13 +153,13 @@ int32_t CameraPathUtils::SaveEditDataCameraByString(const std::string& path, con
     CHECK_AND_RETURN_RET_LOG(!path.empty(), E_ERR, "Failed to get asset path");
     std::string editDataDirPath = GetEditDataDir(path);
     CHECK_AND_RETURN_RET_LOG(!editDataDirPath.empty(), E_ERR, "Can not get editdara dir path");
-    CHECK_AND_RETURN_RET_LOG(MediaFileUtils::CreateDirectory(editDataDirPath), E_ERR,
+    CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::CreateDirectory(editDataDirPath), E_ERR,
         "failed to create dir %{private}s", editDataDirPath.c_str());
 
     std::string editDataCameraPath;
     GetCameraPath(CameraPathType::EDIT_DATA_CAMERA_PATH, path, editDataCameraPath);
     CHECK_AND_RETURN_RET_LOG(!editDataCameraPath.empty(), E_ERR, "Failed to get edit data path");
-    if (!MediaFileUtils::IsFileExists(editDataCameraPath)) {
+    if (!MediaPureFileUtils::IsFileExists(editDataCameraPath)) {
         CHECK_AND_RETURN_RET_LOG(MediaFileUtils::CreateFile(editDataCameraPath), E_ERR,
             "Failed to create file %{private}s", editDataCameraPath.c_str());
     }
@@ -206,13 +210,13 @@ int32_t CameraPathUtils::SaveEditDataCameraByStruct(const std::string& path, con
     CHECK_AND_RETURN_RET_LOG(!path.empty(), E_ERR, "Failed to get asset path");
     std::string editDataDirPath = GetEditDataDir(path);
     CHECK_AND_RETURN_RET_LOG(!editDataDirPath.empty(), E_ERR, "Can not get editdara dir path");
-    CHECK_AND_RETURN_RET_LOG(MediaFileUtils::CreateDirectory(editDataDirPath), E_ERR,
+    CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::CreateDirectory(editDataDirPath), E_ERR,
         "failed to create dir %{private}s", editDataDirPath.c_str());
 
     std::string editDataCameraPath;
     GetCameraPath(CameraPathType::EDIT_DATA_CAMERA_PATH, path, editDataCameraPath);
     CHECK_AND_RETURN_RET_LOG(!editDataCameraPath.empty(), E_ERR, "Failed to get edit data path");
-    if (!MediaFileUtils::IsFileExists(editDataCameraPath)) {
+    if (!MediaPureFileUtils::IsFileExists(editDataCameraPath)) {
         CHECK_AND_RETURN_RET_LOG(MediaFileUtils::CreateFile(editDataCameraPath), E_ERR,
             "Failed to create file %{private}s", editDataCameraPath.c_str());
     }
@@ -291,7 +295,7 @@ bool CameraPathUtils::SaveTemporaryImage(const std::string& realPath, const std:
 
 std::string CameraPathUtils::GetEditDataDir(const std::string& originPath, int32_t userId)
 {
-    if (!MediaPathUtils::CheckPhotoPath(originPath)) {
+    if (!MediaPathUtils::CheckFilesPath(MediaPathType::CLOUD_FILES, originPath)) {
         return "";
     }
  
@@ -300,7 +304,7 @@ std::string CameraPathUtils::GetEditDataDir(const std::string& originPath, int32
 
 std::string CameraPathUtils::GetCacheDir(const std::string& originPath, int32_t userId)
 {
-    if (!MediaPathUtils::CheckPhotoPath(originPath)) {
+    if (!MediaPathUtils::CheckFilesPath(MediaPathType::CLOUD_FILES, originPath)) {
         return "";
     }
     return MediaPathUtils::AppendUserId(MEDIA_CACHE_DIR, userId) + originPath.substr(ROOT_MEDIA_DIR.length());
@@ -328,6 +332,15 @@ void CameraPathUtils::GetEditDataCameraPath(const std::string& inputPath, std::s
         return;
     }
     outputPath = parentPath + "/editdata_camera";
+}
+
+void CameraPathUtils::GetEditDataSourceBackPath(const std::string& inputPath, std::string& outputPath, int32_t userId)
+{
+    std::string parentPath = GetEditDataDir(inputPath, userId);
+    if (parentPath.empty()) {
+        return;
+    }
+    outputPath = parentPath + "/source_back." + MediaPathUtils::GetExtension(inputPath);
 }
 
 void CameraPathUtils::GetTempLowPath(const std::string& inputPath, std::string& outputPath, int32_t userId)

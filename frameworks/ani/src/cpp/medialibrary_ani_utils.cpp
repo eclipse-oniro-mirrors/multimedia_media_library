@@ -1038,6 +1038,45 @@ ani_status MediaLibraryAniUtils::ToFileAssetAniArray(ani_env *env, std::vector<s
     return ANI_OK;
 }
 
+ani_status MediaLibraryAniUtils::ToAssetUriResultAniArray(ani_env *env,
+    const std::vector<std::string> &originalUris, const std::vector<std::string> &resultUris,
+    const std::vector<bool> &successFlags, ani_object &aniArray)
+{
+    CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
+    const std::string className = PAH_ANI_CLASS_ASSET_URI_RESULT_HANDLE;
+    ani_class cls {};
+    CHECK_STATUS_RET(env->FindClass(className.c_str(), &cls), "Can't find class %{public}s", className.c_str());
+    ani_method ctor {};
+    CHECK_STATUS_RET(env->Class_FindMethod(cls, "<ctor>", nullptr, &ctor),
+        "Can't find method <ctor> in %{public}s", className.c_str());
+    AniArrayOperator arrayOperator;
+    CHECK_STATUS_RET(InitAniArrayOperator(env, arrayOperator), "InitAniArrayOperator fail");
+
+    CHECK_STATUS_RET(env->Object_New(arrayOperator.cls, arrayOperator.ctorMethod, &aniArray, resultUris.size()),
+        "Call method <ctor> failed.");
+
+    for (size_t i = 0; i < resultUris.size(); i++) {
+        std::string originalUriValue = i < originalUris.size() ? originalUris[i] : std::string();
+        bool successValue = i < successFlags.size() ? successFlags[i] : false;
+        ani_object value {};
+        CHECK_STATUS_RET(env->Object_New(cls, ctor, &value), "Failed to new %{public}s", className.c_str());
+        ani_string originalUri {};
+        CHECK_STATUS_RET(ToAniString(env, originalUriValue, originalUri), "Failed to create originalUri string");
+        CHECK_STATUS_RET(env->Object_SetPropertyByName_Ref(value, "originalUri", static_cast<ani_ref>(originalUri)),
+            "Failed to set originalUri");
+        ani_string resultUri {};
+        CHECK_STATUS_RET(ToAniString(env, resultUris[i], resultUri), "Failed to create resultUri string");
+        CHECK_STATUS_RET(env->Object_SetPropertyByName_Ref(value, "resultUri", static_cast<ani_ref>(resultUri)),
+            "Failed to set resultUri");
+        ani_boolean isSuccess = successValue ? ANI_TRUE : ANI_FALSE;
+        CHECK_STATUS_RET(env->Object_SetPropertyByName_Boolean(value, "isSuccess", isSuccess),
+            "Failed to set isSuccess");
+        CHECK_STATUS_RET(env->Object_CallMethod_Void(aniArray, arrayOperator.setMethod, (ani_int)i, value),
+            "Call method $_set failed.");
+    }
+    return ANI_OK;
+}
+
 ani_status MediaLibraryAniUtils::ToFileAssetAniPtr(ani_env *env, std::unique_ptr<FetchResult<FileAsset>> fileAsset,
     ani_object &aniPtr)
 {
@@ -1900,6 +1939,9 @@ bool MediaLibraryAniUtils::HandleUriField(AniContext& context, const OperationIt
     MediaFileUri::RemoveAllFragment(uri);
     MediaFileUri fileUri(uri);
     context->uri = uri;
+    if (fetchOptType != ALBUM_FETCH_OPT) {
+        context->getAssetsAsUri = true;
+    }
     if ((fetchOptType != ALBUM_FETCH_OPT) && (!fileUri.IsApi10())) {
         fileUri = MediaFileUri(MediaFileUtils::GetRealUriFromVirtualUri(uri));
     }
@@ -2005,19 +2047,24 @@ int MediaLibraryAniUtils::TransErrorCode(const string &Name, int error)
     return error;
 }
 
-void MediaLibraryAniUtils::HandleError(ani_env *env, int error, ani_object &errorObj, const std::string &Name)
+void MediaLibraryAniUtils::HandleError(ani_env *env, int error, ani_object &errorObj, const std::string &Name,
+    int32_t realErr, const std::string &errorMsg)
 {
     if (error == ERR_DEFAULT) {
         return;
     }
 
-    string errMsg = "System inner fail";
+    string errMsg = errorMsg;
     int originalError = error;
-    if (jsErrMap.count(error) > 0) {
-        errMsg = jsErrMap.at(error);
-    } else {
-        error = JS_INNER_FAIL;
+    if (errMsg.empty()) {
+        if (jsErrMap.count(error) == 0) {
+            error = JS_INNER_FAIL;
+            if (realErr != 0 && jsErrMap.count(realErr) > 0) {
+                errMsg = jsErrMap.at(realErr);
+            }
+        }
     }
+    
     CreateAniErrorObject(env, errorObj, error, errMsg);
     errMsg = Name + " " + errMsg;
     ANI_ERR_LOG("Error: %{public}s, js errcode:%{public}d ", errMsg.c_str(), originalError);
@@ -2041,8 +2088,16 @@ ani_status MediaLibraryAniUtils::CreateAniErrorObject(ani_env *env, ani_object &
         return ANI_ERROR;
     }
 
+    string message = errMsg;
+    if (errCode == E_CHECK_SYSTEMAPP_FAIL && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode);
+    } else if (!message.empty() && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode) + ":" + message;
+    } else if (message.empty() && jsErrMap.count(errCode) > 0) {
+        message = jsErrMap.at(errCode);
+    }
     ani_string error_msg {};
-    if (ANI_OK != MediaLibraryAniUtils::ToAniString(env, errMsg, error_msg)) {
+    if (ANI_OK != MediaLibraryAniUtils::ToAniString(env, message, error_msg)) {
         ANI_ERR_LOG("Call ToAniString function failed.");
         return ANI_ERROR;
     }
@@ -2290,23 +2345,33 @@ ani_status MediaLibraryAniUtils::AddDefaultAssetColumns(ani_env *env, vector<str
     return ANI_OK;
 }
 
-inline void SetDefaultPredicatesCondition(DataSharePredicates &predicates, const int32_t dateTrashed,
-    const bool isHidden, const int32_t timePending, const bool isTemp)
+struct SetDefaultPredicatesConditionParam {
+    int32_t dateTrashed;
+    bool isHidden;
+    int32_t timePending;
+    bool isTemp;
+    bool isShared;
+};
+
+inline void SetDefaultPredicatesCondition(DataSharePredicates &predicates,
+    const SetDefaultPredicatesConditionParam &param)
 {
-    predicates.EqualTo(MediaColumn::MEDIA_DATE_TRASHED, to_string(dateTrashed));
-    predicates.EqualTo(MediaColumn::MEDIA_HIDDEN, to_string(isHidden));
-    predicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, to_string(timePending));
-    predicates.EqualTo(PhotoColumn::PHOTO_IS_TEMP, to_string(isTemp));
+    predicates.EqualTo(MediaColumn::MEDIA_DATE_TRASHED, to_string(param.dateTrashed));
+    predicates.EqualTo(MediaColumn::MEDIA_HIDDEN, to_string(param.isHidden));
+    predicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, to_string(param.timePending));
+    predicates.EqualTo(PhotoColumn::PHOTO_IS_TEMP, to_string(param.isTemp));
     predicates.EqualTo(PhotoColumn::PHOTO_BURST_COVER_LEVEL,
         to_string(static_cast<int32_t>(BurstCoverLevelType::COVER)));
+    predicates.EqualTo(PhotoColumn::PHOTO_IS_SHARED, to_string(param.isShared));
 }
+
 
 static int32_t GetFavoritePredicates(DataSharePredicates &predicates, const bool hiddenOnly)
 {
     predicates.BeginWrap();
     constexpr int32_t IS_FAVORITE = 1;
     predicates.EqualTo(MediaColumn::MEDIA_IS_FAV, to_string(IS_FAVORITE));
-    SetDefaultPredicatesCondition(predicates, 0, hiddenOnly, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, hiddenOnly, 0, false, 0});
     predicates.EndWrap();
     return E_SUCCESS;
 }
@@ -2315,7 +2380,7 @@ static int32_t GetVideoPredicates(DataSharePredicates &predicates, const bool hi
 {
     predicates.BeginWrap();
     predicates.EqualTo(MediaColumn::MEDIA_TYPE, to_string(MEDIA_TYPE_VIDEO));
-    SetDefaultPredicatesCondition(predicates, 0, hiddenOnly, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, hiddenOnly, 0, false, 0});
     predicates.EndWrap();
     return E_SUCCESS;
 }
@@ -2323,7 +2388,7 @@ static int32_t GetVideoPredicates(DataSharePredicates &predicates, const bool hi
 static int32_t GetHiddenPredicates(DataSharePredicates &predicates)
 {
     predicates.BeginWrap();
-    SetDefaultPredicatesCondition(predicates, 0, 1, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, 1, 0, false, 0});
     predicates.EndWrap();
     return E_SUCCESS;
 }
@@ -2336,6 +2401,7 @@ static int32_t GetTrashPredicates(DataSharePredicates &predicates)
         to_string(static_cast<int32_t>(BurstCoverLevelType::COVER)));
     predicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, to_string(0));
     predicates.EqualTo(PhotoColumn::PHOTO_IS_TEMP, to_string(0));
+    predicates.EqualTo(PhotoColumn::PHOTO_IS_SHARED, to_string(0));
     predicates.EndWrap();
     return E_SUCCESS;
 }
@@ -2344,7 +2410,7 @@ static int32_t GetScreenshotPredicates(DataSharePredicates &predicates, const bo
 {
     predicates.BeginWrap();
     predicates.EqualTo(PhotoColumn::PHOTO_SUBTYPE, to_string(static_cast<int32_t>(PhotoSubType::SCREENSHOT)));
-    SetDefaultPredicatesCondition(predicates, 0, hiddenOnly, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, hiddenOnly, 0, false, 0});
     predicates.EndWrap();
     return E_SUCCESS;
 }
@@ -2353,7 +2419,7 @@ static int32_t GetCameraPredicates(DataSharePredicates &predicates, const bool h
 {
     predicates.BeginWrap();
     predicates.EqualTo(PhotoColumn::PHOTO_SUBTYPE, to_string(static_cast<int32_t>(PhotoSubType::CAMERA)));
-    SetDefaultPredicatesCondition(predicates, 0, hiddenOnly, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, hiddenOnly, 0, false, 0});
     predicates.EndWrap();
     return E_SUCCESS;
 }
@@ -2362,7 +2428,7 @@ static int32_t GetAllImagesPredicates(DataSharePredicates &predicates, const boo
 {
     predicates.BeginWrap();
     predicates.EqualTo(MediaColumn::MEDIA_TYPE, to_string(MEDIA_TYPE_IMAGE));
-    SetDefaultPredicatesCondition(predicates, 0, hiddenOnly, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, hiddenOnly, 0, false, 0});
     predicates.EndWrap();
     return E_SUCCESS;
 }
@@ -2373,7 +2439,7 @@ static int32_t GetCloudEnhancementPredicates(DataSharePredicates &predicates, co
     predicates.EqualTo(MediaColumn::MEDIA_TYPE, to_string(MEDIA_TYPE_IMAGE));
     predicates.EqualTo(PhotoColumn::PHOTO_STRONG_ASSOCIATION,
         to_string(static_cast<int32_t>(StrongAssociationType::CLOUD_ENHANCEMENT)));
-    SetDefaultPredicatesCondition(predicates, 0, hiddenOnly, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, hiddenOnly, 0, false, 0});
     predicates.EndWrap();
     return E_SUCCESS;
 }
@@ -2381,7 +2447,7 @@ static int32_t GetCloudEnhancementPredicates(DataSharePredicates &predicates, co
 static int32_t GetLivePhoto4DPredicates(DataSharePredicates &predicates, const bool hiddenOnly)
 {
     predicates.BeginWrap();
-    SetDefaultPredicatesCondition(predicates, 0, hiddenOnly, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, hiddenOnly, 0, false, 0});
     predicates.EqualTo(PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_STATUS,
         static_cast<int32_t>(LivePhoto4dStatusType::TYPE_LIVEPHOTO_4D));
     predicates.EndWrap();
@@ -2430,7 +2496,16 @@ int32_t MediaLibraryAniUtils::GetUserAlbumPredicates(
     const int32_t albumId, DataSharePredicates &predicates, const bool hiddenOnly)
 {
     predicates.EqualTo(PhotoColumn::PHOTO_OWNER_ALBUM_ID, to_string(albumId));
-    SetDefaultPredicatesCondition(predicates, 0, hiddenOnly, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, hiddenOnly, 0, false, 0});
+    return E_SUCCESS;
+}
+
+int32_t MediaLibraryAniUtils::GetShareAlbumPredicates(
+    const int32_t albumId, DataSharePredicates &predicates, const bool hiddenOnly)
+{
+    predicates.EqualTo(PhotoColumn::PHOTO_OWNER_ALBUM_ID, to_string(albumId));
+    predicates.EqualTo(PhotoColumn::PHOTO_SYNC_STATUS, to_string(static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE)));
+    SetDefaultPredicatesCondition(predicates, {0, hiddenOnly, 0, false, 1});
     return E_SUCCESS;
 }
 
@@ -2439,7 +2514,7 @@ int32_t MediaLibraryAniUtils::GetAnalysisAlbumPredicates(const int32_t albumId, 
     string onClause = MediaColumn::MEDIA_ID + " = " + PhotoMap::ASSET_ID;
     predicates.InnerJoin(ANALYSIS_PHOTO_MAP_TABLE)->On({ onClause });
     predicates.EqualTo(PhotoMap::ALBUM_ID, to_string(albumId));
-    SetDefaultPredicatesCondition(predicates, 0, 0, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, 0, 0, false, 0});
     return E_SUCCESS;
 }
 
@@ -2478,7 +2553,7 @@ int32_t MediaLibraryAniUtils::GetFeaturedSinglePortraitAlbumPredicates(
     predicates.InnerJoin(VISION_POSE_TABLE)->On({ onClause });
 
     predicates.EqualTo(PhotoMap::ALBUM_ID, to_string(albumId));
-    SetDefaultPredicatesCondition(predicates, 0, 0, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, 0, 0, false, 0});
     return E_SUCCESS;
 }
 
@@ -2495,14 +2570,14 @@ int32_t MediaLibraryAniUtils::GetPortraitAlbumPredicates(const int32_t albumId, 
     onClause = "ag." + GROUP_TAG + " = " + ANALYSIS_ALBUM_TABLE + "." + GROUP_TAG;
     clauses = { onClause };
     predicates.InnerJoin(tempTable)->On(clauses);
-    SetDefaultPredicatesCondition(predicates, 0, 0, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, 0, 0, false, 0});
     predicates.Distinct();
     return E_SUCCESS;
 }
 
 int32_t MediaLibraryAniUtils::GetAllLocationPredicates(DataSharePredicates &predicates)
 {
-    SetDefaultPredicatesCondition(predicates, 0, 0, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, 0, 0, false, 0});
     predicates.And()->NotEqualTo(PhotoColumn::PHOTO_LATITUDE, to_string(0));
     predicates.And()->NotEqualTo(PhotoColumn::PHOTO_LONGITUDE, to_string(0));
     return E_SUCCESS;
@@ -2513,7 +2588,7 @@ int32_t MediaLibraryAniUtils::GetSourceAlbumPredicates(const int32_t albumId, Da
 {
     predicates.EqualTo(PhotoColumn::PHOTO_OWNER_ALBUM_ID, to_string(albumId));
     predicates.EqualTo(PhotoColumn::PHOTO_SYNC_STATUS, to_string(static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE)));
-    SetDefaultPredicatesCondition(predicates, 0, hiddenOnly, 0, false);
+    SetDefaultPredicatesCondition(predicates, {0, hiddenOnly, 0, false, 0});
     return E_SUCCESS;
 }
 
@@ -2859,6 +2934,30 @@ bool MediaLibraryAniUtils::HasSharedAlbum(const std::vector<std::string>& albumI
     }
     resultSet->Close();
     return hasSharedAlbum;
+}
+
+bool MediaLibraryAniUtils::IsUnionOnlyQuery(const DataSharePredicates &predicates)
+{
+    constexpr int32_t FIELD_IDX = 0;
+    const auto &operations = predicates.GetOperationList();
+    for (const auto &item : operations) {
+        if (item.singleParams.empty()) {
+            continue;
+        }
+        const string &field = static_cast<string>(item.GetSingle(FIELD_IDX));
+        if (field == CONST_MEDIA_DATA_DB_ID) {
+            continue;
+        }
+        if (item.operation == DataShare::ORDER_BY_ASC || item.operation == DataShare::ORDER_BY_DESC ||
+            item.operation == DataShare::LIMIT || item.operation == DataShare::OFFSET ||
+            item.operation == DataShare::DISTINCT || item.operation == DataShare::GROUP_BY ||
+            item.operation == DataShare::INDEXED_BY || item.operation == DataShare::NOT_EQUAL_TO) {
+            continue;
+        }
+        return false;
+    }
+    ANI_INFO_LOG("MediaLibraryAniUtils::IsUnionOnlyQuery, predicates only contain uri");
+    return true;
 }
 
 void MediaLibraryAniUtils::ExtractFileIdsFromUris(const std::vector<std::string>& uriArray,

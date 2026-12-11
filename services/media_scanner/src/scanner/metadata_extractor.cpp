@@ -16,14 +16,20 @@
 
 #include "metadata_extractor.h"
 
+#include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <fcntl.h>
 #include <regex>
+#include <ctime>
 #include "directory_ex.h"
 #include "hitrace_meter.h"
 #include "media_exif.h"
 #include "media_file_utils.h"
 #include "media_log.h"
+#include "media_path_utils.h"
+#include "media_container_types.h"
+#include "media_pure_file_utils.h"
 #include "medialibrary_db_const.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_tracer.h"
@@ -49,6 +55,11 @@ const double DEGREES2SECONDS = 3600.0;
 constexpr int32_t OFFSET_NUM = 2;
 constexpr int32_t HOURSTOSECOND = 60 * 60;
 constexpr int32_t MINUTESTOSECOND = 60;
+constexpr double LATITUDE_MIN = -90.0;
+constexpr double LATITUDE_MAX = 90.0;
+constexpr double LONGITUDE_MIN = -180.0;
+constexpr double LONGITUDE_MAX = 180.0;
+constexpr size_t MAX_DOUBLE_STR_LEN = 350;
 const string ZEROTIMESTRING = "0000:00:00 00:00:00";
 
 template <class Type>
@@ -58,6 +69,26 @@ static Type stringToNum(const string &str)
     Type num;
     iss >> num;
     return num;
+}
+
+// 安全地将字符串转换为 double，失败（空串/超长/解析失败/含残留字符）时返回 false
+static bool StringToDouble(const std::string &s, double &out)
+{
+    if (s.empty() || s.size() > MAX_DOUBLE_STR_LEN) {
+        return false;
+    }
+    std::istringstream iss(s);
+    double tmp{};
+    iss >> tmp;
+    if (iss.fail()) {
+        return false;
+    }
+    iss >> std::ws;
+    if (!iss.eof()) {
+        return false;
+    }
+    out = tmp;
+    return true;
 }
 // LCOV_EXCL_START
 static bool IsMovingPhoto(unique_ptr<Metadata> &data)
@@ -325,7 +356,22 @@ string MetadataExtractor::GetCompatibleUserComment(const string& userComment)
     return userComment;
 }
 
-int32_t MetadataExtractor::ExtractImageExif(std::unique_ptr<ImageSource> &imageSource, std::unique_ptr<Metadata> &data)
+static int32_t ParseXtStyleTemplateNumber(const std::string &value)
+{
+    // 相机写入的非负整数才是有效色号(0 也是有效值)，空值/占位值/非数字一律视为无法解析
+    int32_t number = FILE_XT_STYLE_TEMPLATE_NUMBER_INVALID;
+    const char *begin = value.data();
+    const char *end = begin + value.size();
+    auto result = std::from_chars(begin, end, number);
+    // 非纯数字、越界、负数(含相机占位值 -1 / default_exif_value)均视为无法解析
+    if (result.ec != std::errc() || result.ptr != end || number < 0) {
+        return FILE_XT_STYLE_TEMPLATE_NUMBER_INVALID;
+    }
+    return number;
+}
+
+int32_t MetadataExtractor::ExtractImageExif(std::unique_ptr<ImageSource> &imageSource, std::unique_ptr<Metadata> &data,
+    bool isFileNotChanged)
 {
     if (imageSource == nullptr) {
         MEDIA_ERR_LOG("Failed to obtain image source");
@@ -348,6 +394,13 @@ int32_t MetadataExtractor::ExtractImageExif(std::unique_ptr<ImageSource> &imageS
 
     err = imageSource->GetImagePropertyString(0, PHOTO_DATA_IMAGE_FRONT_CAMERA, propertyStr);
     data->SetFrontCamera(err == 0 ? propertyStr : "0");
+
+    err = imageSource->GetImagePropertyString(0, PHOTO_DATA_IMAGE_XT_STYLE_TEMPLATE_NAME, propertyStr);
+    data->SetXtStyleTemplateName(err == 0 ? propertyStr : FILE_XT_STYLE_TEMPLATE_NAME_DEFAULT);
+    if (!isFileNotChanged) {
+        data->SetXtStyleTemplateNumber(err == 0 ? ParseXtStyleTemplateNumber(propertyStr) :
+            FILE_XT_STYLE_TEMPLATE_NUMBER_INVALID);
+    }
 
     for (auto &exifKey : exifInfoKeys) {
         err = imageSource->GetImagePropertyString(0, exifKey, propertyStr);
@@ -410,7 +463,7 @@ static void ExtractImageExifRotate(
     data->SetExifRotate(exifRotate);
 }
 
-int32_t MetadataExtractor::ExtractImageMetadata(std::unique_ptr<Metadata> &data)
+int32_t MetadataExtractor::ExtractImageMetadata(std::unique_ptr<Metadata> &data, bool isFileNotChanged)
 {
     uint32_t err = 0;
 
@@ -454,7 +507,7 @@ int32_t MetadataExtractor::ExtractImageMetadata(std::unique_ptr<Metadata> &data)
     }
 
     ExtractLocationMetadata(imageSource, data);
-    ExtractImageExif(imageSource, data);
+    ExtractImageExif(imageSource, data, isFileNotChanged);
     return E_OK;
 }
 
@@ -539,28 +592,55 @@ int32_t ExtractedAVMetadataExifRotate(const std::unordered_map<int32_t, std::str
     return exifRotate;
 }
 
-bool TrySetTimeInfoFromVideoMetadata(const shared_ptr<Meta> &customMeta,
-    const std::unordered_map<int32_t, std::string> &resultMap, std::unique_ptr<Metadata> &data)
+static bool IsCompleteDateTime(const std::string &timeStr, const std::string &format)
+{
+    if (timeStr.empty()) {
+        return false;
+    }
+    struct tm tmInfo{};
+    if (strptime(timeStr.c_str(), format.c_str(), &tmInfo) == nullptr) {
+        MEDIA_ERR_LOG("incomplete datetime, timeStr: %{public}s", timeStr.c_str());
+        return false;
+    }
+    return true;
+}
+
+static bool TrySetTimeInfoFromIOSCreationDate(const shared_ptr<Meta> &customMeta, std::unique_ptr<Metadata> &data)
 {
     bool forAdd = data->GetForAdd();
     std::string localTime;
-    if (customMeta != nullptr && customMeta->GetData(PHOTO_DATA_VIDEO_IOS_CREATION_DATE, localTime) &&
-        !localTime.empty()) {
-        auto [dateTaken, detailTime] = PhotoFileUtils::ExtractTimeInfo(localTime, "%Y-%m-%dT%H:%M:%S");
-        if (dateTaken > 0) {
-            SetTimeInfo(dateTaken, detailTime, data);
-            MEDIA_INFO_LOG("forAdd:%{public}d, extract iOS video localTime:%{public}s", forAdd, localTime.c_str());
-            return true;
-        }
+    if (customMeta == nullptr || !customMeta->GetData(PHOTO_DATA_VIDEO_IOS_CREATION_DATE, localTime) ||
+        localTime.empty()) {
+        return false;
     }
+    auto [dateTaken, detailTime] = PhotoFileUtils::ExtractTimeInfo(localTime, "%Y-%m-%dT%H:%M:%S");
+    if (dateTaken <= 0) {
+        return false;
+    }
+    SetTimeInfo(dateTaken, detailTime, data);
+    MEDIA_INFO_LOG("forAdd:%{public}d, extract iOS video localTime:%{public}s", forAdd, localTime.c_str());
+    return true;
+}
 
+static bool TrySetTimeInfoFromDateTimeKeys(const std::unordered_map<int32_t, std::string> &resultMap,
+    std::unique_ptr<Metadata> &data)
+{
+    bool forAdd = data->GetForAdd();
     auto it = resultMap.find(AV_KEY_DATE_TIME_ISO8601);
     std::string utcTime = it != resultMap.end() ? it->second : "";
-    auto [dateTaken, utcDetailTime] = PhotoFileUtils::ExtractTimeInfo(utcTime, "%Y-%m-%dT%H:%M:%S", true);
+    int64_t dateTaken = 0;
+    std::string utcDetailTime;
+    if (IsCompleteDateTime(utcTime, "%Y-%m-%dT%H:%M:%S")) {
+        std::tie(dateTaken, utcDetailTime) = PhotoFileUtils::ExtractTimeInfo(utcTime, "%Y-%m-%dT%H:%M:%S", true);
+    }
 
-    it = resultMap.find(AV_KEY_DATE_TIME_FORMAT);
-    localTime = it != resultMap.end() ? it->second : "";
-    auto [localDateTaken, detailTime] = PhotoFileUtils::ExtractTimeInfo(localTime, "%Y-%m-%d %H:%M:%S");
+    it = resultMap.find(AV_KEY_DATE_TIME);
+    std::string localTime = it != resultMap.end() ? it->second : "";
+    int64_t localDateTaken = 0;
+    std::string detailTime;
+    if (IsCompleteDateTime(localTime, "%Y-%m-%d %H:%M:%S")) {
+        std::tie(localDateTaken, detailTime) = PhotoFileUtils::ExtractTimeInfo(localTime, "%Y-%m-%d %H:%M:%S");
+    }
 
     if (dateTaken > 0) {
         if (detailTime.empty()) {
@@ -568,21 +648,52 @@ bool TrySetTimeInfoFromVideoMetadata(const shared_ptr<Meta> &customMeta,
         }
         SetTimeInfo(dateTaken, detailTime, data);
         MEDIA_INFO_LOG("forAdd:%{public}d, use utcTime:%{public}s, localTime:%{public}s",
-            forAdd,
-            utcTime.c_str(),
-            localTime.c_str());
+            forAdd, utcTime.c_str(), localTime.c_str());
         return true;
     }
-
     if (localDateTaken > 0) {
         SetTimeInfo(localDateTaken, detailTime, data);
         MEDIA_WARN_LOG("forAdd:%{public}d, utcTime:%{public}s, use localTime:%{public}s",
-            forAdd,
-            utcTime.c_str(),
-            localTime.c_str());
+            forAdd, utcTime.c_str(), localTime.c_str());
         return true;
     }
+    return false;
+}
 
+static bool TrySetTimeInfoFromCreationTime(const std::unordered_map<int32_t, std::string> &resultMap,
+    std::unique_ptr<Metadata> &data)
+{
+    bool forAdd = data->GetForAdd();
+    auto it = resultMap.find(AV_KEY_CREATION_TIME);
+    std::string creationTime = it != resultMap.end() ? it->second : "";
+    int64_t creationDateTaken = 0;
+    std::string creationDetailTime;
+    if (IsCompleteDateTime(creationTime, "%Y-%m-%d %H:%M:%S")) {
+        std::tie(creationDateTaken, creationDetailTime) =
+            PhotoFileUtils::ExtractTimeInfo(creationTime, "%Y-%m-%d %H:%M:%S");
+    }
+    if (creationDateTaken <= 0) {
+        return false;
+    }
+    SetTimeInfo(creationDateTaken, creationDetailTime, data);
+    MEDIA_WARN_LOG("forAdd:%{public}d, use creationTime:%{public}s", forAdd, creationTime.c_str());
+    return true;
+}
+
+bool TrySetTimeInfoFromVideoMetadata(const shared_ptr<Meta> &customMeta,
+    const std::unordered_map<int32_t, std::string> &resultMap, std::unique_ptr<Metadata> &data)
+{
+    bool forAdd = data->GetForAdd();
+    if (TrySetTimeInfoFromIOSCreationDate(customMeta, data)) {
+        return true;
+    }
+    if (TrySetTimeInfoFromDateTimeKeys(resultMap, data)) {
+        return true;
+    }
+    if (TrySetTimeInfoFromCreationTime(resultMap, data)) {
+        return true;
+    }
+    MEDIA_DEBUG_LOG("forAdd:%{public}d, no valid video time metadata, fall back", forAdd);
     return false;
 }
 
@@ -680,7 +791,13 @@ void ParseIOSVideoLocation(const shared_ptr<Meta> &customMeta, std::unique_ptr<M
     if (!customMeta->GetData(PHOTO_DATA_VIDEO_IOS_LOCATION, iso6709Str) || iso6709Str.empty()) {
         return;
     }
-    std::regex pattern(R"([+-]\d+\.\d+)");
+    // 严格校验 ISO6709 格式：±DD.DDDD±DDD.DDDD[±DD.DDDD][/]（纬度+经度[+高度]，末尾/可选），拒绝空格/字母/多余字符/截断
+    std::regex strictPattern(R"(^[+-]\d+(?:\.\d+)?[+-]\d+(?:\.\d+)?(?:[+-]\d+(?:\.\d+)?)?/?$)");
+    if (!std::regex_match(iso6709Str, strictPattern)) {
+        MEDIA_ERR_LOG("Invalid ISO6709 location string: %{private}s", iso6709Str.c_str());
+        return;
+    }
+    std::regex pattern(R"([+-]\d+(?:\.\d+)?)");
     std::sregex_iterator it(iso6709Str.cbegin(), iso6709Str.cend(), pattern);
     std::sregex_iterator end;
     if (it == end) {
@@ -691,11 +808,31 @@ void ParseIOSVideoLocation(const shared_ptr<Meta> &customMeta, std::unique_ptr<M
         return;
     }
     std::string lonStr = it->str();
+    // 经纬度作为整体校验：其中一个解析失败或越界则两个都不写入，避免出现半残的位置数据
+    double latitude{};
+    double longitude{};
+    if (!StringToDouble(latStr, latitude) || !StringToDouble(lonStr, longitude)) {
+        MEDIA_ERR_LOG("Failed to parse latitude/longitude from ISO6709: %{private}s", iso6709Str.c_str());
+        return;
+    }
+    bool latValid = (latitude >= LATITUDE_MIN && latitude <= LATITUDE_MAX);
+    bool lonValid = (longitude >= LONGITUDE_MIN && longitude <= LONGITUDE_MAX);
+    if (!latValid || !lonValid) {
+        if (!latValid) {
+            MEDIA_ERR_LOG("Invalid latitude %{private}s, out of range [%{public}f, %{public}f]",
+                latStr.c_str(), LATITUDE_MIN, LATITUDE_MAX);
+        }
+        if (!lonValid) {
+            MEDIA_ERR_LOG("Invalid longitude %{private}s, out of range [%{public}f, %{public}f]",
+                lonStr.c_str(), LONGITUDE_MIN, LONGITUDE_MAX);
+        }
+        return;
+    }
     if (!hasLat) {
-        data->SetLatitude(std::stod(latStr));
+        data->SetLatitude(latitude);
     }
     if (!hasLon) {
-        data->SetLongitude(std::stod(lonStr));
+        data->SetLongitude(longitude);
     }
 }
 
@@ -715,6 +852,12 @@ void PopulateExtractedAVLocationMeta(std::shared_ptr<Meta> &meta, std::unique_pt
         return;
     }
     if (customMeta == nullptr) {
+        return;
+    }
+    // com.apple.quicktime.location.ISO6709 是 QuickTime/MOV 容器特有元数据，仅对 MOV 文件解析
+    std::string fileExt = ScannerUtils::GetFileExtension(data->GetFilePath());
+    std::transform(fileExt.begin(), fileExt.end(), fileExt.begin(), ::tolower);
+    if (fileExt != VIDEO_CONTAINER_TYPE_MOV) {
         return;
     }
     ParseIOSVideoLocation(customMeta, data, hasLat, hasLon);
@@ -872,7 +1015,7 @@ int32_t MetadataExtractor::BuildMetaData(
     std::string realFilePath;
     if (!PathToRealPath(filePath, realFilePath)) {
         MEDIA_ERR_LOG("file is not real path, file path: %{public}s",
-            MediaFileUtils::DesensitizePath(filePath).c_str());
+            MediaPathUtils::DesensitizePath(filePath).c_str());
         return E_AVMETADATA;
     }
     int32_t fd = open(realFilePath.c_str(), O_RDONLY);
@@ -903,7 +1046,7 @@ int32_t MetadataExtractor::BuildMetaData(
             FillFrameIndex(avMetadataHelper, data);
         }
     } else {
-        MEDIA_ERR_LOG("resultMap is empty, file path: %{private}s", MediaFileUtils::DesensitizePath(filePath).c_str());
+        MEDIA_ERR_LOG("resultMap is empty, file path: %{private}s", MediaPathUtils::DesensitizePath(filePath).c_str());
     }
     int32_t extVideoMode = ExtractAVLogMetadata(meta);
     data->SetVideoMode(extVideoMode);
@@ -934,7 +1077,7 @@ int32_t MetadataExtractor::CombineMovingPhotoMetadata(std::unique_ptr<Metadata> 
 {
     // if video of moving photo does not exist, just return
     string videoPath = MediaFileUtils::GetMovingPhotoVideoPath(data->GetFilePath());
-    if (!MediaFileUtils::IsFileExists(videoPath)) {
+    if (!MediaPureFileUtils::IsFileExists(videoPath)) {
         MEDIA_INFO_LOG("Video of moving photo does not exist, path: %{private}s", videoPath.c_str());
         return E_OK;
     }
@@ -987,10 +1130,11 @@ int32_t MetadataExtractor::CombineMovingPhotoMetadata(std::unique_ptr<Metadata> 
     return E_OK;
 }
 
-int32_t MetadataExtractor::Extract(std::unique_ptr<Metadata> &data, bool isCameraShotMovingPhoto, int32_t scene)
+int32_t MetadataExtractor::Extract(std::unique_ptr<Metadata> &data, bool isCameraShotMovingPhoto, int32_t scene,
+    bool isFileNotChanged)
 {
     if (data->GetFileMediaType() == MEDIA_TYPE_IMAGE) {
-        int32_t ret = ExtractImageMetadata(data);
+        int32_t ret = ExtractImageMetadata(data, isFileNotChanged);
         CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "Failed to extract image metadata");
         if (IsMovingPhoto(data)) {
             return CombineMovingPhotoMetadata(data, isCameraShotMovingPhoto);

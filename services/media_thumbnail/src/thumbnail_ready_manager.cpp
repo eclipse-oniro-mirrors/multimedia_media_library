@@ -108,7 +108,7 @@ void ThumbnailReadyManager::SetDownloadEnd(pid_t pid)
 {
     auto taskInfo = GetAstcBatchTaskInfo(pid);
     if (taskInfo != nullptr) {
-        taskInfo->isDownloadEnd = true;
+        taskInfo->isDownloadEnd.store(true);
     }
 }
 
@@ -195,9 +195,11 @@ bool ThumbnailReadyManager::QueryNoAstcInfosOnDemand(ThumbRdbOpt &opts,
         CONST_MEDIA_DATA_DB_POSITION, CONST_MEDIA_DATA_DB_MEDIA_TYPE, CONST_MEDIA_DATA_DB_DATE_ADDED,
         CONST_MEDIA_DATA_DB_NAME, CONST_MEDIA_DATA_DB_ORIENTATION, PhotoColumn::PHOTO_EXIF_ROTATE,
         CONST_MEDIA_DATA_DB_DATE_TAKEN, CONST_MEDIA_DATA_DB_DATE_MODIFIED, PhotoColumn::PHOTO_THUMB_STATUS,
+        PhotoColumn::PHOTO_IS_SHARED,
     };
 
     rdbPredicate.EqualTo(PhotoColumn::PHOTO_THUMBNAIL_READY, "0");
+    rdbPredicate.EqualTo(PhotoColumn::PHOTO_IS_SHARED, "0");
     if (!ThumbnailUtils::IsMobileNetworkEnabled() || timeoutCount_ >= RETRY_DOWNLOAD_THUMB_LIMIT) {
         CHECK_AND_PRINT_LOG(timeoutCount_ < RETRY_DOWNLOAD_THUMB_LIMIT,
             "timeoutCount_:%{public}d is over three, just query local", timeoutCount_.load());
@@ -441,7 +443,7 @@ void ThumbnailReadyManager::DownloadTimeOut(int32_t requestId, pid_t pid)
     MEDIA_INFO_LOG("DownloadTimeOut pid:%{public}d, requestId:%{public}d", pid, requestId);
     std::shared_ptr<ThumbnailReadyManager::AstcBatchTaskInfo> timerInfo;
     CHECK_AND_RETURN(IsNeedExecuteTask(requestId, pid, timerInfo));
-    if (!timerInfo->isDownloadEnd) {
+    if (!timerInfo->isDownloadEnd.load()) {
         timeoutCount_++;
         MEDIA_INFO_LOG("Download thumbnail timeout, count:%{public}d", timeoutCount_.load());
         auto currentMilliSecond = MediaFileUtils::UTCTimeMilliSeconds();

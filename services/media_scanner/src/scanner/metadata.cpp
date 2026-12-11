@@ -66,6 +66,7 @@ Metadata::Metadata()
     burstCoverLevel_(BURST_COVER_LEVEL_DEFAULT),
     stageVideoTaskStatus_(STAGE_VIDEO_TASK_STATUS),
     xtStyleTemplateName_(FILE_XT_STYLE_TEMPLATE_NAME_DEFAULT),
+    xtStyleTemplateNumber_(FILE_XT_STYLE_TEMPLATE_NUMBER_DEFAULT),
     fileSourceType_(FILE_FILE_SOURCE_TYPE_DEFAULT)
 {
     Init();
@@ -92,12 +93,18 @@ void Metadata::InitV2()
         &Metadata::SetStageVideoTaskStatus);
     memberFuncMap_[PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME] = make_pair(ResultSetDataType::TYPE_STRING,
         &Metadata::SetXtStyleTemplateName);
+    memberFuncMap_[PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER] = make_pair(ResultSetDataType::TYPE_INT32,
+        &Metadata::SetXtStyleTemplateNumber);
     memberFuncMap_[PhotoColumn::PHOTO_FILE_SOURCE_TYPE] = make_pair(ResultSetDataType::TYPE_INT32,
         &Metadata::SetFileSourceType);
     memberFuncMap_[PhotoColumn::PHOTO_VIDEO_MODE] = make_pair(ResultSetDataType::TYPE_INT32,
         &Metadata::SetVideoMode);
     memberFuncMap_[PhotoColumn::PHOTO_NEED_THUMBNAIL] = make_pair(ResultSetDataType::TYPE_INT32,
         &Metadata::SetNeedThumbnail);
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    memberFuncMap_[PhotoColumn::PHOTO_ACCOUNT_ID] = make_pair(ResultSetDataType::TYPE_INT32,
+        &Metadata::SetAccountId);
+#endif
 }
 
 void Metadata::Init()
@@ -194,6 +201,10 @@ const std::unordered_map<std::string, std::pair<ResultSetDataType, Metadata::Met
          {ResultSetDataType::TYPE_INT32, Metadata::Getter<int32_t>{&Metadata::GetFileSourceType}}},
         {PhotoColumn::PHOTO_NEED_THUMBNAIL,
          {ResultSetDataType::TYPE_INT32, Metadata::Getter<int32_t>{&Metadata::GetNeedThumbnail}}},
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+        {PhotoColumn::PHOTO_ACCOUNT_ID,
+         {ResultSetDataType::TYPE_INT32, Metadata::Getter<int32_t>{&Metadata::GetAccountId}}},
+#endif
         // string getters
         {MediaColumn::MEDIA_MIME_TYPE,
          {ResultSetDataType::TYPE_STRING, Metadata::Getter<const std::string&>{&Metadata::GetFileMimeType}}},
@@ -818,6 +829,16 @@ std::string Metadata::GetXtStyleTemplateName() const
     return xtStyleTemplateName_;
 }
 
+void Metadata::SetXtStyleTemplateNumber(const VariantData &xtStyleTemplateNumber)
+{
+    xtStyleTemplateNumber_ = std::get<int32_t>(xtStyleTemplateNumber);
+}
+
+int32_t Metadata::GetXtStyleTemplateNumber() const
+{
+    return xtStyleTemplateNumber_;
+}
+
 void Metadata::SetDetailTime(const VariantData &detailTime)
 {
     detailTime_ = std::get<string>(detailTime);
@@ -858,6 +879,18 @@ int32_t Metadata::GetFileSourceType() const
     return fileSourceType_;
 }
 
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+void Metadata::SetAccountId(const VariantData &accountIdVal)
+{
+    accountId = std::get<int32_t>(accountIdVal);
+}
+
+int32_t Metadata::GetAccountId() const
+{
+    return accountId;
+}
+#endif
+
 void Metadata::SetMusicMasterMode(const VariantData &musicMasterMode)
 {
     musicMasterMode_ = std::get<int32_t>(musicMasterMode);
@@ -886,6 +919,16 @@ void Metadata::SetNeedThumbnail(const VariantData &needThumbnail)
 int32_t Metadata::GetNeedThumbnail() const
 {
     return needThumbnail_;
+}
+
+void Metadata::SetLivePhoto4dStatus(const VariantData &livePhoto4dStatus)
+{
+    livePhoto4dStatus_ = std::get<int32_t>(livePhoto4dStatus);
+}
+
+int32_t Metadata::GetLivePhoto4dStatus() const
+{
+    return livePhoto4dStatus_;
 }
 } // namespace Media
 } // namespace OHOS

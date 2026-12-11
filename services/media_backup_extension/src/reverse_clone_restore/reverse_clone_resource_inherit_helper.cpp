@@ -36,6 +36,8 @@
 #include "moving_photo_file_utils.h"
 #include "photo_album_column.h"
 #include "result_set_utils.h"
+#include "media_path_utils.h"
+#include "media_pure_file_utils.h"
 
 namespace OHOS::Media {
 namespace {
@@ -67,12 +69,13 @@ bool IsPathUnderDirectory(const std::string &path, const std::string &directory)
 bool HasExistingLakeOrigin(const ReverseCloneAssetResource &resource)
 {
     return resource.IsLakeAsset() && IsPathUnderDirectory(resource.storagePath, LAKE_STORAGE_ROOT) &&
-        MediaFileUtils::IsFileExists(resource.storagePath);
+        MediaPureFileUtils::IsFileExists(resource.storagePath);
 }
 
 bool IsCloudResourcePath(const std::string &path)
 {
-    return IsPathUnderDirectory(path, RESTORE_FILES_CLOUD_DIR);
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::NO);
+    return IsPathUnderDirectory(path, cloudFilesDir);
 }
 
 std::string GetLocalPathByCloudPath(const std::string &cloudPath)
@@ -109,70 +112,71 @@ bool StrictRenameExistingResource(const std::string &src, const std::string &dst
 {
     CHECK_AND_RETURN_RET_LOG(!dst.empty(), false,
         "Reverse force absorb source resource skipped, src=%{public}s, dst is empty",
-        MediaFileUtils::DesensitizePath(src).c_str());
+        MediaPathUtils::DesensitizePath(src).c_str());
     int32_t errCode = BackupFileUtils::PreparePath(dst);
     CHECK_AND_RETURN_RET_LOG(errCode == E_OK, false,
         "Reverse force absorb prepare path failed, src=%{public}s, dst=%{public}s, errCode=%{public}d",
-        MediaFileUtils::DesensitizePath(src).c_str(), MediaFileUtils::DesensitizePath(dst).c_str(), errCode);
+        MediaPathUtils::DesensitizePath(src).c_str(), MediaPathUtils::DesensitizePath(dst).c_str());
     errno = 0;
     CHECK_AND_RETURN_RET_LOG(std::rename(src.c_str(), dst.c_str()) == 0, false,
         "Reverse force absorb strict rename failed, src=%{public}s, dst=%{public}s, errno=%{public}d",
-        MediaFileUtils::DesensitizePath(src).c_str(), MediaFileUtils::DesensitizePath(dst).c_str(), errno);
+        MediaPathUtils::DesensitizePath(src).c_str(), MediaPathUtils::DesensitizePath(dst).c_str(), errno);
     return true;
 }
 
 bool IsValidRequiredRename(const std::string &src, const std::string &dst)
 {
-    CHECK_AND_RETURN_RET_LOG(!src.empty() && MediaFileUtils::IsFileExists(src), false,
+    CHECK_AND_RETURN_RET_LOG(!src.empty() && MediaPureFileUtils::IsFileExists(src), false,
         "Reverse force absorb required source missing, src=%{public}s, dst=%{public}s",
-        MediaFileUtils::DesensitizePath(src).c_str(), MediaFileUtils::DesensitizePath(dst).c_str());
+        MediaPathUtils::DesensitizePath(src).c_str(), MediaPathUtils::DesensitizePath(dst).c_str());
     CHECK_AND_RETURN_RET_LOG(!dst.empty(), false, "Reverse force absorb required target invalid, src=%{public}s",
-        MediaFileUtils::DesensitizePath(src).c_str());
+        MediaPathUtils::DesensitizePath(src).c_str());
     return true;
 }
 
 std::string GetForceAbsorbBackupPath(const std::string &path)
 {
-    if (!IsPathUnderDirectory(path, RESTORE_FILES_LOCAL_DIR)) {
+    std::string localFilesDir = MediaPathUtils::GetDir(MediaPathType::LOCAL_FILES, AdaptAccount::NO);
+    if (!IsPathUnderDirectory(path, localFilesDir)) {
         return "";
     }
-    return FORCE_ABSORB_BACKUP_ROOT + "/" + path.substr(RESTORE_FILES_LOCAL_DIR.length());
+    return FORCE_ABSORB_BACKUP_ROOT + "/" + path.substr(localFilesDir.length());
 }
 
 bool StrictRenameDirectoryWithBackup(const std::string &src, const std::string &dst)
 {
     CHECK_AND_RETURN_RET_LOG(!dst.empty(), false, "Reverse force absorb editData target is empty, src=%{public}s",
-        MediaFileUtils::DesensitizePath(src).c_str());
+        MediaPathUtils::DesensitizePath(src).c_str());
     std::string backup = GetForceAbsorbBackupPath(dst);
     CHECK_AND_RETURN_RET_LOG(!backup.empty(), false,
         "Reverse force absorb editData backup path invalid, dst=%{public}s",
-        MediaFileUtils::DesensitizePath(dst).c_str());
-    CHECK_AND_RETURN_RET_LOG(!MediaFileUtils::IsFileExists(backup) || MediaFileUtils::DeleteDir(backup), false,
+        MediaPathUtils::DesensitizePath(dst).c_str());
+    CHECK_AND_RETURN_RET_LOG(!MediaPureFileUtils::IsFileExists(backup) || MediaFileUtils::DeleteDir(backup), false,
         "Reverse force absorb delete stale editData backup failed, backup=%{public}s",
-        MediaFileUtils::DesensitizePath(backup).c_str());
-    if (!MediaFileUtils::IsFileExists(dst)) {
+        MediaPathUtils::DesensitizePath(backup).c_str());
+    if (!MediaPureFileUtils::IsFileExists(dst)) {
         return StrictRenameExistingResource(src, dst);
     }
     CHECK_AND_RETURN_RET(StrictRenameExistingResource(dst, backup), false);
     if (StrictRenameExistingResource(src, dst)) {
         CHECK_AND_WARN_LOG(MediaFileUtils::DeleteDir(backup),
             "Reverse force absorb editData succeeded but backup cleanup failed, backup=%{public}s",
-            MediaFileUtils::DesensitizePath(backup).c_str());
+            MediaPathUtils::DesensitizePath(backup).c_str());
         return true;
     }
     bool restored = StrictRenameExistingResource(backup, dst);
     CHECK_AND_PRINT_LOG(restored, "Reverse force absorb restore editData backup failed, backup=%{public}s, "
-        "dst=%{public}s", MediaFileUtils::DesensitizePath(backup).c_str(),
-        MediaFileUtils::DesensitizePath(dst).c_str());
+        "dst=%{public}s", MediaPathUtils::DesensitizePath(backup).c_str(),
+        MediaPathUtils::DesensitizePath(dst).c_str());
     return false;
 }
 
 bool ForceAbsorbEditDataResource(const std::string &srcEditData, const std::string &dstEditData)
 {
-    if (srcEditData.empty() || !MediaFileUtils::IsFileExists(srcEditData)) {
+    if (srcEditData.empty() || !MediaPureFileUtils::IsFileExists(srcEditData)) {
         return true;
     }
-    return MediaFileUtils::IsDirectory(srcEditData) ?
+    return MediaPureFileUtils::IsDirectory(srcEditData) ?
         StrictRenameDirectoryWithBackup(srcEditData, dstEditData) :
         StrictRenameExistingResource(srcEditData, dstEditData);
 }
@@ -201,7 +205,7 @@ bool ForceAbsorbOriginResources(const ReverseCloneAssetResource &source, const s
     }
     MEDIA_ERR_LOG("Reverse force absorb moving photo video failed after origin replaced, srcOrigin=%{public}s, "
         "dstOrigin=%{public}s",
-        MediaFileUtils::DesensitizePath(srcOrigin).c_str(), MediaFileUtils::DesensitizePath(dstOrigin).c_str());
+        MediaPathUtils::DesensitizePath(srcOrigin).c_str(), MediaPathUtils::DesensitizePath(dstOrigin).c_str());
     return false;
 }
 
@@ -245,18 +249,20 @@ bool ForceAbsorbSourceResourceOnCommitFailed(const ReverseCloneResourcePlan &pla
         "keepLakeOrigin=%{public}d, src=%{public}s, dst=%{public}s, editSrc=%{public}s, editDst=%{public}s, "
         "originSatisfied=%{public}d, editDataSatisfied=%{public}d",
         plan.absorbed.fileId, static_cast<int32_t>(plan.matchType), HasExistingLakeOrigin(sourceResource),
-        MediaFileUtils::DesensitizePath(srcOrigin).c_str(), MediaFileUtils::DesensitizePath(dstOrigin).c_str(),
-        MediaFileUtils::DesensitizePath(srcEditData).c_str(), MediaFileUtils::DesensitizePath(dstEditData).c_str(),
+        MediaPathUtils::DesensitizePath(srcOrigin).c_str(), MediaPathUtils::DesensitizePath(dstOrigin).c_str(),
+        MediaPathUtils::DesensitizePath(srcEditData).c_str(), MediaPathUtils::DesensitizePath(dstEditData).c_str(),
         originSatisfied, editDataSatisfied));
     return true;
 }
 
 std::string GetLocalThumbPathByCloudPath(const std::string &cloudPath)
 {
-    if (cloudPath.compare(0, RESTORE_FILES_CLOUD_DIR.length(), RESTORE_FILES_CLOUD_DIR) != 0) {
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::NO);
+    std::string localFilesDir = MediaPathUtils::GetDir(MediaPathType::LOCAL_FILES, AdaptAccount::NO);
+    if (cloudPath.compare(0, cloudFilesDir.length(), cloudFilesDir) != 0) {
         return "";
     }
-    return RESTORE_FILES_LOCAL_DIR + ".thumbs/" + cloudPath.substr(RESTORE_FILES_CLOUD_DIR.length());
+    return localFilesDir + ".thumbs/" + cloudPath.substr(cloudFilesDir.length());
 }
 
 std::string GetMovingPhotoVideoPathByCloudPath(const std::string &cloudPath)
@@ -266,14 +272,38 @@ std::string GetMovingPhotoVideoPathByCloudPath(const std::string &cloudPath)
 
 bool DeletePathIfExists(const std::string &path)
 {
-    if (path.empty() || !MediaFileUtils::IsFileExists(path)) {
+    if (path.empty() || !MediaPureFileUtils::IsFileExists(path)) {
         return true;
     }
-    bool isFile = !MediaFileUtils::IsDirectory(path);
+    bool isFile = !MediaPureFileUtils::IsDirectory(path);
     bool deleted = MediaFileUtils::DeleteFileOrFolder(path, isFile);
     CHECK_AND_PRINT_LOG(deleted, "RevRes stale target fallback delete failed, path=%{public}s",
-        MediaFileUtils::DesensitizePath(path).c_str());
+        MediaPathUtils::DesensitizePath(path).c_str());
     return deleted;
+}
+
+bool CleanupBlockedDonorLakeOrigin(const ReverseCloneResourcePlan &plan,
+    const ReverseCloneAssetResource &donor)
+{
+    if (!plan.blockOriginInheritance || !HasExistingLakeOrigin(donor)) {
+        return true;
+    }
+
+    const auto &path = donor.storagePath;
+    if (path == plan.absorbed.storagePath) {
+        return true;
+    }
+    if (plan.hasFallbackSource &&
+        (path == plan.fallbackSource.storagePath ||
+         path == plan.fallbackSource.originPath)) {
+        return true;
+    }
+
+    bool success = DeletePathIfExists(path);
+    MEDIA_INFO_LOG("RevRes cleanup blocked donor lake origin, donorFileId=%{public}d, "
+        "absorbedFileId=%{public}d, success=%{public}d",
+        donor.fileId, plan.absorbed.fileId, success);
+    return success;
 }
 
 bool CleanupDuplicateDonorResources(
@@ -366,6 +396,62 @@ void ReverseCloneResourceInheritHelper::Reset()
         std::lock_guard<std::mutex> lock(kvStoreMutex_);
         pendingKvStoreTasks_.clear();
     }
+    {
+        std::lock_guard<std::mutex> lock(duplicateMutex_);
+        reservedDuplicateDonorFileIds_.clear();
+    }
+}
+
+void ReverseCloneResourceInheritHelper::ReserveDuplicateDonors(ReverseClonePhotoBatchContext &batch)
+{
+    std::lock_guard<std::mutex> lock(duplicateMutex_);
+    std::unordered_set<int32_t> rejectedAbsorbedFileIds;
+    for (const auto &fileInfo : batch.validFileInfos) {
+        CHECK_AND_CONTINUE(fileInfo.deletedSrcdbFileId > 0);
+        auto donorIt = batch.duplicateDonorMap.find(fileInfo.deletedSrcdbFileId);
+        if (donorIt == batch.duplicateDonorMap.end() || donorIt->second != fileInfo.fileIdOld) {
+            rejectedAbsorbedFileIds.emplace(fileInfo.fileIdOld);
+        }
+    }
+    for (const auto &[donorFileId, absorbedFileId] : batch.duplicateDonorMap) {
+        if (reservedDuplicateDonorFileIds_.count(donorFileId) > 0) {
+            rejectedAbsorbedFileIds.emplace(absorbedFileId);
+        }
+    }
+    for (auto &fileInfo : batch.validFileInfos) {
+        if (rejectedAbsorbedFileIds.count(fileInfo.fileIdOld) > 0) {
+            fileInfo.deletedSrcdbFileId = 0;
+        }
+    }
+    for (auto it = batch.duplicateDonorMap.begin(); it != batch.duplicateDonorMap.end();) {
+        if (rejectedAbsorbedFileIds.count(it->second) > 0) {
+            it = batch.duplicateDonorMap.erase(it);
+        } else {
+            reservedDuplicateDonorFileIds_.emplace(it->first);
+            ++it;
+        }
+    }
+    batch.duplicatePlans.erase(std::remove_if(batch.duplicatePlans.begin(), batch.duplicatePlans.end(),
+        [&](const auto &plan) {
+            return rejectedAbsorbedFileIds.count(plan.absorbed.fileId) > 0;
+        }), batch.duplicatePlans.end());
+    MEDIA_INFO_LOG("ReserveDuplicateDonors: donors=%{public}zu, skippedAssets=%{public}zu, "
+        "totalReserved=%{public}zu", batch.duplicateDonorMap.size(), rejectedAbsorbedFileIds.size(),
+        reservedDuplicateDonorFileIds_.size());
+}
+
+void ReverseCloneResourceInheritHelper::ReleaseDuplicateDonorReservations(const ReverseClonePhotoBatchContext &batch)
+{
+    std::lock_guard<std::mutex> lock(duplicateMutex_);
+    int32_t releasedCount = 0;
+    for (const auto &entry : batch.duplicateDonorMap) {
+        releasedCount += reservedDuplicateDonorFileIds_.erase(entry.first);
+    }
+    if (releasedCount == 0) {
+        return;
+    }
+    MEDIA_INFO_LOG("RevRes duplicate donor reservations released=%{public}d, remaining=%{public}zu",
+        releasedCount, reservedDuplicateDonorFileIds_.size());
 }
 
 void ReverseCloneResourceInheritHelper::AddFileIdOffsetRule(int64_t oldMaxFileId, int64_t newMaxFileId)
@@ -442,10 +528,10 @@ void ReverseCloneResourceInheritHelper::LogDataConflictsBeforeInsert(
                 "conflictSize=%{public}lld, conflictStoragePath=%{public}s, conflictFileSourceType=%{public}d",
                 fileInfo.fileIdOld, conflictFileId,
                 static_cast<long long>(ToOriginalOldDeviceFileId(conflictFileId)),
-                MediaFileUtils::DesensitizePath(fileInfo.cloudPath).c_str(),
+                MediaPathUtils::DesensitizePath(fileInfo.cloudPath).c_str(),
                 fileInfo.displayName.c_str(), conflictDisplayName.c_str(), static_cast<long long>(fileInfo.fileSize),
                 static_cast<long long>(conflictSize),
-                MediaFileUtils::DesensitizePath(conflictStoragePath).c_str(), conflictFileSourceType);
+                MediaPathUtils::DesensitizePath(conflictStoragePath).c_str(), conflictFileSourceType);
         }
         resultSet->Close();
     }
@@ -572,6 +658,14 @@ void ReverseCloneResourceInheritHelper::AppendKvStoreTasks(const std::vector<Rev
         tasks.size(), pendingKvStoreTasks_.size());
 }
 
+void ReverseCloneResourceInheritHelper::ClearPendingKvStoreTasks()
+{
+    std::lock_guard<std::mutex> lock(kvStoreMutex_);
+    size_t cleared = pendingKvStoreTasks_.size();
+    pendingKvStoreTasks_.clear();
+    MEDIA_INFO_LOG("RevRes ClearPendingKvStoreTasks: cleared=%{public}zu", cleared);
+}
+
 void ReverseCloneResourceInheritHelper::ExecutePendingKvStoreTasks(const std::string &backupRoot)
 {
     std::vector<ReverseCloneKvStoreTask> tasks;
@@ -659,7 +753,7 @@ void ReverseCloneResourceInheritHelper::UpdateAbsorbedPhotosVisible(
     for (const auto &fileInfo : fileInfos) {
         CHECK_AND_CONTINUE(fileInfo.fileIdOld > 0);
         CHECK_AND_CONTINUE(failedResourceFileIds.find(fileInfo.fileIdOld) == failedResourceFileIds.end() ||
-            MediaFileUtils::IsFileExists(GetLocalPathByCloudPath(fileInfo.cloudPath)));
+            MediaPureFileUtils::IsFileExists(GetLocalPathByCloudPath(fileInfo.cloudPath)));
         visibleIds.emplace_back(std::to_string(fileInfo.fileIdOld));
     }
     CHECK_AND_RETURN_LOG(!visibleIds.empty(), "UpdateAbsorbedPhotosVisible: visibleIds is empty");
@@ -992,6 +1086,7 @@ void ReverseCloneResourceInheritHelper::CleanupDuplicateDonorResourcesAfterAbsor
             continue;
         }
         if (IsDonorUsedForInheritance(planIt->second, donor.fileId)) {
+            failedCount += CleanupBlockedDonorLakeOrigin(planIt->second, donor) ? 0 : 1;
             skippedCount++;
             continue;
         }

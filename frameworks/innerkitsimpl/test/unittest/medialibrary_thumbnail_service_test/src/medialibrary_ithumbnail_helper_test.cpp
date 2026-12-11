@@ -17,19 +17,25 @@
 
 #include <thread>
 
+#include <gmock/gmock.h>
+
 #define private public
 #include "thumbnail_service.h"
 #include "ithumbnail_helper.h"
 #include "thumbnail_generate_helper.h"
+#include "thumbnail_encoder_contract.h"
 #undef private
 #include "highlight_column.h"
 #include "kvstore.h"
 #include "media_file_utils.h"
+#include "media_pure_file_utils.h"
+#include "media_log.h"
 #include "medialibrary_db_const_sqls.h"
 #include "medialibrary_kvstore_manager.h"
 #include "medialibrary_mocksinglekvstore.h"
 #include "medialibrary_unistore_manager.h"
 #include "medialibrary_unittest_utils.h"
+#include "media_pure_file_utils.h"
 #include "thumbnail_file_utils.h"
 #include "thumbnail_source_loading.h"
 #include "thumbnail_utils.h"
@@ -37,17 +43,25 @@
 #include "media_upgrade.h"
 
 using namespace std;
-using namespace OHOS;
+using namespace testing;
 using namespace testing::ext;
+using namespace OHOS;
 using namespace OHOS::NativeRdb;
 
 namespace OHOS {
 namespace Media {
 
+class MockThumbnailEncoder : public ThumbnailEncoderContract {
+public:
+    MOCK_METHOD3(Encode, bool(const std::shared_ptr<PixelMap>&, std::vector<uint8_t>&, const EncodeParam&));
+};
+
 static shared_ptr<MediaLibraryRdbStore> g_rdbStore = nullptr;
 static int64_t g_id;
 const string KV_STORE_DIR = "/data/medialibrary/database";
 const int64_t DATE_TAKEN_TEST_VALUE = 1756111539577;
+// ready 为毫秒时间戳的最小值（2001-09-09 之后），用于断言 ready 写入的是生成完成时间戳
+const int64_t VALID_READY_TIMESTAMP_MIN = 1000000000000;
 const int32_t TEST_PIXELMAP_WIDTH_AND_HEIGHT = 100;
 const string TEST_IMAGE_PATH = "/storage/cloud/files/Photo/1/CreateImageThumbnailTest_001.jpg";
 const string NO_HDR_NO_ROTATE_IMAGE_PATH = "/storage/cloud/files/Photo/1/NoHdrNoRotate.jpg";
@@ -81,6 +95,9 @@ static void InitRdbStore()
     ret = g_rdbStore->ExecuteSql(PhotoUpgrade::CREATE_PHOTO_TABLE);
     ASSERT_EQ(ret, NativeRdb::E_OK);
 
+    ret = g_rdbStore->ExecuteSql(PhotoExtUpgrade::CREATE_PHOTO_EXT_TABLE);
+    ASSERT_EQ(ret, NativeRdb::E_OK);
+
     NativeRdb::ValuesBucket values;
     values.PutInt(PhotoColumn::PHOTO_THUMBNAIL_VISIBLE, 0);
     values.PutLong(MediaColumn::MEDIA_DATE_TAKEN, DATE_TAKEN_TEST_VALUE);
@@ -93,6 +110,8 @@ static void DeleteRdbStore()
     string dropSql = "DROP TABLE IF EXIST " + PhotoColumn::PHOTOS_TABLE + ";";
     int32_t ret = g_rdbStore->ExecuteSql(dropSql);
     MEDIA_INFO_LOG("Drop photos table ret: %{public}d", ret == NativeRdb::E_OK);
+    ret = g_rdbStore->ExecuteSql("DROP TABLE IF EXIST " + PhotoExtColumn::PHOTOS_EXT_TABLE + ";");
+    MEDIA_INFO_LOG("Drop photos ext table ret: %{public}d", ret == NativeRdb::E_OK);
     MediaLibraryUnitTestUtils::StopUnistore();
 }
 
@@ -100,7 +119,7 @@ void MediaLibraryIthumbnailHelperTest::SetUpTestCase(void)
 {
     InitRdbStore();
     if (!MediaFileUtils::IsDirExists(KV_STORE_DIR)) {
-        bool ret = MediaFileUtils::CreateDirectory(KV_STORE_DIR);
+        bool ret = MediaPureFileUtils::CreateDirectory(KV_STORE_DIR);
         ASSERT_EQ(ret, true);
     }
 }
@@ -228,7 +247,7 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, CacheSuccessState_test_001, TestSize.
     opts.row = "validRow";
     res = IThumbnailHelper::CacheSuccessState(opts, data);
     EXPECT_EQ(res, false);
-    opts.store = ThumbnailService::GetInstance()->rdbStorePtr_;
+    opts.store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     res = IThumbnailHelper::CacheSuccessState(opts, data);
     EXPECT_EQ(res, false);
 }
@@ -264,25 +283,6 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, GetLcdDesiredSize_test_001, TestSize.
     EXPECT_EQ(res, true);
 }
 
-HWTEST_F(MediaLibraryIthumbnailHelperTest, DoCreatetLcdAndThumbnail_test_001, TestSize.Level0)
-{
-    MEDIA_INFO_LOG("DoCreatetLcdAndThumbnail_test_001");
-    ThumbRdbOpt opts;
-    ThumbnailData data;
-    opts.store = g_rdbStore;
-    opts.table = PhotoColumn::PHOTOS_TABLE;
-    data.id = std::to_string(g_id);
-    data.path = TEST_IMAGE_PATH;
-    data.loaderOpts.loadingStates = SourceLoader::LOCAL_SOURCE_LOADING_STATES;
-    
-    IThumbnailHelper::AddThumbnailGenerateTask(IThumbnailHelper::CreateLcd,
-        opts, data, ThumbnailTaskType::FOREGROUND, ThumbnailTaskPriority::HIGH);
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    bool ret = IThumbnailHelper::DoCreateLcdAndThumbnail(opts, data);
-    EXPECT_EQ(ret, true);
-    MEDIA_INFO_LOG("DoCreatetLcdAndThumbnail_test_001 end");
-}
-
 HWTEST_F(MediaLibraryIthumbnailHelperTest, CreateLowQulityLcd_test_001, TestSize.Level0)
 {
     MEDIA_INFO_LOG("CreateLowQulityLcd_test_001");
@@ -296,7 +296,7 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, CreateLowQulityLcd_test_001, TestSize
     data.loaderOpts.loadingStates = SourceLoader::LOCAL_SOURCE_LOADING_STATES;
 
     MediaFileUtils::DeleteDir(ThumbnailFileUtils::GetThumbnailDir(data));
-    MediaFileUtils::CreateDirectory(ThumbnailFileUtils::GetThumbnailDir(data));
+    MediaPureFileUtils::CreateDirectory(ThumbnailFileUtils::GetThumbnailDir(data));
     MediaFileUtils::CopyFileUtil(LARGE_IMAGE_PATH, GetThumbnailPath(data.path, THUMBNAIL_LCD_SUFFIX));
     
     bool ret = IThumbnailHelper::DoCreateLcd(opts, data);
@@ -324,9 +324,9 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, CreateLowQulityLcd_test_002, TestSize
     data.mediaType = MediaType::MEDIA_TYPE_IMAGE;
 
     MediaFileUtils::DeleteDir(ThumbnailFileUtils::GetThumbnailDir(data));
-    MediaFileUtils::CreateDirectory(ThumbnailFileUtils::GetThumbnailDir(data));
+    MediaPureFileUtils::CreateDirectory(ThumbnailFileUtils::GetThumbnailDir(data));
     MediaFileUtils::CopyFileUtil(LARGE_IMAGE_PATH, GetThumbnailPath(data.path, THUMBNAIL_LCD_SUFFIX));
-    MediaFileUtils::CreateDirectory(ThumbnailFileUtils::GetThumbExDir(data));
+    MediaPureFileUtils::CreateDirectory(ThumbnailFileUtils::GetThumbExDir(data));
     MediaFileUtils::CopyFileUtil(LARGE_IMAGE_PATH, GetThumbnailPath(data.path, THUMBNAIL_LCD_EX_SUFFIX));
     
     bool ret = IThumbnailHelper::DoCreateLcd(opts, data);
@@ -355,7 +355,7 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, CreateLowQulityLcd_test_003, TestSize
     data.loaderOpts.isHdr = true;
 
     MediaFileUtils::DeleteDir(ThumbnailFileUtils::GetThumbnailDir(data));
-    MediaFileUtils::CreateDirectory(ThumbnailFileUtils::GetThumbnailDir(data));
+    MediaPureFileUtils::CreateDirectory(ThumbnailFileUtils::GetThumbnailDir(data));
     MediaFileUtils::CopyFileUtil(LARGE_IMAGE_PATH, GetThumbnailPath(data.path, THUMBNAIL_LCD_SUFFIX));
     
     bool ret = IThumbnailHelper::DoCreateLcd(opts, data);
@@ -384,9 +384,9 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, CreateLowQulityLcd_test_004, TestSize
     data.loaderOpts.isHdr = true;
 
     MediaFileUtils::DeleteDir(ThumbnailFileUtils::GetThumbnailDir(data));
-    MediaFileUtils::CreateDirectory(ThumbnailFileUtils::GetThumbnailDir(data));
+    MediaPureFileUtils::CreateDirectory(ThumbnailFileUtils::GetThumbnailDir(data));
     MediaFileUtils::CopyFileUtil(LARGE_IMAGE_PATH, GetThumbnailPath(data.path, THUMBNAIL_LCD_SUFFIX));
-    MediaFileUtils::CreateDirectory(ThumbnailFileUtils::GetThumbExDir(data));
+    MediaPureFileUtils::CreateDirectory(ThumbnailFileUtils::GetThumbExDir(data));
     MediaFileUtils::CopyFileUtil(LARGE_IMAGE_PATH, GetThumbnailPath(data.path, THUMBNAIL_LCD_EX_SUFFIX));
     
     bool ret = IThumbnailHelper::DoCreateLcd(opts, data);
@@ -526,6 +526,186 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryNoLcdInfos_test_001, TestSize.Le
 
     g_rdbStore->ExecuteSql("DELETE FROM " + PhotoColumn::PHOTOS_TABLE +
         " WHERE file_id IN (" + to_string(pickRow) + "," + to_string(skipRow) + ");");
+}
+
+static void InsertAstcUpgradeRow(int64_t &rowId, const string &path, int visible)
+{
+    ValuesBucket v;
+    v.PutString(CONST_MEDIA_DATA_DB_FILE_PATH, path);
+    v.PutLong(PhotoColumn::PHOTO_THUMBNAIL_READY, VALID_READY_TIMESTAMP_MIN);
+    v.PutInt(PhotoColumn::PHOTO_THUMBNAIL_VISIBLE, visible);
+    v.PutInt(PhotoColumn::PHOTO_SYNC_STATUS, static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE));
+    v.PutInt(PhotoColumn::PHOTO_CLEAN_FLAG, static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN));
+    v.PutInt(MediaColumn::MEDIA_TIME_PENDING, 0);
+    v.PutInt(PhotoColumn::PHOTO_IS_TEMP, 0);
+    v.PutInt(PhotoColumn::PHOTO_POSITION, 1);
+    rowId = 0;
+    g_rdbStore->Insert(rowId, PhotoColumn::PHOTOS_TABLE, v);
+}
+
+// photo_ext 行按需 upsert 建（photo_id 主键），用 upsert 语义保证幂等
+static void SetPhotoExtThumbAstcState(int64_t fileId, ThumbAstcState thumbAstc)
+{
+    const string state = to_string(static_cast<int32_t>(thumbAstc));
+    g_rdbStore->ExecuteSql("INSERT INTO " + PhotoExtColumn::PHOTOS_EXT_TABLE + "(" + PhotoExtColumn::PHOTO_ID +
+        ", " + PhotoExtColumn::THUMB_ASTC + ") VALUES (" + to_string(fileId) + ", " + state +
+        ") ON CONFLICT(" + PhotoExtColumn::PHOTO_ID + ") DO UPDATE SET " +
+        PhotoExtColumn::THUMB_ASTC + " = " + state + ";");
+}
+
+HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstcUpgradeInfos_test_001, TestSize.Level0)
+{
+    // 应被挑出：photo_ext 登记 4*4 已生成（待升级）
+    int64_t pickRow = 0;
+    InsertAstcUpgradeRow(pickRow, "/test/upgrade_pick.jpg", 1);
+    SetPhotoExtThumbAstcState(pickRow, ThumbAstcState::THUMB_4X4_GENERATED);
+
+    // 不应被挑出：状态为 6*6 成功（终态）
+    int64_t successRow = 0;
+    InsertAstcUpgradeRow(successRow, "/test/upgrade_skip_success.jpg", 1);
+    SetPhotoExtThumbAstcState(successRow, ThumbAstcState::ASTC_6X6_GENERATED);
+    // 不应被挑出：状态为 6*6 失败（终态）
+    int64_t failedRow = 0;
+    InsertAstcUpgradeRow(failedRow, "/test/upgrade_skip_failed.jpg", 1);
+    SetPhotoExtThumbAstcState(failedRow, ThumbAstcState::ASTC_6X6_FAILED);
+    // 不应被挑出：photo_ext 无行（未生成过 4*4，存量照片不参与升级）
+    int64_t noRow = 0;
+    InsertAstcUpgradeRow(noRow, "/test/upgrade_skip_norow.jpg", 1);
+    // 不应被挑出：photo_ext 有行但为默认值 0（未生成 4*4）
+    int64_t defaultStateRow = 0;
+    InsertAstcUpgradeRow(defaultStateRow, "/test/upgrade_skip_default.jpg", 1);
+    SetPhotoExtThumbAstcState(defaultStateRow, ThumbAstcState::DEFAULT);
+    // 不应被挑出：登记待升级但 Photos visible=0（两步查询的 Photos 侧过滤）
+    int64_t skipInvisibleRow = 0;
+    InsertAstcUpgradeRow(skipInvisibleRow, "/test/upgrade_skip_invisible.jpg", 0);
+    SetPhotoExtThumbAstcState(skipInvisibleRow, ThumbAstcState::THUMB_4X4_GENERATED);
+
+    ThumbRdbOpt opts;
+    opts.store = g_rdbStore;
+    opts.table = PhotoColumn::PHOTOS_TABLE;
+    vector<ThumbnailData> infos;
+    int err = 0;
+    bool ret = ThumbnailUtils::QueryAstcUpgradeInfos(opts, infos, err);
+    EXPECT_EQ(ret, true);
+
+    set<string> foundIds;
+    for (auto &item : infos) foundIds.insert(item.id);
+    EXPECT_EQ(foundIds.count(to_string(pickRow)), 1);
+    EXPECT_EQ(foundIds.count(to_string(successRow)), 0);
+    EXPECT_EQ(foundIds.count(to_string(failedRow)), 0);
+    EXPECT_EQ(foundIds.count(to_string(noRow)), 0);
+    EXPECT_EQ(foundIds.count(to_string(defaultStateRow)), 0);
+    EXPECT_EQ(foundIds.count(to_string(skipInvisibleRow)), 0);
+
+    g_rdbStore->ExecuteSql("DELETE FROM " + PhotoColumn::PHOTOS_TABLE +
+        " WHERE file_id IN (" + to_string(pickRow) + "," + to_string(successRow) + "," +
+        to_string(failedRow) + "," + to_string(noRow) + "," + to_string(defaultStateRow) + "," +
+        to_string(skipInvisibleRow)  + ");");
+    g_rdbStore->ExecuteSql("DELETE FROM " + PhotoExtColumn::PHOTOS_EXT_TABLE + " WHERE " +
+        PhotoExtColumn::PHOTO_ID + " IN (" + to_string(pickRow) + "," + to_string(successRow) + "," +
+        to_string(failedRow) + "," + to_string(defaultStateRow) + "," + to_string(skipInvisibleRow) + ");");
+}
+
+HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstcUpgradeInfos_shrink_001, TestSize.Level0)
+{
+    // 状态字段即进度：写终态后待升级集合收缩，再次查询不再出现（无游标语义）
+    int64_t row1 = 0;
+    InsertAstcUpgradeRow(row1, "/test/upgrade_shrink_1.jpg", 1);
+    SetPhotoExtThumbAstcState(row1, ThumbAstcState::THUMB_4X4_GENERATED);
+    int64_t row2 = 0;
+    InsertAstcUpgradeRow(row2, "/test/upgrade_shrink_2.jpg", 1);
+    SetPhotoExtThumbAstcState(row2, ThumbAstcState::THUMB_4X4_GENERATED);
+    int64_t row3 = 0;
+    InsertAstcUpgradeRow(row3, "/test/upgrade_shrink_3.jpg", 1);
+    SetPhotoExtThumbAstcState(row3, ThumbAstcState::THUMB_4X4_GENERATED);
+
+    ThumbRdbOpt opts;
+    opts.store = g_rdbStore;
+    opts.table = PhotoColumn::PHOTOS_TABLE;
+    vector<ThumbnailData> infos;
+    int err = 0;
+    bool ret = ThumbnailUtils::QueryAstcUpgradeInfos(opts, infos, err);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(infos.size(), static_cast<size_t>(3));
+
+    // 终态写回走 StoreThumbnailSizeWithThumbAstc 合并 upsert（依赖真实照片桶路径，由设备/CI 覆盖）；
+    // 此处直接写终态模拟收缩
+    SetPhotoExtThumbAstcState(row1, ThumbAstcState::ASTC_6X6_GENERATED);
+    SetPhotoExtThumbAstcState(row2, ThumbAstcState::ASTC_6X6_FAILED);
+
+    infos.clear();
+    ret = ThumbnailUtils::QueryAstcUpgradeInfos(opts, infos, err);
+    EXPECT_EQ(ret, true);
+    set<string> foundIds;
+    for (auto &item : infos) foundIds.insert(item.id);
+    EXPECT_EQ(foundIds.size(), static_cast<size_t>(1));
+    EXPECT_EQ(foundIds.count(to_string(row3)), 1);
+
+    // 4*4 登记走 CacheThumbDbState 的合并 upsert（StoreThumbnailSizeWithThumbAstc，依赖真实
+    // 照片桶路径，由设备/CI 覆盖）；此处直接登记验证状态 1 参与下一轮查询
+    int64_t row4 = 0;
+    InsertAstcUpgradeRow(row4, "/test/upgrade_shrink_4.jpg", 1);
+    SetPhotoExtThumbAstcState(row4, ThumbAstcState::THUMB_4X4_GENERATED);
+    infos.clear();
+    ret = ThumbnailUtils::QueryAstcUpgradeInfos(opts, infos, err);
+    EXPECT_EQ(ret, true);
+    foundIds.clear();
+    for (auto &item : infos) foundIds.insert(item.id);
+    EXPECT_EQ(foundIds.count(to_string(row4)), 1);
+
+    g_rdbStore->ExecuteSql("DELETE FROM " + PhotoColumn::PHOTOS_TABLE +
+        " WHERE file_id IN (" + to_string(row1) + "," + to_string(row2) + "," + to_string(row3) + "," +
+        to_string(row4) + ");");
+    g_rdbStore->ExecuteSql("DELETE FROM " + PhotoExtColumn::PHOTOS_EXT_TABLE + " WHERE " +
+        PhotoExtColumn::PHOTO_ID + " IN (" + to_string(row1) + "," + to_string(row2) +
+        "," + to_string(row3) + "," + to_string(row4) + ");");
+}
+
+HWTEST_F(MediaLibraryIthumbnailHelperTest, CacheThumbDbState_test_001, TestSize.Level0)
+{
+    ThumbRdbOpt opts;
+    opts.store = g_rdbStore;
+    opts.table = PhotoColumn::PHOTOS_TABLE;
+
+    // 后台场景：ready 写生成完成时间戳
+    ThumbnailData data;
+    data.id = "cache_thumb_db_state_001";
+    data.genThumbScene = GenThumbScene::NO_THUMB_AND_GEN_IT_BACKGROUND;
+    int32_t ret = IThumbnailHelper::CacheThumbDbState(opts, data);
+    EXPECT_EQ(ret, E_OK);
+    ValueObject vo;
+    bool has = data.rdbUpdateCache.GetObject(PhotoColumn::PHOTO_THUMBNAIL_READY, vo);
+    EXPECT_EQ(has, true);
+    int64_t readyVal = 0;
+    vo.GetLong(readyVal);
+    EXPECT_GE(readyVal, VALID_READY_TIMESTAMP_MIN);
+
+    // 前台场景：ready 同样写时间戳（原 ready=9 逻辑已删除）
+    data.rdbUpdateCache.Clear();
+    data.genThumbScene = GenThumbScene::ADD_OR_UPDATE_MEDIA;
+    ret = IThumbnailHelper::CacheThumbDbState(opts, data);
+    EXPECT_EQ(ret, E_OK);
+    has = data.rdbUpdateCache.GetObject(PhotoColumn::PHOTO_THUMBNAIL_READY, vo);
+    EXPECT_EQ(has, true);
+    vo.GetLong(readyVal);
+    EXPECT_GE(readyVal, VALID_READY_TIMESTAMP_MIN);
+}
+
+HWTEST_F(MediaLibraryIthumbnailHelperTest, SetEncoder_success_001, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("SetEncoder_success_001 start");
+    auto mockEncoder = make_shared<MockThumbnailEncoder>();
+    bool ret = IThumbnailHelper::SetEncoder(mockEncoder);
+    EXPECT_EQ(ret, true);
+    MEDIA_INFO_LOG("SetEncoder_success_001 end");
+}
+
+HWTEST_F(MediaLibraryIthumbnailHelperTest, SetEncoder_null_001, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("SetEncoder_null_001 start");
+    bool ret = IThumbnailHelper::SetEncoder(nullptr);
+    EXPECT_EQ(ret, false);
+    MEDIA_INFO_LOG("SetEncoder_null_001 end");
 }
 
 } // namespace Media

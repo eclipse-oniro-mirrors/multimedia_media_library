@@ -21,6 +21,9 @@
 #include <memory>
 #include <string>
 #include <map>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
 
 #include "medialibrary_rdbstore.h"
 #include "rdb_predicates.h"
@@ -28,6 +31,7 @@
 #include "userfile_manager_types.h"
 #include "datashare_values_bucket.h"
 #include "shooting_mode_column.h"
+#include "clone_restore_define.h"
 namespace OHOS::Media {
 #define EXPORT __attribute__ ((visibility ("default")))
 // LCOV_EXCL_START
@@ -110,6 +114,17 @@ public:
         bool shouldUpdateDateModified = false);
     EXPORT static void UpdateAnalysisAlbumInternal(const std::shared_ptr<MediaLibraryRdbStore>& rdbStore,
         const std::vector<std::string> &userAlbumIds = {});
+    // 查询所有拍摄模式相册的 album_id 并刷新其 count/cover，供正向克隆后按 shooting_mode 重算使用
+    // 形参为非 const 引用：rdbStore 为空时内部从 UnistoreManager 兜底获取并回填，供后续复用
+    EXPORT static void QueryShootingModeAlbumIds(
+        std::shared_ptr<MediaLibraryRdbStore>& rdbStore);
+    EXPORT static int32_t UpdateAnalysisAlbumInternalWithResult(
+        const std::shared_ptr<MediaLibraryRdbStore>& rdbStore,
+        const std::vector<std::string> &albumIds = {},
+        std::unordered_set<int32_t> *changedAlbumIds = nullptr);
+    // Build default cover updates from an already selected URI without querying the database.
+    EXPORT static void SetAnalysisDefaultCoverValues(int32_t subtype, const std::string &oldCover,
+        const std::string &newCover, NativeRdb::ValuesBucket &values);
 
     // update cover_uri of albums.
     EXPORT static void UpdateCommonAlbumCover(const std::shared_ptr<MediaLibraryRdbStore> rdbStore,
@@ -151,12 +166,17 @@ public:
         const std::vector<std::string> &uris);
     EXPORT static void UpdateAllAlbums(std::shared_ptr<MediaLibraryRdbStore> rdbStore,
         const std::vector<std::string> &uris = {},
-        const UpdateAllAlbumsData &updateAlbumsData = UpdateAllAlbumsData());
+        const UpdateAllAlbumsData &updateAlbumsData = UpdateAllAlbumsData(),
+        bool skipAnalysisAlbum = false);
 
     EXPORT static int32_t QueryAnalysisAlbumIdOfAssets(const std::vector<std::string>& assetIds,
         std::set<std::string>& albumIds);
     EXPORT static std::shared_ptr<NativeRdb::ResultSet> QueryPortraitAlbumCover(
         const std::shared_ptr<MediaLibraryRdbStore>& rdbStore, const std::string &albumId);
+    // Includes the visibility filters normally added by PhotosTableStrategy.
+    EXPORT static std::string GetAnalysisPhotoCountClause(bool hiddenState = false);
+    EXPORT static void GetPortraitAlbumCoverPredicates(const std::string &albumId,
+        NativeRdb::RdbPredicates &predicates);
     EXPORT static int32_t QueryAnalysisAlbumMapByAssets(const std::vector<std::string>& assetIds,
         std::unordered_map<int32_t, std::unordered_set<int32_t>>& fileToAlbums,
         std::unordered_set<int32_t>& allAlbumIds);
@@ -166,7 +186,7 @@ public:
         std::unordered_map<std::string, std::vector<int32_t>> &portraitGroupMap);
     EXPORT static void GetAlbumCountAndCoverPredicates(const UpdateAlbumData& albumInfo,
         NativeRdb::RdbPredicates &predicates, const bool hiddenState, const bool isUpdateAlbum = false,
-        bool filterVisibility = false);
+        bool filterVisibility = true);
     EXPORT static void DetermineQueryOrder(NativeRdb::RdbPredicates& predicates, const UpdateAlbumData& data,
         bool hiddenState, std::vector<std::string>& columns);
     EXPORT static std::string GetCover(const std::shared_ptr<NativeRdb::ResultSet> &resultSet);
@@ -227,6 +247,12 @@ public:
         int32_t passCode);
     EXPORT static int32_t SetUpdateCoverValues(UpdateAlbumData &data, NativeRdb::ValuesBucket &values,
         const bool hiddenState);
+    EXPORT static void UpdateAlbumCountFromDuplicateInfo(
+        std::shared_ptr<MediaLibraryRdbStore> rdbStore,
+        std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap);
+    EXPORT static void UpdateAnalysisAlbumCoverFromDuplicateInfo(
+        std::shared_ptr<MediaLibraryRdbStore> rdbStore,
+        const std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap);
 
 private:
     static std::atomic<bool> isNeedRefreshAlbum;

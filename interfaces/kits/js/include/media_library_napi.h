@@ -54,6 +54,7 @@ namespace Media {
 static const std::string MEDIA_LIB_NAPI_CLASS_NAME = "MediaLibrary";
 static const std::string USERFILE_MGR_NAPI_CLASS_NAME = "UserFileManager";
 static const std::string PHOTOACCESSHELPER_NAPI_CLASS_NAME = "PhotoAccessHelper";
+static const std::string SHARE_ALBUM_MEMBER_INFO = "ShareAlbumMemberInfo";
 static const std::string MEDIA_URI_PREFIX = "file://media";
 
 enum ListenerType {
@@ -307,6 +308,7 @@ private:
     EXPORT static napi_value CreateLivePhoto4dStatusEnum(napi_env env);
     EXPORT static napi_value CreateAvailabilityStatusEnum(napi_env env);
     EXPORT static napi_value CreateDeepOptimizeStateEnum(napi_env env);
+    EXPORT static napi_value CreateShareAlbumRiskStatusEnum(napi_env env);
 
     EXPORT static napi_value CreatePhotoKeysEnum(napi_env env);
     EXPORT static napi_value CreateHiddenPhotosDisplayModeEnum(napi_env env);
@@ -362,6 +364,7 @@ private:
     EXPORT static napi_value RequestPhotoUrisReadPermission(napi_env env, napi_callback_info info);
     EXPORT static napi_value RequestPhotoUrisReadPermissionEx(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessCheckPhotoUrisReadPermission(napi_env env, napi_callback_info info);
+    EXPORT static napi_value PhotoAccessVerifyPhotoAssetUris(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessHelperCreatePhotoAsset(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessCreatePhotoAsset(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessGetPhotoAssetsForQuery(napi_env env, napi_callback_info info);
@@ -490,6 +493,7 @@ private:
     EXPORT static napi_value CanPerformDeepOptimizeSpace(napi_env env, napi_callback_info info);
     EXPORT static napi_value GetDeepOptimizeSpace(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessTransAssetToCompatibleAsset(napi_env env, napi_callback_info info);
+    EXPORT static napi_value PhotoAccessGetShareAlbums(napi_env env, napi_callback_info info);
 
     int32_t GetListenerType(const std::string &str) const;
     void RegisterChange(napi_env env, const std::string &type, ChangeListenerNapi &listObj);
@@ -597,6 +601,7 @@ private:
     static thread_local napi_ref sLivePhoto4dStatusEnumRef_;
     static thread_local napi_ref sAvailabilityStatusEnumRef_;
     static thread_local napi_ref sDeepOptimizeStateRef_;
+    static thread_local napi_ref sShareAlbumRiskStatusEnumRef_;
 
     static std::mutex sOnOffMutex_;
     static std::mutex thumbnailMutex_;
@@ -608,6 +613,7 @@ struct PickerCallBack {
     int32_t resultCode;
     vector<string> uris;
     std::string albumUri;
+    std::string shareAlbumUri;
     int64_t time;
     std::string displayName;
     int32_t recommendationType;
@@ -712,6 +718,8 @@ struct MediaLibraryAsyncContext : public NapiError {
     std::string bundleName;
     bool canSupportedCompatibleDuplicate = false;
     std::unordered_map<std::string, std::string> debugDatabaseMap;
+    bool isUnionOnlyQuery = false;
+    bool allowSharedAssetInUnionOnly = false;
     int64_t startTime = 0;
     std::string errCode = "0";
     enum EventType {

@@ -16,6 +16,7 @@
 #define MLOG_TAG "MediaLibraryCloneRestoreHighlight"
 
 #include "clone_restore_highlight.h"
+#include "media_pure_file_utils.h"
 
 #include "backup_file_utils.h"
 #include "medialibrary_data_manager_utils.h"
@@ -165,7 +166,7 @@ void CloneRestoreHighlight::Init(const InitInfo &info)
     mediaRdb_ = info.mediaRdb;
 
     std::string highlightSourcePath = info.backupRestoreDir + "/storage/media/local/files/highlight/";
-    isHighlightDirExist_ = MediaFileUtils::IsDirectory(highlightSourcePath);
+    isHighlightDirExist_ = MediaPureFileUtils::IsDirectory(highlightSourcePath);
     MEDIA_INFO_LOG("/highlight/ source dir %{public}s.", isHighlightDirExist_ ? "exist" : "don't exist");
     coverPath_ = highlightSourcePath + "cover/";
     musicDir_ = highlightSourcePath + "music";
@@ -183,7 +184,7 @@ void CloneRestoreHighlight::ReverseInit(const InitInfo &info)
     mediaRdb_ = info.mediaRdb;
 
     std::string highlightSourcePath = info.backupRestoreDir;
-    isHighlightDirExist_ = MediaFileUtils::IsDirectory(highlightSourcePath);
+    isHighlightDirExist_ = MediaPureFileUtils::IsDirectory(highlightSourcePath);
     MEDIA_INFO_LOG("/highlight/ source dir %{public}s.", isHighlightDirExist_ ? "exist" : "don't exist");
     coverPath_ = highlightSourcePath + "cover/";
     musicDir_ = highlightSourcePath + "music";
@@ -193,10 +194,10 @@ void CloneRestoreHighlight::ReverseInit(const InitInfo &info)
     duplicateAssetMap_ = info.duplicateAssetMap;
 }
 
-void CloneRestoreHighlight::ReverseRestore()
+void CloneRestoreHighlight::ReverseRestore(bool isResume)
 {
     int64_t startPreprocess = MediaFileUtils::UTCTimeMilliSeconds();
-    Preprocess();
+    Preprocess(isResume);
     int64_t startRestoreAlbums = MediaFileUtils::UTCTimeMilliSeconds();
     ReverseRestoreAlbums();
     int64_t startRestoreMaps = MediaFileUtils::UTCTimeMilliSeconds();
@@ -227,18 +228,32 @@ void CloneRestoreHighlight::Restore()
         startRestoreMaps - startRestoreAlbums, startUpdateAlbums - startRestoreMaps, end - startUpdateAlbums);
 }
 
-void CloneRestoreHighlight::Preprocess()
+void CloneRestoreHighlight::Preprocess(bool isResume)
 {
     CHECK_AND_RETURN_LOG(mediaRdb_ != nullptr && mediaLibraryRdb_ != nullptr, "rdbStore is nullptr.");
+    bool hasRestoreColumn = false;
+    if (!isResume) {
+        auto columns = mediaRdb_->QuerySql("PRAGMA table_info(AnalysisAlbum)");
+        CHECK_AND_RETURN_LOG(columns != nullptr, "query AnalysisAlbum columns failed");
+        while (columns->GoToNextRow() == NativeRdb::E_OK) {
+            std::string name;
+            CHECK_AND_BREAK_ERR_LOG(ResultSetUtils::TryGetValue("name", columns, name),
+                "read AnalysisAlbum column failed");
+            hasRestoreColumn = hasRestoreColumn || name == "need_restore_highlight";
+        }
+        columns->Close();
+    }
     const std::vector<std::string> SQLS = {
-        "ALTER TABLE AnalysisAlbum ADD COLUMN need_restore_highlight INTEGER DEFAULT 0 ",
+        hasRestoreColumn ? "" : "ALTER TABLE AnalysisAlbum ADD COLUMN need_restore_highlight INTEGER DEFAULT 0 ",
         "UPDATE AnalysisAlbum SET need_restore_highlight = 1 "
             " WHERE album_id IN (SELECT album_id FROM tab_highlight_album WHERE highlight_status > 0 "
             " UNION SELECT ai_album_id FROM tab_highlight_album WHERE highlight_status > 0) ",
-        "CREATE INDEX idx_need_restore_highlight ON AnalysisAlbum(need_restore_highlight) "
+        std::string(isResume ? "CREATE INDEX " : "CREATE INDEX IF NOT EXISTS ") +
+            "idx_need_restore_highlight ON AnalysisAlbum(need_restore_highlight) "
             " WHERE need_restore_highlight = 1 ",
     };
     for (const auto &sql : SQLS) {
+        CHECK_AND_CONTINUE(!sql.empty());
         int32_t errCode = BackupDatabaseUtils::ExecuteSQL(mediaRdb_, sql);
         if (errCode != NativeRdb::E_OK) {
             MEDIA_ERR_LOG("Execute %{public}s failed, errCode: %{public}d", sql.c_str(), errCode);
@@ -369,8 +384,8 @@ void CloneRestoreHighlight::UpdateAlbums()
     for (const auto &info : analysisInfos_) {
         bool cond = (!info.oldCoverUri.has_value() || !info.albumIdNew.has_value());
         CHECK_AND_CONTINUE(!cond);
-        BackupDatabaseUtils::ExecuteSQL(mediaLibraryRdb_, UPDATE_ALBUM_SQL, { info.coverUri,
-            info.albumIdNew.value() });
+        BackupDatabaseUtils::ExecuteSQL(mediaLibraryRdb_, UPDATE_ALBUM_SQL,
+            {info.coverUri, info.albumIdNew.value()});
     }
 
     const std::string UPDATE_COVER_KEY_SQL = "UPDATE tab_highlight_cover_info SET cover_key = ? "
@@ -383,8 +398,8 @@ void CloneRestoreHighlight::UpdateAlbums()
         cond = (it == analysisInfos_.end() || !it->albumName.has_value());
         CHECK_AND_CONTINUE(!cond);
         std::string coverUri = it->albumName.value() + "_" + coverInfo.ratio.value() + "_" + it->coverUri;
-        BackupDatabaseUtils::ExecuteSQL(mediaLibraryRdb_, UPDATE_COVER_KEY_SQL, { coverUri,
-            coverInfo.highlightIdNew.value(), coverInfo.ratio.value()});
+        BackupDatabaseUtils::ExecuteSQL(mediaLibraryRdb_, UPDATE_COVER_KEY_SQL,
+            {coverUri, coverInfo.highlightIdNew.value(), coverInfo.ratio.value()});
     }
 }
 
@@ -598,6 +613,11 @@ void CloneRestoreHighlight::InsertIntoAnalysisAlbum()
         }
         int64_t rowNum = 0;
         int32_t errCode = BatchInsertWithRetry("AnalysisAlbum", values, rowNum);
+        for (size_t index = offset; albumRestoreObserver_ && index < offset + values.size(); ++index) {
+            const auto &album = analysisInfos_[index];
+            albumRestoreObserver_({album.albumIdOld.value_or(0), album.albumIdNew.value_or(0), 0,
+                album.albumSubtype.value_or(0), errCode == E_OK && rowNum == static_cast<int64_t>(values.size())});
+        }
         if (errCode != E_OK || rowNum != static_cast<int64_t>(values.size())) {
             int64_t failNums = static_cast<int64_t>(values.size()) - rowNum;
             ErrorInfo errorInfo(RestoreError::INSERT_FAILED, 0, std::to_string(errCode),
@@ -916,12 +936,14 @@ void CloneRestoreHighlight::MoveHighlightWordart(const AnalysisAlbumInfo &info, 
 {
     for (const auto &ratio : HIGHLIGHT_RATIO_WORD_ART) {
         std::string srcPath = srcDir + ratio + "/wordart.png";
-        CHECK_AND_CONTINUE(MediaFileUtils::IsFileExists(srcPath));
+        CHECK_AND_CONTINUE(MediaPureFileUtils::IsFileExists(srcPath));
         std::string dstDir = "/storage/media/local/files/highlight/cover/" +
             std::to_string(info.highlightIdNew.value()) + "/" + ratio;
-        CHECK_AND_CONTINUE_ERR_LOG(!MediaFileUtils::IsDirectory(dstDir) || MediaFileUtils::DeleteDir(dstDir),
-            "remove %{public}s failed", dstDir.c_str());
-        CHECK_AND_CONTINUE_ERR_LOG(MediaFileUtils::CreateDirectory(dstDir), "create %{public}s failed",
+
+        const bool cleared = !MediaPureFileUtils::IsDirectory(dstDir) || MediaFileUtils::DeleteDir(dstDir);
+        CHECK_AND_CONTINUE_ERR_LOG(cleared, "remove %{public}s failed", dstDir.c_str());
+        const bool directoryReady = MediaPureFileUtils::CreateDirectory(dstDir);
+        CHECK_AND_CONTINUE_ERR_LOG(directoryReady, "create %{public}s failed",
             BackupFileUtils::GarbleFilePath(dstDir, sceneCode_, GARBLE_DST_PATH).c_str());
 
         std::string dstPath = dstDir + "/wordart.png";
@@ -939,10 +961,13 @@ void CloneRestoreHighlight::MoveHighlightGround(const AnalysisAlbumInfo &info, c
         std::string groundPath = srcDir + "/full/" + fileName + ".png";
         std::string groundDstDir = "/storage/media/local/files/highlight/cover/" +
             std::to_string(info.highlightIdNew.value()) + "/full";
-        CHECK_AND_CONTINUE(MediaFileUtils::IsFileExists(groundPath));
-        CHECK_AND_CONTINUE_ERR_LOG(!MediaFileUtils::IsDirectory(groundDstDir) ||
-            MediaFileUtils::DeleteDir(groundDstDir), "remove %{public}s failed", groundDstDir.c_str());
-        CHECK_AND_CONTINUE_ERR_LOG(MediaFileUtils::CreateDirectory(groundDstDir), "create %{public}s failed",
+        CHECK_AND_CONTINUE(MediaPureFileUtils::IsFileExists(groundPath));
+
+        const bool cleared = !MediaPureFileUtils::IsDirectory(groundDstDir) ||
+            MediaFileUtils::DeleteDir(groundDstDir);
+        CHECK_AND_CONTINUE_ERR_LOG(cleared, "remove %{public}s failed", groundDstDir.c_str());
+        const bool directoryReady = MediaPureFileUtils::CreateDirectory(groundDstDir);
+        CHECK_AND_CONTINUE_ERR_LOG(directoryReady, "create %{public}s failed",
             BackupFileUtils::GarbleFilePath(groundDstDir, sceneCode_, GARBLE_DST_PATH).c_str());
 
         std::string groundDstPath = groundDstDir + "/" + fileName + ".png";
@@ -956,13 +981,13 @@ void CloneRestoreHighlight::MoveHighlightGround(const AnalysisAlbumInfo &info, c
 
 int32_t CloneRestoreHighlight::MoveHighlightMusic(const std::string &srcDir, const std::string &dstDir)
 {
-    CHECK_AND_RETURN_RET_LOG(MediaFileUtils::CreateDirectory(dstDir), E_FAIL, "create dstDir %{public}s failed",
+    CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::CreateDirectory(dstDir), E_FAIL, "create dstDir %{public}s failed",
         BackupFileUtils::GarbleFilePath(dstDir, sceneCode_, GARBLE_DST_PATH).c_str());
-    CHECK_AND_RETURN_RET_LOG(MediaFileUtils::IsFileExists(srcDir), E_OK, "%{public}s doesn't exist, skip.",
+    CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::IsFileExists(srcDir), E_OK, "%{public}s doesn't exist, skip.",
         BackupFileUtils::GarbleFilePath(srcDir, sceneCode_, garblePath_).c_str());
     for (const auto &dirEntry : std::filesystem::directory_iterator{ srcDir }) {
         std::string srcFilePath = dirEntry.path();
-        if (MediaFileUtils::IsDirectory(srcFilePath)) {
+        if (MediaPureFileUtils::IsDirectory(srcFilePath)) {
             size_t index = srcFilePath.rfind("/");
             CHECK_AND_CONTINUE(index != std::string::npos);
             std::string subDir = srcFilePath.substr(index);
@@ -970,7 +995,7 @@ int32_t CloneRestoreHighlight::MoveHighlightMusic(const std::string &srcDir, con
         } else {
             std::string tmpFilePath = srcFilePath;
             std::string dstFilePath = tmpFilePath.replace(0, srcDir.length(), dstDir);
-            CHECK_AND_CONTINUE_ERR_LOG(!MediaFileUtils::IsFileExists(dstFilePath) ||
+            CHECK_AND_CONTINUE_ERR_LOG(!MediaPureFileUtils::IsFileExists(dstFilePath) ||
                 MediaFileUtils::DeleteFile(dstFilePath), "remove %{public}s failed", dstFilePath.c_str());
             int32_t errCode = BackupFileUtils::MoveFile(srcFilePath.c_str(), dstFilePath.c_str(), sceneCode_);
             CHECK_AND_PRINT_LOG(errCode == E_OK,
@@ -1053,7 +1078,7 @@ void CloneRestoreHighlight::GetCoverGroundSourceInfo(HighlightCoverInfo &info,
     std::string wordartPath = "/storage/media/local/files/highlight/cover/" +
         std::to_string(info.highlightIdNew.value()) + "/" + info.ratio.value() + "/wordart.png";
     auto wordart = BackupDatabaseUtils::GetOptionalValue<std::string>(resultSet, "wordart");
-    bool isWordartNeedUpdate = MediaFileUtils::IsFileExists(wordartPath) &&
+    bool isWordartNeedUpdate = MediaPureFileUtils::IsFileExists(wordartPath) &&
         wordart.has_value() && !wordart.value().empty();
     CHECK_AND_EXECUTE(!isWordartNeedUpdate,
         info.wordart = "file://media/highlight/cover/" + std::to_string(info.highlightIdNew.value()) +
@@ -1063,7 +1088,7 @@ void CloneRestoreHighlight::GetCoverGroundSourceInfo(HighlightCoverInfo &info,
         std::string groundPath = "/storage/media/local/files/highlight/cover/" +
             std::to_string(info.highlightIdNew.value()) + "/full/" + fileName + ".png";
         if (BackupDatabaseUtils::GetOptionalValue<std::string>(resultSet, fileName).has_value()
-            && MediaFileUtils::IsFileExists(groundPath)) {
+            && MediaPureFileUtils::IsFileExists(groundPath)) {
             if (fileName == HIGHLIGHT_COVER_NAME[0]) {
                 info.foreground = "file://media/highlight/cover/" +
                     std::to_string(info.highlightIdNew.value()) + "/full/" + fileName + ".png?oper=highlight";
@@ -1367,6 +1392,7 @@ void CloneRestoreHighlight::DeleteAnalysisDuplicateRows(const std::unordered_set
     const std::string &duplicateAlbumName)
 {
     CHECK_AND_RETURN(!duplicateAnalysisAlbumIdSet.empty());
+    CHECK_AND_EXECUTE(!beforeAlbumDeletion_, beforeAlbumDeletion_(duplicateAnalysisAlbumIdSet));
     int32_t deleteRows = 0;
     std::vector<NativeRdb::ValueObject> duplicateAnalysisAlbumIds(duplicateAnalysisAlbumIdSet.begin(),
         duplicateAnalysisAlbumIdSet.end());

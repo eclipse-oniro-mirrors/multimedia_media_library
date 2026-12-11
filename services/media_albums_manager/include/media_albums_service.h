@@ -67,6 +67,7 @@
 #include "delete_member_share_album_vo.h"
 #include "set_share_cover_uri_vo.h"
 #include "reset_share_cover_uri_vo.h"
+#include "get_share_album_member_vo.h"
 
 namespace OHOS::Media {
 class MediaAlbumsService {
@@ -84,8 +85,10 @@ public:
     int32_t AlbumRemoveAssets(const AlbumRemoveAssetsDto& removeAssetsDto, AlbumPhotoQueryRespBody& respBody);
     int32_t AlbumRecoverAssets(const AlbumRecoverAssetsDto& recoverAssetsDto);
     std::shared_ptr<DataShare::DataShareResultSet> AlbumGetAssets(AlbumGetAssetsDto &dto, int32_t passCode = 0);
+    std::shared_ptr<DataShare::DataShareResultSet> AlbumGetShareAssets(AlbumGetAssetsDto &dto, int32_t passCode);
     std::shared_ptr<DataShare::DataShareResultSet> AlbumGetSelectedAssets(AlbumGetSelectedAssetsDto &dto);
     int32_t QueryAlbums(QueryAlbumsDto &dto);
+    int32_t QueryShareAlbums(QueryAlbumsDto &dto);
     int32_t QueryHiddenAlbums(QueryAlbumsDto &dto);
     int32_t QueryAlbumsLpath(QueryAlbumsDto &dto);
     int32_t QueryAlbumsLpaths(QueryAlbumsDto &dto);
@@ -95,10 +98,14 @@ public:
     int32_t AddAssets(ChangeRequestAddAssetsDto &addAssetsDto, ChangeRequestAddAssetsRespBody &respBody);
     int32_t RemoveAssets(ChangeRequestRemoveAssetsDto &removeAssetsDto, ChangeRequestRemoveAssetsRespBody &respBody);
     int32_t RecoverAssets(ChangeRequestRecoverAssetsDto &recoverAssetsDto);
+    // Recover the assets from trash and report one result per input asset, in the same order as the input assets.
+    int32_t RecoverAssetsAndGetResults(ChangeRequestRecoverAssetsDto &recoverAssetsDto,
+        std::vector<AssetUriResult> &results);
     int32_t DeleteAssets(ChangeRequestDeleteAssetsDto &deleteAssetsDto);
     int32_t GetAlbumsByIds(GetAlbumsByIdsDto &getAlbumsByIdsDto, GetAlbumsByIdsRespBody &respBody);
     int32_t GetPhotoAlbumObject(GetPhotoAlbumObjectDto &getPhotoAlbumObjectDto, GetPhotoAlbumObjectRespBody &respBody);
     int32_t ChangeRequestSetUploadStatus(const ChangeRequestSetUploadStatusDto &setUploadStatusDto);
+    int32_t ChangeRequestAbsorbAlbum(int32_t albumId, int32_t absorbAlbumId);
     int32_t ChangeRequestSetHighlightAttribute(ChangeRequestSetHighlightAttributeDto &dto);
     std::shared_ptr<DataShare::DataShareResultSet> GetClonedAlbumUris(GetClonedAlbumUrisDto &dto);
     int32_t GetAlbumIdByLpathOrBundleName(GetAlbumIdByLpathDto &dto, GetAlbumIdByLpathRespBody &respBody);
@@ -113,6 +120,8 @@ public:
     int32_t ModifyHiddenAlbumDefaultCoverOrder(const std::vector<DefaultCoverOrderInfo> &coverOrderInfos,
         bool disable, bool isAsyncRefreshAlbum);
     void ReportCloneDbStatus(int32_t reverseCloneStatus);
+    void HandleReverseKvDbClose();
+    void HandleReverseKvDbOpen();
     int32_t SetShareAlbumName(const SetShareAlbumNameReqBody &reqBody);
     int32_t DeleteSharePhotoAlbums(const std::string &owner, const std::vector<int32_t> &albumIds);
     int32_t AddShareMember(const AddShareMemberReqBody &reqBody);
@@ -121,6 +130,7 @@ public:
     int32_t DeleteMemberShareAlbum(const DeleteMemberShareAlbumReqBody &reqBody);
     int32_t SetShareCoverUri(const SetShareCoverUriReqBody &reqBody);
     int32_t ResetShareCoverUri(const ResetShareCoverUriReqBody &reqBody);
+    int32_t GetShareAlbumMember(const GetShareAlbumMemberReqBody &reqBody, GetShareAlbumMemberRespBody &respBody);
 
 private:
     int32_t SetPortraitAlbumName(const ChangeRequestSetAlbumNameDto& dto);
@@ -133,6 +143,8 @@ private:
     int32_t SetUserAlbumCoverUri(const ChangeRequestSetCoverUriDto& dto);
     int32_t SetSourceAlbumCoverUri(const ChangeRequestSetCoverUriDto& dto);
     int32_t SetSystemAlbumCoverUri(const ChangeRequestSetCoverUriDto& dto);
+    int32_t RecoverAssetsInternal(ChangeRequestRecoverAssetsDto &recoverAssetsDto,
+        std::vector<AssetUriResult> &results);
     MediaAlbumsRdbOperations rdbOperation_;
 
 private:

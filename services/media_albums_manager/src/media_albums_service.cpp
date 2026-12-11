@@ -29,11 +29,17 @@
 #include "media_cloud_permission_check.h"
 #include "media_log.h"
 #include "media_library_error_code.h"
+#include "media_pure_file_utils.h"
+#include "media_path_utils.h"
+#include "media_string_utils.h"
 #include "medialibrary_data_manager.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_notify.h"
 #include "medialibrary_rdbstore.h"
+#include "medialibrary_kvstore_manager.h"
+#include "medialibrary_kvstore.h"
 #include "photo_album_column.h"
+#include "settings_data_manager.h"
 #include "media_file_utils.h"
 #include "hi_audit.h"
 #include "result_set_utils.h"
@@ -67,6 +73,8 @@
 #include "singleton.h"
 #include "app_mgr_client.h"
 #include "cloud_media_retain_smart_data.h"
+#include "get_share_album_member_vo.h"
+#include "share_member_column.h"
 
 using namespace std;
 using namespace OHOS::RdbDataShareAdapter;
@@ -245,6 +253,13 @@ int32_t MediaAlbumsService::ChangeRequestSetAlbumName(const ChangeRequestSetAlbu
 
 int32_t MediaAlbumsService::ChangeRequestOperateAlbumAttribute(const ChangeRequestOperateAlbumAttributeDto &dto)
 {
+    if (dto.attr == ALBUM_ATTR_HIDDEN) {
+        CHECK_AND_RETURN_RET_LOG(dto.type == ANALYSIS_ALBUM_OP_UPDATE, E_INVALID_VALUES,
+            "only update operation support set hidden attribute");
+        CHECK_AND_RETURN_RET_LOG(dto.values.size() == ALBUM_MAX_HIDDEN_COUNT, E_INVALID_VALUES,
+            "only one hidden attribute value is allowed");
+        return MediaLibraryAlbumOperations::UpdateAlbumHiddenAttribute(dto.albumId, dto.values[0]);
+    }
     auto photoAlbum = BuildAnalysisAlbumTarget(dto);
     CHECK_AND_RETURN_RET_LOG(photoAlbum != nullptr, E_INVALID_VALUES, "failed to build analysis album target");
     AnalysisAlbumOperation operation { dto.attr, dto.type, dto.values };
@@ -472,7 +487,7 @@ std::shared_ptr<DataShare::DataShareResultSet> MediaAlbumsService::AlbumGetSelec
             (filterJson.is_discarded() || !filterJson.contains(fileIdField) || !filterJson[fileIdField].is_string());
         CHECK_AND_RETURN_RET_LOG(!cond, nullptr, "failed to verify the filter format");
         std::string fileId = filterJson["currentFileId"].get<std::string>();
-        CHECK_AND_RETURN_RET_LOG(MediaFileUtils::IsValidInteger(fileId), nullptr,
+        CHECK_AND_RETURN_RET_LOG(MediaStringUtils::IsValidInteger(fileId), nullptr,
             "AlbumGetSelectedAssets get score fail");
         curFileId = std::stoi(fileId);
         maxScore = this->rdbOperation_.GetAssetScore(dto, curFileId);
@@ -494,6 +509,43 @@ std::shared_ptr<DataShare::DataShareResultSet> MediaAlbumsService::AlbumGetAsset
     MediaLibraryRdbUtils::AddVirtualColumnsOfDateType(dto.columns);
     NativeRdb::RdbPredicates predicates =
         RdbDataShareAdapter::RdbUtils::ToPredicates(dto.predicates, PhotoColumn::PHOTOS_TABLE);
+    std::string queryCondition = predicates.GetWhereClause();
+    std::string filter = PhotoColumn::PHOTO_IS_SHARED + " = " + std::to_string(0);
+    queryCondition = queryCondition.empty() ? filter : filter + " AND " + queryCondition;
+    predicates.SetWhereClause(queryCondition);
+    if (passCode == E_DOUBLE_CHECK) {
+        uint64_t tokenId = IPCSkeleton::GetCallingFullTokenID();
+        CHECK_AND_RETURN_RET_LOG(tokenId > 0, nullptr, "Get tokenId failed");
+        MediaLibraryRdbUtils::BuildDoubleCheckPredicates(predicates, static_cast<uint32_t>(tokenId), passCode);
+    }
+    if (passCode == E_READ_CLOUD_PERMISSION_CHECK) {
+        CloudReadPermissionCheck::AddCloudAssetFilter(predicates);
+    }
+    auto resultSet = PhotoMapOperations::QueryPhotoAssets(predicates, dto.columns);
+    auto totalCostTime = MediaFileUtils::UTCTimeMilliSeconds() - startTime;
+    AccurateRefresh::DfxRefreshManager::QueryStatementReport(
+        AccurateRefresh::GET_ASSETS_BUSSINESS_NAME, totalCostTime, predicates.GetStatement());
+    CHECK_AND_RETURN_RET_LOG(resultSet, nullptr, "Failed to query album assets");
+    auto resultSetBridge = RdbDataShareAdapter::RdbUtils::ToResultSetBridge(resultSet);
+    return make_shared<DataShare::DataShareResultSet>(resultSetBridge);
+}
+
+std::shared_ptr<DataShare::DataShareResultSet> MediaAlbumsService::AlbumGetShareAssets(
+    AlbumGetAssetsDto &dto, int32_t passCode)
+{
+    auto startTime = MediaFileUtils::UTCTimeMilliSeconds();
+    MediaLibraryRdbUtils::AddVirtualColumnsOfDateType(dto.columns);
+    NativeRdb::RdbPredicates predicates =
+        RdbDataShareAdapter::RdbUtils::ToPredicates(dto.predicates, PhotoColumn::PHOTOS_TABLE);
+    std::string queryCondition = predicates.GetWhereClause();
+    std::string filter = PhotoColumn::PHOTO_IS_SHARED + " = " + std::to_string(1);
+    queryCondition = queryCondition.empty() ? filter : filter + " AND " + queryCondition;
+    predicates.SetWhereClause(queryCondition);
+    if (passCode == E_DOUBLE_CHECK) {
+        uint64_t tokenId = IPCSkeleton::GetCallingFullTokenID();
+        CHECK_AND_RETURN_RET_LOG(tokenId > 0, nullptr, "Get tokenId failed");
+        MediaLibraryRdbUtils::BuildDoubleCheckPredicates(predicates, static_cast<uint32_t>(tokenId), passCode);
+    }
     if (passCode == E_READ_CLOUD_PERMISSION_CHECK) {
         CloudReadPermissionCheck::AddCloudAssetFilter(predicates);
     }
@@ -567,6 +619,9 @@ static void AddNoSmartFetchColumns(std::vector<std::string> &fetchColumn)
     fetchColumn.push_back(PhotoAlbumColumns::ALBUM_SCENE_ID);
     fetchColumn.push_back(PhotoAlbumColumns::ALBUM_SHARE_TYPE);
     fetchColumn.push_back(PhotoAlbumColumns::ALBUM_CLOUD_ID);
+    fetchColumn.push_back(PhotoAlbumColumns::SHARE_ALBUM_OWNER);
+    fetchColumn.push_back(PhotoAlbumColumns::SHARE_RISK_TYPE);
+    fetchColumn.push_back(PhotoAlbumColumns::SHARE_RISK_STATUS);
 }
 
 static void AddPhotoAlbumTypeFilter(DataShare::DataSharePredicates &predicates,
@@ -696,6 +751,7 @@ int32_t MediaAlbumsService::QueryAlbums(QueryAlbumsDto &dto)
             sqlStr = cmd.GetAbsRdbPredicates()->GetStatement();
         }
     } else {
+        dto.predicates.And()->NotEqualTo(PhotoAlbumColumns::ALBUM_TYPE, PhotoAlbumType::SHARE);
         AddNoSmartFetchColumns(columns);
         AddPhotoAlbumTypeFilter(dto.predicates, dto.albumType, dto.albumSubType);
         NativeRdb::RdbPredicates rdbPredicate = RdbUtils::ToPredicates(dto.predicates, PhotoAlbumColumns::TABLE);
@@ -716,6 +772,31 @@ int32_t MediaAlbumsService::QueryAlbums(QueryAlbumsDto &dto)
     return E_OK;
 }
 
+int32_t MediaAlbumsService::QueryShareAlbums(QueryAlbumsDto &dto)
+{
+    std::shared_ptr<NativeRdb::ResultSet> resultSet;
+    std::vector<std::string> &columns = dto.columns;
+    MediaLibraryRdbUtils::AddVirtualColumnsOfDateType(columns);
+    auto startTime = MediaFileUtils::UTCTimeMilliSeconds();
+    std::string sqlStr = "";
+
+    AddNoSmartFetchColumns(columns);
+
+    dto.predicates.And()->EqualTo(PhotoAlbumColumns::ALBUM_TYPE, PhotoAlbumType::SHARE);
+    dto.predicates.And()->EqualTo(PhotoAlbumColumns::ALBUM_SUBTYPE, PhotoAlbumSubType::SHARE_GENERIC);
+    NativeRdb::RdbPredicates rdbPredicates = RdbUtils::ToPredicates(dto.predicates, PhotoAlbumColumns::TABLE);
+    resultSet = MediaLibraryRdbStore::QueryWithFilter(rdbPredicates, columns);
+    sqlStr = rdbPredicates.GetStatement();
+
+    int64_t totalCostTime = MediaFileUtils::UTCTimeMilliSeconds() - startTime;
+    LogQueryParams(dto.predicates, columns);
+
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_HAS_DB_ERROR, "resultSet nullptr");
+    auto bridge = RdbUtils::ToResultSetBridge(resultSet);
+    dto.resultSet = make_shared<DataShare::DataShareResultSet>(bridge);
+    return E_OK;
+}
+
 int32_t MediaAlbumsService::QueryHiddenAlbums(QueryAlbumsDto &dto)
 {
     std::vector<std::string> &columns = dto.columns;
@@ -723,6 +804,7 @@ int32_t MediaAlbumsService::QueryHiddenAlbums(QueryAlbumsDto &dto)
         return E_INVALID_VALUES;
     }
 
+    dto.predicates.And()->NotEqualTo(PhotoAlbumColumns::ALBUM_TYPE, PhotoAlbumType::SHARE);
     AddNoSmartFetchColumns(columns);
     if (dto.hiddenAlbumFetchMode == 1) {
         columns.push_back(PhotoAlbumColumns::HIDDEN_COUNT);
@@ -760,6 +842,7 @@ int32_t MediaAlbumsService::GetPhotoIndex(GetPhotoIndexReqBody &reqBody, QueryRe
     predicates.And()->EqualTo(PhotoColumn::PHOTO_IS_TEMP, to_string(0));
     predicates.And()->EqualTo(PhotoColumn::PHOTO_BURST_COVER_LEVEL,
         to_string(static_cast<int32_t>(BurstCoverLevelType::COVER)));
+    predicates.And()->EqualTo(PhotoColumn::PHOTO_IS_SHARED, to_string(0));
     const string &photoId = reqBody.photoId;
     const string &albumId = reqBody.albumId;
     MEDIA_INFO_LOG("GetPhotoIndex photoId:%{public}s, albumId:%{public}s", photoId.c_str(), albumId.c_str());
@@ -816,7 +899,7 @@ int32_t MediaAlbumsService::SmartMoveAssets(ChangeRequestMoveAssetsDto &smartMov
         size_t pos = asset.find(PhotoColumn::PHOTO_URI_PREFIX);
         if (pos != string::npos) {
             string fileId = MediaLibraryDataManagerUtils::GetFileIdFromPhotoUri(asset);
-            CHECK_AND_CONTINUE(MediaFileUtils::IsValidInteger(fileId));
+            CHECK_AND_CONTINUE(MediaStringUtils::IsValidInteger(fileId));
             assets.push_back(fileId);
         }
     }
@@ -930,10 +1013,23 @@ int32_t MediaAlbumsService::RemoveAssets(
 
 int32_t MediaAlbumsService::RecoverAssets(ChangeRequestRecoverAssetsDto &recoverAssetsDto)
 {
+    std::vector<AssetUriResult> results;
+    return this->RecoverAssetsInternal(recoverAssetsDto, results);
+}
+
+int32_t MediaAlbumsService::RecoverAssetsAndGetResults(ChangeRequestRecoverAssetsDto &recoverAssetsDto,
+    std::vector<AssetUriResult> &results)
+{
+    return this->RecoverAssetsInternal(recoverAssetsDto, results);
+}
+
+int32_t MediaAlbumsService::RecoverAssetsInternal(ChangeRequestRecoverAssetsDto &recoverAssetsDto,
+    std::vector<AssetUriResult> &results)
+{
     // Get all recoverable fileIds
     std::vector<std::string> targetFileIds;
-    int32_t ret =
-        this->mediaAssetsRecoverService_.BatchMoveOutTrashAndMergeWithSameAsset(recoverAssetsDto.assets, targetFileIds);
+    int32_t ret = this->mediaAssetsRecoverService_.BatchMoveOutTrashAndMergeWithSameAsset(
+        recoverAssetsDto.assets, targetFileIds, results);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "BatchMoveOutTrashAndMergeWithSameAsset failed, ret: %{public}d", ret);
     DataShare::DataSharePredicates predicates;
     predicates.In(PhotoColumn::MEDIA_ID, targetFileIds);
@@ -982,6 +1078,7 @@ std::shared_ptr<DataShare::DataShareResultSet> MediaAlbumsService::GetClonedAlbu
 int32_t MediaAlbumsService::GetPhotoAlbumObject(
     GetPhotoAlbumObjectDto &getPhotoAlbumObjectDto, GetPhotoAlbumObjectRespBody &respBody)
 {
+    getPhotoAlbumObjectDto.predicates.And()->NotEqualTo(PhotoAlbumColumns::ALBUM_TYPE, PhotoAlbumType::SHARE);
     std::vector<std::string> columns = getPhotoAlbumObjectDto.columns;
     NativeRdb::RdbPredicates rdbPredicates =
         RdbDataShareAdapter::RdbUtils::ToPredicates(getPhotoAlbumObjectDto.predicates, PhotoAlbumColumns::TABLE);
@@ -1148,9 +1245,12 @@ void MediaAlbumsService::ReportCloneDbStatus(int32_t reverseCloneStatus)
     const int32_t REVERSE_OPEN_DATABASE = 2;
     const int32_t REVERSE_ROLLBACK_CLOSE_DATABASE = 3;
     const int32_t REVERSE_ROLLBACK_OPEN_DATABASE = 4;
+    const int32_t REVERSE_KVDB_CLOSE = 5;
+    const int32_t REVERSE_KVDB_OPEN = 6;
     // 清理云切家XML
-    const std::string smartdataRetainPath = "/data/storage/el2/base/preferences/smartdata_retain.xml";
-    if (MediaFileUtils::IsFileExists(smartdataRetainPath)) {
+    const std::string smartdataRetainPath = MediaPathUtils::AdaptPreferencesPathForAllDevice(
+        "/data/storage/el2/base/preferences/smartdata_retain.xml", false);
+    if (MediaPureFileUtils::IsFileExists(smartdataRetainPath)) {
         if (MediaFileUtils::DeleteFile(smartdataRetainPath)) {
             MEDIA_INFO_LOG("Media_Reverse_Restore: Successfully deleted smartdata_retain.xml");
         } else {
@@ -1171,6 +1271,49 @@ void MediaAlbumsService::ReportCloneDbStatus(int32_t reverseCloneStatus)
     } else if (reverseCloneStatus == REVERSE_ROLLBACK_OPEN_DATABASE) {
         MEDIA_INFO_LOG("Media_Reverse_Restore: rollback open database");
         MediaLibraryDataManager::GetInstance()->OpenRdbStore(false);
+    } else if (reverseCloneStatus == REVERSE_KVDB_CLOSE) {
+        HandleReverseKvDbClose();
+    } else if (reverseCloneStatus == REVERSE_KVDB_OPEN) {
+        HandleReverseKvDbOpen();
+    }
+}
+
+void MediaAlbumsService::HandleReverseKvDbClose()
+{
+    MEDIA_INFO_LOG("Media_Reverse_Restore: closing all kvdb handles");
+    bool allClosed = MediaLibraryKvStoreManager::GetInstance().ForceCloseAllKvStore();
+    if (!allClosed) {
+        MEDIA_ERR_LOG("Media_Reverse_Restore: close kvdb failed, skip notifying");
+        return;
+    }
+    const std::string CLOSE_READY = "0";
+    int32_t ret = SettingsDataManager::SetKvDbCloseStatus(CLOSE_READY);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("Media_Reverse_Restore: SetKvDbCloseStatus failed, ret=%{public}d", ret);
+    } else {
+        MEDIA_INFO_LOG("Media_Reverse_Restore: SetKvDbCloseStatus success");
+    }
+}
+
+void MediaAlbumsService::HandleReverseKvDbOpen()
+{
+    MEDIA_INFO_LOG("Media_Reverse_Restore: reopening kvdb handles");
+    bool dbRet = MediaLibraryKvStoreManager::GetInstance().ForceCloseAllKvStore();
+    if (!dbRet) {
+        MEDIA_ERR_LOG("Media_Reverse_Restore: close kvdb faild before reopen, skip notifying");
+        return;
+    }
+    dbRet = MediaLibraryKvStoreManager::GetInstance().InitMonthAndYearKvStore(KvStoreRoleType::OWNER);
+    if (!dbRet) {
+        MEDIA_ERR_LOG("Media_Reverse_Restore: open kvdb faild, skip notifying");
+        return;
+    }
+    const std::string OPEN_READY = "1";
+    int32_t ret = SettingsDataManager::SetKvDbCloseStatus(OPEN_READY);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("Media_Reverse_Restore: SetKvDbCloseStatus failed, ret=%{public}d", ret);
+    } else {
+        MEDIA_INFO_LOG("Media_Reverse_Restore: SetKvDbCloseStatus success");
     }
 }
 
@@ -1252,5 +1395,62 @@ int32_t MediaAlbumsService::SetShareCoverUri(const SetShareCoverUriReqBody &reqB
 int32_t MediaAlbumsService::ResetShareCoverUri(const ResetShareCoverUriReqBody &reqBody)
 {
     return MediaLibraryAlbumOperations::ResetShareCoverUri(reqBody.albumId, reqBody.owner);
+}
+
+int32_t MediaAlbumsService::ChangeRequestAbsorbAlbum(int32_t albumId, int32_t absorbAlbumId)
+{
+    CHECK_AND_RETURN_RET_LOG(albumId > 0, E_INVALID_VALUES, "albumId <= 0");
+    CHECK_AND_RETURN_RET_LOG(absorbAlbumId > 0, E_INVALID_VALUES, "absorbAlbumId <= 0");
+    return MediaLibraryAlbumOperations::AbsorbAlbum(albumId, absorbAlbumId);
+}
+
+int32_t MediaAlbumsService::GetShareAlbumMember(
+    const GetShareAlbumMemberReqBody &reqBody, GetShareAlbumMemberRespBody &respBody)
+{
+    MEDIA_INFO_LOG("GetShareAlbumMember start, albumId: %{public}d", reqBody.albumId);
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_HAS_DB_ERROR, "rdbStore is nullptr");
+
+    std::string shareAlbumOwner = "";
+    bool isOwnerOrMember = false;
+
+    std::vector<NativeRdb::ValueObject> params = {NativeRdb::ValueObject(reqBody.albumId)};
+    std::string sql = "SELECT share_album_owner FROM PhotoAlbum WHERE album_id = ?";
+    auto resultSet = rdbStore->QuerySql(sql, params);
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_HAS_DB_ERROR,
+        "Query PhotoAlbum failed, albumId: %{public}d not exist", reqBody.albumId);
+    while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
+        int32_t columnIndex = 0;
+        shareAlbumOwner = get<std::string>(ResultSetUtils::GetValFromColumn(
+            PhotoAlbumColumns::SHARE_ALBUM_OWNER, resultSet, TYPE_STRING));
+        respBody.owner = shareAlbumOwner;
+        if (shareAlbumOwner == reqBody.owner) {
+            isOwnerOrMember = true;
+        }
+    }
+    resultSet->Close();
+
+    std::string sql2 = "SELECT share_member, share_member_status FROM tab_share_album_member WHERE album_id = ?";
+    auto shareAlbumMemberResultSet = rdbStore->QuerySql(sql2, params);
+    CHECK_AND_RETURN_RET_LOG(shareAlbumMemberResultSet != nullptr, E_HAS_DB_ERROR,
+        "Query tab_share_album_member failed, albumId: %{public}d not exist", reqBody.albumId);
+    while (shareAlbumMemberResultSet->GoToNextRow() == NativeRdb::E_OK) {
+        MemberInfoInner memberInfo;
+        int32_t columnIndex = 0;
+        memberInfo.member = get<std::string>(ResultSetUtils::GetValFromColumn(
+            ShareMemberColumn::COLUMN_SHARE_MEMBER, shareAlbumMemberResultSet, TYPE_STRING));
+        if (!isOwnerOrMember && memberInfo.member == reqBody.owner) {
+            isOwnerOrMember = true;
+        }
+        memberInfo.status = get<int32_t>(ResultSetUtils::GetValFromColumn(
+            ShareMemberColumn::COLUMN_SHARE_MEMBER_STATUS, shareAlbumMemberResultSet, TYPE_INT32));
+        respBody.members.push_back(memberInfo);
+    }
+    shareAlbumMemberResultSet->Close();
+
+    CHECK_AND_RETURN_RET_LOG(isOwnerOrMember, E_SHARE_ALBUM_INVALID_ID_ARG,
+        "GetShareAlbumMember failed, not owner or member");
+    MEDIA_INFO_LOG("GetShareAlbumMember end, members count: %{public}zu", respBody.members.size());
+    return E_OK;
 }
 } // namespace OHOS::Media

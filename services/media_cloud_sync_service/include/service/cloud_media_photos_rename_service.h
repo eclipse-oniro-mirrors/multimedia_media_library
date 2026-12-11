@@ -23,6 +23,7 @@
 #include "photos_dto.h"
 #include "photos_po.h"
 #include "asset_accurate_refresh.h"
+#include "cloud_media_common_dao.h"
 
 namespace OHOS::Media::CloudSync {
 using namespace OHOS::Media::ORM;
@@ -38,9 +39,11 @@ private:
     int32_t RenameAsset(const PhotosPo &photoInfo, const std::string &nextDisplayName,
         std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh);
     int32_t FindTitleAndSuffix(const std::string &displayName, std::string &title, std::string &suffix);
+    void RecordSameNamePhotosAudit(const PhotosPo &photoInfo);
 
 private:
     PhotoDisplayNameOperation displayNameOperation_;
+    CloudMediaCommonDao commonDao_;
 };
 }  // namespace OHOS::Media::CloudSync
 #endif  // OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_PHOTOS_RENAME_SERVICE_H

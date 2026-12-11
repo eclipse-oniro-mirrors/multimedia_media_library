@@ -24,7 +24,7 @@
 namespace OHOS {
 namespace Media {
 
-const int32_t MEDIA_RDB_VERSION = 916;
+const int32_t MEDIA_RDB_VERSION = 923;
 
 enum {
     VERSION_ADD_CLOUD = 2,
@@ -343,6 +343,13 @@ enum {
     VERSION_ADD_IS_SHARED_IN_DRTR = 914,
     VERSION_ADD_AFFECTIVE_COLUMN = 915,
     VERSION_ADD_AESTHETICS_VLM = 916,
+    VERSION_ADD_LOCAL_ENHANCEMENT_COLUMN = 917,
+    VERSION_ADD_IS_SHARED_TO_INDEXES = 918,
+    VERSION_ADD_FAVRATE_IS_SHARED_TO_INDEXS = 919,
+    VERSION_UPDATE_SHARE_DATE_ADDED_INDEX = 920,
+    VERSION_ADD_XT_STYLE_TEMPLATE_NUMBER_COLUMN = 921,
+    VERSION_ADD_PHOTO_ACCOUNT_ID_COLUMN = 922,
+    VERSION_ADD_THUMB_ASTC = 923,
 };
 enum {
     MEDIA_API_VERSION_DEFAULT = 8,
@@ -531,6 +538,11 @@ const std::map<std::string, std::string> DATE_TRANSITION_MAP = {
 // write cache
 #define CONST_CACHE_FILE_NAME "cache_file_name"
 #define CONST_CACHE_MOVING_PHOTO_VIDEO_NAME "cache_moving_photo_video_name"
+// 合一文件保存时透传的源文件末尾整段 extraData（40B / 60B / 60B+N），用于沿用源文件的
+// VersionAndFrameNum、封面时间、视频信息与 CinemagraphInfo，不走扫描器的默认重拼逻辑
+#define CONST_CACHE_MOVING_PHOTO_EXTRA_DATA "cache_moving_photo_extra_data"
+// 标记本次缓存提交来自合一文件，服务端据此放宽动态照片视频的时长上限
+#define CONST_CACHE_IS_SINGLE_FILE "cache_is_single_file"
 #define CONST_IMPORT_CACHE_FILE_PATH "import_cache_file_path"
 
 // moving photo param

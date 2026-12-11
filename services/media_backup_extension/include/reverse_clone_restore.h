@@ -20,6 +20,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <fcntl.h>
 #include <unistd.h>
@@ -28,6 +29,7 @@
 #include <errno.h>
 
 #include "clone_restore.h"
+#include "analysis_album/analysis_album_refresh.h"
 #include "backup_database_utils.h"
 #include "media_library_db_upgrade.h"
 #include "media_log.h"
@@ -39,6 +41,7 @@
 #include "table_data_adapter.h"
 #include "album_asset_absorb.h"
 #include "reverse_clone_resource_inherit_helper.h"
+#include "reverse_clone_restore/kvstore_swap_operator.h"
 #include "reverse_clone_resource_plan.h"
 #include "db_integrity_checker.h"
 #include "reverse_clone_restore/shooting_mode_album_clone.h"
@@ -47,12 +50,12 @@
 
 namespace OHOS {
 namespace Media {
+class FileIdMigrator;
 #ifndef EXPORT
 #define EXPORT __attribute__ ((visibility ("default")))
 #endif
 
 struct CloudMediaAssetDeleteData;
-struct CloudMediaAssetDeleteDbAction;
 
 class EXPORT ReverseCloneRestore : public CloneRestore {
 public:
@@ -103,6 +106,12 @@ public:
      */
     bool InitSourceAndDestRdb(const std::string &newDbPath, const std::string &newDbSourcePath,
                               const std::string &logTag);
+
+    /**
+     * @brief 断点续传时恢复 KVDB 反向恢复状态（isKvStoreReverse_ 是内存态，重启后丢失）
+     * @param isKvStoreReverse 是否已发生 KVDB 倒换走反向恢复
+     */
+    void SetIsKvStoreReverseForResume(bool isKvStoreReverse);
 
     // 资产移动状态结构体（用于断点续传）
     struct AssetMoveState {
@@ -308,8 +317,22 @@ protected:
     void CreateTempCloudDentryTable();
     void InsertTempCloudDentryData(const std::vector<FileInfo> &fileInfos);
 
-    void UpdateDatabase();
-    void InheritManualCover();
+    int32_t ExecuteAnalysisAlbumRefresh(const std::shared_ptr<NativeRdb::RdbStore> &targetRdb,
+        const std::shared_ptr<MediaLibraryRdbStore> &rdbStore);
+    void NotifyChangedAnalysisAlbums(const std::unordered_set<int32_t> &albumIds);
+    bool CaptureAnalysisTargetContributions(std::vector<int32_t> targetFileIds,
+        const std::shared_ptr<NativeRdb::RdbStore> &targetRdb = nullptr);
+    bool CaptureAnalysisAlbumMembers(const std::vector<int32_t> &albumIds,
+        const std::vector<int32_t> &fileIds = {});
+    void PrepareAnalysisAbsorption();
+    void ObserveAnalysisMigration(FileIdMigrator &migrator, const std::shared_ptr<NativeRdb::RdbStore> &rdb);
+    void FinishAnalysisRestoreMappings();
+    AnalysisAlbumRestoreObserver AnalysisAlbumObserver();
+    AnalysisAlbumRefreshTask analysisAlbumRefreshContext_;
+    std::mutex analysisBeforeCaptureMutex_;
+    int32_t UpdateDatabase();
+    void RecordAnalysisPhotoResults();
+    bool CaptureReverseAnalysisContributions(const ReverseClonePhotoBatchContext &batch);
 
     void ReverseRestoreAnalysisData();
     // 分类
@@ -336,6 +359,8 @@ protected:
     void ReverseRestoreDupSimData();
     // 时刻相册
     void RestoreReverseHighlightAlbums();
+    void PrepareHighlightAnalysisCapture(CloneRestoreHighlight &highlight);
+    void CaptureHighlightClearing();
     // 时刻水印
     void ReverseRestoreWatermarkData();
     // 重复相似
@@ -356,13 +381,20 @@ protected:
     void UpdateSourceOrUserAlbumUploadStatus(const int32_t destAlbumId, const AlbumInfo &albumInfo);
     void UpdateDestOnlyAlbumsUploadStatus();
     int32_t HandleReverseRestoreStatus();
-    static void UpdateReverseRestoreStatusTimestampThread(std::atomic<bool>& shouldUpdate);
+    static void UpdateReverseRestoreStatusTimestampThread(std::shared_ptr<std::atomic<bool>> shouldUpdate);
     void StopReverseRestoreStatusUpdateThread();
     int64_t initialNewMaxFileId_ = 0;   // 第一次迁移后新 db 的最大 file_id
     int64_t initialNewMaxAlbumId_ = 0;  // 第一次迁移后新 db 的最大 album_id
     int64_t newMaxExtended_ = 0;        // 迁移时 file_id 偏移的分割线
 
 private:
+    bool useFullAnalysisRefreshForResume_ {false};
+    std::vector<int32_t> CaptureCloudCleanupContributions(const std::shared_ptr<NativeRdb::RdbStore> &rdb);
+    int32_t CleanInvalidPhotosWithAnalysis(const std::shared_ptr<NativeRdb::RdbStore> &rdb);
+    void RecordAnalysisDeletedTargets(const std::shared_ptr<NativeRdb::RdbStore> &rdb,
+        const std::vector<int32_t> &ids);
+    void MigrateAnalysisTargetAssets(const std::shared_ptr<NativeRdb::RdbStore> &rdb,
+        int64_t offset, int64_t upperBound);
     std::unique_ptr<NativeRdb::RdbStoreConfig> oldDbTempConfig_;
     TableDataAdapter tableDataAdapter_;
     AlbumAssetAbsorb albumAssetAbsorb_;
@@ -375,21 +407,27 @@ private:
     std::unordered_map<std::string, std::unordered_map<int32_t, int32_t>> tableAlbumIdMap_;
     // 反向克隆判重file_id映射：判重删掉的file_id -> 新机数据库中的file_id
     std::unordered_map<int32_t, int32_t> duplicateAssetMap_;
+    std::unordered_set<int32_t> analysisConflictingDonors_; // Protected by duplicateAssetMapMutex_.
 
     // 反向克隆判重file_id反向映射：新机数据库中的file_id -> 判重删掉的file_id
     std::unordered_map<int32_t, int32_t> reverseDupMap_;
 
     // 反向克隆映射表 新机file_id -> 最终插入
     std::unordered_map<int32_t, PhotoInfo> reversePhotoInfoMap_;
-
     // 保护 duplicateAssetMap_ 的互斥锁（多线程环境）
     std::mutex duplicateAssetMapMutex_;
 
     // destRdb 中的最小 file_id（用于判重，判重范围：file_id >= minDestDbFileId AND file_id <= maxFileId）
     int32_t minDestDbFileId_;
 
+    // KVDB 反向恢复状态（true=KVDB 已倒换，走 Absorber 反向吸收）
+    bool isKvStoreReverse_ = false;
+    KvStoreSwapOperator kvdbSwap_;
+    std::vector<ReverseCloneResourcePlan> allDuplicatePlans_;
+    std::mutex allDuplicatePlansMutex_;
+
     // 反向恢复状态更新线程
-    std::atomic<bool> shouldUpdateReverseRestoreStatus_{false};
+    std::shared_ptr<std::atomic<bool>> shouldUpdateReverseRestoreStatus_ = std::make_shared<std::atomic<bool>>(false);
     std::thread reverseRestoreStatusUpdateThread_;
 
     // UpdateSystemAlbumFields 拆分方法
@@ -465,6 +503,11 @@ private:
     bool StartIntegrityCheckAsync(const std::string& backupRestorePath, const std::string& upgradePath);
     bool WaitForIntegrityCheck();
     bool SwitchReverseDbAndAssets(const std::string &backupRestorePath, const std::string &upgradePath);
+    void ExecuteReverseCloneKvStoreSwap(const std::string &backupRestorePath);
+    void AbsorbNewDeviceKvStore(const std::string &backupRestorePath,
+        const std::vector<ReverseCloneKvStoreTask> &retainedOldPhotoKvStoreTasks);
+    void RestoreKvDbOriginalPositions();
+    void ResetThumbnailFlags(const std::shared_ptr<NativeRdb::RdbStore> &rdb);
 
     void HandlePrepareFailure(const std::string &backupRestorePath, const std::string &upgradePath,
         std::shared_ptr<NativeRdb::RdbStore> &oldDbTempStore);
@@ -477,7 +520,8 @@ private:
     int32_t CompensateActiveDeleteCloudMediaAssetsLocked();
     int32_t QueryActiveDeleteDataFromSourceRdb(int32_t lastFileId, CloudMediaAssetDeleteData &data,
         int32_t &nextFileId);
-    int32_t ApplyActiveDeleteDbActionToSourceRdb(const CloudMediaAssetDeleteDbAction &action);
+    int32_t QueryFinalAssetReferences(std::unordered_set<std::string> &fileIds,
+        std::unordered_set<std::string> &paths);
     bool PrepareReverseDbBeforeAbsorb(const std::string &backupRestorePath, const std::string &upgradePath,
         std::vector<ReverseCloneKvStoreTask> &retainedOldPhotoKvStoreTasks);
 
@@ -512,6 +556,8 @@ private:
         std::vector<int32_t> &failedFileIds);
     void EnsureCommittedFailedAssetsOrigin(const ReverseClonePhotoBatchContext &batch,
         const std::vector<int32_t> &failedFileIds, const std::string &stage);
+    void HandleAbsorbPhotosBatchFailure(const std::string &stage, int32_t offset,
+        const ReverseClonePhotoBatchContext &batch, std::string &localErrorInfo);
     void HandleAbsorbPhotosFinalFailure(const std::string &stage, int32_t offset,
         const ReverseClonePhotoBatchContext *batch);
     void MergeAbsorbNewPhotosReport(const AlbumAssetAbsorb::DuplicateCount &duplicateCount);
@@ -520,6 +566,9 @@ private:
     void UpdateSyncStatusForInsertedPhotos(const ReverseClonePhotoBatchContext& batch,
                                            int64_t photoRowNum);
     void CleanSharedAlbumDataFromMainDb();
+    void FinalizeAbsorbedBatch(ReverseClonePhotoBatchContext &batch,
+        int64_t photoRowNum, const AlbumAssetAbsorb::DuplicateCount &duplicateCount,
+        const std::vector<int32_t> &dataConflictFailedFileIds);
 };
 
 } // namespace Media

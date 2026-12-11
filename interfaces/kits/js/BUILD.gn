@@ -79,6 +79,7 @@ config("napi_config") {
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/include/vo",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/include/common_data",
     "${MEDIALIB_THUMBNAIL_PATH}/include",
+    "${MEDIALIB_CLOUD_SYNC_DATA}/include",
     "${MEDIALIB_COMMON_PATH}/utils/include",
     "${MEDIALIB_FACARD_PATH}/include",
     "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/include/dao/table",
@@ -148,6 +149,7 @@ config("napi_config_photoaccesshelpernative") {
     "${MEDIALIB_SERVICES_PATH}/media_cloud_sync/include/media_cloud_asset_download",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/include/common_data",
     "${MEDIALIB_THUMBNAIL_PATH}/include",
+    "${MEDIALIB_CLOUD_SYNC_DATA}/include",
     "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/include/dao/table",
   ]
 
@@ -180,11 +182,18 @@ config("public_napi_config") {
   ]
 
   camera_include_dirs = [
+    "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/include/vo",
     "${MEDIALIB_INNERIMPL_PATH}/camera/include",
     "${MEDIALIB_INTERFACES_PATH}/inner_api/media_library_camera_helper/include/enum",
+    "${MEDIALIB_INTERFACES_PATH}/inner_api/media_library_camera_helper/include",
+  ]
+
+  media_ipc_common_include_dirs = [
+    "${MEDIALIB_IPC_COMMON}/include/vo",
   ]
 
   include_dirs += camera_include_dirs
+  include_dirs += media_ipc_common_include_dirs
 }
 
 ohos_shared_library("medialibrary_nutils") {
@@ -215,6 +224,7 @@ ohos_shared_library("medialibrary_nutils") {
     "${MEDIALIB_JS_PATH}/src/fetch_file_result_napi.cpp",
     "${MEDIALIB_JS_PATH}/src/file_asset_napi.cpp",
     "${MEDIALIB_JS_PATH}/src/highlight_album_napi.cpp",
+    "${MEDIALIB_JS_PATH}/src/local_enhancement_task_state_napi.cpp",
     "${MEDIALIB_JS_PATH}/src/media_album_change_request_napi.cpp",
     "${MEDIALIB_JS_PATH}/src/media_share_album_change_request_napi.cpp",
     "${MEDIALIB_JS_PATH}/src/media_asset_change_request_napi.cpp",
@@ -233,6 +243,7 @@ ohos_shared_library("medialibrary_nutils") {
     "${MEDIALIB_JS_PATH}/src/modal_ui_callback.cpp",
     "${MEDIALIB_JS_PATH}/src/moving_photo_call_transcoder.cpp",
     "${MEDIALIB_JS_PATH}/src/moving_photo_napi.cpp",
+    "${MEDIALIB_JS_PATH}/src/single_file_moving_photo_util_napi.cpp",
     "${MEDIALIB_JS_PATH}/src/napi_error.cpp",
     "${MEDIALIB_JS_PATH}/src/photo_album_napi.cpp",
     "${MEDIALIB_JS_PATH}/src/photo_asset_custom_record_manager_napi.cpp",
@@ -254,6 +265,8 @@ ohos_shared_library("medialibrary_nutils") {
     "${MEDIALIB_SERVICES_PATH}/media_dfx/src/dfx_system_photo_keys.cpp",
     "${MEDIALIB_UTILS_PATH}/src/js_interface_helper.cpp",
     "${MEDIALIB_UTILS_PATH}/src/media_change_request_utils.cpp",
+    "${MEDIALIB_JS_PATH}/src/member_info_napi.cpp",
+    "${MEDIALIB_JS_PATH}/src/share_album_member_info_napi.cpp",
   ]
 
   media_asset_service_vo_source = [
@@ -319,6 +332,9 @@ ohos_shared_library("medialibrary_nutils") {
     "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/query_deep_optimizable_space_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/generate_unique_id_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/validate_latest_pair_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/asset_uri_result_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/delete_local_assets_and_get_uris_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/recover_assets_and_get_uris_vo.cpp",
   ]
 
   media_analysis_data_vo_source = [
@@ -353,6 +369,7 @@ ohos_shared_library("medialibrary_nutils") {
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/create_album_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/delete_albums_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/clone_to_album_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/change_request_absorb_album_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/change_request_set_album_name_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/change_request_operate_album_attribute_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/change_request_set_cover_uri_vo.cpp",
@@ -391,6 +408,7 @@ ohos_shared_library("medialibrary_nutils") {
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/add_share_member_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/delete_share_member_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/delete_member_share_album_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/get_share_album_member_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/set_share_cover_uri_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/reset_share_cover_uri_vo.cpp",
   ]
@@ -398,7 +416,10 @@ ohos_shared_library("medialibrary_nutils") {
   media_camera_character_service_vo_source = [
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/cancel_request_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/get_progress_callback_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/process_image_enhancement_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/process_video_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/query_local_enhancement_status_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/query_local_enhancement_task_state_vo.cpp",
   ]
 
   sources += media_asset_service_vo_source
@@ -968,8 +989,10 @@ ohos_shared_library("sendablephotoaccesshelper") {
     "${MEDIALIB_UTILS_PATH}/include",
     "${MEDIALIB_SERVICES_PATH}/media_library/include",
     "${MEDIALIB_THUMBNAIL_PATH}/include",
+    "${MEDIALIB_CLOUD_SYNC_DATA}/include",
     "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/include/dao/table",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/include/rdbstore",
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_albums_manager/include/vo",
   ]
 
   sources = [
@@ -981,6 +1004,8 @@ ohos_shared_library("sendablephotoaccesshelper") {
     "${MEDIALIB_JS_PATH}/src/sendable/sendable_photo_album_napi.cpp",
     "${MEDIALIB_UTILS_PATH}/src/js_interface_helper.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/compatible_info_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/album_get_assets_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/query_albums_vo.cpp",
   ]
 
   deps = [

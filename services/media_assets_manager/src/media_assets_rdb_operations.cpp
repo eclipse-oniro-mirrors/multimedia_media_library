@@ -575,6 +575,8 @@ const static vector<string> EDITED_COLUMN_VECTOR = {
     PhotoColumn::PHOTO_EDIT_DATA_EXIST,
     PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_STATUS,
     PhotoColumn::UNIQUE_ID,
+    PhotoColumn::LOCAL_ENHANCEMENT_ABILITY,
+    PhotoColumn::LOCAL_ENHANCEMENT_STATUS,
 };
 
 // 图库编辑还原
@@ -623,8 +625,6 @@ int32_t MediaAssetsRdbOperations::StartThumbnailCreationTask(NativeRdb::RdbPredi
     pid_t pid)
 {
     MEDIA_INFO_LOG("MediaAssetsRdbOperations::StartThumbnailCreationTask requestId:%{public}d", requestId);
-    rdbPredicate.NotEqualTo(PhotoColumn::PHOTO_IS_SHARED,
-        std::to_string(static_cast<int32_t>(PhotoSharedType::SHARED)));
     return ThumbnailService::GetInstance()->CreateAstcBatchOnDemand(rdbPredicate, requestId, pid);
 }
 
@@ -707,7 +707,7 @@ std::shared_ptr<DataShare::DataShareResultSet> MediaAssetsRdbOperations::QueryAs
         MEDIA_ERR_LOG("queryResultSet is nullptr! ");
         return nullptr;
     }
-    MEDIA_INFO_LOG("QueryAssetByStoragePath, path: %{private}s", MediaFileUtils::DesensitizePath(path).c_str());
+    MEDIA_INFO_LOG("QueryAssetByStoragePath, path: %{private}s", MediaPathUtils::DesensitizePath(path).c_str());
     auto resultSetBridge = RdbDataShareAdapter::RdbUtils::ToResultSetBridge(resultSet);
     shared_ptr<DataShareResultSet> dataShareResultSet = make_shared<DataShareResultSet>(resultSetBridge);
     return dataShareResultSet;

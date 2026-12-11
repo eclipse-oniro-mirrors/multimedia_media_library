@@ -66,6 +66,12 @@ PhotoAssetCopyOperation &PhotoAssetCopyOperation::SetDisplayName(const std::stri
     return *this;
 }
 
+PhotoAssetCopyOperation &PhotoAssetCopyOperation::SetCheckVisibleOnly(bool checkVisibleOnly)
+{
+    this->checkVisibleOnly_ = checkVisibleOnly;
+    return *this;
+}
+
 /**
  * @brief Set the PhotoAssetInfo of the target photo to ValuesBucket
  *
@@ -77,7 +83,8 @@ void PhotoAssetCopyOperation::CopyPhotoAsset(
 {
     PhotoAssetInfo photoAssetInfo(this->photoAssetInfo_);
     // Find the unique display name for the photo.
-    std::string displayName = PhotoDisplayNameOperation().SetTargetPhotoInfo(photoAssetInfo).FindDisplayName(rdbStore);
+    std::string displayName = PhotoDisplayNameOperation().SetTargetPhotoInfo(photoAssetInfo)
+        .SetCheckVisibleOnly(this->checkVisibleOnly_).FindDisplayName(rdbStore);
     if (!displayName.empty()) {
         values.PutString(MediaColumn::MEDIA_NAME, displayName);
         values.PutString(MediaColumn::MEDIA_TITLE, MediaFileUtils::GetTitleFromDisplayName(displayName));

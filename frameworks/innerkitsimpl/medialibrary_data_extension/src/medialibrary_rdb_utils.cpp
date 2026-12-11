@@ -332,7 +332,7 @@ static inline shared_ptr<ResultSet> GetAnalysisAlbumBySubtype(const shared_ptr<M
 }
 
 static shared_ptr<ResultSet> QueryGoToFirst(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
-    const RdbPredicates &predicates, const vector<string> &columns)
+    const RdbPredicates &predicates, const vector<string> &columns, bool checkResult = false)
 {
     MediaLibraryTracer tracer;
     tracer.Start("QueryGoToFirst");
@@ -343,6 +343,7 @@ static shared_ptr<ResultSet> QueryGoToFirst(const shared_ptr<MediaLibraryRdbStor
     goToFirst.Start("GoToFirstRow");
     int32_t err = resultSet->GoToFirstRow();
     MediaLibraryRestore::GetInstance().CheckRestore(err);
+    CHECK_AND_RETURN_RET(!checkResult || err == E_OK, nullptr);
     return resultSet;
 }
 
@@ -493,15 +494,19 @@ string MediaLibraryRdbUtils::GetCover(const shared_ptr<ResultSet> &resultSet)
 }
 
 static int32_t SetCount(const shared_ptr<ResultSet> &fileResult, const UpdateAlbumData &data,
-    ValuesBucket &values, const bool hiddenState, PhotoAlbumSubType subtype)
+    ValuesBucket &values, const bool hiddenState, bool checkResult = false)
 {
+    const auto subtype = static_cast<PhotoAlbumSubType>(data.albumSubtype);
     const string &targetColumn = hiddenState ? PhotoAlbumColumns::HIDDEN_COUNT : PhotoAlbumColumns::ALBUM_COUNT;
     int32_t oldCount = hiddenState ? data.hiddenCount : data.albumCount;
     int32_t newCount;
-    if (subtype == PORTRAIT) {
+    if (checkResult) {
+        const auto &countColumn = (subtype == PORTRAIT || subtype == GROUP_PHOTO) ?
+            MEDIA_COLUMN_COUNT_DISTINCT_FILE_ID : CONST_MEDIA_COLUMN_COUNT_1;
+        CHECK_AND_RETURN_RET(ResultSetUtils::TryGetValue(countColumn, fileResult, newCount) &&
+            newCount >= 0, E_HAS_DB_ERROR);
+    } else if (subtype == PORTRAIT || subtype == GROUP_PHOTO) {
         newCount = GetPortraitFileCount(fileResult);
-    } else if (subtype == GROUP_PHOTO) {
-        newCount = GetGroupPhotoFileCount(fileResult);
     } else {
         newCount = GetFileCount(fileResult);
     }
@@ -530,28 +535,54 @@ static int32_t SetCount(const shared_ptr<ResultSet> &fileResult, const UpdateAlb
     return newCount;
 }
 
+static bool ReadCheckedCover(const shared_ptr<ResultSet> &rows, string &uri, bool positioned = false)
+{
+    int32_t count = -1;
+    CHECK_AND_RETURN_RET(rows != nullptr && rows->GetRowCount(count) == E_OK && count >= 0, false);
+    uri.clear();
+    CHECK_AND_RETURN_RET(count > 0, true);
+    int32_t idColumn = 0;
+    int32_t nameColumn = 0;
+    int32_t pathColumn = 0;
+    int32_t id = 0;
+    string name;
+    string path;
+    CHECK_AND_RETURN_RET((positioned || rows->GoToFirstRow() == E_OK) &&
+        rows->GetColumnIndex(PhotoColumn::MEDIA_ID, idColumn) == E_OK &&
+        rows->GetColumnIndex(PhotoColumn::MEDIA_NAME, nameColumn) == E_OK &&
+        rows->GetColumnIndex(PhotoColumn::MEDIA_FILE_PATH, pathColumn) == E_OK &&
+        rows->GetInt(idColumn, id) == E_OK && id > 0 && rows->GetString(nameColumn, name) == E_OK &&
+        !name.empty() && rows->GetString(pathColumn, path) == E_OK && !path.empty(), false);
+    uri = GetUriByExtrConditions(PhotoColumn::PHOTO_URI_PREFIX, to_string(id), GetExtraUri(name, path));
+    return true;
+}
+
+void MediaLibraryRdbUtils::SetAnalysisDefaultCoverValues(int32_t subtype, const string &oldCover,
+    const string &newCover, ValuesBucket &values)
+{
+    CHECK_AND_RETURN(oldCover != newCover);
+    values.PutString(PhotoAlbumColumns::ALBUM_COVER_URI, newCover);
+    const auto albumSubtype = static_cast<PhotoAlbumSubType>(subtype);
+    if (albumSubtype == PhotoAlbumSubType::PORTRAIT || albumSubtype == PhotoAlbumSubType::GROUP_PHOTO) {
+        values.PutInt(IS_COVER_SATISFIED, static_cast<uint8_t>(CoverSatisfiedType::DEFAULT_SETTING));
+    }
+}
+
 static void SetPortraitCover(const shared_ptr<ResultSet> &fileResult, const UpdateAlbumData &data,
-    ValuesBucket &values, int newCount)
+    ValuesBucket &values, int newCount, const string *checkedCover = nullptr)
 {
     string newCover;
     if (newCount != 0) {
-        newCover = MediaLibraryRdbUtils::GetCover(fileResult);
+        newCover = checkedCover == nullptr ? MediaLibraryRdbUtils::GetCover(fileResult) : *checkedCover;
     }
     string oldCover = data.albumCoverUri;
+    MediaLibraryRdbUtils::SetAnalysisDefaultCoverValues(data.albumSubtype, oldCover, newCover, values);
     if (oldCover != newCover) {
-        values.PutInt(IS_COVER_SATISFIED, static_cast<uint8_t>(CoverSatisfiedType::DEFAULT_SETTING));
-        values.PutString(PhotoAlbumColumns::ALBUM_COVER_URI, newCover);
         int32_t albumId = data.albumId;
         MEDIA_INFO_LOG("Update portrait album %{public}d. oldCover: %{public}s, newCover: %{public}s",
             albumId, MediaFileUtils::GetUriWithoutDisplayname(oldCover).c_str(),
             MediaFileUtils::GetUriWithoutDisplayname(newCover).c_str());
     }
-}
-
-static void SetGroupPhotoCover(const shared_ptr<ResultSet> &fileResult, const UpdateAlbumData &data,
-    ValuesBucket &values, int newCount)
-{
-    SetPortraitCover(fileResult, data, values, newCount);
 }
 
 static void SetCoverDateTime(const shared_ptr<ResultSet> &fileResult, const UpdateAlbumData &data,
@@ -602,17 +633,26 @@ static void SetCoverDateTime(const shared_ptr<ResultSet> &fileResult, const Upda
 }
 
 static void SetCover(const shared_ptr<ResultSet> &fileResult, const UpdateAlbumData &data,
-    ValuesBucket &values, const bool hiddenState)
+    ValuesBucket &values, const bool hiddenState, const string *checkedCover = nullptr)
 {
-    string newCover = MediaLibraryRdbUtils::GetCover(fileResult);
+    string newCover = checkedCover == nullptr ? MediaLibraryRdbUtils::GetCover(fileResult) : *checkedCover;
     const string &targetColumn = hiddenState ? PhotoAlbumColumns::HIDDEN_COVER : PhotoAlbumColumns::ALBUM_COVER_URI;
     string oldCover = hiddenState ? data.hiddenCover : data.albumCoverUri;
+    const auto subtype = static_cast<PhotoAlbumSubType>(data.albumSubtype);
+    const bool analysisDefaultCover = !hiddenState && subtype >= PhotoAlbumSubType::ANALYSIS_START &&
+        subtype <= PhotoAlbumSubType::ANALYSIS_END && subtype != PhotoAlbumSubType::PORTRAIT &&
+        subtype != PhotoAlbumSubType::GROUP_PHOTO;
+    if (analysisDefaultCover) {
+        MediaLibraryRdbUtils::SetAnalysisDefaultCoverValues(data.albumSubtype, oldCover, newCover, values);
+    }
     if (oldCover != newCover) {
         int32_t id = data.albumId;
         MEDIA_INFO_LOG("AccurateRefresh Update album %{public}d %{public}s. oldCover: %{public}s, newCover: %{public}s",
             id, targetColumn.c_str(), MediaFileUtils::GetUriWithoutDisplayname(oldCover).c_str(),
             MediaFileUtils::GetUriWithoutDisplayname(newCover).c_str());
-        values.PutString(targetColumn, newCover);
+        if (!analysisDefaultCover) {
+            values.PutString(targetColumn, newCover);
+        }
         SetCoverDateTime(fileResult, data, values, hiddenState);
         if (data.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::HIDDEN)) {
             const string &otherColumn = hiddenState ? PhotoAlbumColumns::ALBUM_COVER_URI :
@@ -635,6 +675,16 @@ static void GetTrashAlbumHiddenPredicates(RdbPredicates &predicates)
         predicates.GetStatement().c_str());
 }
 
+std::string MediaLibraryRdbUtils::GetAnalysisPhotoCountClause(bool hiddenState)
+{
+    const string common = "Photos.date_trashed = 0 AND Photos.hidden = " + to_string(hiddenState) +
+        " AND Photos.time_pending = 0 AND Photos.is_temp = 0 AND Photos.burst_cover_level = " +
+        to_string(static_cast<int32_t>(BurstCoverLevelType::COVER)) + " AND Photos.is_shared = 0";
+    return "Photos.sync_status = " + to_string(static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE)) +
+        " AND Photos.clean_flag = " + to_string(static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN)) +
+        " AND " + common;
+}
+
 void MediaLibraryRdbUtils::GetAlbumCountAndCoverPredicates(const UpdateAlbumData& albumInfo,
     NativeRdb::RdbPredicates &predicates, const bool hiddenState, const bool isUpdateAlbum,
     bool filterVisibility)
@@ -642,15 +692,6 @@ void MediaLibraryRdbUtils::GetAlbumCountAndCoverPredicates(const UpdateAlbumData
     const PhotoAlbumSubType subtype = static_cast<PhotoAlbumSubType>(albumInfo.albumSubtype);
     const string albumName = albumInfo.albumName;
     const int32_t albumId = albumInfo.albumId;
-    static const string QUERY_ASSETS_FROM_ANALYSIS_ALBUM =
-        PhotoColumn::PHOTO_SYNC_STATUS + " = " + to_string(static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE)) +
-        " AND " + PhotoColumn::PHOTO_CLEAN_FLAG + " = " + to_string(static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN)) +
-        " AND " + MediaColumn::MEDIA_ID + " IN (SELECT " + PhotoMap::ASSET_ID + " FROM " + ANALYSIS_PHOTO_MAP_TABLE +
-        " WHERE " + PhotoMap::ALBUM_ID + " = ?) AND " + MediaColumn::MEDIA_DATE_TRASHED + " = 0 AND " +
-        MediaColumn::MEDIA_HIDDEN + " = ? AND " + MediaColumn::MEDIA_TIME_PENDING + " = 0 AND " +
-        PhotoColumn::PHOTO_IS_TEMP + " = 0 AND " + PhotoColumn::PHOTO_BURST_COVER_LEVEL + " = " +
-        to_string(static_cast<int32_t>(BurstCoverLevelType::COVER)) +
-        " AND " + PhotoColumn::PHOTO_IS_SHARED + " = 0";
 
     bool isUserAlbum = PhotoAlbum::IsUserAlbumSubtype(subtype);
     bool isSourceAlbum = PhotoAlbum::IsSourceAlbumSubtype(subtype);
@@ -659,8 +700,9 @@ void MediaLibraryRdbUtils::GetAlbumCountAndCoverPredicates(const UpdateAlbumData
     bool isShareAlbum = subtype == PhotoAlbumSubType::SHARE_GENERIC;
     if (isUpdateAlbum && isAnalysisAlbum &&
         subtype != PhotoAlbumSubType::PORTRAIT && subtype != PhotoAlbumSubType::SHOOTING_MODE) {
-        predicates.SetWhereClause(QUERY_ASSETS_FROM_ANALYSIS_ALBUM);
-        predicates.SetWhereArgs({ to_string(albumId), to_string(hiddenState) });
+        predicates.SetWhereClause(GetAnalysisPhotoCountClause(hiddenState) +
+            " AND Photos.file_id IN (SELECT map_asset FROM AnalysisPhotoMap WHERE map_album = ?)");
+        predicates.SetWhereArgs({ to_string(albumId) });
         return;
     }
 
@@ -748,7 +790,7 @@ static int32_t QueryAlbumHiddenCount(const shared_ptr<MediaLibraryRdbStore> rdbS
     UpdateAlbumData albumInfo;
     albumInfo.albumId = albumId;
     albumInfo.albumSubtype = static_cast<int32_t>(subtype);
-    // hidden_count 不需要 photo_visibility 过滤（与 count 规则一致，包含封禁图片）
+    // hidden_count 需要 photo_visibility 过滤（与 count 规则一致，不包含封禁图片）
     MediaLibraryRdbUtils::GetAlbumCountAndCoverPredicates(albumInfo, predicates, true);
     auto fetchResult = QueryGoToFirst(rdbStore, predicates, columns);
     CHECK_AND_RETURN_RET(fetchResult != nullptr, E_HAS_DB_ERROR);
@@ -790,6 +832,7 @@ static bool IsManualCover(const shared_ptr<MediaLibraryRdbStore> rdbStore, int32
     vector<string> columns = {PhotoAlbumColumns::ALBUM_COVER_URI, PhotoAlbumColumns::COVER_URI_SOURCE };
     auto resultSet = rdbStore->Query(predicates, columns);
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_HAS_DB_ERROR, "failed to acquire result from visitor query.");
+    bool result = false;
     if (resultSet->GoToNextRow() == NativeRdb::E_OK) {
         int32_t coverUriSource = GetIntValFromColumn(resultSet, PhotoAlbumColumns::COVER_URI_SOURCE);
         if (coverUriSource == static_cast<int32_t>(CoverUriSource::MANUAL_CLOUD_COVER)) {
@@ -797,10 +840,11 @@ static bool IsManualCover(const shared_ptr<MediaLibraryRdbStore> rdbStore, int32
             MEDIA_INFO_LOG("IsManualCover: albumId:%{public}d, coverUri:%{public}s",
                 albumId,
                 MediaFileUtils::DesensitizeUri(uri).c_str());
-            return true;
+            result = true;
         }
     }
-    return false;
+    resultSet->Close();
+    return result;
 }
 
 static int32_t SetAlbumCoverUri(const shared_ptr<MediaLibraryRdbStore> rdbStore,
@@ -1047,8 +1091,11 @@ int32_t MediaLibraryRdbUtils::IsNeedRefreshByCheckTable(const shared_ptr<MediaLi
 
     int32_t count = 0;
     int32_t ret = resultSet->GetRowCount(count);
-    CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, E_HAS_DB_ERROR,
-        "GetRowCount failed ret:%{public}d", ret);
+    if (ret != NativeRdb::E_OK) {
+        resultSet->Close();
+        MEDIA_ERR_LOG("GetRowCount failed ret:%{public}d", ret);
+        return E_HAS_DB_ERROR;
+    }
     if (count == 0) {
         MEDIA_DEBUG_LOG("count is zero, should not refresh");
         signal = false;
@@ -1056,6 +1103,7 @@ int32_t MediaLibraryRdbUtils::IsNeedRefreshByCheckTable(const shared_ptr<MediaLi
         MEDIA_DEBUG_LOG("count is %{public}d, should refresh", count);
         signal = true;
     }
+    resultSet->Close();
     return E_SUCCESS;
 }
 
@@ -1080,13 +1128,7 @@ static void GetPortraitAlbumCountPredicates(const string &albumId, RdbPredicates
     string anaAlbumId = ANALYSIS_ALBUM_TABLE + "." + ALBUM_ID;
     string anaPhotoMapAlbum = ANALYSIS_PHOTO_MAP_TABLE + "." + MAP_ALBUM;
     string anaPhotoMapAsset = ANALYSIS_PHOTO_MAP_TABLE + "." + MAP_ASSET;
-    string photosDateTrashed = PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_DATE_TRASHED;
     string photosFileId = PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_ID;
-    string photosHidden = PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_HIDDEN;
-    string photosTimePending = PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_TIME_PENDING;
-    string photosIsTemp = PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::PHOTO_IS_TEMP;
-    string photoIsCover = PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::PHOTO_BURST_COVER_LEVEL;
-    string photosIsShared = PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::PHOTO_IS_SHARED;
 
     string clause = anaPhotoMapAsset + " = " + photosFileId;
     predicates.InnerJoin(ANALYSIS_PHOTO_MAP_TABLE)->On({ clause });
@@ -1096,97 +1138,67 @@ static void GetPortraitAlbumCountPredicates(const string &albumId, RdbPredicates
     clause = "( AnalysisAlbum.album_id IN (SELECT album_id FROM AnalysisAlbum where "
         + anaAlbumGroupTag + " IN ( SELECT "+ GROUP_TAG + " FROM " + ANALYSIS_ALBUM_TABLE +
         " WHERE " + ALBUM_ID + " = " + albumId + " )))";
-    predicates.SetWhereClause(clause + " AND ");
-    predicates.BeginWrap();
-    predicates.EqualTo(photosDateTrashed, to_string(0));
-    predicates.EqualTo(photosHidden, to_string(0));
-    predicates.EqualTo(photosTimePending, to_string(0));
-    predicates.EqualTo(photosIsTemp, to_string(0));
-    predicates.EqualTo(photoIsCover, to_string(static_cast<int32_t>(BurstCoverLevelType::COVER)));
-    predicates.EqualTo(photosIsShared, to_string(0));
-    predicates.EndWrap();
+    predicates.SetWhereClause(clause + " AND " + MediaLibraryRdbUtils::GetAnalysisPhotoCountClause());
     predicates.Distinct();
 }
 
-static void GetGroupPhotoAlbumCountPredicates(const string &albumId, RdbPredicates &predicates)
+static void SetAnalysisCoverPredicates(const string &albumId, const string &fileId, PhotoAlbumSubType albumSubtype,
+    RdbPredicates &predicates)
 {
-    GetPortraitAlbumCountPredicates(albumId, predicates);
+    const bool grouped = albumSubtype == PhotoAlbumSubType::PORTRAIT ||
+        albumSubtype == PhotoAlbumSubType::GROUP_PHOTO;
+    predicates.InnerJoin(ANALYSIS_PHOTO_MAP_TABLE)->On({ "AnalysisPhotoMap.map_asset = Photos.file_id" });
+    predicates.InnerJoin(ANALYSIS_ALBUM_TABLE)->On({ "AnalysisAlbum.album_id = AnalysisPhotoMap.map_album" });
+
+    const string membership = grouped ?
+        "AnalysisAlbum.group_tag = (SELECT group_tag FROM AnalysisAlbum WHERE album_id = ?)" :
+        "Photo.file_id IN (SELECT map_asset FROM AnalysisPhotoMap WHERE map_album = ?)";
+    predicates.SetWhereClause("Photo.file_id = ? AND " + MediaLibraryRdbUtils::GetAnalysisPhotoCountClause() +
+        " AND " + membership);
+    predicates.SetWhereArgs({ fileId, albumId });
 }
 
-static bool IsCoverValid(const shared_ptr<MediaLibraryRdbStore>& rdbStore, const string &albumId, const string &fileId)
+static bool IsCoverValid(const shared_ptr<MediaLibraryRdbStore>& rdbStore, const string &albumId, const string &fileId,
+    PhotoAlbumSubType albumSubtype, bool *complete = nullptr)
 {
-    if (fileId.empty()) {
-        MEDIA_DEBUG_LOG("Invalid cover: empty file_id");
+    CHECK_AND_RETURN_RET_DEBUG_LOG(!fileId.empty(), false, "Invalid cover: empty file_id");
+    //Shooting-mode membership is based on photo attributes.
+    if (albumSubtype == PhotoAlbumSubType::SHOOTING_MODE) {
+        CHECK_AND_EXECUTE(complete == nullptr, *complete = false);
         return false;
     }
     RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
 
-    string anaPhotoMapAsset = ANALYSIS_PHOTO_MAP_TABLE + "." + MAP_ASSET;
-    string photosFileId = PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::MEDIA_ID;
-    string clause = anaPhotoMapAsset + " = " + photosFileId;
-    predicates.InnerJoin(ANALYSIS_PHOTO_MAP_TABLE)->On({ clause });
+    SetAnalysisCoverPredicates(albumId, fileId, albumSubtype, predicates);
 
-    string anaAlbumId = ANALYSIS_ALBUM_TABLE + "." + ALBUM_ID;
-    string anaPhotoMapAlbum = ANALYSIS_PHOTO_MAP_TABLE + "." + MAP_ALBUM;
-    clause = anaAlbumId + " = " + anaPhotoMapAlbum;
-    predicates.InnerJoin(ANALYSIS_ALBUM_TABLE)->On({ clause });
-
-    string photoSyncStatus = PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::PHOTO_SYNC_STATUS;
-    string photoCleanFlag = PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::PHOTO_CLEAN_FLAG;
-    string photosDateTrashed = PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_DATE_TRASHED;
-    string photosHidden = PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_HIDDEN;
-    string photosTimePending = PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_TIME_PENDING;
-    string photosIsTemp = PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::PHOTO_IS_TEMP;
-    string photoIsCover = PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::PHOTO_BURST_COVER_LEVEL;
-
-    string whereClause = "group_tag = (SELECT group_tag FROM AnalysisAlbum WHERE album_id = " + albumId + ") AND " +
-        photosFileId + " = " + fileId + " AND " +
-        photoSyncStatus + " = " + to_string(static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE)) + " AND " +
-        photoCleanFlag + " = " + to_string(static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN)) + " AND " +
-        photosDateTrashed + " = " + to_string(0) + " AND " + photosHidden + " = " + to_string(0) + " AND " +
-        photosTimePending + " = " + to_string(0) + " AND " + photosIsTemp + " = " + to_string(0) + " AND " +
-        photoIsCover + " = " + to_string(static_cast<int32_t>(BurstCoverLevelType::COVER));
-
-    predicates.SetWhereClause(whereClause);
     predicates.Limit(1);
     vector<string> columns;
     auto resultSet = rdbStore->Query(predicates, columns);
+    CHECK_AND_EXECUTE(complete == nullptr, *complete = resultSet != nullptr);
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, false,
         "Can not query Photos, albumId: %{public}s, fileId: %{public}s", albumId.c_str(), fileId.c_str());
     int32_t count = 0;
     int32_t ret = resultSet->GetRowCount(count);
-    CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, false,
-        "GetRowCount failed, albumId: %{public}s, fileId: %{public}s, ret:%{public}d", albumId.c_str(),
-        fileId.c_str(), ret);
-    if (count == 0) {
-        MEDIA_WARN_LOG("Invalid cover: albumId: %{public}s, fileId: %{public}s not exist", albumId.c_str(),
-            fileId.c_str());
+    CHECK_AND_EXECUTE(complete == nullptr, *complete = ret == NativeRdb::E_OK && count >= 0);
+    if (ret != NativeRdb::E_OK) {
+        resultSet->Close();
+        MEDIA_ERR_LOG("GetRowCount failed, albumId: %{public}s, fileId: %{public}s, ret:%{public}d",
+            albumId.c_str(), fileId.c_str(), ret);
         return false;
     }
-    return true;
+
+    bool result = true;
+    if (count == 0) {
+        MEDIA_WARN_LOG("Invalid cover: albumId: %{public}s, fileId: %{public}s not exist",
+            albumId.c_str(), fileId.c_str());
+        result = false;
+    }
+    resultSet->Close();
+    return result;
 }
 
-static inline bool ShouldUpdatePortraitAlbumCover(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
-    const string &albumId, const string &fileId, const uint8_t isCoverSatisfied)
+void MediaLibraryRdbUtils::GetPortraitAlbumCoverPredicates(const string &albumId, RdbPredicates &predicates)
 {
-    return isCoverSatisfied == static_cast<uint8_t>(CoverSatisfiedType::NO_SETTING) ||
-        !IsCoverValid(rdbStore, albumId, fileId);
-}
-
-static inline bool ShouldUpdateGroupPhotoAlbumCover(const shared_ptr<MediaLibraryRdbStore> rdbStore,
-    const string &albumId, const string &fileId, const uint8_t isCoverSatisfied)
-{
-    return isCoverSatisfied == static_cast<uint8_t>(CoverSatisfiedType::NO_SETTING) ||
-        !IsCoverValid(rdbStore, albumId, fileId);
-}
-
-shared_ptr<ResultSet> MediaLibraryRdbUtils::QueryPortraitAlbumCover(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
-    const string &albumId)
-{
-    MediaLibraryTracer tracer;
-    tracer.Start("QueryPortraitCover");
-    RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
-
     // INNER JOIN AnalysisPhotoMap ON AnalysisPhotoMap.map_asset = Photos.file_id
     string anaPhotoMapAsset = ANALYSIS_PHOTO_MAP_TABLE + "." + MAP_ASSET;
     string photosFileId = PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_ID;
@@ -1204,14 +1216,7 @@ shared_ptr<ResultSet> MediaLibraryRdbUtils::QueryPortraitAlbumCover(const shared
     clause = anaImageFaceFileId + "=" + photosFileId;
     predicates.InnerJoin(VISION_IMAGE_FACE_TABLE)->On({ clause });
 
-    clause = "Photos.sync_status = 0 "
-        "AND Photos.clean_flag = 0 "
-        "AND Photos.date_trashed = 0 "
-        "AND Photos.hidden = 0 "
-        "AND Photos.time_pending = 0 "
-        "AND Photos.is_temp = 0 "
-        "AND Photos.burst_cover_level = 1 "
-        "AND Photos.is_shared = 0 ";
+    clause = GetAnalysisPhotoCountClause() + " ";
     clause += "AND AnalysisAlbum.album_id IN (SELECT album_id FROM AnalysisAlbum where AnalysisAlbum.group_tag "
         "IN (SELECT group_tag FROM AnalysisAlbum WHERE album_id = " + albumId + " LIMIT 1))";
     predicates.SetWhereClause(clause);
@@ -1223,23 +1228,32 @@ shared_ptr<ResultSet> MediaLibraryRdbUtils::QueryPortraitAlbumCover(const shared
     predicates.OrderByAsc("CASE WHEN tab_analysis_image_face.total_faces = 1 THEN 0 ELSE 1 END");
     predicates.OrderByDesc(PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_DATE_ADDED);
     predicates.Limit(1);
+}
+
+static shared_ptr<ResultSet> QueryPortraitCoverRows(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
+    const string &albumId, bool moveToFirst)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("QueryPortraitCover");
+    RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    MediaLibraryRdbUtils::GetPortraitAlbumCoverPredicates(albumId, predicates);
     const string columnFileId = PhotoColumn::PHOTOS_TABLE + "." + PhotoColumn::MEDIA_ID;
     const string columnDisplayName = PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_NAME;
     const string columnData = PhotoColumn::PHOTOS_TABLE + "." + MediaColumn::MEDIA_FILE_PATH;
     const vector<string> columns = { columnFileId, columnDisplayName, columnData };
 
     auto resultSet = rdbStore->QueryByStepWithoutCount(predicates, columns, true);
-    string sql = RdbSqlUtils::BuildQueryString(predicates, columns);
     CHECK_AND_RETURN_RET(resultSet != nullptr, nullptr);
+    CHECK_AND_RETURN_RET(moveToFirst, resultSet);
     int32_t err = resultSet->GoToFirstRow();
     MediaLibraryRestore::GetInstance().CheckRestore(err);
     return resultSet;
 }
 
-static shared_ptr<ResultSet> QueryGroupPhotoAlbumCover(const shared_ptr<MediaLibraryRdbStore> rdbStore,
+shared_ptr<ResultSet> MediaLibraryRdbUtils::QueryPortraitAlbumCover(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
     const string &albumId)
 {
-    return MediaLibraryRdbUtils::QueryPortraitAlbumCover(rdbStore, albumId);
+    return QueryPortraitCoverRows(rdbStore, albumId, true);
 }
 
 static void SetPortraitValuesWithCache(shared_ptr<UpdateAlbumDataWithCache> portraitData,
@@ -1250,19 +1264,13 @@ static void SetPortraitValuesWithCache(shared_ptr<UpdateAlbumDataWithCache> port
                        data.albumId, data.albumCount, portraitData->albumCount);
         values.PutInt(PhotoAlbumColumns::ALBUM_COUNT, portraitData->albumCount);
     }
+    MediaLibraryRdbUtils::SetAnalysisDefaultCoverValues(data.albumSubtype, data.albumCoverUri,
+        portraitData->albumCoverUri, values);
     if (data.albumCoverUri != portraitData->albumCoverUri) {
-        values.PutInt(IS_COVER_SATISFIED, static_cast<uint8_t>(CoverSatisfiedType::DEFAULT_SETTING));
-        values.PutString(PhotoAlbumColumns::ALBUM_COVER_URI, portraitData->albumCoverUri);
         MEDIA_INFO_LOG("Update with cache: Portrait album %{public}d. oldCover: %{public}s, newCover: %{public}s",
                        data.albumId, MediaFileUtils::GetUriWithoutDisplayname(data.albumCoverUri).c_str(),
                        MediaFileUtils::GetUriWithoutDisplayname(portraitData->albumCoverUri).c_str());
     }
-}
-
-static void SetGroupPhotoValuesWithCache(shared_ptr<UpdateAlbumDataWithCache> portraitData,
-    const UpdateAlbumData &data, ValuesBucket &values)
-{
-    SetPortraitValuesWithCache(portraitData, data, values);
 }
 
 static void UpdatePortraitCache(const shared_ptr<MediaLibraryRdbStore> rdbStore, const ValuesBucket &values,
@@ -1300,64 +1308,68 @@ static void UpdateGroupPhotoCache(const shared_ptr<MediaLibraryRdbStore> rdbStor
     UpdatePortraitCache(rdbStore, values, data, portraitCacheMap);
 }
 
-static int32_t SetPortraitUpdateValues(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
-    const UpdateAlbumData &data, ValuesBucket &values)
+static int32_t SetPortraitCoverUpdateValues(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
+    const UpdateAlbumData &data, ValuesBucket &values, int32_t newCount, bool checkResult)
 {
-    const vector<string> countColumns = {
-        MEDIA_COLUMN_COUNT_DISTINCT_FILE_ID
-    };
-
-    string coverUri = data.albumCoverUri;
-    string coverId = GetPhotoId(coverUri);
-    uint8_t isCoverSatisfied = data.isCoverSatisfied;
-
-    RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
-    string albumId = to_string(data.albumId);
-    GetPortraitAlbumCountPredicates(albumId, predicates);
-    shared_ptr<ResultSet> countResult = QueryGoToFirst(rdbStore, predicates, countColumns);
-    CHECK_AND_RETURN_RET_LOG(countResult != nullptr, E_HAS_DB_ERROR, "Failed to query Portrait Album Count");
-
-    int32_t newCount = SetCount(countResult, data, values, false, PhotoAlbumSubType::PORTRAIT);
-    countResult->Close();
-    if (!ShouldUpdatePortraitAlbumCover(rdbStore, albumId, coverId, isCoverSatisfied)) {
+    const string albumId = to_string(data.albumId);
+    const string coverId = GetPhotoId(data.albumCoverUri);
+    bool complete = true;
+    const auto subtype = static_cast<PhotoAlbumSubType>(data.albumSubtype);
+    const bool updateCover = data.isCoverSatisfied == static_cast<uint8_t>(CoverSatisfiedType::NO_SETTING) ||
+        !IsCoverValid(rdbStore, albumId, coverId, subtype, checkResult ? &complete : nullptr);
+    CHECK_AND_RETURN_RET(complete, E_HAS_DB_ERROR);
+    if (!updateCover) {
         return E_SUCCESS;
     }
-    shared_ptr<ResultSet> coverResult = MediaLibraryRdbUtils::QueryPortraitAlbumCover(rdbStore, albumId);
+    shared_ptr<ResultSet> coverResult = checkResult ? QueryPortraitCoverRows(rdbStore, albumId, false) :
+        MediaLibraryRdbUtils::QueryPortraitAlbumCover(rdbStore, albumId);
     CHECK_AND_RETURN_RET_LOG(coverResult != nullptr, E_HAS_DB_ERROR,
         "Failed to query Portrait Album Cover");
-    SetPortraitCover(coverResult, data, values, newCount);
+    string checkedCover;
+    CHECK_AND_RETURN_RET(!checkResult || ReadCheckedCover(coverResult, checkedCover), E_HAS_DB_ERROR);
+    SetPortraitCover(coverResult, data, values, newCount, checkResult ? &checkedCover : nullptr);
     coverResult->Close();
     return E_SUCCESS;
 }
 
-static int32_t SetGroupPhotoUpdateValues(const shared_ptr<MediaLibraryRdbStore> rdbStore,
-    const UpdateAlbumData &data, ValuesBucket &values)
+static int32_t SetPortraitUpdateValues(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
+    const UpdateAlbumData &data, ValuesBucket &values, bool checkResult = false)
 {
     const vector<string> countColumns = {
         MEDIA_COLUMN_COUNT_DISTINCT_FILE_ID
     };
-
-    string coverUri = data.albumCoverUri;
-    string coverId = GetPhotoId(coverUri);
-    uint8_t isCoverSatisfied = data.isCoverSatisfied;
-
     RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
-    string albumId = to_string(data.albumId);
-    GetGroupPhotoAlbumCountPredicates(albumId, predicates);
-    shared_ptr<ResultSet> countResult = QueryGoToFirst(rdbStore, predicates, countColumns);
-    CHECK_AND_RETURN_RET_LOG(countResult != nullptr, E_HAS_DB_ERROR, "Failed to query GroupPhoto Album Count");
+    const string albumId = to_string(data.albumId);
+    GetPortraitAlbumCountPredicates(albumId, predicates);
+    shared_ptr<ResultSet> countResult = QueryGoToFirst(rdbStore, predicates, countColumns, checkResult);
+    CHECK_AND_RETURN_RET_LOG(countResult != nullptr, E_HAS_DB_ERROR, "Failed to query Portrait Album Count");
 
-    int32_t newCount = SetCount(countResult, data, values, false, PhotoAlbumSubType::PORTRAIT);
+    int32_t newCount = SetCount(countResult, data, values, false, checkResult);
     countResult->Close();
-    if (!ShouldUpdateGroupPhotoAlbumCover(rdbStore, albumId, coverId, isCoverSatisfied)) {
+    CHECK_AND_RETURN_RET(!checkResult || newCount >= 0, E_HAS_DB_ERROR);
+    return SetPortraitCoverUpdateValues(rdbStore, data, values, newCount, checkResult);
+}
+
+static int32_t SetGroupPhotoValuesWithCache(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
+    const shared_ptr<UpdateAlbumDataWithCache> &groupData, const UpdateAlbumData &data, ValuesBucket &values,
+    bool checkResult)
+{
+    const bool manualCover = data.isCoverSatisfied == static_cast<uint8_t>(CoverSatisfiedType::USER_SETTING) ||
+        data.isCoverSatisfied == static_cast<uint8_t>(CoverSatisfiedType::USER_SETTING_EDITE);
+    if (!manualCover || data.albumCoverUri == groupData->albumCoverUri) {
+        SetPortraitValuesWithCache(groupData, data, values);
         return E_SUCCESS;
     }
-    shared_ptr<ResultSet> coverResult = QueryGroupPhotoAlbumCover(rdbStore, albumId);
-    CHECK_AND_RETURN_RET_LOG(coverResult != nullptr, E_HAS_DB_ERROR,
-        "Failed to query GroupPhoto Album Cover");
-    SetGroupPhotoCover(coverResult, data, values, newCount);
-    coverResult->Close();
-    return E_SUCCESS;
+
+    const int32_t cachedCount = groupData->albumCount;
+    // Legacy count reads can return zero on error. Only reuse a zero verified by a checked read.
+    if (cachedCount < 0 || (cachedCount == 0 && !checkResult)) {
+        return SetPortraitUpdateValues(rdbStore, data, values, true);
+    }
+    if (cachedCount != data.albumCount) {
+        values.PutInt(PhotoAlbumColumns::ALBUM_COUNT, cachedCount);
+    }
+    return SetPortraitCoverUpdateValues(rdbStore, data, values, cachedCount, true);
 }
 
 static void RefreshHighlightAlbum(int32_t albumId)
@@ -1405,6 +1417,7 @@ static bool IsInSystemAlbum(std::shared_ptr<MediaLibraryRdbStore> &rdbStore,
     } else {
         MEDIA_ERR_LOG("resultSet GoToNextRow failed");
     }
+    resultSet->Close();
     return ret;
 }
 
@@ -1498,6 +1511,7 @@ static bool IsNeedSetCover(UpdateAlbumData &data, PhotoAlbumSubType subtype, con
             UpdateCoverUriSourceToDefault(data.albumId);
         }
         MEDIA_DEBUG_LOG("IsNeedSetCover: ownerAlbumId:%{public}d", ownerAlbumId);
+        resultSet->Close();
         return !isInAlbum;
     }
     auto isInAlbum = IsInSystemAlbum(rdbStore, predicates, subtype);
@@ -1606,8 +1620,23 @@ static void SetShareAlbumCover(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
     }
 }
 
+static bool SetNonSharedCover(const shared_ptr<ResultSet> &fileResult, UpdateAlbumData &data,
+    ValuesBucket &values, bool hiddenState, bool checkResult)
+{
+    const auto subtype = static_cast<PhotoAlbumSubType>(data.albumSubtype);
+    if (subtype == PhotoAlbumSubType::HIGHLIGHT || subtype == PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS ||
+        !IsNeedSetCover(data, subtype, hiddenState)) {
+        return true;
+    }
+    string checkedCover;
+    CHECK_AND_RETURN_RET(!checkResult || data.newTotalCount == 0 || ReadCheckedCover(fileResult, checkedCover, true),
+        false);
+    SetCover(fileResult, data, values, hiddenState, checkResult ? &checkedCover : nullptr);
+    return true;
+}
+
 static int32_t SetUpdateValues(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
-    UpdateAlbumData &data, ValuesBucket &values, const bool hiddenState)
+    UpdateAlbumData &data, ValuesBucket &values, const bool hiddenState, bool checkResult = false)
 {
     PhotoAlbumSubType subtype = static_cast<PhotoAlbumSubType>(data.albumSubtype);
     vector<string> columns = {
@@ -1618,26 +1647,24 @@ static int32_t SetUpdateValues(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
         PhotoColumn::MEDIA_DATE_TAKEN
     };
     bool isShareAlbum = (subtype == PhotoAlbumSubType::SHARE_GENERIC);
-    bool filterVisibility = false;  // count 查询不过滤 photo_visibility
+    bool filterVisibility = true;  // count 查询过滤 photo_visibility
 
     // 先查 count
     RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
     MediaLibraryRdbUtils::GetAlbumCountAndCoverPredicates(data, predicates, hiddenState, true, filterVisibility);
     MediaLibraryRdbUtils::DetermineQueryOrder(predicates, data, hiddenState, columns);
     predicates.Limit(1);
-    auto fileResult = QueryGoToFirst(rdbStore, predicates, columns);
+    auto fileResult = QueryGoToFirst(rdbStore, predicates, columns, checkResult);
     CHECK_AND_RETURN_RET_LOG(fileResult != nullptr, E_HAS_DB_ERROR, "Failed to query fileResult");
-    int32_t newCount = SetCount(fileResult, data, values, hiddenState, subtype);
+    int32_t newCount = SetCount(fileResult, data, values, hiddenState, checkResult);
+    CHECK_AND_RETURN_RET(!checkResult || newCount >= 0, E_HAS_DB_ERROR);
     data.newTotalCount = newCount;
 
     // 再查 cover（共享相册需要 photo_visibility=0）
-    if (subtype != PhotoAlbumSubType::HIGHLIGHT && subtype != PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS &&
-        IsNeedSetCover(data, subtype, hiddenState)) {
-        if (isShareAlbum) {
-            SetShareAlbumCover(rdbStore, data, values, hiddenState, columns);
-        } else {
-            SetCover(fileResult, data, values, hiddenState);
-        }
+    if (isShareAlbum && IsNeedSetCover(data, subtype, hiddenState)) {
+        SetShareAlbumCover(rdbStore, data, values, hiddenState, columns);
+    } else if (!isShareAlbum) {
+        CHECK_AND_RETURN_RET(SetNonSharedCover(fileResult, data, values, hiddenState, checkResult), E_HAS_DB_ERROR);
     }
     fileResult->Close();
     if (hiddenState == 0 && (subtype < PhotoAlbumSubType::ANALYSIS_START ||
@@ -1793,10 +1820,39 @@ static int32_t UpdateUserAlbumIfNeeded(const shared_ptr<MediaLibraryRdbStore> rd
     return E_SUCCESS;
 }
 
+// The values below are planned writes, not a transaction commit acknowledgement.
+static void LogAnalysisFullValues(const UpdateAlbumData &data, const ValuesBucket &values)
+{
+    ValueObject object;
+    int32_t count = data.albumCount;
+    string cover = data.albumCoverUri;
+    int32_t satisfied = data.isCoverSatisfied;
+    const bool countWrite = values.GetObject(PhotoAlbumColumns::ALBUM_COUNT, object);
+    if (countWrite) {
+        object.GetInt(count);
+    }
+    const bool coverWrite = values.GetObject(PhotoAlbumColumns::ALBUM_COVER_URI, object);
+    if (coverWrite) {
+        object.GetString(cover);
+    }
+    if (values.GetObject(IS_COVER_SATISFIED, object)) {
+        object.GetInt(satisfied);
+    }
+    MEDIA_DEBUG_LOG("AccAnalysisRef full_plan album=%{public}d subtype=%{public}d write=%{public}d "
+        "count_write=%{public}d old_count=%{public}d proposed_count=%{public}d cover_write=%{public}d "
+        "old_cover_id=%{public}s proposed_cover_id=%{public}s old_satisfied=%{public}d "
+        "proposed_satisfied=%{public}d",
+        data.albumId, data.albumSubtype, !values.IsEmpty(), countWrite, data.albumCount, count, coverWrite,
+        MediaLibraryDataManagerUtils::GetFileIdFromPhotoUri(data.albumCoverUri).c_str(),
+        MediaLibraryDataManagerUtils::GetFileIdFromPhotoUri(cover).c_str(),
+        static_cast<int32_t>(data.isCoverSatisfied), satisfied);
+}
+
 static int32_t UpdatePortraitAlbumIfNeeded(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
     const UpdateAlbumData &data, std::shared_ptr<TransactionOperations> trans,
-    map<int32_t, shared_ptr<UpdateAlbumDataWithCache>> &portraitCacheMap)
+    map<int32_t, shared_ptr<UpdateAlbumDataWithCache>> &portraitCacheMap, bool *countChanged = nullptr)
 {
+    const bool checkResult = countChanged != nullptr;
     MediaLibraryTracer tracer;
     tracer.Start("UpdatePortraitAlbumIfNeeded");
     CHECK_AND_RETURN_RET_LOG(trans != nullptr, E_HAS_DB_ERROR, "transactionOprn is null");
@@ -1809,7 +1865,7 @@ static int32_t UpdatePortraitAlbumIfNeeded(const shared_ptr<MediaLibraryRdbStore
     if (it != portraitCacheMap.end()) {
         SetPortraitValuesWithCache(it->second, data, values);
     } else {
-        int setRet = SetPortraitUpdateValues(rdbStore, data, values);
+        int setRet = SetPortraitUpdateValues(rdbStore, data, values, checkResult);
         if (setRet != E_SUCCESS) {
             MEDIA_ERR_LOG("Failed to set portrait album update values! album id: %{public}d, err: %{public}d", albumId,
                           setRet);
@@ -1827,13 +1883,19 @@ static int32_t UpdatePortraitAlbumIfNeeded(const shared_ptr<MediaLibraryRdbStore
     int updateRet = trans->Update(changedRows, values, predicates);
     CHECK_AND_RETURN_RET_LOG(updateRet == NativeRdb::E_OK, updateRet,
         "Failed to update album count and cover! album id: %{public}d, err: %{public}d", albumId, updateRet);
+    if (checkResult) {
+        CHECK_AND_RETURN_RET(changedRows == 1, E_HAS_DB_ERROR);
+        ValueObject count;
+        *countChanged = values.GetObject(PhotoAlbumColumns::ALBUM_COUNT, count);
+    }
     return E_SUCCESS;
 }
 
 static int32_t UpdateGroupPhotoAlbumIfNeed(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
     const UpdateAlbumData &data, std::shared_ptr<TransactionOperations> trans,
-    map<int32_t, shared_ptr<UpdateAlbumDataWithCache>> &pgroupPhotoCacheMap)
+    map<int32_t, shared_ptr<UpdateAlbumDataWithCache>> &pgroupPhotoCacheMap, bool *countChanged = nullptr)
 {
+    const bool checkResult = countChanged != nullptr;
     MediaLibraryTracer tracer;
     tracer.Start("UpdateGroupPhotoAlbumIfNeed");
     CHECK_AND_RETURN_RET_LOG(trans != nullptr, E_HAS_DB_ERROR, "transactionOprn is null");
@@ -1842,17 +1904,18 @@ static int32_t UpdateGroupPhotoAlbumIfNeed(const shared_ptr<MediaLibraryRdbStore
     ValuesBucket values;
     int32_t albumId = data.albumId;
     auto it = pgroupPhotoCacheMap.find(data.albumId);
+    int32_t setRet;
     if (it != pgroupPhotoCacheMap.end()) {
-        SetGroupPhotoValuesWithCache(it->second, data, values);
+        setRet = SetGroupPhotoValuesWithCache(rdbStore, it->second, data, values, checkResult);
     } else {
-        int setRet = SetGroupPhotoUpdateValues(rdbStore, data, values);
-        if (setRet != E_SUCCESS) {
-            MEDIA_ERR_LOG("Failed to set group Photo album update values! album id: %{public}d, err: %{public}d",
-                albumId, setRet);
-            return setRet;
+        setRet = SetPortraitUpdateValues(rdbStore, data, values, checkResult);
+        if (setRet == E_SUCCESS) {
+            UpdateGroupPhotoCache(rdbStore, values, data, pgroupPhotoCacheMap);
         }
-        UpdateGroupPhotoCache(rdbStore, values, data, pgroupPhotoCacheMap);
     }
+    CHECK_AND_RETURN_RET_LOG(setRet == E_SUCCESS, setRet,
+        "Failed to set group Photo album update values! album id: %{public}d, err: %{public}d", albumId, setRet);
+    LogAnalysisFullValues(data, values);
     if (values.IsEmpty()) {
         return E_SUCCESS;
     }
@@ -1863,16 +1926,23 @@ static int32_t UpdateGroupPhotoAlbumIfNeed(const shared_ptr<MediaLibraryRdbStore
     int updateRet = trans->Update(changedRows, values, predicates);
     CHECK_AND_RETURN_RET_LOG(updateRet == NativeRdb::E_OK, updateRet,
         "Failed to update album count and cover! album id: %{public}d, err: %{public}d", albumId, updateRet);
+    if (checkResult) {
+        CHECK_AND_RETURN_RET(changedRows == 1, E_HAS_DB_ERROR);
+        ValueObject count;
+        *countChanged = values.GetObject(PhotoAlbumColumns::ALBUM_COUNT, count);
+    }
     return E_SUCCESS;
 }
 
 static int32_t UpdateAnalysisAlbumIfNeeded(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
-    UpdateAlbumData &data, const bool hiddenState, std::shared_ptr<TransactionOperations> trans = nullptr)
+    UpdateAlbumData &data, const bool hiddenState, std::shared_ptr<TransactionOperations> trans = nullptr,
+    bool *countChanged = nullptr)
 {
+    const bool checkResult = countChanged != nullptr;
     MediaLibraryTracer tracer;
     tracer.Start("UpdateAnalysisAlbumIfNeeded");
     ValuesBucket values;
-    int err = SetUpdateValues(rdbStore, data, values, hiddenState);
+    int err = SetUpdateValues(rdbStore, data, values, hiddenState, checkResult);
     CHECK_AND_RETURN_RET_LOG(err >= 0, err,
         "Failed to set update values when updating albums, album id: %{public}d, hidden state: %{public}d",
         data.albumId, hiddenState ? 1 : 0);
@@ -1893,6 +1963,11 @@ static int32_t UpdateAnalysisAlbumIfNeeded(const shared_ptr<MediaLibraryRdbStore
         "Failed to update album count and cover! album id: %{public}d, hidden state: %{public}d",
         data.albumId, hiddenState ? 1 : 0);
     data.hasChanged = true;
+    if (checkResult) {
+        CHECK_AND_RETURN_RET(changedRows == 1, E_HAS_DB_ERROR);
+        ValueObject count;
+        *countChanged = values.GetObject(PhotoAlbumColumns::ALBUM_COUNT, count);
+    }
     return E_SUCCESS;
 }
 
@@ -1907,6 +1982,7 @@ static int32_t UpdateCommonAlbumIfNeeded(const std::shared_ptr<MediaLibraryRdbSt
     CHECK_AND_RETURN_RET_LOG(err >= 0, err,
         "Failed to set update values when updating albums, album id: %{public}d, hidden state: %{public}d",
         data.albumId, hiddenState ? 1 : 0);
+    LogAnalysisFullValues(data, values);
     if (values.IsEmpty()) {
         refreshRecord.ClearRecord();
         return E_SUCCESS;
@@ -1966,6 +2042,7 @@ static int32_t UpdateSysAlbumIfNeeded(const std::shared_ptr<MediaLibraryRdbStore
     CHECK_AND_RETURN_RET_LOG(err >= 0, err,
         "Failed to set update values when updating albums, album id: %{public}d, hidden state: %{public}d",
         data.albumId, hiddenState ? 1 : 0);
+    LogAnalysisFullValues(data, values);
     if (values.IsEmpty()) {
         refreshRecord.RefreshAlbumEnd();
         return E_SUCCESS;
@@ -2063,6 +2140,7 @@ static bool CopyAssetIfNeed(int32_t fileId, int32_t albumId,
             updateIds.push_back(newAssetId);
         }
     }
+    resultSet->Close();
     return needCopy;
 }
 
@@ -2252,6 +2330,7 @@ static int32_t QueryShootingModeAlbumId(const shared_ptr<MediaLibraryRdbStore>& 
             }
         }
     }
+    resultSet->Close();
     return E_OK;
 }
 
@@ -2269,6 +2348,7 @@ int32_t MediaLibraryRdbUtils::QueryAnalysisAlbumIdOfAssets(const vector<string>&
     while (resultSet->GoToNextRow() == E_OK) {
         albumIds.insert(to_string(GetIntValFromColumn(resultSet, 0)));
     }
+    resultSet->Close();
 
     CHECK_AND_RETURN_RET_LOG(QueryShootingModeAlbumId(rdbStore, assetIds, albumIds) == E_OK, E_FAIL,
         "Failed to query shooting mode album id");
@@ -2309,6 +2389,7 @@ int32_t MediaLibraryRdbUtils::QueryAnalysisAlbumMapByAssets(const vector<std::st
         albumSet.insert(albumId);
         allAlbumIds.insert(albumId);
     }
+    resultSet->Close();
 
     MEDIA_INFO_LOG("QueryAnalysisAlbumMapByAssets done. total files: %{public}zu, total albums: %{public}zu",
         fileToAlbums.size(), allAlbumIds.size());
@@ -2440,8 +2521,8 @@ void MediaLibraryRdbUtils::UpdateAnalysisAlbumByUri(const shared_ptr<MediaLibrar
     }
 }
 
-int32_t MediaLibraryRdbUtils::GetAlbumIdsForPortrait(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
-    vector<string> &portraitAlbumIds)
+static int32_t QueryAlbumIdsForPortrait(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
+    vector<string> &portraitAlbumIds, bool checkResult)
 {
     std::stringstream labelIds;
     unordered_set<string> resultAlbumIds;
@@ -2461,15 +2542,26 @@ int32_t MediaLibraryRdbUtils::GetAlbumIdsForPortrait(const shared_ptr<MediaLibra
     };
     auto resultSet = rdbStore->Query(predicates, columns);
     CHECK_AND_RETURN_RET(resultSet != nullptr, E_HAS_DB_ERROR);
-    while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
-        string albumId = to_string(GetIntValFromColumn(resultSet, ALBUM_ID));
-        if (resultAlbumIds.find(albumId) == resultAlbumIds.end()) {
-            resultAlbumIds.insert(albumId);
-            portraitAlbumIds.push_back(albumId);
+    vector<string> expanded;
+    const bool complete = ResultSetUtils::ReadRows(resultSet, [&](const auto &row) {
+        int32_t id = 0;
+        CHECK_AND_RETURN_RET(!checkResult ||
+            (ResultSetUtils::TryGetValue(PhotoAlbumColumns::ALBUM_ID, row, id) && id > 0), false);
+        string albumId = to_string(checkResult ? id : GetIntValFromColumn(row, ALBUM_ID));
+        if (resultAlbumIds.insert(albumId).second) {
+            expanded.push_back(albumId);
         }
-    }
-    resultSet->Close();
+        return true;
+    }, checkResult);
+    CHECK_AND_RETURN_RET(complete, E_HAS_DB_ERROR);
+    portraitAlbumIds.insert(portraitAlbumIds.end(), expanded.begin(), expanded.end());
     return E_OK;
+}
+
+int32_t MediaLibraryRdbUtils::GetAlbumIdsForPortrait(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
+    vector<string> &portraitAlbumIds)
+{
+    return QueryAlbumIdsForPortrait(rdbStore, portraitAlbumIds, false);
 }
 
 int32_t MediaLibraryRdbUtils::GetAlbumSubtypeArgument(const RdbPredicates &predicates)
@@ -2493,19 +2585,36 @@ int32_t MediaLibraryRdbUtils::GetAlbumSubtypeArgument(const RdbPredicates &predi
     return std::stoi(subtype);
 }
 
-static void GetUpdateAlbumDataInfo(shared_ptr<ResultSet> albumResult, std::vector<UpdateAlbumData> &datas)
+static bool GetUpdateAlbumDataInfo(shared_ptr<ResultSet> albumRows, std::vector<UpdateAlbumData> &datas,
+    bool checkResult)
 {
-    CHECK_AND_RETURN_LOG(albumResult != nullptr, "albumResult is nullptr");
-    while (albumResult->GoToNextRow() == E_OK) {
+    return ResultSetUtils::ReadRows(albumRows, [&](const auto &albumResult) {
         UpdateAlbumData data;
-        data.albumId = GetAlbumId(albumResult);
-        data.albumSubtype = static_cast<PhotoAlbumSubType>(GetAlbumSubType(albumResult));
-        data.albumCoverUri = GetAlbumCover(albumResult, PhotoAlbumColumns::ALBUM_COVER_URI);
-        data.albumCount = GetAlbumCount(albumResult, PhotoAlbumColumns::ALBUM_COUNT);
-        data.isCoverSatisfied = GetIsCoverSatisfied(albumResult);
-        data.albumName = GetStringVal(PhotoAlbumColumns::ALBUM_NAME, albumResult);
+        if (!checkResult) {
+            data.albumId = GetAlbumId(albumResult);
+            data.albumSubtype = static_cast<PhotoAlbumSubType>(GetAlbumSubType(albumResult));
+            data.albumCoverUri = GetAlbumCover(albumResult, PhotoAlbumColumns::ALBUM_COVER_URI);
+            data.albumCount = GetAlbumCount(albumResult, PhotoAlbumColumns::ALBUM_COUNT);
+            data.isCoverSatisfied = GetIsCoverSatisfied(albumResult);
+            data.albumName = GetStringVal(PhotoAlbumColumns::ALBUM_NAME, albumResult);
+            datas.push_back(data);
+            return true;
+        }
+        int32_t subtype = 0;
+        int32_t satisfied = 0;
+        CHECK_AND_RETURN_RET(ResultSetUtils::TryGetValue(PhotoAlbumColumns::ALBUM_ID, albumResult, data.albumId) &&
+            data.albumId > 0 &&
+            ResultSetUtils::TryGetValue(PhotoAlbumColumns::ALBUM_SUBTYPE, albumResult, subtype) &&
+            ResultSetUtils::TryGetValue(PhotoAlbumColumns::ALBUM_COVER_URI, albumResult, data.albumCoverUri) &&
+            ResultSetUtils::TryGetValue(PhotoAlbumColumns::ALBUM_COUNT, albumResult, data.albumCount) &&
+            ResultSetUtils::TryGetValue(IS_COVER_SATISFIED, albumResult, satisfied) && satisfied >= 0 &&
+            satisfied <= UINT8_MAX &&
+            ResultSetUtils::TryGetValue(PhotoAlbumColumns::ALBUM_NAME, albumResult, data.albumName), false);
+        data.albumSubtype = static_cast<PhotoAlbumSubType>(subtype);
+        data.isCoverSatisfied = static_cast<uint8_t>(satisfied);
         datas.push_back(data);
-    }
+        return true;
+    }, checkResult);
 }
 
 void PrintHighlightAlbumInfo(const PhotoAlbumSubType &subtype, const int32_t &albumId)
@@ -2515,52 +2624,128 @@ void PrintHighlightAlbumInfo(const PhotoAlbumSubType &subtype, const int32_t &al
     }
 }
 
-void MediaLibraryRdbUtils::UpdateAnalysisAlbumInternal(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
-    const vector<string> &anaAlbumAlbumIds)
+static int32_t QueryAnalysisAlbumUpdateData(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
+    const vector<string> &albumIds, bool checkResult, vector<UpdateAlbumData> &datas)
 {
-    MediaLibraryTracer tracer;
-    tracer.Start("UpdateAnalysisAlbumInternal");
-    vector<string> columns = {
+    const vector<string> columns = {
         PhotoAlbumColumns::ALBUM_ID, PhotoAlbumColumns::ALBUM_SUBTYPE,
         PhotoAlbumColumns::ALBUM_COVER_URI, PhotoAlbumColumns::ALBUM_COUNT,
         IS_COVER_SATISFIED, PhotoAlbumColumns::ALBUM_NAME };
-    vector<string> tempAlbumId = anaAlbumAlbumIds;
-    if (tempAlbumId.size() > 0) {
-        GetAlbumIdsForPortrait(rdbStore, tempAlbumId);
+    vector<string> expandedIds = albumIds;
+    if (!expandedIds.empty()) {
+        const int32_t ret = QueryAlbumIdsForPortrait(rdbStore, expandedIds, checkResult);
+        CHECK_AND_RETURN_RET(!checkResult || ret == E_OK, E_HAS_DB_ERROR);
     }
-    auto albumResult = GetAnalysisAlbum(rdbStore, tempAlbumId, columns);
-    CHECK_AND_RETURN_LOG(albumResult != nullptr, "Failed to get Analysis Album");
-    std::vector<UpdateAlbumData> datas;
-    GetUpdateAlbumDataInfo(albumResult, datas);
-    albumResult->Close();
+    constexpr size_t RESULT_QUERY_BATCH_SIZE = 400;
+    // An empty ID list still queries the default album range once.
+    const size_t querySize = std::max<size_t>(expandedIds.size(), 1);
+    const size_t batchSize = checkResult ? RESULT_QUERY_BATCH_SIZE : querySize;
+    for (size_t offset = 0; offset < querySize; offset += batchSize) {
+        const size_t end = std::min(offset + batchSize, expandedIds.size());
+        const vector<string> batch(expandedIds.begin() + offset, expandedIds.begin() + end);
+        auto albumResult = GetAnalysisAlbum(rdbStore, batch, columns);
+        CHECK_AND_RETURN_RET_LOG(albumResult != nullptr, E_HAS_DB_ERROR, "Failed to get Analysis Album");
+        CHECK_AND_RETURN_RET_LOG(GetUpdateAlbumDataInfo(albumResult, datas, checkResult), E_HAS_DB_ERROR,
+            "Incomplete analysis album query");
+    }
+    return E_OK;
+}
 
-    // For each row
-    int32_t err = NativeRdb::E_OK;
+static int32_t UpdateAnalysisAlbumRows(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
+    const vector<UpdateAlbumData> &datas, bool checkResult, unordered_set<int32_t> *changedAlbumIds)
+{
+    int32_t err = E_OK;
+    int32_t result = E_OK;
     map<int32_t, shared_ptr<UpdateAlbumDataWithCache>> portraitCacheMap;
     map<int32_t, shared_ptr<UpdateAlbumDataWithCache>> groupPhotoCacheMap;
     for (auto data : datas) {
-        int64_t start = MediaFileUtils::UTCTimeMilliSeconds();
-        std::shared_ptr<TransactionOperations> trans = make_shared<TransactionOperations>(__func__);
+        MEDIA_DEBUG_LOG("AccAnalysisRef full_begin album=%{public}d subtype=%{public}d checked=%{public}d "
+            "old_count=%{public}d", data.albumId, data.albumSubtype, checkResult, data.albumCount);
+        const int64_t start = MediaFileUtils::UTCTimeMilliSeconds();
+        auto trans = make_shared<TransactionOperations>("UpdateAnalysisAlbumInternal");
+        bool countChanged = false;
         std::function<int(void)> func = [&]()->int {
-            auto subtype = static_cast<PhotoAlbumSubType>(data.albumSubtype);
+            countChanged = false;
+            int32_t updateRet;
+            const auto subtype = static_cast<PhotoAlbumSubType>(data.albumSubtype);
             if (subtype == PhotoAlbumSubType::PORTRAIT) {
-                UpdatePortraitAlbumIfNeeded(rdbStore, data, trans, portraitCacheMap);
+                updateRet = UpdatePortraitAlbumIfNeeded(rdbStore, data, trans, portraitCacheMap,
+                    checkResult ? &countChanged : nullptr);
             } else if (subtype == PhotoAlbumSubType::GROUP_PHOTO) {
-                UpdateGroupPhotoAlbumIfNeed(rdbStore, data, trans, groupPhotoCacheMap);
+                updateRet = UpdateGroupPhotoAlbumIfNeed(rdbStore, data, trans, groupPhotoCacheMap,
+                    checkResult ? &countChanged : nullptr);
             } else {
                 PrintHighlightAlbumInfo(subtype, data.albumId);
-                UpdateAnalysisAlbumIfNeeded(rdbStore, data, false, trans);
+                updateRet = UpdateAnalysisAlbumIfNeeded(rdbStore, data, false, trans,
+                    checkResult ? &countChanged : nullptr);
             }
-            return err;
+            MEDIA_DEBUG_LOG("AccAnalysisRef full_attempt album=%{public}d update_ret=%{public}d",
+                data.albumId, updateRet);
+            // Preserve the legacy callback result for the original full-refresh entry.
+            return checkResult ? updateRet : err;
         };
         err = trans->RetryTrans(func);
+        MEDIA_DEBUG_LOG("AccAnalysisRef full_result album=%{public}d subtype=%{public}d "
+            "checked=%{public}d transaction_ret=%{public}d count_changed=%{public}d",
+            data.albumId, data.albumSubtype, checkResult, err, countChanged);
+        if (err == E_OK && countChanged && changedAlbumIds != nullptr) {
+            changedAlbumIds->insert(data.albumId);
+        }
+        CHECK_AND_EXECUTE(err == E_OK, result = err);
         CHECK_AND_PRINT_LOG(err == E_OK, "UpdateAnalysisAlbumInternal: tans finish fail!, ret:%{public}d", err);
-        int32_t costTime = static_cast<int32_t>(MediaFileUtils::UTCTimeMilliSeconds() - start);
+        const int32_t costTime = static_cast<int32_t>(MediaFileUtils::UTCTimeMilliSeconds() - start);
         if (costTime > UPDATE_ALBUM_TIME_OUT) {
             MEDIA_INFO_LOG("udpate analysis album: %{public}d cost %{public}d", data.albumId, costTime);
         }
     }
-    portraitCacheMap.clear();
+    return result;
+}
+
+static int32_t RefreshAnalysisAlbums(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
+    const vector<string> &albumIds, bool checkResult, unordered_set<int32_t> *changedAlbumIds = nullptr)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("UpdateAnalysisAlbumInternal");
+    MEDIA_DEBUG_LOG("AccAnalysisRef full_request all=%{public}d requested=%{public}zu checked=%{public}d",
+        albumIds.empty(), albumIds.size(), checkResult);
+    vector<UpdateAlbumData> datas;
+    CHECK_AND_RETURN_RET(QueryAnalysisAlbumUpdateData(rdbStore, albumIds, checkResult, datas) == E_OK,
+        E_HAS_DB_ERROR);
+    return UpdateAnalysisAlbumRows(rdbStore, datas, checkResult, changedAlbumIds);
+}
+
+void MediaLibraryRdbUtils::UpdateAnalysisAlbumInternal(const shared_ptr<MediaLibraryRdbStore>& rdbStore,
+    const vector<string> &anaAlbumAlbumIds)
+{
+    RefreshAnalysisAlbums(rdbStore, anaAlbumAlbumIds, false);
+}
+
+int32_t MediaLibraryRdbUtils::UpdateAnalysisAlbumInternalWithResult(
+    const shared_ptr<MediaLibraryRdbStore>& rdbStore, const vector<string> &anaAlbumAlbumIds,
+    unordered_set<int32_t> *changedAlbumIds)
+{
+    return RefreshAnalysisAlbums(rdbStore, anaAlbumAlbumIds, true, changedAlbumIds);
+}
+
+void MediaLibraryRdbUtils::QueryShootingModeAlbumIds(shared_ptr<MediaLibraryRdbStore>& rdbStore)
+{
+    if (rdbStore == nullptr) {
+        MEDIA_ERR_LOG("Failed to get rdbstore, try again!");
+        rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+        CHECK_AND_RETURN_LOG(rdbStore != nullptr,
+            "Fatal error! Failed to get rdbstore, QueryShootingModeAlbumIds aborted!!");
+    }
+    vector<string> albumIds;
+    const string querySql = "SELECT " + ALBUM_ID + " FROM " + ANALYSIS_ALBUM_TABLE +
+        " WHERE " + ALBUM_SUBTYPE + " = " + to_string(static_cast<int32_t>(PhotoAlbumSubType::SHOOTING_MODE));
+    auto resultSet = rdbStore->QuerySql(querySql);
+    CHECK_AND_RETURN_LOG(resultSet != nullptr, "Failed to query shooting mode albums");
+    while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
+        albumIds.push_back(to_string(GetInt32Val(ALBUM_ID, resultSet)));
+    }
+    resultSet->Close();
+    MEDIA_INFO_LOG("QueryShootingModeAlbumIds: %{public}zu albums", albumIds.size());
+    UpdateAnalysisAlbumInternal(rdbStore, albumIds);
 }
 
 void MediaLibraryRdbUtils::UpdateAnalysisAlbumByFile(const shared_ptr<MediaLibraryRdbStore> rdbStore,
@@ -2940,7 +3125,7 @@ void MediaLibraryRdbUtils::UpdateSystemAlbumsByUris(const shared_ptr<MediaLibrar
 }
 
 void MediaLibraryRdbUtils::UpdateAllAlbums(shared_ptr<MediaLibraryRdbStore> rdbStore, const vector<string> &uris,
-    const UpdateAllAlbumsData &updateAlbumsData)
+    const UpdateAllAlbumsData &updateAlbumsData, bool skipAnalysisAlbum)
 {
     MediaLibraryTracer tracer;
     tracer.Start("UpdateAllAlbums");
@@ -2958,6 +3143,9 @@ void MediaLibraryRdbUtils::UpdateAllAlbums(shared_ptr<MediaLibraryRdbStore> rdbS
     // 共享相册全量刷新
     MediaLibraryRdbUtils::UpdateShareAlbumByUri(rdbStore, uris, false,
         updateAlbumsData.shouldUpdateDateModified);
+    if (skipAnalysisAlbum) {
+        return;
+    }
     if (!updateAlbumsData.isBackUpAndRestore) {
         std::thread([rdbStore, uris]() { MediaLibraryRdbUtils::UpdateAnalysisAlbumByUri(rdbStore, uris); }).detach();
     } else {
@@ -3184,24 +3372,35 @@ static int32_t GetRefreshAnalysisAlbumIds(const shared_ptr<MediaLibraryRdbStore>
 
     int32_t count = 0;
     int32_t ret = resultSet->GetRowCount(count);
-    CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, E_HAS_DB_ERROR,
-        "GetRowCount failed ret:%{public}d", ret);
+    if (ret != NativeRdb::E_OK) {
+        resultSet->Close();
+        MEDIA_ERR_LOG("GetRowCount failed ret:%{public}d", ret);
+        return E_HAS_DB_ERROR;
+    }
     if (count == 0) {
         MEDIA_DEBUG_LOG("count is zero, break");
+        resultSet->Close();
         return E_SUCCESS;
     }
 
     while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
         int32_t columnIndex = 0;
         ret = resultSet->GetColumnIndex(MedialibraryBusinessRecordColumn::VALUE, columnIndex);
-        CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, E_HAS_DB_ERROR,
-            "GetColumnIndex failed ret:%{public}d", ret);
+        if (ret != NativeRdb::E_OK) {
+            resultSet->Close();
+            MEDIA_ERR_LOG("GetColumnIndex failed ret:%{public}d", ret);
+            return E_HAS_DB_ERROR;
+        }
         string refreshAlbumId;
         ret = resultSet->GetString(columnIndex, refreshAlbumId);
-        CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, E_HAS_DB_ERROR,
-            "GetString failed ret:%{public}d", ret);
+        if (ret != NativeRdb::E_OK) {
+            resultSet->Close();
+            MEDIA_ERR_LOG("GetString failed ret:%{public}d", ret);
+            return E_HAS_DB_ERROR;
+        }
         albumIds.push_back(refreshAlbumId);
     }
+    resultSet->Close();
     return E_SUCCESS;
 }
 
@@ -3455,7 +3654,9 @@ int QueryCount(const std::shared_ptr<MediaLibraryRdbStore> rdbStore, const RdbPr
     const vector<string> columns = { CONST_MEDIA_COLUMN_COUNT_1 };
     auto fetchResult = QueryGoToFirst(rdbStore, predicates, columns);
     CHECK_AND_RETURN_RET(fetchResult != nullptr, 0);
-    return GetFileCount(fetchResult);
+    int count = GetFileCount(fetchResult);
+    fetchResult->Close();
+    return count;
 }
 
 int GetNewKnowledgeDataCount(const std::shared_ptr<MediaLibraryRdbStore> rdbStore)
@@ -3511,6 +3712,7 @@ int GetNewDictionaryDataCount(const std::shared_ptr<MediaLibraryRdbStore> rdbSto
         CHECK_AND_CONTINUE(!cond);
         citySet.insert(cityId);
     } while (!resultSet->GoToNextRow());
+    resultSet->Close();
     return citySet.size();
 }
 
@@ -3930,6 +4132,7 @@ int32_t MediaLibraryRdbUtils::GetAlbumIdBySubType(PhotoAlbumSubType subtype)
             auto albumSubtype = static_cast<PhotoAlbumSubType>(GetAlbumSubType(albumResult));
             subType2AlbumIdMap.insert_or_assign(albumSubtype, albumId);
         }
+        albumResult->Close();
     }
     auto iter = subType2AlbumIdMap.find(subtype);
     if (iter == subType2AlbumIdMap.end()) {
@@ -3947,6 +4150,9 @@ bool MediaLibraryRdbUtils::ExecuteDatabaseQuickCheck(const shared_ptr<MediaLibra
     auto resultSet = rdbStore->QuerySql(checkSql, selectionArgs);
     if (resultSet == nullptr || resultSet->GoToFirstRow() != NativeRdb::E_OK) {
         MEDIA_ERR_LOG ("Check database failed");
+        if (resultSet != nullptr) {
+            resultSet->Close();
+        }
         return false;
     }
     std::string result = GetStringVal(INTEGRITY_CHECK_COLUMN, resultSet);
@@ -4031,6 +4237,329 @@ void MediaLibraryRdbUtils::UpdateCommonAlbumCover(const shared_ptr<MediaLibraryR
     albumResult->Close();
 
     ForEachRow(rdbStore, datas, false, UpdateCommonAlbumCoverIfNeeded);
+}
+
+// 合并相同 groupTag 的人像/合影相册的 delta 与 oldAlbumCount：
+// delta 按 groupTag 聚合后回填一致；同一 groupTag 下旧机各相册 count 是分片统计，需累加后统一赋值，
+// 保证最终写入新机库时各相册 count 一致。
+static void MergeMergedPortraitAlbumDelta(std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap)
+{
+    auto isMergedPortrait = [](const AlbumDuplicateInfo &info) {
+        return (info.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT) ||
+                info.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO)) &&
+               !info.groupTag.empty();
+    };
+    // 按 groupTag 聚合所有人像/合影相册的 delta 与 oldAlbumCount
+    std::unordered_map<std::string, int32_t> mergedDeltaByGroupTag;
+    std::unordered_map<std::string, int32_t> mergedOldCloudCountByGroupTag;
+    std::unordered_map<std::string, int32_t> mergedNewCloudCountByGroupTag;
+    for (const auto &pair : albumDuplicateInfoMap) {
+        if (isMergedPortrait(pair.second)) {
+            mergedDeltaByGroupTag[pair.second.groupTag] += pair.second.delta;
+            mergedOldCloudCountByGroupTag[pair.second.groupTag] += pair.second.oldCloudCount;
+            mergedNewCloudCountByGroupTag[pair.second.groupTag] += pair.second.newCloudCount;
+        }
+    }
+    // 将聚合后的 delta 与 oldAlbumCount 回填到同一 groupTag 下的各相册，保证一致
+    for (auto &pair : albumDuplicateInfoMap) {
+        if (!isMergedPortrait(pair.second)) {
+            continue;
+        }
+        auto deltaIt = mergedDeltaByGroupTag.find(pair.second.groupTag);
+        auto oldCountIt = mergedOldCloudCountByGroupTag.find(pair.second.groupTag);
+        auto newCountIt = mergedNewCloudCountByGroupTag.find(pair.second.groupTag);
+        if (deltaIt == mergedDeltaByGroupTag.end() || oldCountIt == mergedOldCloudCountByGroupTag.end() ||
+            newCountIt == mergedNewCloudCountByGroupTag.end()) {
+            continue;
+        }
+        pair.second.delta = deltaIt->second;
+        pair.second.oldCloudCount = oldCountIt->second;
+        pair.second.newCloudCount = newCountIt->second;
+    }
+}
+
+void MediaLibraryRdbUtils::UpdateAlbumCountFromDuplicateInfo(
+    std::shared_ptr<MediaLibraryRdbStore> rdbStore,
+    std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap)
+{
+    if (rdbStore == nullptr) {
+        MEDIA_ERR_LOG("Failed to get rdbstore, try again!");
+        rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+        CHECK_AND_RETURN_LOG(rdbStore != nullptr,
+            "Fatal error! Failed to get rdbstore, new cloud data is not processed!!");
+    }
+ 
+    if (albumDuplicateInfoMap.empty()) {
+        return;
+    }
+    // 合并相同 groupTag 的人像/合影相册 delta，确保同一 groupTag 下各相册 delta 一致
+    MergeMergedPortraitAlbumDelta(albumDuplicateInfoMap);
+ 
+    // 构建批量更新数据：newAlbumId -> (oldAlbumCount + newAlbumCount + delta)
+    // 注意：albumDuplicateInfoMap 的 key 是 oldAlbumId，更新新机库需使用 albumInfo.newAlbumId
+    std::vector<std::pair<int32_t, int32_t>> albumCountPairs;
+    for (const auto &pair : albumDuplicateInfoMap) {
+        int32_t totalCount = pair.second.oldAlbumCount + pair.second.newAlbumCount +
+            pair.second.delta - pair.second.oldCloudCount;
+        albumCountPairs.push_back({pair.second.newAlbumId, totalCount});
+    }
+ 
+    if (albumCountPairs.empty()) {
+        return;
+    }
+
+    // 使用 CASE WHEN 批量更新SQL，每批处理1000条记录
+    const int32_t BATCH_SIZE = 1000;
+    for (size_t i = 0; i < albumCountPairs.size(); i += BATCH_SIZE) {
+        auto batchBegin = albumCountPairs.begin() + i;
+        auto batchEnd = (i + BATCH_SIZE < albumCountPairs.size()) ?
+                        (albumCountPairs.begin() + i + BATCH_SIZE) : albumCountPairs.end();
+ 
+        // 构建 CASE WHEN 批量更新SQL，更新 AnalysisAlbum 表
+        std::string updateSql = "UPDATE AnalysisAlbum SET count = CASE album_id ";
+        std::string albumIdsStr;
+        for (auto it = batchBegin; it != batchEnd; ++it) {
+            updateSql += "WHEN " + std::to_string(it->first) + " THEN " + std::to_string(it->second) + " ";
+            if (it != batchBegin) {
+                albumIdsStr += ",";
+            }
+            albumIdsStr += std::to_string(it->first);
+        }
+        updateSql += "END WHERE album_id IN (" + albumIdsStr + ")";
+ 
+        int32_t ret = rdbStore->ExecuteSql(updateSql);
+        if (ret != NativeRdb::E_OK) {
+            MEDIA_ERR_LOG("Failed to update album count, ret: %{public}d", ret);
+        }
+    }
+    MEDIA_INFO_LOG("UpdateAlbumCountFromDuplicateInfo updated %{public}zu albums",
+        albumCountPairs.size());
+}
+ 
+// 根据 fileId 查询新机 Photos 表，构建该资产的 coverUri
+static std::string QueryPhotoUriById(const std::shared_ptr<MediaLibraryRdbStore> &rdbStore,
+    const std::string &fileId)
+{
+    if (fileId.empty()) {
+        return "";
+    }
+    RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_ID, fileId);
+    auto resultSet = rdbStore->Query(predicates, {
+        MediaColumn::MEDIA_FILE_PATH, MediaColumn::MEDIA_NAME
+    });
+    if (resultSet == nullptr || resultSet->GoToNextRow() != NativeRdb::E_OK) {
+        if (resultSet != nullptr) {
+            resultSet->Close();
+        }
+        return "";
+    }
+    std::string filePath = GetStringValFromColumn(resultSet, MediaColumn::MEDIA_FILE_PATH);
+    std::string displayName = GetStringValFromColumn(resultSet, MediaColumn::MEDIA_NAME);
+    resultSet->Close();
+    std::string extraUri = MediaFileUtils::GetExtraUri(displayName, filePath);
+    return MediaFileUtils::GetUriByExtrConditions(PhotoColumn::PHOTO_URI_PREFIX, fileId, extraUri);
+}
+ 
+// 针对单个相册重新选择封面的简化实现，只复用封面查询逻辑
+static void UpdateOneAnalysisAlbumCover(const std::shared_ptr<MediaLibraryRdbStore> &rdbStore,
+    int32_t albumId)
+{
+    // 查询相册信息和 subtype
+    RdbPredicates predicates(ANALYSIS_ALBUM_TABLE);
+    predicates.EqualTo(PhotoAlbumColumns::ALBUM_ID, std::to_string(albumId));
+    auto resultSet = rdbStore->Query(predicates, {
+        PhotoAlbumColumns::ALBUM_ID,
+        PhotoAlbumColumns::ALBUM_SUBTYPE,
+        PhotoAlbumColumns::ALBUM_NAME,
+        PhotoAlbumColumns::ALBUM_COVER_URI
+    });
+ 
+    if (resultSet == nullptr) {
+        MEDIA_ERR_LOG("Failed to query album %{public}d for cover re-select", albumId);
+        return;
+    }
+ 
+    if (resultSet->GoToNextRow() != NativeRdb::E_OK) {
+        resultSet->Close();
+        return;
+    }
+ 
+    int32_t albumSubtype = GetIntValFromColumn(resultSet, PhotoAlbumColumns::ALBUM_SUBTYPE);
+    std::string albumName = GetStringValFromColumn(resultSet, PhotoAlbumColumns::ALBUM_NAME);
+    std::string oldCoverUri = GetStringValFromColumn(resultSet, PhotoAlbumColumns::ALBUM_COVER_URI);
+    resultSet->Close();
+ 
+    // 根据 subtype 选择不同的封面查询函数
+    std::string newCoverUri;
+    auto subtype = static_cast<PhotoAlbumSubType>(albumSubtype);
+ 
+    if (subtype == PhotoAlbumSubType::PORTRAIT || subtype == PhotoAlbumSubType::GROUP_PHOTO) {
+        // PORTRAIT 和 GROUP_PHOTO 使用 QueryPortraitAlbumCover 查询封面
+        auto coverResult = MediaLibraryRdbUtils::QueryPortraitAlbumCover(rdbStore, std::to_string(albumId));
+        if (coverResult != nullptr) {
+            newCoverUri = MediaLibraryRdbUtils::GetCover(coverResult);
+            coverResult->Close();
+        }
+    } else {
+        // 其他智慧相册（地理位置、拍摄时间等）使用通用的封面查询逻辑
+        UpdateAlbumData data;
+        data.albumId = albumId;
+        data.albumSubtype = albumSubtype;
+        data.albumName = albumName;
+        data.hasChanged = false;
+ 
+        std::vector<std::string> columns = {
+            CONST_MEDIA_COLUMN_COUNT_1, PhotoColumn::MEDIA_ID,
+            PhotoColumn::MEDIA_FILE_PATH, PhotoColumn::MEDIA_NAME,
+            PhotoColumn::PHOTO_HIDDEN_TIME,
+            PhotoColumn::MEDIA_DATE_ADDED,
+            PhotoColumn::MEDIA_DATE_TAKEN
+        };
+ 
+        RdbPredicates coverPredicates(PhotoColumn::PHOTOS_TABLE);
+        MediaLibraryRdbUtils::GetAlbumCountAndCoverPredicates(data, coverPredicates, false, true);
+        MediaLibraryRdbUtils::DetermineQueryOrder(coverPredicates, data, false, columns);
+        coverPredicates.Limit(1);
+ 
+        auto coverResult = QueryGoToFirst(rdbStore, coverPredicates, columns);
+        if (coverResult != nullptr) {
+            newCoverUri = MediaLibraryRdbUtils::GetCover(coverResult);
+            coverResult->Close();
+        }
+    }
+ 
+    // 如果获取到新封面，更新到数据库
+    if (!newCoverUri.empty()) {
+        const std::string updateSql = "UPDATE AnalysisAlbum SET cover_uri = '" + newCoverUri +
+            "' WHERE album_id = " + std::to_string(albumId);
+        int32_t ret = rdbStore->ExecuteSql(updateSql);
+        if (ret != NativeRdb::E_OK) {
+            MEDIA_ERR_LOG("Failed to update cover for album %{public}d, ret: %{public}d", albumId, ret);
+        } else {
+            MEDIA_INFO_LOG("Successfully re-selected cover for album %{public}d, new cover: %{public}s",
+                albumId, newCoverUri.c_str());
+        }
+    } else {
+        MEDIA_WARN_LOG("Failed to get new cover for album %{public}d", albumId);
+    }
+}
+ 
+void MediaLibraryRdbUtils::UpdateAnalysisAlbumCoverFromDuplicateInfo(
+    std::shared_ptr<MediaLibraryRdbStore> rdbStore,
+    const std::unordered_map<int32_t, AlbumDuplicateInfo> &albumDuplicateInfoMap)
+{
+    if (rdbStore == nullptr) {
+        MEDIA_ERR_LOG("Failed to get rdbstore, try again!");
+        rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+        CHECK_AND_RETURN_LOG(rdbStore != nullptr,
+            "Fatal error! Failed to get rdbstore, new cloud data is not processed!!");
+    }
+ 
+    if (albumDuplicateInfoMap.empty()) {
+        return;
+    }
+ 
+    // 构建需要刷新封面的相册列表：newAlbumId -> oldCoverUri
+    // 刷新条件：isSame == true && 旧机封面是用户手工设置的 && 新机封面不是用户手工设置的
+    std::vector<std::tuple<int32_t, std::string, int32_t>> albumsToUpdate;
+    std::vector<int32_t> albumsNeedReSelect; // 需要重新选择封面的相册 ID 列表
+ 
+    // 注意：albumDuplicateInfoMap 的 key 是 oldAlbumId，刷新新机库需使用 albumInfo.newAlbumId
+    for (const auto &pair : albumDuplicateInfoMap) {
+        const auto &albumInfo = pair.second;
+        int32_t newAlbumId = albumInfo.newAlbumId;
+        const auto subtype = static_cast<PhotoAlbumSubType>(pair.second.albumSubtype);
+        // 检查新机封面资产 fileId 是否有效
+        if (albumInfo.newCoverId == 0) {
+            // 新机封面 fileId 无效（克隆失败或未匹配），需要重新选择
+            albumsNeedReSelect.push_back(newAlbumId);
+            continue;
+        }
+
+        std::string coverId = std::to_string(albumInfo.newCoverId);
+        bool isCoverValid = IsCoverValid(rdbStore, std::to_string(newAlbumId), coverId, subtype);
+
+        if (albumInfo.isSame) {
+            // 新旧机重复相册：判断刷新条件是旧机封面是用户手工设置的 && 新机封面不是
+            if ((albumInfo.oldIsCoverSatisfied && !albumInfo.newIsCoverSatisfied) || albumInfo.newAlbumCount == 0) {
+                if (isCoverValid) {
+                    // 封面可用，用新机 fileId 构建新 coverUri
+                    std::string newCoverUri = QueryPhotoUriById(rdbStore, coverId);
+                    if (!newCoverUri.empty()) {
+                        albumsToUpdate.push_back({newAlbumId, newCoverUri, albumInfo.oldIsCoverSatisfiedVal});
+                    } else {
+                        MEDIA_WARN_LOG("Failed to query new cover uri for album %{public}d, need re-select",
+                            newAlbumId);
+                        albumsNeedReSelect.push_back(newAlbumId);
+                    }
+                } else {
+                    // 封面不可用（重复资产在新机不可见，或克隆失败），需要重新选择
+                    MEDIA_INFO_LOG("Cover asset %{public}s is not valid for album %{public}d, need re-select",
+                        coverId.c_str(), newAlbumId);
+                    albumsNeedReSelect.push_back(newAlbumId);
+                }
+            }
+        } else {
+            // 仅旧机有相册（非重复）：用旧机封面 fileId 映射到新机后设置封面
+            if (isCoverValid) {
+                std::string newCoverUri = QueryPhotoUriById(rdbStore, coverId);
+                if (!newCoverUri.empty()) {
+                    albumsToUpdate.push_back({newAlbumId, newCoverUri, albumInfo.oldIsCoverSatisfiedVal});
+                } else {
+                    MEDIA_WARN_LOG("Failed to query new cover uri for only-old album %{public}d, need re-select",
+                        newAlbumId);
+                    albumsNeedReSelect.push_back(newAlbumId);
+                }
+            } else {
+                MEDIA_INFO_LOG("Cover asset %{public}s is not valid for only-old album %{public}d, need re-select",
+                    coverId.c_str(), newAlbumId);
+                albumsNeedReSelect.push_back(newAlbumId);
+            }
+        }
+    }
+ 
+    // 批量更新可直接使用旧封面的相册
+    if (!albumsToUpdate.empty()) {
+        const int32_t BATCH_SIZE = 100;
+        for (size_t i = 0; i < albumsToUpdate.size(); i += BATCH_SIZE) {
+            auto batchBegin = albumsToUpdate.begin() + i;
+            auto batchEnd = (i + BATCH_SIZE < albumsToUpdate.size()) ?
+                            (albumsToUpdate.begin() + i + BATCH_SIZE) : albumsToUpdate.end();
+ 
+            std::string updateSql = "UPDATE AnalysisAlbum SET cover_uri = CASE album_id ";
+            std::string isCoverSatisfiedSql = ", is_cover_satisfied = CASE album_id ";
+            std::string albumIdsStr;
+            for (auto it = batchBegin; it != batchEnd; ++it) {
+                updateSql += "WHEN " + std::to_string(std::get<0>(*it)) + " THEN '" + std::get<1>(*it) + "' ";
+                isCoverSatisfiedSql += "WHEN " + std::to_string(std::get<0>(*it)) + " THEN " +
+                    std::to_string(std::get<2>(*it)) + " ";
+                if (it != batchBegin) {
+                    albumIdsStr += ",";
+                }
+                albumIdsStr += std::to_string(std::get<0>(*it));
+            }
+            updateSql += "END" + isCoverSatisfiedSql + "END WHERE album_id IN (" + albumIdsStr + ")";
+ 
+            int32_t ret = rdbStore->ExecuteSql(updateSql);
+            if (ret != NativeRdb::E_OK) {
+                MEDIA_ERR_LOG("Failed to update album cover, ret: %{public}d", ret);
+            }
+        }
+        MEDIA_INFO_LOG("UpdateAnalysisAlbumCoverFromDuplicateInfo directly updated %{public}zu albums",
+            albumsToUpdate.size());
+    }
+ 
+    // 对于需要重新选择封面的相册，调用现有刷新逻辑
+    if (!albumsNeedReSelect.empty()) {
+        MEDIA_INFO_LOG("UpdateAnalysisAlbumCoverFromDuplicateInfo need re-select cover for %{public}zu albums",
+            albumsNeedReSelect.size());
+        // 调用现有的 UpdateAnalysisAlbumInternal 逻辑重新选择封面
+        // 这里复用已有的刷新逻辑，根据 subtype 调用不同的处理函数
+        for (int32_t albumId : albumsNeedReSelect) {
+            UpdateOneAnalysisAlbumCover(rdbStore, albumId);
+        }
+    }
 }
 } // namespace OHOS::Media
 // LCOV_EXCL_STOP

@@ -72,6 +72,7 @@ bool OnFetchPhotosVo::MarshallingAttributesInfo(Parcel &parcel) const
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(this->videoMode), false, "videoMode");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(this->movingPhotoEffectMode), false, "movingPhotoEffectMode");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(this->supportedWatermarkType), false, "supportedWatermarkType");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(this->xtStyleTemplateNumber), false, "xtStyleTemplateNumber");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(this->musicMasterMode), false, "musicMasterMode");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(this->strongAssociation), false, "strongAssociation");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt64(this->fixVersion), false, "fixVersion");
@@ -146,6 +147,7 @@ bool OnFetchPhotosVo::ReadAttributesInfo(Parcel &parcel)
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(this->videoMode), false, "videoMode");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(this->movingPhotoEffectMode), false, "movingPhotoEffectMode");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(this->supportedWatermarkType), false, "supportedWatermarkType");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(this->xtStyleTemplateNumber), false, "xtStyleTemplateNumber");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(this->musicMasterMode), false, "musicMasterMode");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(this->strongAssociation), false, "strongAssociation");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt64(this->fixVersion), false, "fixVersion");
@@ -349,7 +351,7 @@ bool OnFetchPhotosVo::UnmarshallSharePhotoDetailVo(MessageParcel &parcel)
 
 std::string OnFetchPhotosVo::SharePhotoDetailVoToString() const
 {
-    CHECK_AND_RETURN_RET_LOG(this->sharePhotoDetailDtoOp.has_value(), "", "sharePhotoDetailDtoOp has no value");
+    CHECK_AND_RETURN_RET(this->sharePhotoDetailDtoOp.has_value(), "");
     return this->sharePhotoDetailDtoOp.value().ToString();
 }
 }  // namespace OHOS::Media::CloudSync

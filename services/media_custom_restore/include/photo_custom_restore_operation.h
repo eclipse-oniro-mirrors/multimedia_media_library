@@ -16,9 +16,6 @@
 #ifndef OHOS_MEDIA_PHOTO_CUSTOM_RESTORE_OPERATION_H
 #define OHOS_MEDIA_PHOTO_CUSTOM_RESTORE_OPERATION_H
 
-#include <condition_variable>
-#include <thread>
-
 #include "asset_accurate_refresh.h"
 #include "medialibrary_custom_restore_notify.h"
 #include "medialibrary_rdbstore.h"
@@ -28,7 +25,13 @@
 #include "tlv_util.h"
 #include "media_custom_restore_dao.h"
 #include "custom_restore_types.h"
-// LCOV_EXCL_START
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+#include "account_manager.h"
+#include "account_enable_checker.h"
+#include "account_scope.h"
+#include "duration_parser.h"
+#endif
+
 namespace OHOS::Media {
 struct RestoreTaskInfo {
     std::string dbPath;
@@ -53,7 +56,7 @@ struct RestoreTaskInfo {
     int64_t endTime;
     int32_t imageAlbumId;
     int32_t videoAlbumId;
-    bool earlyNotifySent = false;
+    int32_t accountId{-1};
 };
 
 class ShareRestoreRdbCallback : public NativeRdb::RdbOpenCallback {
@@ -74,8 +77,7 @@ const std::string CUSTOM_RESTORE_DIR = LOCAL_ROOT_MEDIA_DIR + CUSTOM_RESTORE_VAL
 const int MAX_RESTORE_FILE_NUM = 200;
 const int MAX_RESTORE_THREAD_NUM = 2;
 const int RESTORE_URI_TYPE_PHOTO = 1;
-const int RESTORE_URI_TYPE_EMPTY = 2;
-const int RESTORE_URI_TYPE_ALBUM = 3;
+const int RESTORE_URI_TYPE_ALBUM = 2;
 const int PROGRESS_MULTI_NUM = 100;
 const int NOTIFY_FIRST = 0;
 const int NOTIFY_PROGRESS = 1;
@@ -93,15 +95,30 @@ class PhotoCustomRestoreOperation {
 public:
     static PhotoCustomRestoreOperation &GetInstance();
     PhotoCustomRestoreOperation &AddTask(RestoreTaskInfo restoreTaskInfo);
-    PhotoCustomRestoreOperation &AddTaskAsync(RestoreTaskInfo restoreTaskInfo);
     PhotoCustomRestoreOperation &Start();
-    PhotoCustomRestoreOperation &StartAsync();
     void CancelTask(RestoreTaskInfo restoreTaskInfo);
+    void CancelAllTask();
     void CleanTimeoutCustomRestoreTaskDir();
     ~PhotoCustomRestoreOperation();
 
 private:
-    void WorkerLoop();
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    class AccountLogoutObserver : public AccountObserver {
+    public:
+        explicit AccountLogoutObserver(PhotoCustomRestoreOperation &owner) : owner_(owner) {}
+        void OnAccountLogout(int32_t accountId) override;
+
+    private:
+        PhotoCustomRestoreOperation &owner_;
+    };
+    void RegisterAccountObserver();
+    void UnregisterAccountObserver();
+    std::shared_ptr<AccountLogoutObserver> accountObserver_;
+    std::vector<RestoreFileInfo> movingPhotoForDuration_;
+    std::mutex movingPhotoMutex_;
+#endif
+
+private:
     void DoCustomRestore(RestoreTaskInfo &restoreTaskInfo);
     void InitRestoreTask(RestoreTaskInfo &restoreTaskInfo, int32_t fileNum);
     void ReleaseCustomRestoreTask(RestoreTaskInfo &restoreTaskInfo);
@@ -111,13 +128,16 @@ private:
         const vector<string> &files, int32_t index, int32_t &firstRestoreIndex);
     void HandleBatchCustomRestore(const unordered_map<string, TimeInfo> &timeInfoMap, RestoreTaskInfo &restoreTaskInfo,
         int32_t notifyType, const vector<string> &subFiles);
+    void SubmitBatchRestore(int32_t index, int32_t firstRestoreIndex, int32_t lastIndex, const vector<string> &files,
+        const unordered_map<string, TimeInfo> &timeInfoMap, RestoreTaskInfo &restoreTaskInfo);
     int32_t HandleTlvRestore(const unordered_map<string, TimeInfo> &timeInfoMap, RestoreTaskInfo &restoreTaskInfo,
         const vector<string> &filePathVector, bool isFirst, UniqueNumber &uniqueNumber);
     void RestoreTlvRollback(const std::string &assetPath);
     vector<RestoreFileInfo> GetFileInfos(const vector<string> &filePathVector, UniqueNumber &uniqueNumber);
     int32_t UpdateUniqueNumber(UniqueNumber &uniqueNumber);
     int32_t CreateAssetUniqueNumber(int32_t type, UniqueNumber &uniqueNumber);
-    vector<RestoreFileInfo> SetDestinationPath(vector<RestoreFileInfo> &restoreFiles, UniqueNumber &uniqueNumber);
+    vector<RestoreFileInfo> SetDestinationPath(vector<RestoreFileInfo> &restoreFiles,
+        UniqueNumber &uniqueNumber, int32_t accountId = -1);
     void GetAssetRootDir(int32_t mediaType, string &rootDirPath);
     int32_t RenameFiles(const vector<RestoreFileInfo> &restoreFiles);
     int32_t BatchUpdateTimePending(const vector<RestoreFileInfo> &restoreFiles,
@@ -168,6 +188,10 @@ private:
     int32_t ProcessExtractTlvFile(const std::string &tlvFilePath, std::string &destDir,
         std::unordered_map<TlvTag, std::string> &extractedFiles);
     int32_t HandleExtraDataVersion(const std::string &filePath, const uint32_t version);
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    void CollectMovingPhotoForDuration(const std::vector<RestoreFileInfo> &restoreFiles);
+    void SubmitDurationRefresh(int32_t accountId);
+#endif
 
 private:
     std::atomic<bool> isRunning_{false};
@@ -182,14 +206,6 @@ private:
     std::atomic<int32_t> sameNum_{0};
     std::unordered_set<std::string> photoCache_;
     Restore::MediaCustomRestoreDao customRestoreDao_;
-
-    //AsyncWorker thread members
-    std::mutex queueMutex_;
-    std::condition_variable queueCv_;
-    std::thread workerThread_;
-    std::atomic<bool> workerRunning_{false};
-    std::atomic<bool> stopWorker_{false};
-    std::atomic<bool> isProcessingTask_{false};
 };
 }  // namespace OHOS::Media
 #endif  // OHOS_MEDIA_PHOTO_CUSTOM_RESTORE_OPERATION_H

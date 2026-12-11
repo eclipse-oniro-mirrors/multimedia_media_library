@@ -28,6 +28,7 @@
 #ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
 #include "medialibrary_vision_operations.h"
 #endif
+#include "media_pure_file_utils.h"
 #include "media_visit_count_manager.h"
 #include "result_set_utils.h"
 #include "dfx_manager.h"
@@ -101,6 +102,8 @@
 #include "media_string_utils.h"
 #include "medialibrary_rdb_operations.h"
 #include "media_values_bucket_utils.h"
+#include "multistages_capture_dao.h"
+#include "local_enhancement_manager.h"
 
 using namespace std;
 using namespace OHOS::RdbDataShareAdapter;
@@ -623,6 +626,28 @@ int32_t MediaAssetsService::DiscardCameraPhoto(const int32_t fileId)
     return MediaLibraryPhotoOperations::DiscardCameraPhoto(cmd);
 }
 
+static void UpdateLocalEnhancementValue(int32_t fileId, NativeRdb::ValuesBucket &values)
+{
+    auto fileAsset = MultiStagesCaptureDao::QueryForLocalEnhancementStatus(fileId);
+    CHECK_AND_RETURN_LOG(fileAsset != nullptr, "fileAsset is nullptr");
+    int32_t localEnhancementAbility = fileAsset->GetLocalEnhancementAbility();
+    int32_t localEnhancementStatus = fileAsset->GetLocalEnhancementStatus();
+    if (localEnhancementAbility == static_cast<int32_t>(LocalEnhancementAbilityType::NOT_SUPPORT) ||
+        localEnhancementStatus != static_cast<int32_t>(LocalEnhancementStatus::EDIT)) {
+        return;
+    }
+
+    if (localEnhancementAbility == static_cast<int32_t>(LocalEnhancementAbilityType::SUPPORT_MANUAL)) {
+        values.Put(PhotoColumn::LOCAL_ENHANCEMENT_STATUS, static_cast<int32_t>(LocalEnhancementStatus::IDEL));
+    } else if (localEnhancementAbility == static_cast<int32_t>(LocalEnhancementAbilityType::SUPPORT_MANUAL_AUTO)) {
+        values.Put(PhotoColumn::LOCAL_ENHANCEMENT_STATUS,
+            static_cast<int32_t>(LocalEnhancementStatus::PROCESSING_AUTO));
+        auto pipeline = LocalEnhancementManager::GetInstance().GetLocalEnhancementPipeline(fileId);
+        CHECK_AND_RETURN_LOG(pipeline != nullptr, "image is not in Enhancement process, fileId: %{public}d", fileId);
+        pipeline->SetLocalEnhancementType(LocalEnhancementType::AUTO);
+    }
+}
+
 int32_t MediaAssetsService::SetEffectMode(const int32_t fileId, const int32_t effectMode)
 {
     MediaLibraryCommand cmd(OperationObject::FILESYSTEM_PHOTO, OperationType::UPDATE, MediaLibraryApi::API_10);
@@ -632,6 +657,9 @@ int32_t MediaAssetsService::SetEffectMode(const int32_t fileId, const int32_t ef
 
     NativeRdb::ValuesBucket values;
     values.Put(PhotoColumn::MOVING_PHOTO_EFFECT_MODE, effectMode);
+    if (effectMode == static_cast<int32_t>(MovingPhotoEffectMode::DEFAULT)) {
+        UpdateLocalEnhancementValue(fileId, values);
+    }
 
     cmd.SetValueBucket(values);
     cmd.SetDataSharePred(predicates);
@@ -818,43 +846,6 @@ static std::set<std::string> QuerySharedAssetIds(const std::vector<std::string> 
     return sharedAssetIds;
 }
 
-template<typename PermissionElementType>
-static int32_t g_filterSharedAssets(std::vector<std::string> &fileIds,
-    std::vector<PermissionElementType> &permissionTypes, std::vector<int32_t> &uriTypes)
-{
-    std::vector<std::string> photoFileIds;
-    for (size_t i = 0; i < fileIds.size(); i++) {
-        if (uriTypes[i] == static_cast<int32_t>(AppUriPermissionColumn::URI_PHOTO)) {
-            photoFileIds.push_back(fileIds[i]);
-        }
-    }
-    
-    std::set<std::string> sharedAssetIds = QuerySharedAssetIds(photoFileIds);
-    
-    std::vector<std::string> filteredFileIds;
-    std::vector<PermissionElementType> filteredPermissionTypes;
-    std::vector<int32_t> filteredUriTypes;
-    
-    for (size_t i = 0; i < fileIds.size(); i++) {
-        if (uriTypes[i] == static_cast<int32_t>(AppUriPermissionColumn::URI_PHOTO)) {
-            if (sharedAssetIds.count(fileIds[i]) > 0) {
-                MEDIA_INFO_LOG("Skip granting permission for shared asset, fileId: %{public}s", fileIds[i].c_str());
-                continue;
-            }
-        }
-        
-        filteredFileIds.push_back(fileIds[i]);
-        filteredPermissionTypes.push_back(permissionTypes[i]);
-        filteredUriTypes.push_back(uriTypes[i]);
-    }
-    
-    fileIds = std::move(filteredFileIds);
-    permissionTypes = std::move(filteredPermissionTypes);
-    uriTypes = std::move(filteredUriTypes);
-    
-    return E_OK;
-}
-
 int32_t MediaAssetsService::GrantPhotoUriPermissionInner(const GrantUriPermissionInnerDto& grantUrisPermissionInnerDto)
 {
     MEDIA_INFO_LOG("enter MediaAssetsService::GrantPhotoUriPermissionInner");
@@ -864,28 +855,22 @@ int32_t MediaAssetsService::GrantPhotoUriPermissionInner(const GrantUriPermissio
     bool isValid = ((fileIds_size == uriTypes_size) && (uriTypes_size == permissionTypes_size));
     CHECK_AND_RETURN_RET_LOG(isValid, E_ERR, "GrantPhotoUriPermissionInner Failed");
 
-    GrantUriPermissionInnerDto filteredDto = grantUrisPermissionInnerDto;
-    int32_t ret = g_filterSharedAssets(filteredDto.fileIds, filteredDto.permissionTypes, filteredDto.uriTypes);
-    CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_ERR, "FilterSharedAssets failed");
-    isValid = ((filteredDto.fileIds.size() == filteredDto.uriTypes.size()) &&
-        (filteredDto.uriTypes.size() == filteredDto.permissionTypes.size()));
-    CHECK_AND_EXECUTE(isValid, filteredDto = grantUrisPermissionInnerDto);
     std::vector<DataShare::DataShareValuesBucket> values;
-    for (size_t i = 0; i < filteredDto.fileIds.size(); i++) {
+    for (size_t i = 0; i < grantUrisPermissionInnerDto.fileIds.size(); i++) {
         DataShare::DataShareValuesBucket value;
-        if (!filteredDto.appId.empty()) {
-            value.Put(AppUriPermissionColumn::APP_ID, filteredDto.appId);
+        if (!grantUrisPermissionInnerDto.appId.empty()) {
+            value.Put(AppUriPermissionColumn::APP_ID, grantUrisPermissionInnerDto.appId);
         }
-        if (filteredDto.tokenId != -1) {
-            value.Put(AppUriPermissionColumn::TARGET_TOKENID, filteredDto.tokenId);
+        if (grantUrisPermissionInnerDto.tokenId != -1) {
+            value.Put(AppUriPermissionColumn::TARGET_TOKENID, grantUrisPermissionInnerDto.tokenId);
         }
-        if (filteredDto.srcTokenId != -1) {
-            value.Put(AppUriPermissionColumn::SOURCE_TOKENID, filteredDto.srcTokenId);
+        if (grantUrisPermissionInnerDto.srcTokenId != -1) {
+            value.Put(AppUriPermissionColumn::SOURCE_TOKENID, grantUrisPermissionInnerDto.srcTokenId);
         }
-        value.Put(AppUriPermissionColumn::FILE_ID, filteredDto.fileIds[i]);
-        value.Put(AppUriPermissionColumn::PERMISSION_TYPE, filteredDto.permissionTypes[i]);
-        value.Put(AppUriSensitiveColumn::HIDE_SENSITIVE_TYPE, filteredDto.hideSensitiveType);
-        value.Put(AppUriPermissionColumn::URI_TYPE, filteredDto.uriTypes[i]);
+        value.Put(AppUriPermissionColumn::FILE_ID, grantUrisPermissionInnerDto.fileIds[i]);
+        value.Put(AppUriPermissionColumn::PERMISSION_TYPE, grantUrisPermissionInnerDto.permissionTypes[i]);
+        value.Put(AppUriSensitiveColumn::HIDE_SENSITIVE_TYPE, grantUrisPermissionInnerDto.hideSensitiveType);
+        value.Put(AppUriPermissionColumn::URI_TYPE, grantUrisPermissionInnerDto.uriTypes[i]);
         values.push_back(value);
     }
     string uri = "datashare:///media/phaccess_granturipermission";
@@ -934,36 +919,28 @@ int32_t MediaAssetsService::CancelPhotoUriPermissionInner(
     auto permissionTypes_size = cancelUriPermissionInnerDto.permissionTypes.size();
     bool isValid = ((fileIds_size == uriTypes_size) && (uriTypes_size == permissionTypes_size));
     CHECK_AND_RETURN_RET_LOG(isValid, E_ERR, "CancelPhotoUriPermissionInner Failed");
-
-    CancelUriPermissionInnerDto filteredDto = cancelUriPermissionInnerDto;
-    int32_t ret = g_filterSharedAssets(filteredDto.fileIds, filteredDto.permissionTypes, filteredDto.uriTypes);
-    CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_ERR, "FilterSharedAssets failed");
-    isValid = ((filteredDto.fileIds.size() == filteredDto.uriTypes.size()) &&
-        (filteredDto.uriTypes.size() == filteredDto.permissionTypes.size()));
-    CHECK_AND_EXECUTE(isValid, filteredDto = cancelUriPermissionInnerDto);
-    
     DataShare::DataSharePredicates predicates;
-    for (size_t i = 0; i < filteredDto.fileIds.size(); i++) {
+    for (size_t i = 0; i < cancelUriPermissionInnerDto.fileIds.size(); i++) {
         if (i > 0) {
             predicates.Or();
         }
         predicates.BeginWrap();
         predicates.BeginWrap();
-        predicates.EqualTo(AppUriPermissionColumn::SOURCE_TOKENID, filteredDto.srcTokenId);
+        predicates.EqualTo(AppUriPermissionColumn::SOURCE_TOKENID, cancelUriPermissionInnerDto.srcTokenId);
         predicates.Or();
-        predicates.EqualTo(AppUriPermissionColumn::TARGET_TOKENID, filteredDto.srcTokenId);
+        predicates.EqualTo(AppUriPermissionColumn::TARGET_TOKENID, cancelUriPermissionInnerDto.srcTokenId);
         predicates.EndWrap();
-        predicates.EqualTo(AppUriPermissionColumn::FILE_ID, filteredDto.fileIds[i]);
-        predicates.EqualTo(AppUriPermissionColumn::TARGET_TOKENID, filteredDto.targetTokenId);
-        predicates.EqualTo(AppUriPermissionColumn::URI_TYPE, filteredDto.uriTypes[i]);
-        vector<string> permissionTypes = filteredDto.permissionTypes[i];
+        predicates.EqualTo(AppUriPermissionColumn::FILE_ID, cancelUriPermissionInnerDto.fileIds[i]);
+        predicates.EqualTo(AppUriPermissionColumn::TARGET_TOKENID, cancelUriPermissionInnerDto.targetTokenId);
+        predicates.EqualTo(AppUriPermissionColumn::URI_TYPE, cancelUriPermissionInnerDto.uriTypes[i]);
+        vector<string> permissionTypes = cancelUriPermissionInnerDto.permissionTypes[i];
         predicates.In(AppUriPermissionColumn::PERMISSION_TYPE, permissionTypes);
         predicates.EndWrap();
     }
     string uri = "datashare:///media/phaccess_granturipermission";
     Uri deleteUri(uri);
     MediaLibraryCommand cancelUriPermCmd(deleteUri, Media::OperationType::DELETE);
-
+ 
     int32_t errCode = this->rdbOperation_.CancelPhotoUrisPermissionInner(cancelUriPermCmd, predicates);
     MEDIA_INFO_LOG("MediaAssetsService::CancelPhotoUriPermissionInner ret:%{public}d", errCode);
     return errCode;
@@ -995,6 +972,12 @@ std::shared_ptr<DataShare::DataShareResultSet> MediaAssetsService::GetAssets(Get
     MediaLibraryPhotoOperations::HandleIllegalKey(dto.predicates);
     // MEDIALIBRARY_TABLE just for RdbPredicates
     NativeRdb::RdbPredicates rdbPredicate = RdbUtils::ToPredicates(dto.predicates, PhotoColumn::PHOTOS_TABLE);
+    std::string queryCondition = rdbPredicate.GetWhereClause();
+    if (dto.uriOnly) {
+        std::string filter = PhotoColumn::PHOTO_IS_SHARED + " = " + std::to_string(0);
+        queryCondition = queryCondition.empty() ? filter : filter + " AND " + queryCondition;
+    }
+    rdbPredicate.SetWhereClause(queryCondition);
     MediaLibraryRdbUtils::BuildDoubleCheckPredicates(rdbPredicate, static_cast<uint32_t>(dto.tokenId), passCode);
     if (passCode == E_READ_CLOUD_PERMISSION_CHECK) {
         CloudReadPermissionCheck::AddCloudAssetFilter(rdbPredicate);
@@ -1007,6 +990,32 @@ std::shared_ptr<DataShare::DataShareResultSet> MediaAssetsService::GetAssets(Get
     }
     auto resultSet = MediaLibraryRdbStore::QueryWithFilter(rdbPredicate, dto.columns);
     CHECK_AND_RETURN_RET_LOG(resultSet, nullptr, "Failed to query assets");
+    auto resultSetBridge = RdbDataShareAdapter::RdbUtils::ToResultSetBridge(resultSet);
+    return make_shared<DataShare::DataShareResultSet>(resultSetBridge);
+}
+
+
+std::shared_ptr<DataShare::DataShareResultSet> MediaAssetsService::GetBurstAssets(GetAssetsDto &dto, int32_t passCode)
+{
+    MEDIA_INFO_LOG("MediaAssetsService::GetAssets enter");
+    MediaLibraryRdbUtils::AddVirtualColumnsOfDateType(dto.columns);
+    MediaLibraryCommand cmd(OperationObject::FILESYSTEM_PHOTO, OperationType::QUERY, MediaLibraryApi::API_10);
+    cmd.SetDataSharePred(dto.predicates);
+    MediaLibraryPhotoOperations::HandleIllegalKey(dto.predicates);
+    // MEDIALIBRARY_TABLE just for RdbPredicates
+    NativeRdb::RdbPredicates rdbPredicate = RdbUtils::ToPredicates(dto.predicates, PhotoColumn::PHOTOS_TABLE);
+    MediaLibraryRdbUtils::BuildDoubleCheckPredicates(rdbPredicate, static_cast<uint32_t>(dto.tokenId), passCode);
+    if (passCode == E_READ_CLOUD_PERMISSION_CHECK) {
+        CloudReadPermissionCheck::AddCloudAssetFilter(rdbPredicate);
+    }
+    MediaLibraryRdbUtils::AddQueryIndex(rdbPredicate, dto.columns);
+
+    if (!dto.columns.empty()) {
+        dto.columns.push_back(PhotoColumn::PHOTO_TRANS_CODE_FILE_SIZE);
+        dto.columns.push_back(PhotoColumn::PHOTO_TRANSCODE_TIME);
+    }
+    auto resultSet = MediaLibraryRdbStore::QueryWithFilter(rdbPredicate, dto.columns);
+    CHECK_AND_RETURN_RET_LOG(resultSet, nullptr, "Failed to query burst assets");
     auto resultSetBridge = RdbDataShareAdapter::RdbUtils::ToResultSetBridge(resultSet);
     return make_shared<DataShare::DataShareResultSet>(resultSetBridge);
 }
@@ -1549,11 +1558,6 @@ int32_t MediaAssetsService::CancelAllCloudEnhancementTasks()
 int32_t MediaAssetsService::GrantPhotoUriPermission(const GrantUriPermissionDto &grantUriPermissionDto)
 {
     MEDIA_INFO_LOG("enter MediaAssetsService::GrantPhotoUriPermission");
-    std::vector<std::string> fileIds = { std::to_string(grantUriPermissionDto.fileId) };
-    if (CheckFileIdsHasSharedAlbumAsset(fileIds)) {
-        MEDIA_ERR_LOG("GrantPhotoUriPermission does not support shared album asset");
-        return E_OPERATION_NOT_SUPPORT;
-    }
     NativeRdb::ValuesBucket values;
     values.PutLong(AppUriPermissionColumn::TARGET_TOKENID, grantUriPermissionDto.tokenId);
     values.PutLong(AppUriPermissionColumn::SOURCE_TOKENID, grantUriPermissionDto.srcTokenId);
@@ -1570,16 +1574,6 @@ int32_t MediaAssetsService::GrantPhotoUriPermission(const GrantUriPermissionDto 
 int32_t MediaAssetsService::GrantPhotoUrisPermission(const GrantUrisPermissionDto &grantUrisPermissionDto)
 {
     MEDIA_INFO_LOG("enter MediaAssetsService::GrantPhotoUrisPermission");
-    if (!grantUrisPermissionDto.fileIds.empty()) {
-        std::vector<std::string> fileIds;
-        for (int32_t fileId : grantUrisPermissionDto.fileIds) {
-            fileIds.push_back(std::to_string(fileId));
-        }
-        if (CheckFileIdsHasSharedAlbumAsset(fileIds)) {
-            MEDIA_ERR_LOG("GrantPhotoUrisPermission does not support shared album asset");
-            return E_OPERATION_NOT_SUPPORT;
-        }
-    }
     std::vector<DataShare::DataShareValuesBucket> values;
     for (int32_t fileId : grantUrisPermissionDto.fileIds) {
         DataShare::DataShareValuesBucket value;
@@ -1735,12 +1729,6 @@ int32_t MediaAssetsService::CheckPhotoUrisReadPermission(const CheckPhotoUrisRea
 int32_t MediaAssetsService::CancelPhotoUriPermission(const CancelUriPermissionDto &cancelUriPermissionDto)
 {
     MEDIA_INFO_LOG("enter MediaAssetsService::CancelPhotoUriPermission");
-
-    std::vector<std::string> fileIds = { std::to_string(cancelUriPermissionDto.fileId) };
-    if (CheckFileIdsHasSharedAlbumAsset(fileIds)) {
-        MEDIA_ERR_LOG("CancelPhotoUriPermission does not support shared album asset");
-        return E_OPERATION_NOT_SUPPORT;
-    }
 
     std::string uriPermissionTabel = "UriPermission";
     NativeRdb::RdbPredicates rdbPredicate(uriPermissionTabel);
@@ -2041,8 +2029,13 @@ int32_t MediaAssetsService::GetUrisByOldUrisInner(GetUrisByOldUrisInnerDto& getU
     int ret = BuildPredicates(getUrisByOldUrisInnerDto.uris, predicates);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_ERR, "MediaAssetsService::GetUrisByOldUrisInner build predicates failed");
 
-    std::vector<std::string> columns = getUrisByOldUrisInnerDto.columns;
-    
+    std::vector<std::string> columns = {
+        PhotoColumn::PHOTOS_TABLE + "." + COLUMN_FILE_ID + " AS " + COLUMN_FILE_ID,
+        PhotoColumn::PHOTOS_TABLE + "." + COLUMN_DATA + " AS " + COLUMN_DATA,
+        PhotoColumn::PHOTOS_TABLE + "." + COLUMN_DISPLAY_NAME + " AS " + COLUMN_DISPLAY_NAME,
+        TabOldPhotosColumn::OLD_PHOTOS_TABLE + "." + COLUMN_OLD_FILE_ID + " AS " + COLUMN_OLD_FILE_ID,
+        TabOldPhotosColumn::OLD_PHOTOS_TABLE + "." + COLUMN_OLD_DATA + " AS " + COLUMN_OLD_DATA
+    };
     string uri = "datashare:///media/tab_old_photos_operation/query";
     Uri getUri(uri);
     MediaLibraryCommand getUrisByOldCmd(getUri);
@@ -2169,24 +2162,6 @@ int32_t MediaAssetsService::Restore(const RestoreDto &dto)
     MediaLibraryCommand cmd(values);
 #ifdef MEDIALIBRARY_FEATURE_CUSTOM_RESTORE
     return MediaLibraryPhotoOperations::ProcessCustomRestore(cmd);
-#else
-    return E_ERR;
-#endif
-}
-
-int32_t MediaAssetsService::AsyncRestore(const RestoreDto &dto)
-{
-    NativeRdb::ValuesBucket values;
-    values.PutString("dbPath", dto.dbPath);
-    values.PutString("albumLpath", dto.albumLpath);
-    values.PutString("keyPath", dto.keyPath);
-    values.PutString("isDeduplication", dto.isDeduplication ? "true" : "false");
-    values.PutString("bundleName", dto.bundleName);
-    values.PutString("appName", dto.appName);
-    values.PutString("appId", dto.appId);
-    MediaLibraryCommand cmd(values);
-#ifdef MEDIALIBRARY_FEATURE_CUSTOM_RESTORE
-    return MediaLibraryPhotoOperations::ProcessCustomRestoreAsync(cmd);
 #else
     return E_ERR;
 #endif
@@ -2670,7 +2645,7 @@ int32_t MediaAssetsService::ApplyEditEffectToFile(int32_t curBucketNum, const st
 int32_t MediaAssetsService::ScanExistFileRecord(int32_t fileId, const std::string &path)
 {
     MEDIA_INFO_LOG("ScanExistFileRecord FileId:%{public}d, Path: %{public}s",
-        fileId, MediaFileUtils::DesensitizePath(path).c_str());
+        fileId, MediaPathUtils::DesensitizePath(path).c_str());
 
     int32_t ret = MediaLibraryPhotoOperations::ScanExistFileRecord(fileId, path);
     CHECK_AND_RETURN_RET_LOG(ret >= 0, ret, "MediaLibraryPhotoOperations::ScanExistFileRecord Failed");
@@ -2807,7 +2782,7 @@ int32_t MediaAssetsService::ConvertToAsset(const std::string &path, ConvertToAss
     MEDIA_INFO_LOG("MediaAssetsService::ConvertToAsset start path: %{public}s", path.c_str());
     int32_t ret = 0;
     //todo 判断过滤文件
-    if (!MediaFileUtils::IsFileExists(path)) {
+    if (!MediaPureFileUtils::IsFileExists(path)) {
         MEDIA_ERR_LOG("The file does not exist, path: %{public}s", path.c_str());
         return E_SCENE_PARAM_INVALID;
     }
@@ -2944,7 +2919,8 @@ int32_t DoMoveFilesToDir(const std::vector<FileAssetsInfo> &infos, std::shared_p
     for (const auto &info : infos) {
         {
             std::lock_guard<std::mutex> lock(g_taskCancelMutex);
-            if (*g_taskCancelMap[dto.requestId]) {
+            auto it = g_taskCancelMap.find(dto.requestId);
+            if (it != g_taskCancelMap.end() && it->second && *(it->second)) {
                 return E_CANCEL_TASK;
             }
         }
@@ -2952,7 +2928,7 @@ int32_t DoMoveFilesToDir(const std::vector<FileAssetsInfo> &infos, std::shared_p
         CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "asset is invaild.");
         CHECK_AND_RETURN_RET_LOG(info.fileSourceType == static_cast<int32_t>(FileSourceType::MEDIA), E_INVALID_PARAM,
             "file source type is invaild.");
-        std::string localSrcPath = FileManagementUtils::GetLocalPath(info.data);
+        std::string localSrcPath = MediaPathUtils::ConvertCloudPathToLocalPath(info.data);
         AssetOperationInfo srcpath = AssetOperationInfo::CreateFromFileId(std::to_string(info.fileId));
         srcpath.SetSubType(static_cast<PhotoSubType>(info.photoSubtype));
         srcpath.SetAssetRefresh(assetRefresh);
@@ -3101,7 +3077,8 @@ int32_t DoMoveFilesByPath(const std::vector<FileAssetsInfo> &moveAssetInfos, std
     for (const auto &info : moveAssetInfos) {
         {
             std::lock_guard<std::mutex> lock(g_taskCancelMutex);
-            if (*g_taskCancelMap[dto.requestId]) {
+            auto it = g_taskCancelMap.find(dto.requestId);
+            if (it != g_taskCancelMap.end() && it->second && *(it->second)) {
                 return E_CANCEL_TASK;
             }
         }
@@ -3154,6 +3131,7 @@ int32_t IsMediaAlbumExist(const std::string &albumId)
     NativeRdb::AbsRdbPredicates predicates = NativeRdb::AbsRdbPredicates(PhotoAlbumColumns::TABLE);
     predicates.EqualTo(PhotoAlbumColumns::ALBUM_ID, albumId);
     auto resultSet = rdbStore->Query(predicates, {PhotoAlbumColumns::ALBUM_TYPE, PhotoAlbumColumns::ALBUM_SUBTYPE});
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_TARGET_ALBUM_INVAILD, "Failed to query album.");
     int32_t errCode = resultSet->GoToFirstRow();
     CHECK_AND_RETURN_RET_LOG(errCode == E_OK, E_TARGET_ALBUM_INVAILD, "target album is not exist");
     int32_t type =
@@ -3184,7 +3162,7 @@ vector<FileAssetsInfo> SortAssetsByOriginalPathOrder(const std::map<int32_t, Fil
         if (pathInfos.find(path) != pathInfos.end()) {
             fileAssets.push_back(pathInfos.at(path));
         } else {
-            MEDIA_ERR_LOG("storagePath: %{public}s not found", MediaFileUtils::DesensitizePath(path).c_str());
+            MEDIA_ERR_LOG("storagePath: %{public}s not found", MediaPathUtils::DesensitizePath(path).c_str());
             return fileAssets;
         }
     }

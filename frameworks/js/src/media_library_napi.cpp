@@ -89,6 +89,9 @@
 #include "grant_photo_uri_permission_vo.h"
 #include "grant_photo_uris_permission_vo.h"
 #include "check_photo_uris_read_permission_vo.h"
+#include "moving_photo_file_utils.h"
+#include "moving_photo_napi.h"
+#include "userfile_manager_types.h"
 #include "cancel_photo_uri_permission_vo.h"
 #include "start_thumbnail_creation_task_vo.h"
 #include "stop_thumbnail_creation_task_vo.h"
@@ -134,6 +137,8 @@
 #include "media_upgrade.h"
 #include "media_result_type_map_utils.h"
 #include "media_string_utils.h"
+#include "media_file_uri.h"
+#include "media_uri_utils.h"
 #include "preferred_compatible_mode_check_utils.h"
 #include "photo_file_utils.h"
 #include "change_request_move_assets_to_dir_vo.h"
@@ -169,6 +174,7 @@ const int64_t MAX_INT64 = 9223372036854775807;
 const int32_t MAX_QUERY_LIMIT = 150;
 const int32_t MAX_CREATE_ASSET_LIMIT = 500;
 const int32_t MAX_CHECK_PHOTO_PERMISSION_URI_COUNT = 500;
+const int32_t MAX_VERIFY_PHOTO_ASSET_URI_COUNT = 500;
 const int32_t MAX_QUERY_ALBUM_LIMIT = 500;
 const int32_t MAX_LPATH_BUNDLENAME_LENGTH = 255;
 const int32_t MAX_LEN_LIMIT = 9999;
@@ -182,7 +188,6 @@ const int32_t MAX_FILE_FD = 1023;
 const std::string CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION = "ohos.permission.CONTROL_IMAGEVIDEO_ANALYSIS";
 const std::string TARGET_DIR = "/storage/media/local/files";
 const int32_t MAX_ASSETS_NUMBER = 200;
-constexpr int32_t SHARED_ASSET_FLAG = 1;
 const std::string DOCS_DIR = "/Docs/";
 const std::string DOCS_DIR_PRE = "/Docs";
 const std::string FILE_MANAGEMENT_PREFIX = "/storage/media/local/files";
@@ -417,6 +422,7 @@ thread_local napi_ref MediaLibraryNapi::sLivePhoto4dStatusEnumRef_ = nullptr;
 thread_local napi_ref MediaLibraryNapi::sAvailabilityStatusEnumRef_ = nullptr;
 thread_local napi_ref MediaLibraryNapi::sDeepOptimizeStateRef_ = nullptr;
 thread_local napi_ref MediaLibraryNapi::sShareMemberStatusEnumRef_ = nullptr;
+thread_local napi_ref MediaLibraryNapi::sShareAlbumRiskStatusEnumRef_ = nullptr;
 
 constexpr int32_t DEFAULT_REFCOUNT = 1;
 constexpr int32_t DEFAULT_ALBUM_COUNT = 1;
@@ -584,6 +590,7 @@ napi_value MediaLibraryNapi::PhotoAccessHelperInit(napi_env env, napi_value expo
             DECLARE_NAPI_FUNCTION("grantPhotoUriPermission", PhotoAccessGrantPhotoUriPermission),
             DECLARE_NAPI_FUNCTION("grantPhotoUrisPermission", PhotoAccessGrantPhotoUrisPermission),
             DECLARE_NAPI_FUNCTION("checkPhotoUrisReadPermission", PhotoAccessCheckPhotoUrisReadPermission),
+            DECLARE_NAPI_FUNCTION("verifyPhotoAssetUris", PhotoAccessVerifyPhotoAssetUris),
             DECLARE_NAPI_FUNCTION("cancelPhotoUriPermission", PhotoAccessCancelPhotoUriPermission),
             DECLARE_NAPI_FUNCTION("createAssetsForAppWithMode", PhotoAccessHelperAgentCreateAssetsWithMode),
             DECLARE_NAPI_FUNCTION("getDataAnalysisProgress", PhotoAccessHelperGetDataAnalysisProgress),
@@ -643,6 +650,7 @@ napi_value MediaLibraryNapi::PhotoAccessHelperInit(napi_env env, napi_value expo
             DECLARE_NAPI_FUNCTION("canPerformDeepOptimizeSpace", CanPerformDeepOptimizeSpace),
             DECLARE_NAPI_FUNCTION("getDeepOptimizeSpace", GetDeepOptimizeSpace),
             DECLARE_NAPI_FUNCTION("transAssetToCompatibleAsset", PhotoAccessTransAssetToCompatibleAsset),
+            DECLARE_NAPI_FUNCTION("getShareAlbums", PhotoAccessGetShareAlbums),
         }
     };
     MediaLibraryNapiUtils::NapiDefineClass(env, exports, info);
@@ -707,6 +715,7 @@ napi_value MediaLibraryNapi::PhotoAccessHelperInit(napi_env env, napi_value expo
         DECLARE_NAPI_PROPERTY("DynamicRangeType", CreateDynamicRangeTypeEnum(env)),
         DECLARE_NAPI_PROPERTY("AvailabilityStatus", CreateAvailabilityStatusEnum(env)),
         DECLARE_NAPI_PROPERTY("ShareMemberStatus", CreateShareMemberStatusEnum(env)),
+        DECLARE_NAPI_PROPERTY("ShareAlbumRiskStatus", CreateShareAlbumRiskStatusEnum(env)),
     };
     MediaLibraryNapiUtils::NapiAddStaticProps(env, exports, staticProps);
     return exports;
@@ -843,7 +852,7 @@ static bool CheckWhetherInitSuccess(napi_env env, napi_value value, bool checkIs
         return false;
     }
     if (checkIsValid && (!UserFileClient::IsValid(userId))) {
-        NAPI_ERR_LOG("UserFileClient is not valid");
+        NAPI_ERR_LOG("UserFileClient is not valid.");
         return false;
     }
     return true;
@@ -2289,11 +2298,7 @@ static void JSCreateUriArrayInCallback(napi_env env, MediaLibraryAsyncContext *c
         int count = 0;
         for (const auto &uri : context->uriArray) {
             napi_value uriObject = nullptr;
-            if (uri.empty()) {
-                napi_get_null(env, &uriObject);
-            } else {
-                status = napi_create_string_utf8(env, uri.c_str(), NAPI_AUTO_LENGTH, &uriObject);
-            }
+            status = napi_create_string_utf8(env, uri.c_str(), NAPI_AUTO_LENGTH, &uriObject);
             if (status != napi_ok || uriObject == nullptr) {
                 NAPI_ERR_LOG("Failed to get file asset uri array napi object");
                 napi_get_undefined(env, &jsContext->data);
@@ -4714,6 +4719,10 @@ static void AddDefaultColumnsForNonAnalysisAlbums(MediaLibraryAsyncContext& cont
         context.fetchColumn.push_back(PhotoAlbumColumns::ALBUM_VIDEO_COUNT);
         context.fetchColumn.push_back(PhotoAlbumColumns::ALBUM_LPATH);
         context.fetchColumn.push_back(PhotoAlbumColumns::ALBUM_DATE_ADDED);
+        context.fetchColumn.push_back(PhotoAlbumColumns::ALBUM_CLOUD_ID);
+        context.fetchColumn.push_back(PhotoAlbumColumns::SHARE_ALBUM_OWNER);
+        context.fetchColumn.push_back(PhotoAlbumColumns::SHARE_RISK_TYPE);
+        context.fetchColumn.push_back(PhotoAlbumColumns::SHARE_RISK_STATUS);
     }
 }
 
@@ -5939,7 +5948,7 @@ static napi_value ParseArgsCreatePhotoAssetComponent(napi_env env, napi_callback
     string extension;
     NAPI_ASSERT(env, MediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[ARGS_ONE], extension) ==
         napi_ok, "Failed to get extension");
-    CHECK_COND_WITH_MESSAGE(env, mediaType == MediaFileUtils::GetMediaType("." + extension),
+    CHECK_COND_WITH_MESSAGE(env, mediaType == MediaFileUtils::GetMediaTypeFromExtension(extension),
         "The extension does not match the photoType");
     context->valuesBucket.Put(CONST_ASSET_EXTENTION, extension);
 
@@ -6196,6 +6205,87 @@ napi_value MediaLibraryNapi::PhotoAccessCheckPhotoUrisReadPermission(napi_env en
         CheckPhotoUrisReadPermissionExecute, CheckPhotoUrisReadPermissionComplete);
 }
 
+// 解析并校验 verifyPhotoAssetUris 的入参，输出 uri 列表（同步接口，不使用异步 context）
+static napi_status ParseVerifyPhotoAssetUrisArgs(napi_env env, napi_callback_info info,
+    std::vector<std::string> &uris)
+{
+    size_t argc = ARGS_TWO;
+    napi_value argv[ARGS_TWO] = { nullptr };
+    CHECK_STATUS_RET(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr), "Failed to get callback info");
+    CHECK_COND_RET(argc == ARGS_ONE && argv[ARGS_ZERO] != nullptr, napi_invalid_arg,
+        "The number of arguments is invalid, argc: %{public}zu", argc);
+    bool isArray = false;
+    CHECK_STATUS_RET(napi_is_array(env, argv[ARGS_ZERO], &isArray), "Failed to check array type");
+    CHECK_COND_RET(isArray, napi_invalid_arg, "The uris must be an array");
+    uint32_t len = 0;
+    CHECK_STATUS_RET(napi_get_array_length(env, argv[ARGS_ZERO], &len), "Failed to get array length");
+    CHECK_COND_RET(len > 0 && static_cast<int32_t>(len) <= MAX_VERIFY_PHOTO_ASSET_URI_COUNT, napi_invalid_arg,
+        "The size of uris is invalid, size: %{public}u", len);
+    uris.reserve(len);
+    for (uint32_t i = 0; i < len; i++) {
+        napi_value item = nullptr;
+        CHECK_STATUS_RET(napi_get_element(env, argv[ARGS_ZERO], i, &item), "Failed to get array item");
+        napi_valuetype itemType = napi_undefined;
+        CHECK_STATUS_RET(napi_typeof(env, item, &itemType), "Failed to get type of array item");
+        if (itemType == napi_string) {
+            std::string uri;
+            CHECK_STATUS_RET(MediaLibraryNapiUtils::GetParamStringPathMax(env, item, uri),
+                "Failed to get string buffer");
+            uris.emplace_back(std::move(uri));
+        } else if (itemType == napi_null) {
+            // null 元素不作为参数错误，按字符串 "null" 参与校验并固定返回 false
+            uris.emplace_back("null");
+        } else if (itemType == napi_undefined) {
+            // undefined 元素同理，按字符串 "undefined" 参与校验并固定返回 false
+            uris.emplace_back("undefined");
+        } else {
+            MEDIA_ERR_LOG("The uri in uris has invalid type:%{public}d", static_cast<int32_t>(itemType));
+            return napi_invalid_arg;
+        }
+    }
+    return napi_ok;
+}
+
+static bool IsPhotoAssetUri(const std::string &uri)
+{
+    // 仅校验媒体库 URI 形态（scheme + authority/path）与 fileId，不查库确认数据是否存在
+    return MediaUriUtils::IsLibraryUri(uri);
+}
+
+// 构造 uri -> 是否为媒体库 uri 的 Map（同步接口，直接基于入参计算，无需异步 context）
+static napi_value BuildVerifyPhotoAssetUrisMap(napi_env env, const std::vector<std::string> &uris)
+{
+    napi_value mapValue = nullptr;
+    CHECK_COND_RET(napi_create_map(env, &mapValue) == napi_ok && mapValue != nullptr, nullptr,
+        "Failed to create map napi value");
+    for (const auto &uri : uris) {
+        napi_value key = nullptr;
+        napi_value value = nullptr;
+        CHECK_COND_RET(napi_create_string_utf8(env, uri.c_str(), NAPI_AUTO_LENGTH, &key) == napi_ok &&
+            napi_get_boolean(env, IsPhotoAssetUri(uri), &value) == napi_ok &&
+            napi_map_set_property(env, mapValue, key, value) == napi_ok, nullptr,
+            "Failed to build map entry for uri: %{private}s", uri.c_str());
+    }
+    return mapValue;
+}
+
+napi_value MediaLibraryNapi::PhotoAccessVerifyPhotoAssetUris(napi_env env, napi_callback_info info)
+{
+    NAPI_DEBUG_LOG("MediaLibraryNapi::PhotoAccessVerifyPhotoAssetUris start");
+
+    std::vector<std::string> uris;
+    if (ParseVerifyPhotoAssetUrisArgs(env, info, uris) != napi_ok) {
+        NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "Failed to parse uris");
+        return nullptr;
+    }
+    napi_value resultMap = BuildVerifyPhotoAssetUrisMap(env, uris);
+    if (resultMap == nullptr) {
+        NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "Failed to build result map");
+        return nullptr;
+    }
+    return resultMap;
+}
+
 static napi_value ParseArgsGrantPhotoUriPermissionInner(napi_env env, napi_callback_info info,
     unique_ptr<MediaLibraryAsyncContext> &context)
 {
@@ -6214,11 +6304,6 @@ static napi_value ParseArgsGrantPhotoUriPermissionInner(napi_env env, napi_callb
     int32_t fileId = MediaLibraryNapiUtils::GetFileIdFromPhotoUri(uri);
     NAPI_ASSERT(env, fileId >= 0, "Invalid uri");
     context->valuesBucket.Put(AppUriPermissionColumn::FILE_ID, fileId);
-    if (MediaLibraryNapiUtils::HasSharedAlbumAsset(vector<string> { to_string(fileId) })) {
-        NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID,
-            "This operation is not supported for assets in shared albums");
-        return nullptr;
-    }
 
     // parse permissionType
     int32_t permissionType;
@@ -6327,23 +6412,6 @@ static void SetPermissionTokenIds(MediaLibraryAsyncContext &context, napi_env en
     context.valuesBucket.Put(AppUriSensitiveColumn::SOURCE_TOKENID, static_cast<int64_t>(srcTokenId));
 }
 
-static bool ParseAndCheckSharedAlbumUris(napi_env env, const vector<string>& uris)
-{
-    vector<string> fileIds;
-    for (const auto &uri : uris) {
-        int32_t fileId = MediaLibraryNapiUtils::GetFileIdFromPhotoUri(uri);
-        if (fileId >= 0) {
-            fileIds.push_back(to_string(fileId));
-        }
-    }
-    if (!fileIds.empty() && MediaLibraryNapiUtils::HasSharedAlbumAsset(fileIds)) {
-        NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID,
-            "This operation is not supported for assets in shared albums");
-        return false;
-    }
-    return true;
-}
-
 static napi_value ParseArgsGrantPhotoUrisPermission(napi_env env, napi_callback_info info,
     unique_ptr<MediaLibraryAsyncContext> &context)
 {
@@ -6385,10 +6453,6 @@ static napi_value ParseArgsGrantPhotoUrisPermission(napi_env env, napi_callback_
         napi_ok, "Invalid uris");
     NAPI_ASSERT(env, ParseUriTypes(uris, context) == napi_ok, "ParseUriTypes failed");
 
-    if (!ParseAndCheckSharedAlbumUris(env, uris)) {
-        return nullptr;
-    }
-
     napi_value result = nullptr;
     NAPI_CALL(env, napi_get_boolean(env, true, &result));
     return result;
@@ -6427,11 +6491,6 @@ static napi_value ParseArgsCancelPhotoUriPermission(napi_env env, napi_callback_
         return nullptr;
     }
     context->valuesBucket.Put(AppUriPermissionColumn::FILE_ID, fileId);
-    if (MediaLibraryNapiUtils::HasSharedAlbumAsset(vector<string> { to_string(fileId) })) {
-        NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID,
-            "This operation is not supported for assets in shared albums");
-        return nullptr;
-    }
 
     // parse permissionType
     int32_t permissionType;
@@ -6791,6 +6850,7 @@ static napi_value ParseArgsGetAssets(napi_env env, napi_callback_info info,
         predicates.And()->EqualTo(PhotoColumn::PHOTO_IS_TEMP, to_string(false));
         predicates.EqualTo(
             PhotoColumn::PHOTO_BURST_COVER_LEVEL, to_string(static_cast<int32_t>(BurstCoverLevelType::COVER)));
+        predicates.And()->EqualTo(PhotoColumn::PHOTO_IS_SHARED, to_string(0));
     }
     napi_value result = nullptr;
     CHECK_ARGS(env, napi_get_boolean(env, true, &result), JS_INNER_FAIL);
@@ -7606,6 +7666,8 @@ static void SaveGalleryFormInfoExec(napi_env env, void *data, ResultNapiType typ
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to save gallery form info. (Permission: "
+                + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else if (ret == E_GET_PRAMS_FAIL) {
             context->error = OHOS_INVALID_PARAM_CODE;
         } else {
@@ -7630,6 +7692,8 @@ static void SaveFormInfoExec(napi_env env, void *data, ResultNapiType type)
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to save form info. (Permission: "
+                + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else if (ret == E_GET_PRAMS_FAIL) {
             context->error = OHOS_INVALID_PARAM_CODE;
         } else {
@@ -7795,6 +7859,8 @@ static void UpdateGalleryFormInfoExec(napi_env env, void *data, ResultNapiType t
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to update gallery form info. (Permission: "
+                + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else if (ret == E_GET_PRAMS_FAIL) {
             context->error = OHOS_INVALID_PARAM_CODE;
         } else {
@@ -7823,6 +7889,8 @@ static void RemoveGalleryFormInfoExec(napi_env env, void *data, ResultNapiType t
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to remove form info. (Permission: "
+                + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(ret);
         }
@@ -7849,6 +7917,8 @@ static void RemoveFormInfoExec(napi_env env, void *data, ResultNapiType type)
     if (ret < 0) {
         if (ret == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to remove form info. (Permission: "
+                + string(PERM_WRITE_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(ret);
         }
@@ -8213,29 +8283,6 @@ napi_value MediaLibraryNapi::PhotoAccessStartCreateThumbnailTask(napi_env env, n
     tracer.Start("PhotoAccessStartCreateThumbnailTask");
     std::unique_ptr<MediaLibraryAsyncContext> asyncContext = std::make_unique<MediaLibraryAsyncContext>();
     CHECK_NULLPTR_RET(ParseArgsStartCreateThumbnailTask(env, info, asyncContext));
-    GetAssetsReqBody reqBody;
-    reqBody.predicates = asyncContext->predicates;
-    reqBody.columns = { PhotoColumn::PHOTO_IS_SHARED };
-    GetAssetsRespBody respBody;
-    uint32_t sharedAssetsCode = static_cast<uint32_t>(MediaLibraryBusinessCode::ALBUM_GET_SHARE_ASSETS);
-    int32_t errCode = IPC::UserDefineIPCClient().SetUserId(asyncContext->userId).Call(sharedAssetsCode, reqBody, respBody);
-    bool hasSharedAsset = false;
-    if (errCode == E_OK && respBody.resultSet != nullptr) {
-        while (respBody.resultSet->GoToNextRow() == NativeRdb::E_OK) {
-            int32_t isShared = get<int32_t>(ResultSetUtils::GetValFromColumn(PhotoColumn::PHOTO_IS_SHARED,
-                respBody.resultSet, TYPE_INT32));
-            if (isShared == SHARED_ASSET_FLAG) {
-                hasSharedAsset = true;
-                break;
-            }
-        }
-        respBody.resultSet->Close();
-    }
-    if (hasSharedAsset) {
-        NapiError::ThrowError(env, OHOS_INVALID_PARAM_CODE,
-            "This operation is not supported for assets in shared albums");
-        return nullptr;
-    }
 
     lock_guard<mutex> lock(thumbnailMutex_);
     ReleaseThumbnailTask(GetRequestId());
@@ -8279,12 +8326,12 @@ void ThumbnailBatchGenerateObserver::OnChange(const ChangeInfo &changeInfo)
         std::string requestIdStr = params.substr(0, commaPos);
         std::string pidStr = params.substr(commaPos + 1);
 
-        if (!MediaFileUtils::IsValidInteger(requestIdStr)) {
+        if (!MediaStringUtils::IsValidInteger(requestIdStr)) {
             continue;
         }
         requestIdCallback_ = std::stoi(requestIdStr.c_str());
 
-        if (!MediaFileUtils::IsValidInteger(pidStr)) {
+        if (!MediaStringUtils::IsValidInteger(pidStr)) {
             continue;
         }
         pid_t pid = std::atoi(pidStr.c_str());
@@ -8400,6 +8447,8 @@ static void GetMediaAnalysisServiceProgress(nlohmann::json& jsonObj, unordered_m
     if (errCode != E_OK) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to get label analysis process. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
         }
@@ -8434,6 +8483,8 @@ static void GetAnalysisProgress(MediaLibraryAsyncContext* context)
     if (errCode != E_OK) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to get analysis process. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
         }
@@ -8558,6 +8609,8 @@ static void GetFaceAnalysisProgress(MediaLibraryAsyncContext* context)
     if (errCode != E_OK) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to get face analysis process. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
         }
@@ -8597,6 +8650,8 @@ static void GetHighlightAnalysisProgress(MediaLibraryAsyncContext* context)
     if (errCode != E_OK) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to get highlight analysis process. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
         }
@@ -9014,7 +9069,8 @@ static napi_value ParseArgsStopActiveAnalysis(
     constexpr size_t maxArgs = ARGS_ONE;
     CHECK_NULLPTR_RET(ParseActiveAnalysisCommonArgs(env, info, context, minArgs, maxArgs));
     CHECK_COND_WITH_ERR_MESSAGE(env, CheckNapiCallerPermission(PERM_WRITE_IMAGEVIDEO),
-        OHOS_PERMISSION_DENIED_CODE, "Have no write imagevideo permission");
+        OHOS_PERMISSION_DENIED_CODE, "The app lacks permission to write imagevideo permission. (Permission: "
+        + string(PERM_WRITE_IMAGEVIDEO) + ")");
     CHECK_NULLPTR_RET(ParseActiveAnalysisConfig(env, context->argv[ARGS_ZERO], *context));
 
     napi_value result = nullptr;
@@ -9227,6 +9283,7 @@ static int GetAssetsIPCCall(MediaLibraryAsyncContext* context, GetAssetsRespBody
     reqBody.predicates = context->predicates;
     reqBody.columns = context->fetchColumn;
     reqBody.burstKey = context->burstKey;
+    reqBody.uriOnly = context->isUnionOnlyQuery;
     auto client = IPC::UserDefineIPCClient().SetUserId(context->userId);
     string fileId;
     if (MediaLibraryNapiUtils::ParseFileIdFromPredicates(reqBody.predicates, fileId)) {
@@ -9338,6 +9395,7 @@ napi_value MediaLibraryNapi::PhotoAccessGetPhotoAssets(napi_env env, napi_callba
     NAPI_DEBUG_LOG("MediaLibraryNapi::PhotoAccessGetPhotoAssets start");
     unique_ptr<MediaLibraryAsyncContext> asyncContext = make_unique<MediaLibraryAsyncContext>();
     asyncContext->assetType = TYPE_PHOTO;
+    asyncContext->allowSharedAssetInUnionOnly = true;
     CHECK_NULLPTR_RET(ParseArgsGetAssets(env, info, asyncContext));
     asyncContext->businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_GET_ASSETS);
 
@@ -9461,6 +9519,27 @@ static void GetPhotoAlbumQueryResult(napi_env env, MediaLibraryAsyncContext *con
     CHECK_ARGS_RET_VOID(env, napi_get_undefined(env, &jsContext->error), JS_INNER_FAIL);
 }
 
+static void GetShareAlbumQueryResult(napi_env env, MediaLibraryAsyncContext *context,
+    unique_ptr<JSAsyncContextOutput> &jsContext)
+{
+    napi_value fileResult;
+    if (context->albumIds.empty()) {
+        fileResult = FetchFileResultNapi::CreateFetchFileResult(env, move(context->fetchPhotoAlbumResult));
+    } else {
+        fileResult = GetPhotoAlbumMap(env, move(context->albumMap));
+    }
+    if (fileResult == nullptr) {
+        CHECK_ARGS_RET_VOID_WITH_INT_MEG(env, napi_get_undefined(env, &jsContext->data), JS_E_INNER_FAIL,
+            "Failed to initialize data failed");
+        MediaLibraryNapiUtils::CreateNapiErrorObject(env, jsContext->error, ERR_INVALID_OUTPUT,
+            "Failed to create js object for Fetch Album Result", true);
+        return;
+    }
+    jsContext->data = fileResult;
+    jsContext->status = true;
+    CHECK_ARGS_RET_VOID_WITH_INT(env, napi_get_undefined(env, &jsContext->error), JS_INNER_FAIL);
+}
+
 static void SetPhotoAlbum(PhotoAlbum* photoAlbumData, shared_ptr<DataShareResultSet> &resultSet)
 {
     int32_t albumId = get<int32_t>(ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ALBUM_ID, resultSet,
@@ -9501,6 +9580,15 @@ static void SetPhotoAlbum(PhotoAlbum* photoAlbumData, shared_ptr<DataShareResult
         resultSet, TYPE_INT32));
     photoAlbumData->SetImageCount(imageCount);
     photoAlbumData->SetVideoCount(videoCount);
+
+    photoAlbumData->SetCloudId(get<string>(ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ALBUM_CLOUD_ID,
+        resultSet, TYPE_STRING)));
+    photoAlbumData->SetShareAlbumOwner(get<string>(ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::SHARE_ALBUM_OWNER,
+        resultSet, TYPE_STRING)));
+    photoAlbumData->SetShareRiskType(get<string>(ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::SHARE_RISK_TYPE,
+        resultSet, TYPE_STRING)));
+    photoAlbumData->SetShareRiskStatus(get<int32_t>(ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::SHARE_RISK_STATUS,
+        resultSet, TYPE_INT32)));
 }
 
 static void BuildAlbumMap(std::unordered_map<int32_t, unique_ptr<PhotoAlbum>> &albumMap,
@@ -9529,7 +9617,7 @@ static void JSGetPhotoAlbumsExecute(napi_env env, void *data)
     MediaLibraryTracer tracer;
     tracer.Start("JSGetPhotoAlbumsExecute");
 
-    auto *context = static_cast<MediaLibraryAsyncContext*>(data);
+    MediaLibraryAsyncContext * volatile context = static_cast<MediaLibraryAsyncContext *>(data);
     string queryUri;
     if (context->hiddenOnly || context->hiddenAlbumFetchMode == ASSETS_MODE) {
         queryUri = (context->resultNapiType == ResultNapiType::TYPE_USERFILE_MGR) ?
@@ -9849,6 +9937,7 @@ napi_value MediaLibraryNapi::CreateAlbumTypeEnum(napi_env env)
     CHECK_ARGS(env, AddIntegerNamedProperty(env, result, "SYSTEM", PhotoAlbumType::SYSTEM), JS_INNER_FAIL);
     CHECK_ARGS(env, AddIntegerNamedProperty(env, result, "SMART", PhotoAlbumType::SMART), JS_INNER_FAIL);
     CHECK_ARGS(env, AddIntegerNamedProperty(env, result, "SOURCE", PhotoAlbumType::SOURCE), JS_INNER_FAIL);
+    CHECK_ARGS(env, AddIntegerNamedProperty(env, result, "SHARE", PhotoAlbumType::SHARE), JS_INNER_FAIL);
 
     CHECK_ARGS(env, napi_create_reference(env, result, NAPI_INIT_REF_COUNT, &sAlbumType_), JS_INNER_FAIL);
     return result;
@@ -9877,6 +9966,7 @@ napi_value MediaLibraryNapi::CreateAlbumSubTypeEnum(napi_env env)
         CHECK_ARGS(env, AddIntegerNamedProperty(env, result, analysisAlbumSubType[i],
             PhotoAlbumSubType::GEOGRAPHY_LOCATION + i), JS_INNER_FAIL);
     }
+    CHECK_ARGS(env, AddIntegerNamedProperty(env, result, "SHARE", PhotoAlbumSubType::SHARE_GENERIC), JS_INNER_FAIL);
     CHECK_ARGS(env, AddIntegerNamedProperty(env, result, "ANY", PhotoAlbumSubType::ANY), JS_INNER_FAIL);
 
     CHECK_ARGS(env, napi_create_reference(env, result, NAPI_INIT_REF_COUNT, &sAlbumSubType_), JS_INNER_FAIL);
@@ -10763,6 +10853,10 @@ static void AddNoSmartFetchColumns(std::vector<std::string> &fetchColumn)
     fetchColumn.push_back(PhotoAlbumColumns::ALBUM_VIDEO_COUNT);
     fetchColumn.push_back(PhotoAlbumColumns::ALBUM_LPATH);
     fetchColumn.push_back(PhotoAlbumColumns::ALBUM_DATE_ADDED);
+    fetchColumn.push_back(PhotoAlbumColumns::ALBUM_CLOUD_ID);
+    fetchColumn.push_back(PhotoAlbumColumns::SHARE_ALBUM_OWNER);
+    fetchColumn.push_back(PhotoAlbumColumns::SHARE_RISK_TYPE);
+    fetchColumn.push_back(PhotoAlbumColumns::SHARE_RISK_STATUS);
 }
 
 static void AddPhotoAlbumTypeFilter(DataSharePredicates &predicates, int32_t albumType, int32_t albumSubType)
@@ -11350,7 +11444,12 @@ napi_value MediaLibraryNapi::CreateDeepOptimizeStateEnum(napi_env env)
     return CreateNumberEnumProperty(env, deepOptimizeStateEnum, sDeepOptimizeStateRef_);
 }
 
-static bool CheckTitleCompatible(MediaLibraryAsyncContext* context)
+napi_value MediaLibraryNapi::CreateShareAlbumRiskStatusEnum(napi_env env)
+{
+    return CreateNumberEnumProperty(env, shareAlbumRiskStatusEnum, sShareAlbumRiskStatusEnumRef_);
+}
+
+static bool CheckTitleValid(MediaLibraryAsyncContext* context)
 {
     if (!context->isCreateByComponent) {
         return true;
@@ -11360,7 +11459,7 @@ static bool CheckTitleCompatible(MediaLibraryAsyncContext* context)
     if (!hasTitleParam) {
         return true;
     }
-    return MediaFileUtils::CheckTitleCompatible(title) == E_OK;
+    return MediaFileUtils::CheckTitleForPhoto(title) == E_OK;
 }
 
 static int32_t CallPhotoAccessCreateAsset(MediaLibraryAsyncContext* context, std::string &outUri)
@@ -11402,7 +11501,7 @@ static void PhotoAccessCreateAssetExecute(napi_env env, void *data)
         context->error = JS_E_DISPLAYNAME;
         return;
     }
-    if (!CheckTitleCompatible(context)) {
+    if (!CheckTitleValid(context)) {
         context->error = JS_E_DISPLAYNAME;
         context->errorMsg = "Title is invalid";
         return;
@@ -11639,8 +11738,8 @@ static napi_value ParseCreatePhotoAssetComponentArgs(napi_env env, napi_callback
     string extension;
     CHECK_COND_WITH_ERR_MESSAGE(env, MediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[ARGS_ONE], extension) ==
         napi_ok, JS_E_PARAM_INVALID, "The extension does not match the photoType");
-    CHECK_COND_WITH_ERR_MESSAGE(env, mediaType == MediaFileUtils::GetMediaType("." + extension), JS_E_PARAM_INVALID,
-        "The extension does not match the photoType");
+    CHECK_COND_WITH_ERR_MESSAGE(env, mediaType == MediaFileUtils::GetMediaTypeFromExtension(extension),
+        JS_E_PARAM_INVALID, "The extension does not match the photoType");
     context->valuesBucket.Put(CONST_ASSET_EXTENTION, extension);
     /* Parse the third argument into albumUri if exists */
     if (context->argc >= ARGS_THREE) {
@@ -11913,7 +12012,7 @@ static void PhotoAccessAgentCreateAssetsExecute(napi_env env, void *data)
     for (const auto& valuesBucket : context->valuesBucketArray) {
         bool inValid = false;
         string title = valuesBucket.Get(MediaColumn::MEDIA_TITLE, inValid);
-        if (!context->isContainsAlbumUri && !title.empty() && MediaFileUtils::CheckTitleCompatible(title) != E_OK) {
+        if (!context->isContainsAlbumUri && !title.empty() && MediaFileUtils::CheckTitleForPhoto(title) != E_OK) {
             NAPI_ERR_LOG("Title contains invalid characters: %{private}s, skipping", title.c_str());
             context->uriArray.push_back(to_string(E_INVALID_DISPLAY_NAME));
             continue;
@@ -11979,6 +12078,8 @@ static void JSStartAssetAnalysisExecute(napi_env env, void *data)
     if (errCode != E_OK) {
         if (errCode == E_PERMISSION_DENIED) {
             context->error = OHOS_PERMISSION_DENIED_CODE;
+            context->errorMsg = "The app lacks permission to query media assets. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         } else {
             context->SaveError(errCode);
         }
@@ -12056,7 +12157,9 @@ napi_value MediaLibraryNapi::PhotoAccessHelperAgentCreateAssetsWithMode(napi_env
     int ret = Security::AccessToken::AccessTokenKit::GrantPermissionForSpecifiedTime(
         tokenId, PERM_SHORT_TERM_WRITE_IMAGEVIDEO, SHORT_TERM_PERMISSION_DURATION_300S);
     if (ret != E_SUCCESS) {
-        NapiError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE, "This app have no short permission");
+        NapiError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE,
+            "The app lacks permission to write image and video assets. (Permission: "
+            + string(PERM_SHORT_TERM_WRITE_IMAGEVIDEO) + ")");
         return nullptr;
     }
 
@@ -12362,7 +12465,8 @@ static void PhotoAccessQueryExecute(napi_env env, void *data)
     context->queryRet = UserFileClient::QueryByStep(context->uri);
     if (context->queryRet == nullptr) {
         context->error = OHOS_PERMISSION_DENIED_CODE;
-        context->errorMsg = "Permission denied";
+        context->errorMsg = "The app lacks permission to query media assets. (Permission: "
+                + string(PERM_READ_IMAGEVIDEO) + ")";
         return;
     }
     int count = -1;
@@ -13421,7 +13525,9 @@ napi_value MediaLibraryNapi::AvailabilityUnregisterCallback(napi_env env, napi_c
     NAPI_INFO_LOG("CheckDbAvailability ret:%{public}d", result);
     if (result < 0) {
         NAPI_ERR_LOG("CheckDbAvailability fail, result: %{public}d.", result);
-        NapiError::ThrowErrorWithIntCode(env, OHOS_PERMISSION_DENIED_CODE, "No parameters required.");
+        NapiError::ThrowErrorWithIntCode(env, OHOS_PERMISSION_DENIED_CODE,
+            "The app lacks permission to access the media database. (Permission: "
+            + string(PERM_WRITE_IMAGEVIDEO) + ")");
         return undefinedResult;
     }
 
@@ -14379,7 +14485,10 @@ static bool ParseAndSetConfigArray(const napi_env &env, OHOS::AAFwk::Want &want,
         if (!ParseConfigObject(env, element, config)) {
             return false;
         }
-
+        if (!config.title.empty() && MediaFileUtils::CheckTitleForPhoto(config.title) != E_OK) {
+            NAPI_ERR_LOG("Title contains invalid characters: %{private}s, skipping", config.title.c_str());
+            continue;
+        }
         titleList.emplace_back(config.title);
         extensionList.emplace_back(config.fileNameExtension);
         photoTypeList.emplace_back(config.photoType);
@@ -14542,6 +14651,10 @@ static bool InitShortTermRequest(OHOS::AAFwk::Want &want, shared_ptr<ShortTermCa
     PhotoCreationConfig config;
     napi_value element = args[PARAM1];
     if (!ParseConfigObject(env, element, config)) {
+        return false;
+    }
+    if (!config.title.empty() && MediaFileUtils::CheckTitleForPhoto(config.title) != E_OK) {
+        NAPI_ERR_LOG("Title contains invalid characters: %{private}s", config.title.c_str());
         return false;
     }
     want.SetParam(SHORT_TERM_TAG, true);
@@ -14913,6 +15026,14 @@ static void getPhotoPickerContextRecoveryInfo(napi_env env, napi_status status, 
         NAPI_ERR_LOG("napi_set_named_property albumUri failed");
     }
 
+    napi_value shareAlbumUri = nullptr;
+    const string &jsShareAlbumUri = context->pickerCallBack->shareAlbumUri;
+    napi_create_string_utf8(env, jsShareAlbumUri.c_str(), NAPI_AUTO_LENGTH, &shareAlbumUri);
+    status = napi_set_named_property(env, recoverInfo, "shareAlbumUri", shareAlbumUri);
+    if (status != napi_ok) {
+        NAPI_ERR_LOG("napi_set_named_property shareAlbumUri failed");
+    }
+ 
     napi_value time = nullptr;
     napi_create_int64(env, context->pickerCallBack->time, &time);
     status = napi_set_named_property(env, recoverInfo, "time", time);
@@ -15300,7 +15421,8 @@ napi_value MediaLibraryNapi::PhotoAccessGetSharedPhotoAssets(napi_env env, napi_
     }
     if (access(CONST_MEDIA_DB_DIR, E_OK) != 0) {
         NapiError::ThrowError(env, OHOS_PERMISSION_DENIED_CODE,
-            "Permission verification failed. The application does not have the permission required to call the API");
+            "The app lacks permission to access the media database directory. (Permission: "
+            + string(PERM_WRITE_IMAGEVIDEO) + ")");
         return nullptr;
     }
     unique_ptr<MediaLibraryAsyncContext> asyncContext =
@@ -17321,7 +17443,7 @@ napi_value MediaLibraryNapi::JSConvertToAsset(napi_env env, napi_callback_info i
 
 bool CheckFileManagerRealPath(const std::string &path)
 {
-    MEDIA_INFO_LOG("CheckFileManagerRealPath path: %{public}s", MediaFileUtils::DesensitizePath(path).c_str());
+    MEDIA_INFO_LOG("CheckFileManagerRealPath path: %{public}s", MediaPathUtils::DesensitizePath(path).c_str());
     const std::string specialChar = "//";
     CHECK_AND_RETURN_RET(MediaStringUtils::StartsWith(path, DOCS_DIR) || path.find(specialChar) != std::string::npos, false);
     size_t pos = path.find("/", DOCS_DIR.length());
@@ -18767,7 +18889,8 @@ napi_value MediaLibraryNapi::PhotoAccessInvokeAnalysisTool(napi_env env, napi_ca
     NAPI_INFO_LOG("PhotoAccessInvokeAnalysisTool start");
     if (!CheckNapiCallerPermission(CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION)) {
         NapiError::ThrowErrorWithIntCode(env, OHOS_PERMISSION_DENIED_CODE,
-            "Permission denied: " + CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION + " required.");
+            "The app lacks permission to control image and video analysis. (Permission: "
+            + string(CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION) + ")");
         return nullptr;
     }
 
@@ -18790,7 +18913,8 @@ napi_value MediaLibraryNapi::PhotoAccessCancelAnalysisTool(napi_env env, napi_ca
     asyncContext->resultNapiType = ResultNapiType::TYPE_PHOTOACCESS_HELPER;
     if (!CheckNapiCallerPermission(CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION)) {
         NapiError::ThrowErrorWithIntCode(env, OHOS_PERMISSION_DENIED_CODE,
-            "Permission denied: " + CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION + " required.");
+            "The app lacks permission to control image and video analysis. (Permission: "
+            + string(CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION) + ")");
         return nullptr;
     }
     CHECK_NULLPTR_RET(ParseArgsCancelAnalysisTool(env, info, asyncContext));
@@ -19155,6 +19279,102 @@ napi_value MediaLibraryNapi::PhotoAccessShareAlbumUnregisterCallback(napi_env en
     napi_get_undefined(env, &undefinedResult);
     UnregisterAnalysisAccessCallbackInternal(env, info, Notification::NotifyUriType::SHARE_PHOTO_ALBUM_URI);
     return undefinedResult;
+}
+
+
+static napi_value ParseArgsGetShareAlbums(napi_env env, napi_callback_info info,
+    unique_ptr<MediaLibraryAsyncContext> &context)
+{
+    if (!MediaLibraryNapiUtils::IsSystemApp()) {
+        NapiError::ThrowErrorWithIntCode(env, E_CHECK_SYSTEMAPP_FAIL,
+                "This interface can be called only by system app");
+        return nullptr;
+    }
+
+    constexpr size_t minArgs = ARGS_ZERO;
+    constexpr size_t maxArgs = ARGS_ONE;
+    CHECK_ARGS_WITH_INT(env, MediaLibraryNapiUtils::AsyncContextSetObjectInfo(env, info, context, minArgs, maxArgs),
+        JS_E_PARAM_INVALID);
+
+    if (context->argc == maxArgs) {
+        napi_valuetype valueType = napi_undefined;
+        if (napi_typeof(env, context->argv[PARAM1], &valueType) == napi_ok &&
+            (valueType == napi_undefined || valueType == napi_null)) {
+            context->argc -= 1;
+        }
+    }
+
+    if (context->argc == maxArgs) {
+        auto status =
+            MediaLibraryNapiUtils::GetFetchOption(env, context->argv[maxArgs - 1], ALBUM_FETCH_OPT, context);
+        CHECK_ARGS_WITH_INT_MSG(env, status, JS_E_INNER_FAIL, "Failed to get fetch option");
+    }
+    RestrictAlbumSubtypeOptions(context->predicates);
+
+    CHECK_ARGS_WITH_INT_MSG(env, CheckAlbumFetchColumns(context->fetchColumn), JS_E_INNER_FAIL,
+        "Invalid fetch columns");
+    AddNoSmartFetchColumns(context->fetchColumn);
+
+    napi_value result = nullptr;
+    CHECK_ARGS_WITH_INT_MSG(env, napi_get_boolean(env, true, &result),
+        JS_E_INNER_FAIL, "Failed to create boolean value");
+    return result;
+}
+
+static void JSGetShareAlbumsCompleteCallback(napi_env env, napi_status status, void *data)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("JSGetShareAlbumsCompleteCallback");
+
+    auto *context = static_cast<MediaLibraryAsyncContext*>(data);
+    unique_ptr<JSAsyncContextOutput> jsContext = make_unique<JSAsyncContextOutput>();
+    jsContext->status = false;
+    CHECK_ARGS_RET_VOID_WITH_INT_MEG(env, napi_get_undefined(env, &jsContext->error), JS_E_INNER_FAIL,
+        "Failed to initialize error failed");
+    if (context->error == ERR_DEFAULT && context->albumMap.empty() && context->albumIds.size() > 0) {
+        napi_status status;
+        napi_value mapNapiValue {nullptr};
+        status = napi_create_map(env, &mapNapiValue);
+        if (status != napi_ok || mapNapiValue == nullptr) {
+            CHECK_ARGS_RET_VOID_WITH_INT_MEG(env, napi_get_undefined(env, &jsContext->data), JS_E_INNER_FAIL,
+                "Failed to initialize data failed");
+            context->HandleError(env, jsContext->error);
+        } else {
+            jsContext->data = mapNapiValue;
+            jsContext->status = true;
+            CHECK_ARGS_RET_VOID_WITH_INT(env, napi_get_undefined(env, &jsContext->error), JS_INNER_FAIL);
+        }
+    } else if (context->error != ERR_DEFAULT  ||
+        (context->fetchPhotoAlbumResult == nullptr && context->albumMap.empty())) {
+        CHECK_ARGS_RET_VOID_WITH_INT_MEG(env, napi_get_undefined(env, &jsContext->data), JS_E_INNER_FAIL,
+            "Failed to initialize data failed");
+        context->HandleError(env, jsContext->error);
+    } else {
+        GetShareAlbumQueryResult(env, context, jsContext);
+    }
+
+    tracer.Finish();
+    if (context->work != nullptr) {
+        MediaLibraryNapiUtils::InvokeJSAsyncMethod(env, context->deferred, context->callbackRef,
+                                                   context->work, *jsContext);
+    }
+    delete context;
+}
+
+napi_value MediaLibraryNapi::PhotoAccessGetShareAlbums(napi_env env, napi_callback_info info)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("PhotoAccessGetShareAlbums");
+
+    unique_ptr<MediaLibraryAsyncContext> asyncContext = make_unique<MediaLibraryAsyncContext>();
+    asyncContext->resultNapiType = ResultNapiType::TYPE_PHOTOACCESS_HELPER;
+    asyncContext->photoAlbumType = PhotoAlbumType::SHARE;
+    asyncContext->photoAlbumSubType = PhotoAlbumSubType::SHARE_GENERIC;
+    CHECK_NULLPTR_RET(ParseArgsGetShareAlbums(env, info, asyncContext));
+    asyncContext->businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_QUERY_SHARE_ALBUMS);
+    SetUserIdFromObjectInfo(asyncContext);
+    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "PhotoAccessGetShareAlbums", JSPahGetAlbumsExecute,
+        JSGetShareAlbumsCompleteCallback);
 }
 } // namespace Media
 } // namespace OHOS

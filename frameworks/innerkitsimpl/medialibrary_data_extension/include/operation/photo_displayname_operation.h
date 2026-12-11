@@ -30,6 +30,7 @@ namespace OHOS::Media {
 class PhotoDisplayNameOperation {
 public:
     PhotoDisplayNameOperation &SetTargetPhotoInfo(const PhotoAssetInfo &photoAssetInfo);
+    PhotoDisplayNameOperation &SetCheckVisibleOnly(bool checkVisibleOnly);
     std::string FindDisplayName(const std::shared_ptr<MediaLibraryRdbStore> &rdbStore);
 
 private:
@@ -40,11 +41,24 @@ private:
 
 private:
     PhotoAssetInfo photoAssetInfo_;
+    bool checkVisibleOnly_ = false;
     const std::string SQL_PHOTOS_TABLE_QUERY_DISPLAY_NAME = "\
         SELECT \
             DISTINCT owner_album_id \
         FROM Photos \
         WHERE display_name = ?;";
+    const std::string SQL_PHOTOS_TABLE_QUERY_VISIBLE_DISPLAY_NAME = "\
+        SELECT \
+            DISTINCT owner_album_id \
+        FROM Photos \
+        WHERE display_name = ? \
+            AND sync_status = 0 \
+            AND clean_flag = 0 \
+            AND date_trashed = 0 \
+            AND hidden = 0 \
+            AND time_pending = 0 \
+            AND is_temp = 0 \
+            AND burst_cover_level = 1;";
 };
 }  // namespace OHOS::Media
 #endif  // OHOS_MEDIA_PHOTO_DISPLAYNAME_OPERATIOIN_H

@@ -42,7 +42,7 @@ void AniError::HandleError(ani_env *env, ani_object &errorObj)
 {
     // deal with context->error
     CHECK_NULL_PTR_RETURN_VOID(env, "env is nullptr");
-    MediaLibraryAniUtils::HandleError(env, error, errorObj, apiName);
+    MediaLibraryAniUtils::HandleError(env, error, errorObj, apiName, realErr, errorMsg);
     env->ThrowError(static_cast<ani_error>(errorObj));
 }
 
@@ -50,11 +50,10 @@ void AniError::ThrowError(ani_env *env, int32_t err, const std::string &errMsg)
 {
     CHECK_NULL_PTR_RETURN_VOID(env, "env is nullptr");
     string message = errMsg;
-    if (message.empty()) {
+    if (message.empty() && jsErrMap.count(err) > 0) {
+        message = jsErrMap.at(err);
+    } else if (message.empty()) {
         message = "operation not support";
-        if (jsErrMap.count(err) > 0) {
-            message = jsErrMap.at(err);
-        }
     }
 
     ANI_ERR_LOG("ThrowError errCode:%{public}d errMsg:%{public}s", err, message.c_str());
@@ -67,11 +66,10 @@ void AniError::ThrowError(ani_env *env, int32_t err, const char *funcName, int32
 {
     CHECK_NULL_PTR_RETURN_VOID(env, "env is nullptr");
     string message = errMsg;
-    if (message.empty()) {
+    if (message.empty() && jsErrMap.count(err) > 0) {
+        message = jsErrMap.at(err);
+    } else if (message.empty()) {
         message = "operation not support";
-        if (jsErrMap.count(err) > 0) {
-            message = jsErrMap.at(err);
-        }
     }
 
     ANI_ERR_LOG("{%{public}s:%d} ThrowError errCode:%{public}d errMsg:%{public}s", funcName, line,

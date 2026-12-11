@@ -46,7 +46,7 @@ static std::shared_ptr<DataShare::DataShareHelper> GetCloudHelper(const std::str
 
 bool CloudSyncUtils::IsUnlimitedTrafficStatusOn()
 {
-    std::shared_ptr<DataShare::DataShareHelper> cloudHelper = GetCloudHelper(CLOUD_BASE_URI);
+    std::shared_ptr<DataShare::DataShareHelper> cloudHelper = GetCloudHelper(CLOUD_DATASHARE_URI);
     if (cloudHelper == nullptr) {
         MEDIA_INFO_LOG("cloudHelper is null");
         return false;
@@ -65,6 +65,7 @@ bool CloudSyncUtils::IsUnlimitedTrafficStatusOn()
     if (resultSet->GoToNextRow() == E_OK) {
         resultSet->GetString(0, switchOn);
     }
+    resultSet->Close();
     return switchOn == MOBILE_NETWORK_STATUS_ON;
 }
 
@@ -77,7 +78,7 @@ bool CloudSyncUtils::IsCloudSyncSwitchOn()
     }
     MEDIA_DEBUG_LOG("GetPhotosSyncSwitchStatus fail, continue query old sync switch");
 
-    std::shared_ptr<DataShare::DataShareHelper> cloudHelper = GetCloudHelper(CLOUD_BASE_URI);
+    std::shared_ptr<DataShare::DataShareHelper> cloudHelper = GetCloudHelper(CLOUD_SYNC_SWITCH_URI);
     CHECK_AND_RETURN_RET_LOG(cloudHelper != nullptr, false, "cloudHelper is null");
 
     DataShare::DataSharePredicates predicates;
@@ -91,12 +92,13 @@ bool CloudSyncUtils::IsCloudSyncSwitchOn()
     if (resultSet->GoToNextRow() == E_OK) {
         resultSet->GetString(0, switchOn);
     }
+    resultSet->Close();
     return switchOn == MOBILE_NETWORK_STATUS_ON;
 }
 
 bool CloudSyncUtils::IsCloudDataAgingPolicyOn()
 {
-    std::shared_ptr<DataShare::DataShareHelper> cloudHelper = GetCloudHelper(CLOUD_BASE_URI);
+    std::shared_ptr<DataShare::DataShareHelper> cloudHelper = GetCloudHelper(CLOUD_DATASHARE_URI);
     CHECK_AND_RETURN_RET_LOG(cloudHelper != nullptr, false, "cloudHelper is null");
     
     DataShare::DataSharePredicates predicates;
@@ -109,12 +111,13 @@ bool CloudSyncUtils::IsCloudDataAgingPolicyOn()
     if (resultSet->GoToNextRow() == E_OK) {
         resultSet->GetString(0, switchOn);
     }
+    resultSet->Close();
     return switchOn == MOBILE_NETWORK_STATUS_ON;
 }
 
 bool CloudSyncUtils::IsSwitchOn(const std::string &bundleName)
 {
-    std::shared_ptr<DataShare::DataShareHelper> cloudHelper = GetCloudHelper(CLOUD_BASE_URI);
+    std::shared_ptr<DataShare::DataShareHelper> cloudHelper = GetCloudHelper(CLOUD_SYNC_SWITCH_URI);
     CHECK_AND_RETURN_RET_LOG(cloudHelper != nullptr, false, "cloudHelper is null");
 
     DataShare::DataSharePredicates predicates;

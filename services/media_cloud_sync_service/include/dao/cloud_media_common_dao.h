@@ -36,6 +36,8 @@ public:
     int32_t QueryLocalMap(const int32_t &fileId, std::map<int32_t, int32_t> &localMapIds);
     int32_t QueryPhotoByCloudId(const std::string &cloudId, std::optional<PhotosPo> &photoInfoOp) const;
     int32_t QueryPhotoByFilePath(const std::string &filePath, std::optional<PhotosPo> &photoInfoOp) const;
+    int32_t QueryPhotosByDisplayNameAndAlbum(const std::string &displayName, int32_t ownerAlbumId,
+        std::vector<PhotosPo> &result) const;
     int32_t QueryPhotoAlbumByAlbumId(const int32_t albumId, std::optional<PhotoAlbumPo> &photoAlbumInfoOp) const;
     int32_t QueryPhotoAlbumByCloudId(const std::string cloudId, std::optional<PhotoAlbumPo> &photoAlbumInfoOp) const;
 };

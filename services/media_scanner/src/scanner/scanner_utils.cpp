@@ -18,10 +18,13 @@
 
 #include <cerrno>
 #include <fstream>
-
+#include <memory>
 #include "directory_ex.h"
+#include "image_source.h"
 #include "media_column.h"
+#include "media_exif.h"
 #include "media_log.h"
+#include "media_path_utils.h"
 #include "medialibrary_type_const.h"
 namespace OHOS {
 namespace Media {
@@ -118,20 +121,6 @@ bool ScannerUtils::IsFileHidden(const string &path)
     return false;
 }
 
-// Get the parent path
-string ScannerUtils::GetParentPath(const string &path)
-{
-    if (!path.empty()) {
-        size_t lastSlashPosition = path.rfind("/");
-        if (lastSlashPosition != string::npos && path.size() > lastSlashPosition) {
-            return path.substr(0, lastSlashPosition);
-        }
-    }
-
-    MEDIA_ERR_LOG("Failed to obtain the parent path");
-    return "";
-}
-
 void ScannerUtils::GetRootMediaDir(string &dir)
 {
     dir = ROOT_MEDIA_DIR;
@@ -182,7 +171,7 @@ bool ScannerUtils::IsDirHiddenRecursive(const string &path, bool skipPhoto)
             break;
         }
 
-        curPath = ScannerUtils::GetParentPath(curPath);
+        curPath = MediaPathUtils::GetParentPath(curPath);
         if (curPath.empty()) {
             break;
         }
@@ -217,6 +206,32 @@ bool ScannerUtils::CheckSkipScanList(const string &path)
             return false;
         }
     }
+    return true;
+}
+
+bool ScannerUtils::GetXtStyleTemplateNameFromFile(const string &path, string &name)
+{
+    name = FILE_XT_STYLE_TEMPLATE_NAME_DEFAULT;
+    if (path.empty()) {
+        MEDIA_ERR_LOG("Failed to read xt style template name, path is empty");
+        return false;
+    }
+    SourceOptions opts;
+    opts.formatHint = "image/" + GetFileExtension(path);
+    uint32_t err = 0;
+    unique_ptr<ImageSource> imageSource = ImageSource::CreateImageSource(path, opts, err);
+    if (err != 0 || imageSource == nullptr) {
+        MEDIA_ERR_LOG("Failed to obtain image source, err: %{public}u", err);
+        return false;
+    }
+    // 仅读取色卡名称字段，不解析全量 EXIF
+    string propertyStr;
+    err = imageSource->GetImagePropertyString(0, PHOTO_DATA_IMAGE_XT_STYLE_TEMPLATE_NAME, propertyStr);
+    if (err != 0) {
+        MEDIA_WARN_LOG("Failed to get xt style template name, err: %{public}u", err);
+        return false;
+    }
+    name = propertyStr;
     return true;
 }
 } // namespace Media

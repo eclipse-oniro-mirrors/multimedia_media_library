@@ -29,6 +29,8 @@ static const std::string PAH_ANI_CLASS_FILE_ASSET_INFO = PAH_CLASS_SPACE + "File
 static const std::string PAH_ANI_CLASS_CLOUD_ENHANCEMENT = PAH_CLASS_SPACE + "CloudEnhancement";
 static const std::string PAH_ANI_CLASS_CLOUD_ENHANCEMENT_TASK_STATE_HANDLE =
     PAH_CLASS_SPACE + "CloudEnhancementTaskStateHandle";
+static const std::string PAH_ANI_CLASS_LOCAL_ENHANCEMENT_TASK_STATE_HANDLE =
+    PAH_CLASS_SPACE + "LocalEnhancementTaskStateHandle";
 static const std::string PAH_ANI_CLASS_CLOUD_MEDIA_ASSET_MANAGER =
     PAH_CLASS_SPACE + "CloudMediaAssetManager";
 static const std::string PAH_ANI_CLASS_CLOUD_MEDIA_ASSET_STATUS_HANDLE =
@@ -48,6 +50,8 @@ static const std::string PAH_ANI_CLASS_SIZE = PAH_CLASS_SPACE + "SizeImpl";
 static const std::string PAH_ANI_CLASS_MOVING_PHOTO_HANDLE = PAH_CLASS_SPACE + "MovingPhotoHandle";
 static const std::string PAH_ANI_CLASS_CHANGE_DATA_HANDLE = PAH_CLASS_SPACE + "ChangeDataHandle";
 static const std::string PAH_ANI_CLASS_ASSET_COMPATIBLE_ABILITY = PAH_CLASS_SPACE + "AssetCompatibleCapabilityHandle";
+static const std::string PAH_ANI_CLASS_ASSET_URI_RESULT_HANDLE =
+    PAH_CLASS_SPACE + "AssetUriResultHandle";
 static const std::string PAH_ANI_CLASS_MEDIA_ALBUM_CHANGE_REQUEST = PAH_CLASS_SPACE + "MediaAlbumChangeRequest";
 static const std::string PAH_ANI_CLASS_MEDIA_ANALYSIS_ALBUM_CHANGE_REQUEST =
     PAH_CLASS_SPACE + "MediaAnalysisAlbumChangeRequest";
@@ -57,6 +61,7 @@ static const std::string PAH_ANI_CLASS_MEDIA_ASSETS_EDIT_DATA = PAH_CLASS_SPACE 
 static const std::string PAH_ANI_CLASS_MEDIA_MANAGER = PAH_CLASS_SPACE + "MediaAssetManager";
 static const std::string PAH_ANI_CLASS_MEDIA_DATA_HANDLER = PAH_CLASS_SPACE + "MediaAssetDataHandler";
 static const std::string PAH_ANI_CLASS_MEDIA_PROGRESS_HANDLER = PAH_CLASS_SPACE + "MediaAssetProgressHandler";
+static const std::string PAH_ANI_CLASS_SINGLE_FILE_MOVING_PHOTO_UTIL = PAH_CLASS_SPACE + "SingleFileMovingPhotoUtil";
 static const std::string PAH_ANI_CLASS_SHARED_PHOTO_ASSET_HANDLE = PAH_CLASS_SPACE + "SharedPhotoAssetHandle";
 static const std::string PAH_ANI_CLASS_SHARED_ALBUM_ASSET_HANDLE = PAH_CLASS_SPACE + "SharedAlbumAssetHandle";
 

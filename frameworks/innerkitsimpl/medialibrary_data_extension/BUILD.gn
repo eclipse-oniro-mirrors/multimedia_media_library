@@ -265,12 +265,17 @@ config("media_data_extension_public_config") {
     "${MEDIALIB_SERVICES_PATH}/media_visit_count/include",
     "${MEDIALIB_THUMBNAIL_PATH}/include",
     "${MEDIALIB_THUMBNAIL_PATH}/domain/background_generate_manager",
+    "${MEDIALIB_THUMBNAIL_PATH}/thumbnail_helper/helper_encoder",
+    "${MEDIALIB_THUMBNAIL_PATH}/infrastructure/image_framework/encoder",
     "${MEDIALIB_FACARD_PATH}/include",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/include/rdbstore",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_kv_db/include",
     "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/include/dao/table",
   ]
   include_dirs += include_common_utils
+  if (media_library_multi_account_enable) {
+    include_dirs += [ "${MEDIALIB_NEW_SERVICES_PATH}/media_multi_account/include" ]
+  }
   include_dirs += include_fuse
   include_dirs += include_scanner
   include_dirs += include_dfx
@@ -436,6 +441,10 @@ ohos_shared_library("medialibrary_data_extension") {
     defines += [ "MEDIALIBRARY_FILE_MGR_SUPPORT" ]
   }
 
+  if (media_library_multi_account_enable) {
+    defines += [ "MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT" ]
+  }
+
   media_video_mode_source = [ "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/src/operation/photo_video_mode_operation.cpp" ]
 
   media_scan_source = [
@@ -470,10 +479,17 @@ ohos_shared_library("medialibrary_data_extension") {
   ]
 
   media_thumbnail_source = [
+    "${MEDIALIB_THUMBNAIL_PATH}/domain/background_generate_manager/background_generate_flow_common.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/domain/background_generate_manager/background_generate_manager.cpp",
+    "${MEDIALIB_THUMBNAIL_PATH}/domain/background_generate_manager/run_astc_flow.cpp",
+    "${MEDIALIB_THUMBNAIL_PATH}/domain/background_generate_manager/run_astc_silent_upgrade_flow.cpp",
+    "${MEDIALIB_THUMBNAIL_PATH}/domain/background_generate_manager/run_lcd_flow.cpp",
+    "${MEDIALIB_THUMBNAIL_PATH}/domain/background_generate_manager/run_thumbnail_flow.cpp",
+    "${MEDIALIB_THUMBNAIL_PATH}/infrastructure/image_framework/encoder/encoder.cpp",
+    "${MEDIALIB_THUMBNAIL_PATH}/thumbnail_helper/src/ithumbnail_helper.cpp",
+    "${MEDIALIB_THUMBNAIL_PATH}/thumbnail_helper/helper_encoder/thumbnail_helper_encoder.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/src/cloud_thumbnail_observer.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/src/file_manager_thumbnail_helper.cpp",
-    "${MEDIALIB_THUMBNAIL_PATH}/src/ithumbnail_helper.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/src/thumbnail_aging_helper.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/src/thumbnail_const.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/src/thumbnail_double_upgrade_config_manager.cpp",
@@ -770,6 +786,9 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/query_deep_optimizable_space_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/generate_unique_id_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/validate_latest_pair_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/asset_uri_result_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/delete_local_assets_and_get_uris_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/vo/recover_assets_and_get_uris_vo.cpp",
   ]
 
   media_assets_manager_dto_source = [
@@ -837,6 +856,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/get_cloned_album_uris_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/check_db_availability_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/analysis_album_get_attribute_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/change_request_absorb_album_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/modify_album_default_cover_order_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/clone_status_notify_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/set_share_album_name_vo.cpp",
@@ -846,6 +866,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/delete_member_share_album_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/set_share_cover_uri_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/reset_share_cover_uri_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/get_share_album_member_vo.cpp",
   ]
 
   media_albums_manager_dto_source = [
@@ -928,6 +949,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_thumbnail_acl_task.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_video_mode_task.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_music_master_mode_task.cpp",
+    "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_xt_style_template_task.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_update_local_asset_size_task.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_update_moving_photo_duration_task.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_reverse_clone_marker_aging_task.cpp",
@@ -948,6 +970,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_share_dirty_data_task.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_fix_lcd_file_size_task.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_map_code_upgrade_task.cpp",
+    "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_moving_photo_dirty_data_correct_task.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/dirty_file_report_task.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/dirty_file_stat_collector.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_migrate_live_photo_4d_pair_task.cpp",
@@ -974,6 +997,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_INNERKITS_PATH}/analysis_data_kits/vo/get_analysis_process_vo.cpp",
     "${MEDIALIB_INNERKITS_PATH}/analysis_data_kits/vo/invoke_analysis_tool_vo.cpp",
     "${MEDIALIB_INNERKITS_PATH}/analysis_data_kits/vo/cancel_analysis_tool_vo.cpp",
+    "${MEDIALIB_INNERKITS_PATH}/analysis_data_kits/vo/get_assets_analysis_metadata_vo.cpp",
   ]
 
   event_handler_source = [
@@ -1002,6 +1026,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/upgrade/upgrade_modules/upgrade_album_module.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/utils/medialibrary_rdb_helper.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/utils/medialibrary_rdb_operations.cpp",
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/utils/last_visit_time_manager.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/rdbstore/strategies/files_table_strategy.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/rdbstore/strategies/photo_album_table_strategy.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/rdbstore/strategies/photo_map_table_strategy.cpp",
@@ -1010,7 +1035,9 @@ ohos_shared_library("medialibrary_data_extension") {
   ]
 
   sources = [
+    "${MEDIALIB_INNERKITS_PATH}/media_library_helper/src/acl.cpp",
     "${MEDIALIB_FACARD_PATH}/src/tab_facard_photos_table_event_handler.cpp",
+    "${MEDIALIB_INNERKITS_PATH}/media_library_helper/src/dummy_data_share_helper.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/rdbstore/media_upgrade.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/rdbstore/medialibrary_rdbstore.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/rdbstore/medialibrary_restore.cpp",
@@ -1024,6 +1051,7 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_UTILS_PATH}/src/datashare_predicates_verify.cpp",
     "${MEDIALIB_UTILS_PATH}/src/verify_strategy.cpp",
     "${MEDIALIB_UTILS_PATH}/src/parameter_utils.cpp",
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/rdbstore/account_db_deferred_closer.cpp",
     "${MEDIALIB_UTILS_PATH}/src/parser_task_queue_base.cpp",
     "${MEDIALIB_UTILS_PATH}/src/settings_data_manager.cpp",
     "src/asset_compress_version_manager.cpp",
@@ -1168,6 +1196,7 @@ ohos_shared_library("medialibrary_data_extension") {
   ]
 
   media_camera_character_service_source = [
+    "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/local_enhancement_manager.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/media_camera_character_service.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/multistages_camera_capture_manager.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/multistages_capture_manager.cpp",
@@ -1176,7 +1205,9 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/multistages_video_capture_manager.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/capture_object/camera_asset_info.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/capture_object/camera_asset_pipeline.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/capture_object/i_camera_pipeline.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/capture_object/image_pipeline.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/capture_object/local_enhancement_pipeline.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/capture_object/new_image_pipeline.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/capture_object/yuv_pipeline.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/controller/media_camera_character_controller_service.cpp",
@@ -1208,7 +1239,10 @@ ohos_shared_library("medialibrary_data_extension") {
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/create_camera_file_fd_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/get_deferred_picture_info_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/get_progress_callback_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/process_image_enhancement_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/process_video_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/query_local_enhancement_status_vo.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/query_local_enhancement_task_state_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_camera_character_service/src/vo/scan_camera_file_vo.cpp",
   ]
 
@@ -1250,7 +1284,11 @@ ohos_shared_library("medialibrary_data_extension") {
   sources += media_cloud_sync_source
   sources += media_cloud_sync_server_source_dto
   sources += media_cloud_sync_server_source
-  sources += media_share_album_server_source
+  if (media_library_cloud_sync_enable) {
+    sources += media_share_album_server_source
+  } else {
+    media_share_album_server_source = []
+  }
   sources += media_rdb_utils_source
   sources += media_dfx_source
   sources += media_cloud_sync_notify_handle_source
@@ -1299,6 +1337,8 @@ ohos_shared_library("medialibrary_data_extension") {
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/media_lake_check.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/media_lake_check_manager.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/product_info.cpp",
+      "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_lake_size_repair_dao.cpp",
+      "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/src/background/media_lake_size_repair_task.cpp",
     ]
 
     media_lake_only_file_monitor_source = [
@@ -1336,6 +1376,7 @@ ohos_shared_library("medialibrary_data_extension") {
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/folder_scanner_helper.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/folder_scanner_utils.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/global_scanner.cpp",
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/media_notify_suppress_manager.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/album_dao.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/photo_dao.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/file_manager_scan_rule_config.cpp",
@@ -1378,6 +1419,18 @@ ohos_shared_library("medialibrary_data_extension") {
       "${MEDIALIB_BUSINESS_PATH}/media_file_management/src/file_move_handle.cpp",
     ]
     sources += media_file_management_source
+  }
+
+  if (media_library_multi_account_enable) {
+    sources += [
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_multi_account/src/account_context.cpp",
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_multi_account/src/account_deletion_handle.cpp",
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_multi_account/src/account_enable_checker.cpp",
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_multi_account/src/account_manager.cpp",
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_multi_account/src/account_rdb_upgrade_manager.cpp",
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_multi_account/src/screen_detector.cpp",
+    ]
+    defines += [ "MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT" ]
   }
 
   if (media_library_facard_enable) {
@@ -1428,6 +1481,7 @@ ohos_shared_library("medialibrary_data_extension") {
       "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/utils/analysis_net_connect_observer.cpp",
       "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/utils/lcd_download_operation.cpp",
       "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/utils/analysis_lcd_download_callback.cpp",
+      "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/dao/analysis_data_metadata_dao.cpp",
     ]
     sources += media_analysis_data_server_source
   }
@@ -1605,6 +1659,10 @@ ohos_shared_library("medialibrary_data_extension") {
   if (media_library_feature_hicollie_enable) {
     external_deps += [ "hicollie:libhicollie" ]
     defines += [ "MEDIALIBRARY_FEATURE_HICOLLIE_ENABLE" ]
+  }
+
+  if (media_library_multi_account_enable) {
+    external_deps += [ "os_account:libaccountkits" ]
   }
 
   if (!media_library_link_opt) {

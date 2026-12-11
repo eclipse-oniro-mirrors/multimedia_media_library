@@ -46,6 +46,7 @@ struct PhotoErrorData {
     int32_t mediaType {0};
     std::string path;
     std::string displayName;
+    std::string bundleName;
 };
 
 struct PhotoErrorTask : public DfxData {
@@ -126,6 +127,7 @@ public:
     void HandleCinematicVideoAddStartTime(const CinematicWaitType waitType, const std::string &videoId);
     void HandleCinematicVideoAddEndTime(const CinematicWaitType waitType, const std::string &videoId);
     void HandleCinematicVideoMultistageResult(bool multistageResult);
+    void HandleMultishotInfoMultishotNum(uint32_t captureEnhancementFlag);
     void HandleUpgradeFault(const UpgradeExceptionInfo& reportData);
     int32_t HandleThmInodeCleanInfo(const ThmInodeCleanInfo &info);
     int64_t GetLastIPCTime();

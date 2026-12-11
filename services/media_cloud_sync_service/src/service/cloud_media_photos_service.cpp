@@ -64,6 +64,10 @@
 #include "parameters.h"
 #include "cloud_file_error.h"
 #include "medialibrary_related_system_state_manager.h"
+#include "media_path_utils.h"
+#ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
+#include "medialibrary_vision_operations.h"
+#endif
 
 // LCOV_EXCL_START
 using ChangeType = OHOS::AAFwk::ChangeInfo::ChangeType;
@@ -155,7 +159,7 @@ void CloudMediaPhotosService::ExtractEditDataCamera(const CloudMediaPullDataDto 
     MEDIA_INFO_LOG("editDataCameraPath: %{public}s , editDataCamera: %{public}s",
         editDataCameraPath.c_str(),
         editDataCamera.c_str());
-    ForceCreateDirectory(MediaFileUtils::GetParentPath(editDataCameraPath));
+    ForceCreateDirectory(MediaPathUtils::GetParentPath(editDataCameraPath));
     if (!SaveStringToFile(editDataCameraPath, editDataCamera)) {
         MEDIA_ERR_LOG("save editDataCamera failed");
     }
@@ -187,7 +191,9 @@ int32_t CloudMediaPhotosService::ClearLocalData(const CloudMediaPullDataDto &pul
         photoInfo.thumbStatus.value_or(0));
     fdirtyData.emplace_back(dto);
     bool isLocal = CloudMediaSyncUtils::FileIsLocal(photoInfo.position.value_or(-1));
-    CloudMediaSyncUtils::RemoveThmParentPath(cloudPath, PhotoColumn::FILES_CLOUD_DIR);
+
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::NO);
+    CloudMediaSyncUtils::RemoveThmParentPath(cloudPath, cloudFilesDir);
     if (isLocal) {
         CloudMediaSyncUtils::RemoveMetaDataPath(cloudPath);
         CloudMediaSyncUtils::RemoveEditDataPath(cloudPath);
@@ -198,6 +204,15 @@ int32_t CloudMediaPhotosService::ClearLocalData(const CloudMediaPullDataDto &pul
         CloudMediaSyncUtils::RemoveEditDataSourcePath(cloudPath);
         CloudMediaSyncUtils::RemoveMovingPhoto(photoInfo);
     }
+#ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
+    int64_t cloudEditTime = pullData.attributesEditTime;
+    int64_t localEditTime = photoInfo.editTime.value_or(0);
+    if (pullData.hasAttributes && cloudEditTime != -1 && cloudEditTime != localEditTime) {
+        MEDIA_INFO_LOG("editTime changed, clear vision data, fileId: %{public}d, cloudEditTime: %{public}" PRId64
+            ", localEditTime: %{public}" PRId64, pullData.localFileId, cloudEditTime, localEditTime);
+        MediaLibraryVisionOperations::ClearVisionDataByFileId(pullData.localFileId, false);
+    }
+#endif
     return E_OK;
 }
 
@@ -304,8 +319,9 @@ int32_t CloudMediaPhotosService::DoDataMerge(CloudMediaPullDataDto &pullData, co
 {
     set<int32_t> cloudMapIds;
     bool cloudStd = (localKeyData.modifyTime != 0) && (cloudKeyData.modifyTime >= localKeyData.modifyTime);
-    MEDIA_INFO_LOG("cloudStd %{public}d, cloud modifyTime: %{public}" PRId64 ", local modifyTime: %{public}" PRId64,
-        cloudStd, cloudKeyData.modifyTime, localKeyData.modifyTime);
+    MEDIA_INFO_LOG("PullRecordsConflictProc merge record, recordId:%{public}s, cloudStd:%{public}d, "
+        "cloud modifyTime:%{public}" PRId64 ", local modifyTime:%{public}" PRId64,
+        pullData.cloudId.c_str(), cloudStd, cloudKeyData.modifyTime, localKeyData.modifyTime);
     // fetch local data, to make sure the local data is consistent with the cloud data in the following merge process.
     CHECK_AND_EXECUTE(pullData.localPhotosPoOp.has_value(),
                       this->commonDao_.QueryPhotoByFilePath(localKeyData.filePath, pullData.localPhotosPoOp));
@@ -352,7 +368,6 @@ int32_t CloudMediaPhotosService::PullRecordsDataMerge(std::vector<CloudMediaPull
                 "ignore conflict data, recordId:%{public}s",
                 id.c_str());
             // Merge the cloud data into the local.
-            MEDIA_INFO_LOG("PullRecordsConflictProc merge record, recordId:%{public}s", id.c_str());
             mergeResult.mergeCount = 1;
             int32_t ret = DoDataMerge(*mergeData, localKeyData, cloudKeyData, refreshAlbums, photoRefresh);
             CHECK_AND_EXECUTE(ret == E_OK, mergeResult.failCloudId = mergeData->cloudId);
@@ -366,10 +381,9 @@ int32_t CloudMediaPhotosService::PullRecordsDataMerge(std::vector<CloudMediaPull
         std::set<std::string>::iterator it = refreshAlbums.begin();
         mergeResult.refreshAlbumId = *it;
     }
-    if (mergeResult.mergeCount > 0) {
-        std::string status = mergeResult.failCloudId.empty() ? "success" : "fail";
+    if (!mergeResult.failCloudId.empty()) {
         HiAudit::GetInstance().WriteForDataFusion(
-            "PULL_MERGE", status, mergeResult.mergeCount, mergeResult.failCloudId);
+            "CLOUD_SYNC_MERGE", "fail", mergeResult.mergeCount, mergeResult.failCloudId);
     }
     return E_OK;
 }
@@ -378,13 +392,16 @@ int32_t CloudMediaPhotosService::PullRecordsConflictProc(std::vector<CloudMediaP
     std::set<std::string> &refreshAlbums, std::vector<int32_t> &stats, std::vector<std::string> &failedRecords,
     std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh)
 {
-    MEDIA_INFO_LOG("PullRecordsConflictProc enter");
+    MEDIA_DEBUG_LOG("PullRecordsConflictProc enter");
     int32_t rowCount = 0;
     auto resultSet = this->photosDao_.BatchQueryLocal(allPullDatas, PULL_QUERY_COLUMNS, rowCount);
-    CHECK_AND_RETURN_RET_LOG(
-        resultSet != nullptr, E_CLOUDSYNC_RDB_QUERY_FAILED, "PullRecordsConflictProc Failed to query.");
+    if (resultSet == nullptr) {
+        HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_MERGE", "queryFail",
+            static_cast<uint32_t>(allPullDatas.size()), "");
+        MEDIA_ERR_LOG("PullRecordsConflictProc Failed to query.");
+        return E_CLOUDSYNC_RDB_QUERY_FAILED;
+    }
     CHECK_AND_RETURN_RET_INFO_LOG(rowCount != 0, E_OK, "PullRecordsConflictProc Normal download process.");
-    MEDIA_INFO_LOG("PullRecordsConflictProc same displayName files num: %{public}d", rowCount);
 
     std::map<std::string, KeyData> mergeDataMap;  // {cloudId: cloudkeydata}
     GetMergeDataMap(allPullDatas, mergeDataMap);
@@ -399,7 +416,7 @@ int32_t CloudMediaPhotosService::PullRecordsConflictProc(std::vector<CloudMediaP
         CHECK_AND_EXECUTE(mergeResult.failCloudId.empty(), failedRecords.emplace_back(mergeResult.failCloudId));
         CHECK_AND_EXECUTE(mergeResult.refreshAlbumId.empty(), refreshAlbums.emplace(mergeResult.refreshAlbumId));
     }
-    MEDIA_INFO_LOG("PullRecordsConflictProc end");
+    MEDIA_INFO_LOG("PullRecordsConflictProc end, same displayName files num: %{public}d", rowCount);
     return E_OK;
 }
 
@@ -668,12 +685,14 @@ int32_t CloudMediaPhotosService::OnFetchRecords(const std::vector<std::string> &
     std::map<std::string, CloudMediaPullDataDto> &cloudIdRelativeMap, std::vector<PhotosDto> &newData,
     std::vector<PhotosDto> &fdirtyData, std::vector<int32_t> &stats, std::vector<std::string> &failedRecords)
 {
-    MEDIA_INFO_LOG("OnFetchRecords: %{public}d.", static_cast<int32_t>(cloudIds.size()));
+    MEDIA_DEBUG_LOG("OnFetchRecords: %{public}d.", static_cast<int32_t>(cloudIds.size()));
     std::vector<PhotosPo> photos;
     int32_t ret = this->commonDao_.QueryLocalByCloudId(cloudIds, {}, photos);
     if (ret != E_OK) {
         /* 打点 UpdateMetaStat(INDEX_DL_META_ERROR_RDB, recordIds.size());  */
         CloudMediaDfxService::UpdateMetaStat(INDEX_DL_META_ERROR_RDB, cloudIds.size() - photos.size());
+        HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_ERR", "queryFail",
+            static_cast<uint32_t>(cloudIds.size()), "");
         MEDIA_ERR_LOG("OnFetchRecords query error.");
         return E_CLOUDSYNC_RDB_QUERY_FAILED;
     }
@@ -1114,7 +1133,7 @@ std::string CloudMediaPhotosService::GetCloudPath(const std::string &filePath)
     size_t pos = filePath.find(sandboxPrefix);
     bool isInValid = (pos != 0 || pos == std::string::npos);
     CHECK_AND_RETURN_RET_LOG(!isInValid, "", "GetCloudPath, invalid path %{public}s",
-        MediaFileUtils::DesensitizePath(filePath).c_str());
+        MediaPathUtils::DesensitizePath(filePath).c_str());
     return dfsPrefix + filePath.substr(sandboxPrefix.length());
 }
 
@@ -1325,9 +1344,11 @@ int32_t CloudMediaPhotosService::RemoveLocalFile(const CloudMediaPullDataDto &pu
     int32_t ret = unlink(targetPath.c_str());
     MEDIA_INFO_LOG("RemoveLocalFile, ret: %{public}d, targetPath: %{public}s",
         ret,
-        MediaFileUtils::DesensitizePath(targetPath).c_str());
+        MediaPathUtils::DesensitizePath(targetPath).c_str());
     std::string cloudPath = photoInfo.data.value_or("");
-    CloudMediaSyncUtils::RemoveThmParentPath(cloudPath, PhotoColumn::FILES_CLOUD_DIR);
+
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::NO);
+    CloudMediaSyncUtils::RemoveThmParentPath(cloudPath, cloudFilesDir);
     CloudMediaSyncUtils::RemoveEditDataParentPath(cloudPath);
     CloudMediaSyncUtils::RemoveMetaDataPath(cloudPath);
     CloudMediaSyncUtils::InvalidVideoCache(cloudPath);
@@ -1394,6 +1415,9 @@ bool CloudMediaPhotosService::IsIgnoreMatch(
         mergeData.cloudId.c_str(),
         isIgnoreMatchOfCloudRecycle,
         isIgnoreMatchOfLocalRecycle);
+    if (isIgnoreMatch) {
+        HiAudit::GetInstance().WriteForDataFusion("CLOUD_SYNC_MERGE_SKIP", "trashed", 1, mergeData.cloudId);
+    }
     return isIgnoreMatch;
 }
 
@@ -1586,8 +1610,8 @@ int32_t CloudMediaPhotosService::HandleInvalidCloudResource(
                              E_DATA,
                              "HandleInvalidCloudResource push again, "
                              "path: %{public}s, fileStoragePath: %{public}s",
-                             MediaFileUtils::DesensitizePath(photosData).c_str(),
-                             MediaFileUtils::DesensitizePath(fileStoragePath).c_str());
+                             MediaPathUtils::DesensitizePath(photosData).c_str(),
+                             MediaPathUtils::DesensitizePath(fileStoragePath).c_str());
     // Scenario: device has record but file not exists, Handle: delete records and remove files.
     int32_t ret = this->photosDao_.DeleteFileNotExistPhoto(photosData, photoRefresh);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK,
@@ -1599,12 +1623,13 @@ int32_t CloudMediaPhotosService::HandleInvalidCloudResource(
     CHECK_AND_RETURN_RET_LOG(!cloudPath.empty(),
                              E_DATA,
                              "cloudPath is empty, path: %{public}s, PhotosDto: %{public}s",
-                             MediaFileUtils::DesensitizePath(photosData).c_str(),
+                             MediaPathUtils::DesensitizePath(photosData).c_str(),
                              photo.ToString().c_str());
     bool isValid = (unlink(cloudPath.c_str()) >= 0);
     CHECK_AND_PRINT_LOG(isValid, "unlink fail, path: %{public}s, err: %{public}d",
-        MediaFileUtils::DesensitizePath(cloudPath).c_str(), errno);
-    CloudMediaSyncUtils::RemoveThmParentPath(photosData, PhotoColumn::FILES_CLOUD_DIR);
+        MediaPathUtils::DesensitizePath(cloudPath).c_str(), errno);
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::NO);
+    CloudMediaSyncUtils::RemoveThmParentPath(photosData, cloudFilesDir);
     return E_DATA;
 }
 

@@ -16,6 +16,7 @@
 #ifndef INTERFACES_INNERKITS_NATIVE_INCLUDE_MEDIA_LIB_SERVICE_CONST_H_
 #define INTERFACES_INNERKITS_NATIVE_INCLUDE_MEDIA_LIB_SERVICE_CONST_H_
 
+#include <cstddef>
 #include <unordered_set>
 
 #include "userfile_manager_types.h"
@@ -353,7 +354,6 @@ const std::string DOWNLOAD_DIR_VALUES = "Download/";
 const std::string DOCUMENT_BUCKET = "Document";
 const std::string PHOTO_BUCKET = "Photo";
 const std::string AUDIO_BUCKET = "Audio";
-const std::string PRE_PATH_VALUES = "/storage/cloud/";
 const std::string DOCUMENT_URI_AUTHORITY = "docs";
 const std::string BACKUP_DATA_DIR_VALUE = "data/";
 const std::string BACKUP_SINGLE_DATA_DIR_VALUE = ".backup/";
@@ -383,6 +383,8 @@ static constexpr int TIME_PENDING_HIDE_IN_PROGRESS = -5;  // For lake file hide 
 const int32_t DEFAULT_FILE_ID = 0;
 const int32_t DEFAULT_SHARE_COUNT = 0;
 const int32_t DEFAULT_LCD_JUMO_COUNT = 0;
+
+inline constexpr std::size_t ANALYSIS_METADATA_MAX_BATCH_SIZE = 100;
 } // namespace OHOS
 } // namespace Media
 
