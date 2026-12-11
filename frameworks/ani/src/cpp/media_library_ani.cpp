@@ -9288,7 +9288,7 @@ ani_object MediaLibraryAni::ShowAssetsCreationDialog(ani_env *env, ani_object ob
             callback->OnReceive(receive);
         },
         [callback](int32_t code, const std::string &name, const std::string &message) {
-            callback->OnError(code, name, name);
+            callback->OnError(code, name, message);
         },
     };
     OHOS::Ace::ModalUIExtensionConfig config;
