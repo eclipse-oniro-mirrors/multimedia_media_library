@@ -16,6 +16,7 @@
 #include "medialibrary_transcode_data_aging_operation.h"
 
 #include <algorithm>
+#include <chrono>
 #include <dirent.h>
 #include <memory>
 #include <mutex>
@@ -27,6 +28,9 @@
 #include "directory_ex.h"
 #include "file_asset.h"
 #include "heif_transcoding_check_utils.h"
+#include "live_photo_4d_transcode_operations.h"
+#include "live_photo_4d_transcode_record.h"
+#include "live_photo_4d_transcode_service.h"
 #include "map_operation_flag.h"
 #include "media_app_uri_permission_column.h"
 #include "media_column.h"
@@ -276,9 +280,89 @@ static bool IsUriTranscoded(std::shared_ptr<FileAsset> &fileAsset, const string 
     return true;
 }
 
-int32_t MediaLibraryTranscodeDataAgingOperation::SetTranscodeUriToFileAsset(std::shared_ptr<FileAsset> &fileAsset,
-    const std::string &mode, const bool isHeif, const string &inputUri)
+/**
+ * @brief 子弹时间 4D 兜底视频访问判断：命中时将 fileAsset 路径改写为兜底视频并推进状态机
+ *
+ * 判定链（全部命中才兜底）：
+ * 1. 动图视频请求（movphotooprntype=open_video 链路）
+ * 2. 只读模式（写模式不改写）
+ * 3. fileAsset 中 4D 转码字段有效（exist_livephoto_4d_compatible_duplicate=1 且 file_active 有效；
+ *    4D 字段随 GetFileAssetByUri 一次查询带出，免独立 DB 查询）
+ * 4. 24h 老化窗口内（时钟回拨按过期处理）
+ * 5. 调用方包名在 4D 黑名单内（黑名单内才兜底）
+ * 6. 兜底视频文件物理存在
+ *
+ * @param fileAsset 资产（path 可能已被动图视频请求改写为 .mp4 子路径）
+ * @param mode 打开模式
+ * @param isMovingPhotoVideo 是否为动图视频请求（movphotooprntype=open_video 链路）
+ * @param photoPath 照片原始路径（调用方在 path 改写前保存；兜底目录由照片路径派生）
+ * @return true=已改写为兜底视频路径（调用方直接返回），false=不命中（走原 HEIF 兜底逻辑）
+ */
+static bool TryLivePhoto4dFallback(std::shared_ptr<FileAsset> &fileAsset,
+    const std::string &mode, bool isMovingPhotoVideo, const std::string &photoPath)
 {
+    // 仅动图视频请求场景才做 4D 兜底；图片请求走原 HEIF 兜底（transcode.jpg）
+    if (!isMovingPhotoVideo) {
+        return false;
+    }
+    constexpr int64_t cleanupThresholdMs = 24LL * 60 * 60 * 1000;
+    // 1. 只读模式 + 入参校验
+    if (fileAsset == nullptr || mode != MEDIA_FILEMODE_READONLY || photoPath.empty()) {
+        return false;
+    }
+    int32_t fileId = fileAsset->GetId();
+    if (fileId <= 0) {
+        return false;
+    }
+    // 2. 4D 转码字段校验（随 fileAsset 一次查询带出）：须已生成（existDuplicate=1）
+    //    且 file_active=VALID（有效未消费，单次生成单次生效；已消费/失败为 INVALID 不放行）
+    if (fileAsset->GetExistLivePhoto4dCompatibleDuplicate() != 1 ||
+        fileAsset->GetLivePhoto4dTranscodeFileActive() != static_cast<int32_t>(LivePhoto4dFileActive::VALID)) {
+        return false;
+    }
+    // 3. 24h 老化窗口：超期/时钟回拨不兜底，等待清理任务处理
+    int64_t transcodeTime = fileAsset->GetLivePhoto4dTranscodeTime();
+    if (transcodeTime <= 0) {
+        return false;
+    }
+    auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    if (nowMs < transcodeTime || nowMs - transcodeTime >= cleanupThresholdMs) {
+        MEDIA_INFO_LOG("TryLivePhoto4dFallback expired, fileId=%{public}d", fileId);
+        return false;
+    }
+    // 4. 4D 支持能力校验：CanSupportedLivePhoto4d 返回 true=应用支持 4D（无需兜底，直接原样返回）；
+    //    返回 false=应用不支持 4D（在黑名单内）→ 需要兜底转码
+    string clientBundle = MediaLibraryBundleManager::GetInstance()->GetClientBundleName();
+    if (HeifTranscodingCheckUtils::CanSupportedLivePhoto4d(clientBundle)) {
+        MEDIA_INFO_LOG("TryLivePhoto4dFallback bundle supports 4d, no fallback, bundle=%{public}s",
+            clientBundle.c_str());
+        return false;
+    }
+    // 5. 兜底视频路径（.editData/<照片相对路径>/livephoto_4d_transcode_video.mp4）与物理存在校验
+    string editDataDir = MediaEditUtils::GetEditDataDirForCloud(photoPath);
+    static const string duplicateVideoName = "livephoto_4d_transcode_video.mp4";
+    string fallbackPath = editDataDir + "/" + duplicateVideoName;
+    if (!MediaPureFileUtils::IsFileExists(fallbackPath)) {
+        MEDIA_INFO_LOG("TryLivePhoto4dFallback video not exist, fileId=%{public}d", fileId);
+        return false;
+    }
+    // 6. 命中：改写路径 + 推进 file_active 状态机（VALID→ACCESSED_VIDEO）
+    MEDIA_INFO_LOG("TryLivePhoto4dFallback hit, fileId=%{public}d, fallback=%{private}s",
+        fileId, fallbackPath.c_str());
+    fileAsset->SetPath(fallbackPath);
+    LivePhoto4dTranscodeService::GetInstance().MarkFileAccessed(fileId);
+    return true;
+}
+
+int32_t MediaLibraryTranscodeDataAgingOperation::SetTranscodeUriToFileAsset(std::shared_ptr<FileAsset> &fileAsset,
+    const std::string &mode, const bool isHeif, const string &inputUri, bool isMovingPhotoVideo,
+    const string &photoPath)
+{
+    // 子弹时间 4D 兜底视频优先判断：命中则改写路径并直接返回，不走后续 HEIF/transcode.jpg 逻辑
+    if (TryLivePhoto4dFallback(fileAsset, mode, isMovingPhotoVideo, photoPath)) {
+        return E_OK;
+    }
     CHECK_AND_RETURN_RET_INFO_LOG(IPCSkeleton::GetCallingUid() != SHARE_UID, E_INNER_FAIL, "share support heif");
     CHECK_AND_RETURN_RET_LOG(fileAsset != nullptr, E_INNER_FAIL, "fileAsset is nullptr");
     CHECK_AND_RETURN_RET_LOG(mode == MEDIA_FILEMODE_READONLY, E_INNER_FAIL,

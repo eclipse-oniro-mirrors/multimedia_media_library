@@ -66,6 +66,8 @@ public:
     bool supportedHighResolution;
     std::vector<std::string> supportedMimeTypes;
     int32_t preferredCompatibleMode = 0;
+    // 子弹时间 4D：调用方是否支持 4D（false=需兜底，查询字段替换生效）
+    bool supportedLivePhoto4d = false;
 
 public:
     bool Unmarshalling(MessageParcel &parcel) override;

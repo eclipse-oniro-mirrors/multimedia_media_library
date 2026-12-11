@@ -3028,6 +3028,10 @@ static void PhotoAccessHelperCreateTmpCompatibleDupExecute(napi_env env, void *d
     CreateTmpCompatibleDupReqBody reqBody;
     reqBody.fileId = context->objectPtr->GetId();
     reqBody.path = context->objectPtr->GetPath();
+    // 传递可选 TemporaryCompatibleConfig 参数（向后兼容：不传时 hasCompatibleConfig=false）
+    reqBody.hasCompatibleConfig = context->hasCompatibleConfig;
+    reqBody.compatibleConfig.assetCompatible = context->assetCompatible;
+    reqBody.compatibleConfig.supportedLivePhoto4d = context->supportedLivePhoto4d;
     uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::CREATE_TMP_DUPLICATE);
     IPC::UserDefineIPCClient client;
     std::unordered_map<std::string, std::string> headerMap = {
@@ -3070,6 +3074,41 @@ static void PhotoAccessHelperCreateTmpCompatibleDupComplete(napi_env env, napi_s
     delete context;
 }
 
+// 读取对象上的可选 boolean 属性，缺失或类型不符时保持原值
+static bool GetBoolProperty(napi_env env, napi_value obj, const char *name, bool &value)
+{
+    napi_value prop = nullptr;
+    if (napi_get_named_property(env, obj, name, &prop) != napi_ok || prop == nullptr) {
+        return false;
+    }
+    napi_valuetype type = napi_undefined;
+    napi_typeof(env, prop, &type);
+    if (type != napi_boolean) {
+        return false;
+    }
+    napi_get_value_bool(env, prop, &value);
+    return true;
+}
+
+// 解析可选 TemporaryCompatibleConfig 参数（位于 argv[0]，回调在 argv[1]）
+// 向后兼容：不传参时 hasCompatibleConfig=false，按原 assetCompatible 行为
+static void ParseTemporaryCompatibleConfig(napi_env env, FileAssetAsyncContext *context)
+{
+    if (context->argc < 1 || context->argv[0] == nullptr) {
+        return;
+    }
+    napi_valuetype valueType = napi_undefined;
+    napi_typeof(env, context->argv[0], &valueType);
+    if (valueType != napi_object) {
+        return;
+    }
+    context->hasCompatibleConfig = true;
+    GetBoolProperty(env, context->argv[0], "assetCompatible", context->assetCompatible);
+    GetBoolProperty(env, context->argv[0], "supportedLivePhoto4d", context->supportedLivePhoto4d);
+    NAPI_INFO_LOG("CreateTmpCompatibleDup config: assetCompatible=%{public}d, supportedLivePhoto4d=%{public}d",
+        context->assetCompatible ? 1 : 0, context->supportedLivePhoto4d ? 1 : 0);
+}
+
 napi_value FileAssetNapi::PhotoAccessHelperCreateTmpCompatibleDup(napi_env env, napi_callback_info info)
 {
     MediaLibraryTracer tracer;
@@ -3103,6 +3142,8 @@ napi_value FileAssetNapi::PhotoAccessHelperCreateTmpCompatibleDup(napi_env env, 
         NapiError::ThrowError(env, JS_E_PARAM_INVALID, "Only image file type is supported");
         return nullptr;
     }
+
+    ParseTemporaryCompatibleConfig(env, asyncContext.get());
 
     return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "PhotoAccessHelperCreateTmpCompatibleDup",
         PhotoAccessHelperCreateTmpCompatibleDupExecute, PhotoAccessHelperCreateTmpCompatibleDupComplete);

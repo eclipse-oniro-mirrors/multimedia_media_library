@@ -324,6 +324,29 @@ void CloudMediaSyncUtils::RemoveTransCodePath(const std::string &localPath)
     }
 }
 
+// 子弹时间兜底转码文件不上云：端云同步前清理本地兜底视频文件
+// 文件：livephoto_4d_transcode_video.mp4
+void CloudMediaSyncUtils::RemoveLivePhoto4dTranscodeFiles(const std::string &localPath)
+{
+    if (localPath.empty()) {
+        MEDIA_ERR_LOG("RemoveLivePhoto4dTranscodeFiles invalid localPath");
+        return;
+    }
+    std::string transcodeDir = MediaEditUtils::GetEditDataDirForCloud(localPath);
+    if (transcodeDir.empty()) {
+        MEDIA_ERR_LOG("RemoveLivePhoto4dTranscodeFiles get dir failed");
+        return;
+    }
+    MEDIA_INFO_LOG("RemoveLivePhoto4dTranscodeFiles dir: %{public}s", transcodeDir.c_str());
+    // 仅删除子弹时间兜底视频文件，不删除整个 editData 目录，
+    // 避免误删同目录下的 HEIF 兜底 transcode.jpg、editdata、source.* 等文件
+    std::string videoPath = transcodeDir + "/livephoto_4d_transcode_video.mp4";
+    if (unlink(videoPath.c_str()) != 0 && errno != ENOENT) {
+        MEDIA_ERR_LOG("unlink livephoto 4d transcode video failed, path: %{public}s, errno %{public}d",
+            videoPath.c_str(), errno);
+    }
+}
+
 void CloudMediaSyncUtils::RemoveMovingPhoto(const PhotosPo &photoInfo)
 {
     CHECK_AND_RETURN_LOG(IsMovingPhoto(photoInfo), "RemoveMovingPhoto Is not MovingPhoto");

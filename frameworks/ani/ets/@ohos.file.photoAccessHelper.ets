@@ -937,6 +937,11 @@ export class ContextRecoveryInfo {
     getExif(): Promise<string>;
     setPending(pendingState: boolean, callback: AsyncCallback<void>): void;
     setPending(pendingState: boolean): Promise<void>;
+    // 临时兼容性兜底（system api）：无参重载，按原 assetCompatible 兜底行为
+    createTemporaryCompatibleDuplicate(): Promise<void>;
+    // 临时兼容性兜底重载（system api）：compatibleConfig 必选
+    // 语义：字段表示是否需要转码，true=需要转码，false=不需要
+    createTemporaryCompatibleDuplicate(compatibleConfig: TemporaryCompatibleConfig): Promise<void>;
   }
 
   class PhotoAssetHandle implements PhotoAsset {
@@ -1830,6 +1835,51 @@ export class ContextRecoveryInfo {
       });
     }
 
+    // 临时兼容性兜底（system api）：无参重载，按原 assetCompatible 兜底行为
+    createTemporaryCompatibleDuplicate(): Promise<void> {
+      return new Promise<void>((resolve: (v: undefined) => void, reject: (e: BusinessError<void>) => void): void => {
+        let cb = (): MediaLibraryAniError | undefined => {
+          try {
+            this.createTemporaryCompatibleDuplicateInner(undefined);
+            return undefined;
+          } catch(e) {
+            return e as MediaLibraryAniError;
+          }
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (isNullish(ret)) {
+            resolve(undefined);
+          } else {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError(err.code as int, err.message));
+          }
+        });
+      });
+    }
+
+    // 临时兼容性兜底重载（system api）：compatibleConfig 必选
+    // 语义：字段表示是否需要转码，true=需要转码，false=不需要
+    createTemporaryCompatibleDuplicate(compatibleConfig: TemporaryCompatibleConfig): Promise<void> {
+      return new Promise<void>((resolve: (v: undefined) => void, reject: (e: BusinessError<void>) => void): void => {
+        let cb = (): MediaLibraryAniError | undefined => {
+          try {
+            this.createTemporaryCompatibleDuplicateInner(compatibleConfig);
+            return undefined;
+          } catch(e) {
+            return e as MediaLibraryAniError;
+          }
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (isNullish(ret)) {
+            resolve(undefined);
+          } else {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError(err.code as int, err.message));
+          }
+        });
+      });
+    }
+
     native commitModifySync(): void;
     native openSync(mode: string): number;
     native closeSync(fd: number): void;
@@ -1853,6 +1903,8 @@ export class ContextRecoveryInfo {
     native getExifSync(): string;
     native setPendingSync(pendingState: boolean): void;
     native generateUniqueIdSync(): string;
+    // 临时兼容性兜底（含子弹时间参数）native 入口：无参重载传 undefined
+    native createTemporaryCompatibleDuplicateInner(compatibleConfig?: TemporaryCompatibleConfig): void;
   }
 
   export enum PhotoKeys {
@@ -2988,6 +3040,8 @@ export class ContextRecoveryInfo {
     setAssetCompatibleCapability(bundleName: string, config: AssetCompatibleCapability): Promise<void>;
     setAssetCompatibleCapability(config: AssetCompatibleCapability): Promise<void>;
     getAssetCompatibleCapability(bundleName: string): Promise<AssetCompatibleCapability>;
+    // 子弹时间能力查询（system api）：返回 LivePhoto4dCapability，首次上库 isGlobalActive=false
+    getLivePhoto4dCapability(bundleName: string): Promise<LivePhoto4dCapability>;
     createAssetWithShortTermPermission(phCreationConfig: PhotoCreationConfig): Promise<string>;
     createAssetWithShortTermPermissionEx(creationSetting: CreationSetting): Promise<string>;
     showAssetsCreationDialog(srcFileUris: Array<string>,
@@ -5004,6 +5058,39 @@ export class ContextRecoveryInfo {
       });
     }
 
+    /**
+     * 查询应用子弹时间 4D 能力配置（system api）
+     * 首次上库 isGlobalActive=false，supportedLivePhoto4d 按配置返回
+     * @param bundleName 应用包名
+     * @returns LivePhoto4dCapability
+     */
+    getLivePhoto4dCapability(bundleName: string): Promise<LivePhoto4dCapability> {
+      return new Promise<LivePhoto4dCapability>((resolve: (v: LivePhoto4dCapability) => void,
+        reject: RejectString): void => {
+        let cb = (): LivePhoto4dCapability | MediaLibraryAniError => {
+          let result: LivePhoto4dCapability | MediaLibraryAniError;
+          try {
+            result = this.getLivePhoto4dCapabilityInner(bundleName);
+          } catch(e) {
+            result = e as MediaLibraryAniError;
+          }
+          return result;
+        };
+        taskpool.execute(cb).then((ret: Any): void => {
+          if (ret instanceof MediaLibraryAniError) {
+            let err = ret as MediaLibraryAniError;
+            reject(businessError<string>(err.code as int, err.message));
+          } else {
+            if (isNullish(ret)) {
+              reject(businessError<string>(-1, "Operation failed"));
+            } else {
+              resolve(ret as LivePhoto4dCapability);
+            }
+          }
+        });
+      });
+    }
+
     getAlbumIdByLpath(lpath: string): Promise<int> {
       return new Promise<int>((resolve: (v: int) => void, reject: RejectString) => {
         let cb = (): int | MediaLibraryAniError => {
@@ -5304,6 +5391,8 @@ export class ContextRecoveryInfo {
     native setFileCompatibleConfigSysInner(bundleName: string, config: AssetCompatibleCapability): void;
     native setFileCompatibleConfigInner(config: AssetCompatibleCapability): void;
     native getAssetCompatibleConfigInner(bundleName: string): AssetCompatibleCapability;
+    // 子弹时间 4D 能力查询 native 入口
+    native getLivePhoto4dCapabilityInner(bundleName: string): LivePhoto4dCapability;
     native checkShortTermPermissionInner(): boolean;
     native createAssetsHasPermissionInner(): Array<string>;
     native createAssetWithShortTermPermissionInner(context: Context, phCreationConfig: PhotoCreationConfig,
@@ -5339,6 +5428,42 @@ export class ContextRecoveryInfo {
     constructor() {}
     supportedHighResolution: boolean;
     supportedMimeType?: Array<string>;
+  }
+
+  /**
+   * 子弹时间 4D 能力配置（system api）
+   * - isGlobalActive=false：图库区分朋友圈和聊天进行转码，媒体库做单次访问控制
+   * - isGlobalActive=true：全场景生效，不区分入口，媒体库不做单次访问控制
+   * - supportedLivePhoto4d：是否支持子弹时间
+   * 首次上库 isGlobalActive=false
+   */
+  export interface LivePhoto4dCapability {
+    isGlobalActive: boolean;
+    supportedLivePhoto4d: boolean;
+  }
+
+  class LivePhoto4dCapabilityHandle implements LivePhoto4dCapability {
+    constructor() {}
+    isGlobalActive: boolean = false;
+    supportedLivePhoto4d: boolean = false;
+  }
+
+  /**
+   * 临时兼容性转码配置（system api）
+   * 语义：字段表示是否需要转码，true=需要转码，false=不需要
+   * - assetCompatible=true：需要原兼容性兜底转码（HEIF/200M/4K）
+   * - supportedLivePhoto4d=true：需要子弹时间视频兜底转码
+   * 作为 createTemporaryCompatibleDuplicate 重载的必选参数；调用无参重载时按原 assetCompatible 行为（向后兼容）
+   */
+  export interface TemporaryCompatibleConfig {
+    assetCompatible: boolean;
+    supportedLivePhoto4d: boolean;
+  }
+
+  class TemporaryCompatibleConfigHandle implements TemporaryCompatibleConfig {
+    constructor() {}
+    assetCompatible: boolean = false;
+    supportedLivePhoto4d: boolean = true;
   }
 
   export interface GalleryFormInfo {
@@ -5424,6 +5549,8 @@ export class ContextRecoveryInfo {
     showDateOnScrollbar: boolean | undefined;
     assetCompatibleCapability: AssetCompatibleCapability | undefined;
     preferredCompatibleMode: PreferredCompatibleMode | undefined;
+    // 子弹时间相关选择参数（system 字段，承载子弹时间选择参数传递至媒体库转码流程）
+    supportedLivePhoto4d: boolean | undefined;
     contextRecoveryInfo: ContextRecoveryInfo | undefined;
     isDestroyedWithNavigation: boolean | undefined;
     maxPhotoSelectNumber: int | undefined;

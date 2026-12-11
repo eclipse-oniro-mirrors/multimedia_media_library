@@ -1180,6 +1180,8 @@ function setPickerOptionParams(params, option) {
   params.recommendationOptions = option.recommendationOptions;
   params.assetCompatibleCapability = option.assetCompatibleCapability;
   params.preferredCompatibleMode = option.preferredCompatibleMode;
+  // 子弹时间相关选择参数：承载子弹时间选择参数传递至媒体库转码流程
+  params.supportedLivePhoto4d = option.supportedLivePhoto4d;
   params.preselectedUris = option.preselectedUris;
   params.preselectedAssetUris = option.preselectedAssetUris;
   params.isPreviewForSingleSelectionSupported = option.isPreviewForSingleSelectionSupported;
@@ -1315,6 +1317,13 @@ function checkGlobalMovingPhotoStateInvalid(globalMovingPhotoState) {
     globalMovingPhotoState === MovingPhotoBadgeStateType.MOVING_PHOTO_DISABLED);
 }
 
+function checkSupportedLivePhoto4d(supportedLivePhoto4d) {
+  if (supportedLivePhoto4d !== undefined && typeof supportedLivePhoto4d !== 'boolean') {
+    console.error('[picker] config: supportedLivePhoto4d has value but invalid');
+    throw new BusinessError(PARAMETERS_VALIDATE_FAILED_MESSAGE, PARAMETERS_VALIDATE_FAILED_CODE);
+  }
+}
+
 function checkAssetCompatibleCapabilityInvalid(assetCompatibleCapability) {
   if (assetCompatibleCapability.supportedMimeType === undefined) {
     return false;
@@ -1403,7 +1412,10 @@ async function photoPickerSelect(...args) {
       throw new BusinessError(PARAMETERS_VALIDATE_FAILED_MESSAGE, PARAMETERS_VALIDATE_FAILED_CODE);
     }
   }
-  
+
+  // 子弹时间相关选择参数校验：supportedLivePhoto4d 为可选 boolean，传值时必须为 boolean 类型
+  checkSupportedLivePhoto4d(config.parameters.supportedLivePhoto4d);
+
   try {
     context = getContext(this);
   } catch (getContextError) {

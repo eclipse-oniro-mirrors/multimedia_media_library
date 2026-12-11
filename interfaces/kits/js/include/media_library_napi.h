@@ -413,6 +413,8 @@ private:
     EXPORT static napi_value PhotoAccessHelperGetPreferredCompatibleMode(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessHelperSetFileCompatibleConfig(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessHelperGetAssetCompatibleConfig(napi_env env, napi_callback_info info);
+    // 子弹时间 4D 能力查询：返回 LivePhoto4dCapability（isGlobalActive + supportedLivePhoto4d）
+    EXPORT static napi_value PhotoAccessHelperGetLivePhoto4dCapability(napi_env env, napi_callback_info info);
     EXPORT static napi_value GetAssetCompatibleUris(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessStartDeepOptimizeSpace(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessStopDeepOptimizeSpace(napi_env env, napi_callback_info info);
@@ -734,6 +736,9 @@ struct MediaLibraryAsyncContext : public NapiError {
     uint32_t length = 0;
     vector<map<string, std::variant<int32_t, int64_t, std::string, double>>> valuesBucketvector;
     bool supportedHighResolution = false;
+    // 子弹时间 4D 能力查询结果
+    bool isGlobalActive = false;
+    bool supportedLivePhoto4d = false;
     bool isRealTimeThumb = true;
     std::string path;
     std::vector<int32_t> activeAnalysisTypes;

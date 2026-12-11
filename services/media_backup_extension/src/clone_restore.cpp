@@ -75,6 +75,7 @@
 #include "preferences.h"
 #include "preferences_helper.h"
 #include "user_define_ipc_client.h"
+#include "media_edit_utils.h"
 #include "field_config/clone_field_query.h"
 #include "field_config/clone_field_registry.h"
 
@@ -1723,6 +1724,13 @@ int32_t CloneRestore::MoveEditedData(FileInfo &fileInfo)
         BackupFileUtils::GetFullPathByPrefixType(PrefixType::LOCAL_EDIT_DATA, fileInfo.relativePath);
     string dstEditDataPath = BackupFileUtils::GetReplacedPathByPrefixType(
         PrefixType::CLOUD, PrefixType::LOCAL_EDIT_DATA, fileInfo.cloudPath);
+    // 子弹时间兜底文件不克隆（delta-design §12.2 正向克隆）：
+    // 返工后仅生成 livephoto_4d_transcode_video.mp4（图片复用 HEIF 兜底，image/extraData 不再生成）；
+    // 文件名前缀匹配时直接跳过，避免兜底文件被克隆到新设备
+    if (MediaEditUtils::IsLivePhoto4dTranscodeFile(srcEditDataPath)) {
+        MEDIA_INFO_LOG("MoveEditedData skip livephoto_4d_transcode file: %{public}s", srcEditDataPath.c_str());
+        return E_OK;
+    }
     bool cond = (this->IsFilePathExist(srcEditDataPath) &&
         this->MoveDirectory(srcEditDataPath, dstEditDataPath, deleteOriginalFile) != E_OK);
     CHECK_AND_RETURN_RET_LOG(!cond, E_FAIL, "Move editData file failed");

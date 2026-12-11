@@ -94,6 +94,8 @@
 #include "cancel_analysis_tool_vo.h"
 #include "analysis_tool_ani_callback.h"
 #include "compatible_info_vo.h"
+#include "live_photo_4d_capability_vo.h"
+#include "create_tmp_compatible_dup_vo.h"
 #include "ability_context.h"
 #include "application_context.h"
 #include "modal_ui_extension_config.h"
@@ -131,6 +133,9 @@ using DataShareValuesBucket = OHOS::DataShare::DataShareValuesBucket;
 
 
 thread_local unique_ptr<ChangeListenerAni> g_listObj = nullptr;
+// IPC header 路由参数（与 file_asset_napi.cpp 保持一致）
+static const std::string URI_TYPE = "uriType";
+static const std::string TYPE_PHOTOS = "1";
 static SafeMap<int32_t, std::shared_ptr<ThumbnailBatchGenerateObserver>> thumbnailGenerateObserverMap;
 static SafeMap<int32_t, std::shared_ptr<ThumbnailGenerateHandler>> thumbnailGenerateHandlerMap;
 static std::atomic<int32_t> requestIdCounter_ = 0;
@@ -241,6 +246,11 @@ const std::string ABILITY_WANT_PARAMS_UIEXTENSIONTARGETTYPE = "ability.want.para
 const int32_t DEFAULT_SESSION_ID = 0;
 const int32_t SLEEP_TIME = 10;
 std::mutex ChangeListenerAni::trashMutex_;
+
+// 4D 能力查询结果打包位：复用 MediaLibraryAsyncContext::retVal 传递异步结果，避免新增头文件成员
+constexpr int32_t LIVE_PHOTO_4D_GLOBAL_ACTIVE_BIT = 1;
+constexpr int32_t LIVE_PHOTO_4D_SUPPORTED_BIT = 2;
+static ani_object GetLivePhoto4dCapability(ani_env *env, ani_object object, ani_string bundleName);
 
 namespace {
 const std::array photoAccessHelperMethos = {
@@ -386,6 +396,9 @@ const std::array photoAccessHelperMethos = {
         reinterpret_cast<void *>(MediaLibraryAni::SetFileCompatibleConfig)},
     ani_native_function {"getAssetCompatibleConfigInner", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::GetAssetCompatibleConfig)},
+    // 子弹时间 4D 能力查询 native 入口
+    ani_native_function {"getLivePhoto4dCapabilityInner", nullptr,
+        reinterpret_cast<void *>(GetLivePhoto4dCapability)},
     ani_native_function {"onMediaLibraryAvailability", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::AvailabilityRegisterCallback)},
     ani_native_function {"offMediaLibraryAvailability", nullptr,
@@ -8205,6 +8218,107 @@ ani_object MediaLibraryAni::GetAssetCompatibleConfig(ani_env *env, ani_object ob
     return GetAssetCompatibleConfigComplete(env, context);
 }
 
+// ===== 子弹时间 4D 能力查询 getLivePhoto4dCapabilityInner 实现 =====
+
+static ani_status ParseArgsGetLivePhoto4dCapability(ani_env *env, ani_string bundleName,
+    unique_ptr<MediaLibraryAsyncContext> &context)
+{
+    if (!MediaLibraryAniUtils::IsSystemApp()) {
+        AniError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system app");
+        return ANI_ERROR;
+    }
+    CHECK_COND_RET(context != nullptr, ANI_ERROR, "context is nullptr");
+    string bundleNameStr;
+    CHECK_ARGS_WITH_RET_MSG(env,
+        MediaLibraryAniUtils::GetParamStringPathMax(env, bundleName, bundleNameStr) == ANI_OK,
+        JS_E_PARAM_INVALID, ANI_ERROR, "Failed to parse bundleName");
+    context->bundleName = bundleNameStr;
+    return ANI_OK;
+}
+
+static void GetLivePhoto4dCapabilityExec(ani_env *env, unique_ptr<MediaLibraryAsyncContext> &context)
+{
+    if (context == nullptr) {
+        return;
+    }
+    MediaLibraryTracer tracer;
+    tracer.Start("GetLivePhoto4dCapabilityExec");
+
+    GetLivePhoto4dCapabilityReqBody reqBody;
+    GetLivePhoto4dCapabilityRespBody respBody;
+    reqBody.bundleName = context->bundleName;
+    int32_t ret = IPC::UserDefineIPCClient().Call(
+        static_cast<uint32_t>(MediaLibraryBusinessCode::GET_LIVE_PHOTO_4D_CAPABILITY), reqBody, respBody);
+    if (ret != 0) {
+        ANI_ERR_LOG("GetLivePhoto4dCapability IPC Call failed, ret: %{public}d", ret);
+        AniError::ThrowError(env, JS_INNER_FAIL);
+        return;
+    }
+    // 首次上库 isGlobalActive=false、supportedLivePhoto4d 按配置返回；结果按位打包进 retVal
+    context->retVal = (respBody.isGlobalActive ? LIVE_PHOTO_4D_GLOBAL_ACTIVE_BIT : 0) |
+        (respBody.supportedLivePhoto4d ? LIVE_PHOTO_4D_SUPPORTED_BIT : 0);
+}
+
+static ani_object CreateLivePhoto4dCapabilityObject(ani_env *env, ani_class &cls)
+{
+    CHECK_COND_RET(env != nullptr, nullptr, "env is nullptr");
+    CHECK_COND_RET(env->FindClass(PAH_ANI_CLASS_LIVE_PHOTO_4D_CAPABILITY.c_str(), &cls) == ANI_OK,
+        nullptr, "Find LivePhoto4dCapabilityHandle class fail");
+    ani_method ctor {};
+    CHECK_COND_RET(env->Class_FindMethod(cls, "<ctor>", nullptr, &ctor) == ANI_OK,
+        nullptr, "Find LivePhoto4dCapabilityHandle ctor fail");
+    ani_object obj {};
+    CHECK_COND_RET(env->Object_New(cls, ctor, &obj) == ANI_OK, nullptr, "New LivePhoto4dCapability object fail");
+    return obj;
+}
+
+static ani_object GetLivePhoto4dCapabilityComplete(ani_env *env, unique_ptr<MediaLibraryAsyncContext> &context)
+{
+    ani_class cls {};
+    ani_object result = CreateLivePhoto4dCapabilityObject(env, cls);
+    CHECK_COND_RET(result != nullptr, nullptr, "Create LivePhoto4dCapability object fail");
+    ani_object aniresult = nullptr;
+    bool isGlobalActive = (context->retVal & LIVE_PHOTO_4D_GLOBAL_ACTIVE_BIT) != 0;
+    ani_status status = MediaLibraryAniUtils::ToAniBooleanObject(env, isGlobalActive, aniresult);
+    if (status == ANI_OK) {
+        env->Object_SetPropertyByName_Ref(result, "isGlobalActive", aniresult);
+    }
+    bool supportedLivePhoto4d = (context->retVal & LIVE_PHOTO_4D_SUPPORTED_BIT) != 0;
+    status = MediaLibraryAniUtils::ToAniBooleanObject(env, supportedLivePhoto4d, aniresult);
+    if (status == ANI_OK) {
+        env->Object_SetPropertyByName_Ref(result, "supportedLivePhoto4d", aniresult);
+    }
+    return result;
+}
+
+static ani_object GetLivePhoto4dCapability(ani_env *env, ani_object object, ani_string bundleName)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("GetLivePhoto4dCapability");
+
+    unique_ptr<MediaLibraryAsyncContext> context = make_unique<MediaLibraryAsyncContext>();
+    if (env == nullptr || context == nullptr) {
+        AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
+        ani_object result {};
+        return result;
+    }
+    context->objectInfo = MediaLibraryAni::Unwrap(env, object);
+    if (context->objectInfo == nullptr) {
+        AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
+        ani_object result {};
+        return result;
+    }
+
+    if (ParseArgsGetLivePhoto4dCapability(env, bundleName, context) != ANI_OK) {
+        AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
+        ani_object result {};
+        return result;
+    }
+
+    GetLivePhoto4dCapabilityExec(env, context);
+    return GetLivePhoto4dCapabilityComplete(env, context);
+}
+
 static void ConvertToAssetExecute(ani_env *env, unique_ptr<MediaLibraryAsyncContext> &context)
 {
     MediaLibraryTracer tracer;
@@ -10011,6 +10125,13 @@ static void DoTransAssetSingleExecute(shared_ptr<FileAsset> fileAsset)
         PreferredCompatibleModeCheckUtils::GetDesireSize(width, height);
         fileAsset->SetWidth(width);
         fileAsset->SetHeight(height);
+    }
+    // 动图视频兜底可用（已生成且未被消费）且兜底 size 非 0 时，size 替换为动图兜底大小
+    // （livephoto_4d_transcode_file_size 含图片+视频+extraData，优先于图片兜底大小）
+    // file_active==1 即 VALID（枚举定义于 data_extension 模块，此处不跨模块依赖）
+    int64_t livePhoto4dFileSize = fileAsset->GetLivePhoto4dTranscodeFileSize();
+    if (fileAsset->GetLivePhoto4dTranscodeFileActive() == 1 && livePhoto4dFileSize != 0) {
+        fileAsset->SetSize(livePhoto4dFileSize);
     }
 }
  

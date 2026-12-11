@@ -406,9 +406,17 @@ void UpdateTransCode(const CloudMediaPullDataDto &pullData, NativeRdb::ValuesBuc
     std::string cloudPath = photoInfo.data.value_or("");
     if (mtimeChanged) {
         CloudMediaSyncUtils::RemoveTransCodePath(cloudPath);
+        // 子弹时间兜底转码文件不上云：云端拉取 mtime 变化时清理本地兜底文件并重置 5 字段
+        CloudMediaSyncUtils::RemoveLivePhoto4dTranscodeFiles(cloudPath);
         values.PutLong(PhotoColumn::PHOTO_TRANSCODE_TIME, 0);
         values.PutLong(PhotoColumn::PHOTO_TRANS_CODE_FILE_SIZE, 0);
         values.PutLong(PhotoColumn::PHOTO_EXIST_COMPATIBLE_DUPLICATE, 0);
+        // 子弹时间兜底转码字段不上云：云端拉取时清空本地 5 字段，保证云端无对应记录
+        values.PutLong(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME, 0);
+        values.PutLong(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE, 0);
+        values.PutInt(PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE, 0);
+        values.PutLong(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION, 0);
+        values.PutInt(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE, 0);
     }
 }
 

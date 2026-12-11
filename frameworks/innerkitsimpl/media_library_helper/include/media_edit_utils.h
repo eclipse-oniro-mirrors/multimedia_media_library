@@ -39,6 +39,15 @@ public:
 
     EXPORT static std::string GetCacheDirForCloud(const std::string& photoPath, int32_t userId = -1);
     EXPORT static std::string GetCacheDirForLocal(const std::string& photoPath, int32_t userId = -1);
+
+    /**
+     * @brief 判断给定路径是否为子弹时间兜底转码文件
+     * 文件名前缀：livephoto_4d_transcode_（命中 livephoto_4d_transcode_video.mp4 等）
+     * 注：返工后仅生成 video；image/extraData 不再生成，前缀匹配仍兼容历史路径用于清理与克隆跳过判断。
+     * @param path 待判断路径
+     * @return true 是子弹时间兜底文件；false 不是
+     */
+    EXPORT static bool IsLivePhoto4dTranscodeFile(const std::string &path);
 };
 } // namespace OHOS::Media
 

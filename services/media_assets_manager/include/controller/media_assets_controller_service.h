@@ -160,6 +160,8 @@ public:
     EXPORT int32_t GetCompatibleInfo(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t SetMovingPhotoVersion(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t GetTranscodeCheckInfo(MessageParcel &data, MessageParcel &reply);
+    /** 子弹时间 4D 能力查询入口（system api） */
+    EXPORT int32_t GetLivePhoto4dCapability(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t ConvertToAsset(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t CloneToAlbum(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t CloneToDir(MessageParcel &data, MessageParcel &reply);

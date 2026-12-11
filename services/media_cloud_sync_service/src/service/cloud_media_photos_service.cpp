@@ -203,6 +203,8 @@ int32_t CloudMediaPhotosService::ClearLocalData(const CloudMediaPullDataDto &pul
         }
         CloudMediaSyncUtils::RemoveEditDataSourcePath(cloudPath);
         CloudMediaSyncUtils::RemoveMovingPhoto(photoInfo);
+        // 子弹时间兜底转码文件不上云：本地资产同步前清理 3 份兜底文件
+        CloudMediaSyncUtils::RemoveLivePhoto4dTranscodeFiles(cloudPath);
     }
 #ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
     int64_t cloudEditTime = pullData.attributesEditTime;
@@ -1355,6 +1357,8 @@ int32_t CloudMediaPhotosService::RemoveLocalFile(const CloudMediaPullDataDto &pu
     CloudMediaSyncUtils::RemoveEditDataPath(cloudPath);
     CloudMediaSyncUtils::RemoveMovingPhoto(photoInfo);
     CloudMediaSyncUtils::RemoveTransCodePath(cloudPath);
+    // 子弹时间兜底转码文件不上云：删除本地 3 份兜底文件（image/video/extraData）
+    CloudMediaSyncUtils::RemoveLivePhoto4dTranscodeFiles(cloudPath);
     return E_OK;
 }
 

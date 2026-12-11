@@ -955,6 +955,27 @@ void FileAsset::SetExistCompatibleDuplicate(int32_t existCompatibleDuplicate)
     member_[PhotoColumn::PHOTO_EXIST_COMPATIBLE_DUPLICATE] = existCompatibleDuplicate;
 }
 
+// 子弹时间 4D 兜底转码字段 getter：从 member_ 读，未查询到时返回默认值（0）
+int64_t FileAsset::GetLivePhoto4dTranscodeTime() const
+{
+    return GetInt64Member(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME);
+}
+
+int64_t FileAsset::GetLivePhoto4dTranscodeFileSize() const
+{
+    return GetInt64Member(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE);
+}
+
+int32_t FileAsset::GetExistLivePhoto4dCompatibleDuplicate() const
+{
+    return GetInt32Member(PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE);
+}
+
+int32_t FileAsset::GetLivePhoto4dTranscodeFileActive() const
+{
+    return GetInt32Member(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE);
+}
+
 void FileAsset::SetChangeTime(const int64_t changeTime)
 {
     std::unique_lock<std::shared_mutex> sharedLock(memberMapMutex_);

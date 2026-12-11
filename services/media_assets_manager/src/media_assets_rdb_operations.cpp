@@ -43,6 +43,7 @@
 #include "medialibrary_app_uri_permission_operations.h"
 #include "medialibrary_urisensitive_operations.h"
 #include "medialibrary_uripermission_operations.h"
+#include "medialibrary_asset_operations.h"
 #include "medialibrary_transcode_data_aging_operation.h"
 #include "medialibrary_data_manager_utils.h"
 #include "media_file_utils.h"
@@ -595,6 +596,11 @@ int32_t MediaAssetsRdbOperations::RevertToOrigin(const int32_t &fileId)
     if (fileAsset->GetExistCompatibleDuplicate() != 0) {
         MediaLibraryTranscodeDataAgingOperation::DeleteTransCodeInfo(fileAsset->GetFilePath(),
             to_string(fileId), __func__);
+    }
+    // 编辑还原后资产内容回退，子弹时间 4D 兜底视频基于还原前内容生成，需同步清理
+    if (fileAsset->GetExistLivePhoto4dCompatibleDuplicate() != 0) {
+        MediaLibraryAssetOperations::DeleteLivePhoto4dTranscodeInfo(fileAsset->GetFilePath(),
+            fileId, __func__);
     }
     PhotoEditingRecord::GetInstance()->EndRevert(fileId);
     return errCode;

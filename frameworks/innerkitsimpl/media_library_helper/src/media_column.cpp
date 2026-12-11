@@ -139,6 +139,14 @@ const std::string PhotoColumn::PHOTO_CHANGE_TIME = "change_time";
 const std::string PhotoColumn::PHOTO_TRANSCODE_TIME = "transcode_time";
 const std::string PhotoColumn::PHOTO_TRANS_CODE_FILE_SIZE = "trans_code_file_size";
 const std::string PhotoColumn::PHOTO_EXIST_COMPATIBLE_DUPLICATE = "exist_compatible_duplicate";
+// 子弹时间兜底转码字段：file_active 取值 0=无效/1=有效/2=访问过图片/3=访问过视频
+const std::string PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME = "livephoto_4d_transcode_time";
+const std::string PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE = "livephoto_4d_transcode_file_size";
+const std::string PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE =
+    "exist_livephoto_4d_compatible_duplicate";
+const std::string PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION =
+    "livephoto_4d_transcode_cover_position";
+const std::string PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE = "livephoto_4d_transcode_file_active";
 const std::string PhotoColumn::PHOTO_ASPECT_RATIO = "aspect_ratio";
 const std::string PhotoColumn::PHOTO_EDIT_DATA_EXIST = "edit_data_exist";
 const std::string PhotoColumn::PHOTO_DATE_ADDED_YEAR = "date_added_year";
@@ -260,6 +268,7 @@ const std::string PhotoColumn::LOCAL_ENHANCEMENT_STATUS = "local_enhancement_sta
 
 const std::set<std::string> PhotoColumn::DEFAULT_FETCH_COLUMNS = {
     PHOTO_SUBTYPE, PHOTO_BURST_KEY, PHOTO_TRANS_CODE_FILE_SIZE, PHOTO_SHOOTING_MODE_TAG,
+    PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE, PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE,
 };
 
 const std::string PhotoColumn::CLONE_FILE_INFO_PATH = "path";

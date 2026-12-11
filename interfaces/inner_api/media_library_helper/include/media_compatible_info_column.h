@@ -32,10 +32,20 @@ public:
     static const std::string HIGH_RESOLUTION EXPORT;
     static const std::string ENCODINGS EXPORT;
     static const std::string PREFERRED_COMPATIBLE_MODE EXPORT;
+    // 子弹时间能力字段：不上云、不克隆；反向恢复清空
+    static const std::string LIVE_PHOTO_4D_GLOBAL_ACTIVE EXPORT;
+    static const std::string SUPPORTED_LIVE_PHOTO_4D EXPORT;
 
     static const std::string CREATE_TABLE;
     static const std::string DROP_TABLE;
     static const std::string CREATE_TABLE_NEW;
+    static const std::string UPGRAE_CREATE_TABLE;
+    // Photos 表新增 5 个 4D 转码字段，沿用 PhotoColumn 命名风格
+    static const std::string PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME EXPORT;
+    static const std::string PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE EXPORT;
+    static const std::string PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE EXPORT;
+    static const std::string PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION EXPORT;
+    static const std::string PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE EXPORT;
 };
 }
 #endif
