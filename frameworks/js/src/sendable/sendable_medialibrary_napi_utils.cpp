@@ -978,8 +978,8 @@ int32_t SendableMediaLibraryNapiUtils::GetAllLocationPredicates(DataSharePredica
 static int32_t GetFavoritePredicates(DataSharePredicates &predicates, const bool hiddenOnly)
 {
     predicates.BeginWrap();
-    constexpr int32_t IS_FAVORITE = 1;
-    predicates.EqualTo(MediaColumn::MEDIA_IS_FAV, to_string(IS_FAVORITE));
+    constexpr int32_t isFavorite = 1;
+    predicates.EqualTo(MediaColumn::MEDIA_IS_FAV, to_string(isFavorite));
     SetDefaultPredicatesCondition(predicates, {0, hiddenOnly, 0, false, 0});
     predicates.EndWrap();
     return E_SUCCESS;

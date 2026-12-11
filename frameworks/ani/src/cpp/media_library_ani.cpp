@@ -544,6 +544,34 @@ void ChangeListenerAni::GetResultSetFromMsg(UvChangeMsg *msg, ChangeListenerAni:
     HandleMessageData(msg, wrapper);
 }
 
+MediaOnNotifyObserver::MediaOnNotifyObserver(const ChangeListenerAni &listObj, std::string uri, ani_ref ref,
+    ani_env *env) : listObj_(listObj), env_(env)
+{
+    uri_ = uri;
+    ref_ = ref;
+    if (env_ == nullptr || env_->GetVM(&vm_) != ANI_OK) {
+        vm_ = nullptr;
+    }
+}
+
+MediaOnNotifyObserver::~MediaOnNotifyObserver()
+{
+    if (vm_ != nullptr && ref_ != nullptr) {
+        ani_env *cleanupEnv = nullptr;
+        bool attached = false;
+        if (vm_->GetEnv(ANI_VERSION_1, &cleanupEnv) != ANI_OK || cleanupEnv == nullptr) {
+            attached = vm_->AttachCurrentThread(nullptr, ANI_VERSION_1, &cleanupEnv) == ANI_OK;
+        }
+        if (cleanupEnv != nullptr) {
+            cleanupEnv->GlobalReference_Delete(ref_);
+            if (attached) {
+                vm_->DetachCurrentThread();
+            }
+        }
+        ref_ = nullptr;
+    }
+}
+
 void ChangeListenerAni::OnChange(MediaChangeListener &listener, const ani_ref cbRef)
 {
     UvChangeMsg *msg = new (std::nothrow) UvChangeMsg(env_, cbRef, listener.changeInfo, listener.strUri);
