@@ -8059,9 +8059,12 @@ static void SetFileCompatibleConfigExec(ani_env *env, unique_ptr<MediaLibraryAsy
     reqBody.bundleName = context->bundleName;
     reqBody.supportedHighResolution = context->supportedHighResolution;
     reqBody.supportedMimeTypes = context->supportedMimeTypes;
+    uint32_t businesscode = context->bundleName.empty() ?
+        static_cast<uint32_t>(MediaLibraryBusinessCode::SET_COMPATIBLE_INFO) :
+        static_cast<uint32_t>(MediaLibraryBusinessCode::SET_COMPATIBLE_INFO_FOR_PICKER);
 
     int32_t ret = IPC::UserDefineIPCClient().Call(
-        static_cast<uint32_t>(MediaLibraryBusinessCode::SET_COMPATIBLE_INFO), reqBody);
+        businesscode, reqBody);
     if (ret != 0) {
         AniError::ThrowError(env, JS_INNER_FAIL);
         return;
