@@ -1977,7 +1977,6 @@ export class ContextRecoveryInfo {
     CHANGE_TIME = 'change_time',
     COVER_URI_SOURCE = 'cover_uri_source',
     FILE_HIDDEN = 'file_hidden',
-    SHARE_ALBUM_OWNER = 'share_album_owner',
   }
 
   export enum HiddenPhotosDisplayMode {
