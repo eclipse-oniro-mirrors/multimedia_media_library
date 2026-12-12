@@ -507,7 +507,7 @@ void RepairHidePendingPhotos()
 
     int64_t startProcessing = MediaFileUtils::UTCTimeMilliSeconds();
     LakeRepairExecutor executor;
-    constexpr int32_t BATCH_SIZE = 100;
+    constexpr int32_t BATCH_SIZE = 1000;
     int32_t lastFileId = 0;
     std::vector<ConsistencyCheck::PhotoRecord> records;
     do {
@@ -533,7 +533,7 @@ void RepairLakePhotosForClone(std::shared_ptr<NativeRdb::RdbStore> rawStore, boo
     CHECK_AND_RETURN_LOG(rawStore != nullptr, "rawStore is nullptr");
     int64_t start = MediaFileUtils::UTCTimeMilliSeconds();
     LakeRepairExecutor executor;
-    constexpr int32_t BATCH_SIZE = 100;
+    constexpr int32_t BATCH_SIZE = 1000;
     int32_t lastFileId = 0;
     std::vector<ConsistencyCheck::PhotoRecord> records;
     std::vector<ConsistencyCheck::PhotoRecord> allRepairedRecords;

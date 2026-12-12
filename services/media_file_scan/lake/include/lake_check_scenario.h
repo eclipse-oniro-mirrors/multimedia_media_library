@@ -28,8 +28,6 @@ private:
     int32_t RunForward(ScenarioContext &context);
     int32_t RunBackward(ScenarioContext &context);
     void SaveFinishedStatus();
-
-    static constexpr int32_t BATCH_SIZE = 100;
 };
 } // namespace OHOS::Media
 

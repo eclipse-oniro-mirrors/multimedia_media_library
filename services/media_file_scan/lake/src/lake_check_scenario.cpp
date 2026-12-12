@@ -76,6 +76,7 @@ int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
     auto rawStore = MediaLibraryRdbStore::GetRawChecked();
     CHECK_AND_RETURN_RET_LOG(rawStore != nullptr, RunningStatus::NOT_STARTED, "rawStore is nullptr");
     LakeRepairExecutor executor;
+    constexpr int32_t BATCH_SIZE = 1000;
     std::vector<ConsistencyCheck::PhotoRecord> photoRecords;
     std::vector<ConsistencyCheck::PhotoRecord> allRepairedRecords;
 
