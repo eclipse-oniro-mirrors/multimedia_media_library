@@ -22,7 +22,6 @@
 #include "asset_accurate_refresh.h"
 #include "check_audit_reporter.h"
 #include "check_scene.h"
-#include "dfx_utils.h"
 #include "lake_check_decision.h"
 #include "media_column.h"
 #include "media_file_utils.h"
@@ -73,44 +72,27 @@ static void AuditLakePhotoAction(const ConsistencyCheck::PhotoRecord &record, La
         record.ToString().c_str(), type.c_str(), reason.c_str());
 }
 
-static bool IsStoragePathReferenced(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
-    const ConsistencyCheck::PhotoRecord &record)
+// Delete redundant file: temp first (skip for time_pending=-5), then final.
+static bool DeleteRedundantFile(const ConsistencyCheck::PhotoRecord &record,
+    LakeRepairAction action, const std::string &filePath)
 {
-    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, true, "rdbStore is nullptr");
-    const std::string sql = "SELECT 1 FROM Photos WHERE file_source_type = ? AND storage_path = ? AND "
-        "file_id <> ? LIMIT 1";
-    std::vector<NativeRdb::ValueObject> args = {FileSourceType::MEDIA_HO_LAKE, record.storagePath, record.fileId};
-    auto resultSet = rdbStore->QuerySql(sql, args);
-    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, true, "query failed");
-    bool referenced = resultSet->GoToFirstRow() == NativeRdb::E_OK;
-    resultSet->Close();
-    if (referenced) {
-        MEDIA_WARN_LOG("storagePath referenced by other records, id: %{public}d, storagePath: %{public}s",
-            record.fileId, DfxUtils::GetSafePath(record.storagePath).c_str());
+    if (record.timePending != TIME_PENDING_HIDE_IN_PROGRESS &&
+        MediaFileUtils::DeleteFileSafe(MediaPathUtils::GetTempFilePath(filePath)) == E_OK) {
+        MEDIA_INFO_LOG("temp file deleted, skip final, action: %{public}d, id: %{public}d",
+            static_cast<int32_t>(action), record.fileId);
+        return true;
     }
-    return referenced;
+    MediaFileUtils::DeleteFileSafe(filePath);
+    return true;
 }
 
-static bool DeleteFilesForRecord(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
-    const ConsistencyCheck::PhotoRecord &record, LakeRepairAction action)
+static bool DeleteFilesForRecord(const ConsistencyCheck::PhotoRecord &record, LakeRepairAction action)
 {
     if (action == LakeRepairAction::DEDUP_KEEP_STORAGE) {
-        if (MediaFileUtils::DeleteFileSafe(MediaPathUtils::GetTempFilePath(record.data)) == E_OK) {
-            MEDIA_INFO_LOG("temp data file deleted, skip final path, id: %{public}d", record.fileId);
-            return true;
-        }
-        MediaFileUtils::DeleteFileSafe(record.data);
-        return true;
+        return DeleteRedundantFile(record, action, record.data);
     }
     if (action == LakeRepairAction::DEDUP_KEEP_DATA) {
-        if (MediaFileUtils::DeleteFileSafe(MediaPathUtils::GetTempFilePath(record.storagePath)) == E_OK) {
-            MEDIA_INFO_LOG("temp storagePath file deleted, skip final path, id: %{public}d", record.fileId);
-            return true;
-        }
-        if (!IsStoragePathReferenced(rdbStore, record)) {
-            MediaFileUtils::DeleteFileSafe(record.storagePath);
-        }
-        return true;
+        return DeleteRedundantFile(record, action, record.storagePath);
     }
     return action != LakeRepairAction::NONE && action != LakeRepairAction::SKIP_MESSY;
 }
@@ -222,7 +204,7 @@ static RepairContext ClassifyAndDeleteFiles(std::shared_ptr<NativeRdb::RdbStore>
             continue;
         }
 
-        CHECK_AND_CONTINUE(DeleteFilesForRecord(rdbStore, record, action));
+        CHECK_AND_CONTINUE(DeleteFilesForRecord(record, action));
 
         auto &target = (action == LakeRepairAction::NORMALIZE_TO_LAKE ||
             action == LakeRepairAction::DEDUP_KEEP_STORAGE) ? context.lakeEntries :

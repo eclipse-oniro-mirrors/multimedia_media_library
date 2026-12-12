@@ -2361,7 +2361,7 @@ static void HideNonMediaPhotos(int32_t hiddenState, const std::vector<std::strin
     AccurateRefresh::AssetAccurateRefresh &assetRefresh, int32_t &changedRows)
 {
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
-    CHECK_AND_RETURN(!fileIds.empty(), "fileIds is empty");
+    CHECK_AND_RETURN(!fileIds.empty());
     Task::TaskGuard guard(Task::TaskType::LAKE_HIDE);
     ConsistencyCheckManager::GetInstance().Interrupt();
     constexpr const char *HIDE_SCENE = "hide";

@@ -499,10 +499,13 @@ void RepairHidePendingPhotos()
     auto rawStore = MediaLibraryRdbStore::GetRawChecked();
     CHECK_AND_RETURN_LOG(rawStore != nullptr, "rawStore is nullptr");
 
-    int64_t start = MediaFileUtils::UTCTimeSeconds();
+    int64_t start = MediaFileUtils::UTCTimeMilliSeconds();
+    constexpr const char *HIDE_SCENE = "hide";
+    auto persistedFileIds = OperationPersistence::Load(HIDE_SCENE);
+    CHECK_AND_RETURN(!persistedFileIds.empty());
     ResetLakeHideReservedPhotos(rawStore);
 
-    int64_t startProcessing = MediaFileUtils::UTCTimeSeconds();
+    int64_t startProcessing = MediaFileUtils::UTCTimeMilliSeconds();
     LakeRepairExecutor executor;
     constexpr int32_t BATCH_SIZE = 100;
     int32_t lastFileId = 0;
@@ -513,25 +516,22 @@ void RepairHidePendingPhotos()
         lastFileId = !records.empty() ? records.back().fileId : lastFileId;
     } while (records.size() == BATCH_SIZE);
 
-    int64_t startUpdate = MediaFileUtils::UTCTimeSeconds();
-    constexpr const char *HIDE_SCENE = "hide";
-    auto persistedFileIds = OperationPersistence::Load(HIDE_SCENE);
-    CHECK_AND_RETURN(!persistedFileIds.empty());
+    int64_t startUpdate = MediaFileUtils::UTCTimeMilliSeconds();
     auto lakeUris = QueryLakeAssetUris(rawStore, persistedFileIds);
     if (!lakeUris.empty()) {
         auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
         MediaLibraryRdbUtils::UpdateAllAlbums(uniStore, lakeUris);
     }
     OperationPersistence::Clear(HIDE_SCENE);
-    int64_t end = MediaFileUtils::UTCTimeSeconds();
-    MEDIA_INFO_LOG("repair done: totalTimeInMs=%{public}" PRId64 ", details=[" PRId64 ", " PRId64 ", " PRId64 "]",
-        end - start, startProcessing - start, startUpdate - startProcessing, end - startUpdate);
+    int64_t end = MediaFileUtils::UTCTimeMilliSeconds();
+    MEDIA_INFO_LOG("repair done: totalTimeInMs=%{public}" PRId64 ", details=[%{public}" PRId64 ",%{public}" PRId64 ","
+        "%{public}" PRId64 "]", end - start, startProcessing - start, startUpdate - startProcessing, end - startUpdate);
 }
 
 void RepairLakePhotosForClone(std::shared_ptr<NativeRdb::RdbStore> rawStore, bool needAlbumRefresh)
-{ 
+{
     CHECK_AND_RETURN_LOG(rawStore != nullptr, "rawStore is nullptr");
-    int64_t start = MediaFileUtils::UTCTimeSeconds();
+    int64_t start = MediaFileUtils::UTCTimeMilliSeconds();
     LakeRepairExecutor executor;
     constexpr int32_t BATCH_SIZE = 100;
     int32_t lastFileId = 0;
@@ -546,12 +546,12 @@ void RepairLakePhotosForClone(std::shared_ptr<NativeRdb::RdbStore> rawStore, boo
     } while (records.size() == BATCH_SIZE);
 
     CHECK_AND_RETURN(needAlbumRefresh && !allRepairedRecords.empty());
-    int64_t startUpdate = MediaFileUtils::UTCTimeSeconds();
+    int64_t startUpdate = MediaFileUtils::UTCTimeMilliSeconds();
     auto uris = BuildUrisFromRecords(allRepairedRecords);
     auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     MediaLibraryRdbUtils::UpdateAllAlbums(uniStore, uris);
-    int64_t end = MediaFileUtils::UTCTimeSeconds();
-    MEDIA_INFO_LOG("repair done: totalTimeInMs=%{public}" PRId64 ", details=[" PRId64 ", " PRId64 "]",
+    int64_t end = MediaFileUtils::UTCTimeMilliSeconds();
+    MEDIA_INFO_LOG("repair done: totalTimeInMs=%{public}" PRId64 ", details=[%{public}" PRId64 ",%{public}" PRId64 "]",
         end - start, startUpdate - start, end - startUpdate);
 }
 // LCOV_EXCL_STOP
