@@ -29,7 +29,7 @@ import { Context, UIContext } from '@ohos.arkui.UIContext';
 import { resourceManager } from '@kit.LocalizationKit';
 import { RecordData } from '@ohos.base';
 import deviceInfo from '@ohos.deviceInfo';
-import image from '@ohos.multimedia.image'; 
+import image from '@ohos.multimedia.image';
 
 const PHOTO_VIEW_MIME_TYPE_MAP = new Map<string, string>([
     ['*/*', 'FILTER_MEDIA_TYPE_ALL'],
