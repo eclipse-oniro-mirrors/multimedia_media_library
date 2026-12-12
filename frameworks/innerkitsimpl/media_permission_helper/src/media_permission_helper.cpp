@@ -120,11 +120,24 @@ int32_t MediaPermissionHelper::InitMediaPermissionHelper()
     return E_OK;
 }
 
+// dataShareHelper_ 可被并发 ForceReconnect 置空/重建，判空与拷贝须在 mutex_ 锁内原子完成；
+// 调用方在锁外使用局部副本做 IPC Call，禁止持锁做 IPC（防重入死锁）
+shared_ptr<DataShare::DataShareHelper> MediaPermissionHelper::GetDataShareHelper()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return dataShareHelper_;
+}
+
 bool MediaPermissionHelper::ForceReconnect()
 {
-    dataShareHelper_ = nullptr;
+    {
+        // dataShareHelper_ 置空写可与其他线程的读/重建写并发导致撕裂读，置空须持 mutex_ 临界区
+        std::lock_guard<std::mutex> lock(mutex_);
+        dataShareHelper_ = nullptr;
+    }
+    // InitMediaPermissionHelper 内部自行获取 mutex_（非递归锁），此处不可持锁调用
     InitMediaPermissionHelper();
-    CHECK_AND_RETURN_RET_LOG(dataShareHelper_ != nullptr, false, "init manager fail");
+    CHECK_AND_RETURN_RET_LOG(GetDataShareHelper() != nullptr, false, "init manager fail");
     return true;
 }
 
@@ -249,14 +262,17 @@ int32_t MediaPermissionHelper::QueryGrantedIndex(uint32_t targetTokenId,
     reqBody.columns.emplace_back(AppUriPermissionColumn::FILE_ID);
     reqBody.columns.emplace_back(AppUriPermissionColumn::PERMISSION_TYPE);
     CheckUriPermissionInnerRespBody respBody;
-    CHECK_AND_RETURN_RET_LOG(dataShareHelper_ != nullptr, E_ERR,
+    // dataShareHelper_ 可被并发 ForceReconnect 置空/重建，锁内拷贝局部副本，锁外做 IPC Call
+    auto helper = GetDataShareHelper();
+    CHECK_AND_RETURN_RET_LOG(helper != nullptr, E_ERR,
         "Failed to checkPhotoUriPermission, datashareHelper is nullptr");
     MEDIA_INFO_LOG("before IPC::UserDefineIPCClient().Call, INNER_CHECK_URI_PERMISSION");
-    int32_t result = IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode,
+    int32_t result = IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode,
         reqBody, respBody);
     if (result != E_SUCCESS && ForceReconnect()) {
         MEDIA_WARN_LOG("QueryGrantedIndex Failed, reconnect and retry");
-        result = IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode, reqBody, respBody);
+        helper = GetDataShareHelper();
+        result = IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode, reqBody, respBody);
     }
     CHECK_AND_RETURN_RET_LOG(result == E_SUCCESS, E_ERR, "QueryGrantedIndex Failed");
     auto fileIds_size = respBody.fileIds.size();
@@ -383,7 +399,9 @@ int32_t MediaPermissionHelper::GrantPhotoUriPermission(uint32_t srcTokenId, uint
     auto ret = CheckGrantPermission(uris, photoPermissionTypes, hideSensitiveTpye);
     CHECK_AND_RETURN_RET(ret == E_SUCCESS, E_ERR);
     MEDIA_INFO_LOG("MediaPermissionHelper::GrantPhotoUriPermission Start");
-    CHECK_AND_RETURN_RET_LOG(dataShareHelper_ != nullptr, E_ERR, "dataShareHelper is nullptr");
+    // dataShareHelper_ 可被并发 ForceReconnect 置空/重建，锁内拷贝局部副本，锁外做 IPC Call
+    auto helper = GetDataShareHelper();
+    CHECK_AND_RETURN_RET_LOG(helper != nullptr, E_ERR, "dataShareHelper is nullptr");
     GrantUrisPermissionInnerReqBody reqBody;
     reqBody.tokenId = (int64_t)targetTokenId;
     reqBody.srcTokenId = (int64_t)srcTokenId;
@@ -412,10 +430,11 @@ int32_t MediaPermissionHelper::GrantPhotoUriPermission(uint32_t srcTokenId, uint
     }
     uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::INNER_GRANT_PHOTO_URI_PERMISSION);
     MEDIA_INFO_LOG("before IPC::UserDefineIPCClient().Call, INNER_GRANT_PHOTO_URI_PERMISSION");
-    int32_t result = IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode, reqBody);
+    int32_t result = IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode, reqBody);
     if (result == E_ERR && ForceReconnect()) {
         MEDIA_WARN_LOG("Failed to Call INNER_GRANT_PHOTO_URI_PERMISSION and retry");
-        result = IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode, reqBody);
+        helper = GetDataShareHelper();
+        result = IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode, reqBody);
     }
     return result;
 }
@@ -461,7 +480,9 @@ int32_t MediaPermissionHelper::CancelPhotoUriPermission(uint32_t srcTokenId, uin
     MediaLibraryTracer tracer;
     tracer.Start("MediaPermissionHelper::CancelPhotoUriPermission");
     MEDIA_DEBUG_LOG("CancelPermission begin, srcToken:%{private}d, targetToken:%{private}d", srcTokenId, targetTokenId);
-    CHECK_AND_RETURN_RET_LOG(dataShareHelper_ != nullptr, E_ERR, "dataShareHelper is nullptr");
+    // dataShareHelper_ 可被并发 ForceReconnect 置空/重建，锁内拷贝局部副本，锁外做 IPC Call
+    auto helper = GetDataShareHelper();
+    CHECK_AND_RETURN_RET_LOG(helper != nullptr, E_ERR, "dataShareHelper is nullptr");
     vector<OperationMode> operModesCopy;
     if (persistFlag) {
         operModesCopy.insert(operModesCopy.end(), operationModes.begin(), operationModes.end());
@@ -492,7 +513,7 @@ int32_t MediaPermissionHelper::CancelPhotoUriPermission(uint32_t srcTokenId, uin
     }
     uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::INNER_CANCEL_PHOTO_URI_PERMISSION);
     MEDIA_INFO_LOG("before IPC::UserDefineIPCClient().Call, INNER_CANCEL_PHOTO_URI_PERMISSION");
-    int32_t result = IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode, reqBody);
+    int32_t result = IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode, reqBody);
     return result;
 }
 
@@ -535,7 +556,9 @@ static void SavePermission(const string &fileId, map<string, pair<bool, bool>> &
 int32_t MediaPermissionHelper::GetPhotoUrisPermission(uint32_t targetTokenId, const std::vector<string> &uris,
     PhotoPermissionType photoPermissionType, std::vector<bool> &result)
 {
-    CHECK_AND_RETURN_RET_LOG(dataShareHelper_ != nullptr, E_ERR, "dataShareHelper is nullptr");
+    // dataShareHelper_ 可被并发 ForceReconnect 置空/重建，锁内拷贝局部副本，锁外做 Query
+    auto helper = GetDataShareHelper();
+    CHECK_AND_RETURN_RET_LOG(helper != nullptr, E_ERR, "dataShareHelper is nullptr");
     MEDIA_DEBUG_LOG("GetPhotoUrisPermission begin, targetTokenId:%{private}d", targetTokenId);
 
     vector<string> columns = {
@@ -556,7 +579,7 @@ int32_t MediaPermissionHelper::GetPhotoUrisPermission(uint32_t targetTokenId, co
     predicates.In(AppUriPermissionColumn::FILE_ID, fileIds);
 
     Uri queryUri(MEDIALIBRARY_CHECK_URIPERM_URI);
-    auto queryResultSet = dataShareHelper_->Query(queryUri, predicates, columns);
+    auto queryResultSet = helper->Query(queryUri, predicates, columns);
     if (queryResultSet == nullptr) {
         MEDIA_ERR_LOG("Failed to query Uris");
         return E_ERR;
@@ -658,9 +681,12 @@ int32_t MediaPermissionHelper::ReservePhotoUriPermission(const bool isReservePer
         isReservePermission, appIdentifier.c_str(), bundleName.c_str(), bundleIndex, tokenId);
     
     CHECK_AND_RETURN_RET_LOG(bundleIndex == 0, E_ERR, "bundleIndex must be 0");
-    if (dataShareHelper_ == nullptr) {
+    // dataShareHelper_ 可被并发 ForceReconnect 置空/重建，锁内拷贝局部副本，锁外做 IPC Call
+    auto helper = GetDataShareHelper();
+    if (helper == nullptr) {
         MEDIA_INFO_LOG("ReservePhotoUriPermission dataShareHelper_ is nullptr");
         ForceReconnect();
+        helper = GetDataShareHelper();
     }
 
     ReservePhotoUriPermissionReqBody reqBody;
@@ -669,16 +695,17 @@ int32_t MediaPermissionHelper::ReservePhotoUriPermission(const bool isReservePer
     reqBody.bundleName = bundleName;
     reqBody.bundleIndex = bundleIndex;
     reqBody.tokenId = tokenId;
-    
+
     ReservePhotoUriPermissionRespBody respBody;
     uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::INNER_RESERVE_PHOTO_URI_PERMISSION);
     int32_t errCode =
-        IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode, reqBody, respBody);
+        IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode, reqBody, respBody);
     if (errCode != E_SUCCESS) {
         MEDIA_WARN_LOG("errCode: %{public}d, reconnect and retry", errCode);
         if (ForceReconnect()) {
+            helper = GetDataShareHelper();
             errCode =
-                IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode, reqBody, respBody);
+                IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode, reqBody, respBody);
         }
         CHECK_AND_RETURN_RET_LOG(errCode == E_SUCCESS, E_ERR,
             "ReservePhotoUriPermission failed, errCode: %{public}d", errCode);
@@ -696,9 +723,12 @@ int32_t MediaPermissionHelper::ResumePhotoUriPermission(const string appIdentifi
         appIdentifier.c_str(), bundleName.c_str(), bundleIndex, tokenId);
     
     CHECK_AND_RETURN_RET_LOG(bundleIndex == 0, E_ERR, "bundleIndex must be 0");
-    if (dataShareHelper_ == nullptr) {
+    // dataShareHelper_ 可被并发 ForceReconnect 置空/重建，锁内拷贝局部副本，锁外做 IPC Call
+    auto helper = GetDataShareHelper();
+    if (helper == nullptr) {
         MEDIA_INFO_LOG("ReservePhotoUriPermission dataShareHelper_ is nullptr");
         ForceReconnect();
+        helper = GetDataShareHelper();
     }
 
     ResumePhotoUriPermissionReqBody reqBody;
@@ -706,16 +736,17 @@ int32_t MediaPermissionHelper::ResumePhotoUriPermission(const string appIdentifi
     reqBody.bundleName = bundleName;
     reqBody.bundleIndex = bundleIndex;
     reqBody.tokenId = tokenId;
-    
+
     ResumePhotoUriPermissionRespBody respBody;
     uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::INNER_RESUME_PHOTO_URI_PERMISSION);
     int32_t errCode =
-        IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode, reqBody, respBody);
+        IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode, reqBody, respBody);
     if (errCode != E_SUCCESS) {
         MEDIA_WARN_LOG("errCode: %{public}d, reconnect and retry", errCode);
         if (ForceReconnect()) {
+            helper = GetDataShareHelper();
             errCode =
-                IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode, reqBody, respBody);
+                IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode, reqBody, respBody);
         }
         CHECK_AND_RETURN_RET_LOG(errCode == E_SUCCESS, E_ERR,
             "ResumePhotoUriPermission failed, errCode: %{public}d", errCode);
@@ -728,7 +759,9 @@ int32_t MediaPermissionHelper::GetPhotoUriPersistPermission(uint32_t tokenId,
     std::vector<PhotoPermissionType> &photoPermissionList)
 {
     MEDIA_INFO_LOG("GetPhotoUriPersistPermission begin, tokenId:%{public}u", tokenId);
-    CHECK_AND_RETURN_RET_LOG(dataShareHelper_ != nullptr, E_ERR, "dataShareHelper is null");
+    // dataShareHelper_ 可被并发 ForceReconnect 置空/重建，锁内拷贝局部副本，锁外做 IPC Call
+    auto helper = GetDataShareHelper();
+    CHECK_AND_RETURN_RET_LOG(helper != nullptr, E_ERR, "dataShareHelper is null");
  
     GetPhotoUriPersistPermissionReqBody reqBody;
     reqBody.tokenId = static_cast<int64_t>(tokenId);
@@ -736,11 +769,12 @@ int32_t MediaPermissionHelper::GetPhotoUriPersistPermission(uint32_t tokenId,
     uint32_t businessCode =
         static_cast<uint32_t>(MediaLibraryBusinessCode::INNER_GET_PHOTO_URI_PERSIST_PERMISSION);
     int32_t errCode =
-        IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode, reqBody, respBody);
+        IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode, reqBody, respBody);
     if (errCode != E_SUCCESS && ForceReconnect()) {
         MEDIA_WARN_LOG("GetPhotoUriPersistPermission failed, reconnect and retry");
+        helper = GetDataShareHelper();
         errCode =
-            IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode, reqBody, respBody);
+            IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode, reqBody, respBody);
     }
     CHECK_AND_RETURN_RET_LOG(errCode == E_SUCCESS, E_ERR,
         "GetPhotoUriPersistPermission failed, errCode: %{public}d", errCode);
@@ -755,18 +789,21 @@ int32_t MediaPermissionHelper::GetPhotoUriPersistPermission(uint32_t tokenId,
 int32_t MediaPermissionHelper::CancelPhotoUriPersistPermission(uint32_t tokenId)
 {
     MEDIA_INFO_LOG("CancelPhotoUriPersistPermission begin, tokenId:%{public}u", tokenId);
-    CHECK_AND_RETURN_RET_LOG(dataShareHelper_ != nullptr, E_ERR, "dataShareHelper is null");
+    // dataShareHelper_ 可被并发 ForceReconnect 置空/重建，锁内拷贝局部副本，锁外做 IPC Call
+    auto helper = GetDataShareHelper();
+    CHECK_AND_RETURN_RET_LOG(helper != nullptr, E_ERR, "dataShareHelper is null");
  
     CancelPhotoUriPersistPermissionReqBody reqBody;
     reqBody.tokenId = static_cast<int64_t>(tokenId);
     uint32_t businessCode =
         static_cast<uint32_t>(MediaLibraryBusinessCode::INNER_CANCEL_PHOTO_URI_PERSIST_PERMISSION);
     int32_t errCode =
-        IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode, reqBody);
+        IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode, reqBody);
     if (errCode != E_SUCCESS && ForceReconnect()) {
         MEDIA_WARN_LOG("CancelPhotoUriPersistPermission failed, reconnect and retry");
+        helper = GetDataShareHelper();
         errCode =
-            IPC::UserInnerIPCClient().SetDataShareHelper(dataShareHelper_).Call(businessCode, reqBody);
+            IPC::UserInnerIPCClient().SetDataShareHelper(helper).Call(businessCode, reqBody);
     }
     CHECK_AND_RETURN_RET_LOG(errCode == E_SUCCESS, E_ERR,
         "CancelPhotoUriPersistPermission failed, errCode: %{public}d", errCode);

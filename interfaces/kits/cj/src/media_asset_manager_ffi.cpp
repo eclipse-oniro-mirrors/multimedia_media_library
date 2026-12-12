@@ -582,9 +582,9 @@ static void GetValueOfMedia(AssetHandler *assetHandler, MediaObject &mediaObject
     }
 }
 
-static void DeleteInProcessMapRecord(const string &requestUri, const string &requestId)
+static void DeleteInProcessMapRecordLocked(const string &requestUri, const string &requestId)
 {
-    std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
+    // Caller must hold multiStagesCaptureLock
     auto uriLocal = MediaFileUtils::GetUriWithoutDisplayname(requestUri);
     if (inProcessUriMap.find(uriLocal) == inProcessUriMap.end()) {
         return;
@@ -604,6 +604,12 @@ static void DeleteInProcessMapRecord(const string &requestUri, const string &req
             static_cast<std::shared_ptr<DataShare::DataShareObserver>>(multiStagesObserverMap[uriLocal]));
     }
     multiStagesObserverMap.erase(uriLocal);
+}
+
+static void DeleteInProcessMapRecord(const string &requestUri, const string &requestId)
+{
+    std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
+    DeleteInProcessMapRecordLocked(requestUri, requestId);
 }
 
 static void DeleteDataHandler(NotifyMode notifyMode, const string &requestUri, const string &requestId)
@@ -682,18 +688,29 @@ void MultiStagesTaskObserver::OnChange(const ChangeInfo &changeInfo)
             continue;
         }
 
-        std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
-        if (inProcessUriMap.find(uriString) == inProcessUriMap.end()) {
-            LOGI("current uri does not in process, uri: %{public}s", uriString.c_str());
-            return;
-        }
-        std::map<std::string, AssetHandler *> assetHandlers = inProcessUriMap[uriString];
-        for (auto handler : assetHandlers) {
-            auto assetHandler = handler.second;
-            if (assetHandler == nullptr) {
-                continue;
+        std::vector<AssetHandler *> pendingHandlers;
+        {
+            std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
+            if (inProcessUriMap.find(uriString) == inProcessUriMap.end()) {
+                LOGI("current uri does not in process, uri: %{public}s", uriString.c_str());
+                return;
             }
-            assetHandler->photoQuality = MultiStagesCapturePhotoStatus::HIGH_QUALITY_STATUS;
+            std::map<std::string, AssetHandler *> assetHandlers = inProcessUriMap[uriString];
+            for (auto handler : assetHandlers) {
+                auto assetHandler = handler.second;
+                if (assetHandler == nullptr) {
+                    continue;
+                }
+                assetHandler->photoQuality = MultiStagesCapturePhotoStatus::HIGH_QUALITY_STATUS;
+                // Take ownership of the record before releasing the lock, so a concurrent
+                // CancelRequest cannot erase and free the handler while we notify outside the lock.
+                DeleteInProcessMapRecordLocked(assetHandler->requestUri, assetHandler->requestId);
+                pendingHandlers.push_back(assetHandler);
+            }
+        }
+        // Notify without holding multiStagesCaptureLock: NotifyMediaDataPrepared may re-enter
+        // DeleteInProcessMapRecord via DeleteDataHandler, which acquires the same non-recursive mutex.
+        for (auto assetHandler : pendingHandlers) {
             MediaAssetManagerImpl::NotifyMediaDataPrepared(assetHandler);
         }
     }

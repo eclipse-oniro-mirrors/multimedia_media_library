@@ -111,7 +111,27 @@ void NotifyTaskWorker::AddDbAvailabilityTaskInfo(const std::string& status, cons
 
 bool NotifyTaskWorker::IsTaskInfosEmpty()
 {
-    return taskInfos_.empty() && userDefineTaskInfos_.empty() && dbAvailabilityTaskInfos_.empty();
+    // 三容器与 AddTaskInfo/AddUserDefineTaskInfo/AddDbAvailabilityTaskInfo 写侧并发，
+    // 须分锁读取；非原子快照可接受（漏处理一轮下轮补上，消费侧再持锁取空集安全返回）
+    {
+        lock_guard<mutex> lock(mapMutex_);
+        if (!taskInfos_.empty()) {
+            return false;
+        }
+    }
+    {
+        lock_guard<mutex> lock(userDefineVecMutex_);
+        if (!userDefineTaskInfos_.empty()) {
+            return false;
+        }
+    }
+    {
+        lock_guard<mutex> lock(dbAvailabilityVecMutex_);
+        if (!dbAvailabilityTaskInfos_.empty()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool NotifyTaskWorker::IsRunning()

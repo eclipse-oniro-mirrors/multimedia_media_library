@@ -89,7 +89,7 @@ HWTEST_F(MediaFileMoveHandleTest, CalculateProgress_EmptyTarget_001, TestSize.Le
     changeInfo->totalCount = 10;
 
     FileMoveHandle handle(changeInfo, "test_calc_empty");
-    handle.targetPath_ = ""; // empty target path
+    handle.ClearTargetPath(); // empty target path
 
     int32_t ret = handle.CalculateProgress();
     EXPECT_EQ(ret, E_OK);
@@ -119,7 +119,7 @@ HWTEST_F(MediaFileMoveHandleTest, CalculateProgress_EmptyTarget_ZeroRemain_002, 
     changeInfo->totalCount = 10;
 
     FileMoveHandle handle(changeInfo, "test_calc_zero_remain");
-    handle.targetPath_ = "";
+    handle.ClearTargetPath();
 
     int32_t ret = handle.CalculateProgress();
     EXPECT_EQ(ret, E_OK);
@@ -158,7 +158,7 @@ HWTEST_F(MediaFileMoveHandleTest, CalculateProgress_WithTarget_003, TestSize.Lev
     changeInfo->totalCount = 10;
 
     FileMoveHandle handle(changeInfo, "test_calc_with_target");
-    handle.targetPath_ = tmpPath;
+    handle.SetTargetPath(tmpPath);
 
     int32_t ret = handle.CalculateProgress();
     EXPECT_EQ(ret, E_OK);
@@ -188,7 +188,7 @@ HWTEST_F(MediaFileMoveHandleTest, CalculateProgress_InvalidTarget_004, TestSize.
     changeInfo->processedSize = 2000;
 
     FileMoveHandle handle(changeInfo, "test_calc_invalid_target");
-    handle.targetPath_ = "/data/local/tmp/nonexistent_file_for_progress_test.dat";
+    handle.SetTargetPath("/data/local/tmp/nonexistent_file_for_progress_test.dat");
 
     int32_t ret = handle.CalculateProgress();
     // stat fails, CHECK_AND_RETURN_RET_LOG returns E_ERR

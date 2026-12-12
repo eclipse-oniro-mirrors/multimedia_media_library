@@ -201,16 +201,24 @@ bool ThumbnailReadyManager::QueryNoAstcInfosOnDemand(ThumbRdbOpt &opts,
 
     rdbPredicate.EqualTo(PhotoColumn::PHOTO_THUMBNAIL_READY, "0");
     rdbPredicate.EqualTo(PhotoColumn::PHOTO_IS_SHARED, "0");
-    if (!ThumbnailUtils::IsMobileNetworkEnabled() || timeoutCount_ >= RETRY_DOWNLOAD_THUMB_LIMIT) {
-        CHECK_AND_PRINT_LOG(timeoutCount_ < RETRY_DOWNLOAD_THUMB_LIMIT,
-            "timeoutCount_:%{public}d is over three, just query local", timeoutCount_.load());
-        auto currentMilliSecond = MediaFileUtils::UTCTimeMilliSeconds();
-        if (currentMilliSecond - lastTimeoutTime_ > THUMB_TEN_MINUTES_WAIT_TIME) {
-            MEDIA_INFO_LOG("Download thumbnail timeout 10 minutes, reset timeout count.");
-            timeoutCount_.store(0);
-            lastTimeoutTime_ = currentMilliSecond;
-        } else {
-            AddQueryNoAstcRulesOnlyLocal(rdbPredicate);
+    bool isMobileNetworkEnabled = ThumbnailUtils::IsMobileNetworkEnabled();
+    {
+        // 竞态场景: "计数检查->清零->刷新 lastTimeoutTime_"为复合读改写, 与 HandleDownloadBatch/
+        // DownloadTimeOut 的并发 fetch_add/写时间交错会覆盖合法自增或篡改 10 分钟冷却窗口;
+        // 且 lastTimeoutTime_ 为裸 int64, 无锁并发读写属数据竞争。整体纳入 timeoutMutex_,
+        // 与其它两处 RMW 站点互斥, 闭合 check-then-act。
+        std::lock_guard<std::mutex> timeoutLock(timeoutMutex_);
+        if (!isMobileNetworkEnabled || timeoutCount_ >= RETRY_DOWNLOAD_THUMB_LIMIT) {
+            CHECK_AND_PRINT_LOG(timeoutCount_ < RETRY_DOWNLOAD_THUMB_LIMIT,
+                "timeoutCount_:%{public}d is over three, just query local", timeoutCount_.load());
+            auto currentMilliSecond = MediaFileUtils::UTCTimeMilliSeconds();
+            if (currentMilliSecond - lastTimeoutTime_ > THUMB_TEN_MINUTES_WAIT_TIME) {
+                MEDIA_INFO_LOG("Download thumbnail timeout 10 minutes, reset timeout count.");
+                timeoutCount_.store(0);
+                lastTimeoutTime_ = currentMilliSecond;
+            } else {
+                AddQueryNoAstcRulesOnlyLocal(rdbPredicate);
+            }
         }
     }
     rdbPredicate.EqualTo(CONST_MEDIA_DATA_DB_TIME_PENDING, "0");
@@ -309,6 +317,12 @@ void ThumbnailReadyManager::HandleDownloadBatch(int32_t requestId, pid_t pid)
         RegisterDownloadTimer(requestId, pid);
     } else {
         if (ret == FileManagement::E_TIMEOUT) {
+            // 竞态场景: 并发 DownloadTimeOut (timer 线程) 同样执行自增+判时间+写
+            // lastTimeoutTime_, 无锁交错导致裸 int64 数据竞争与计数/冷却窗口互相覆盖。
+            // 与 QueryNoAstcInfosOnDemand/DownloadTimeOut 用同一把 timeoutMutex_ 互斥。
+            // 锁序: 此处已持有 downloadIdMutex_, 再取 timeoutMutex_; timeoutMutex_ 锁内
+            // 不获取任何其它锁, 全局无反向获取路径, 不会死锁。
+            std::lock_guard<std::mutex> timeoutLock(timeoutMutex_);
             timeoutCount_++;
             MEDIA_INFO_LOG("Download thumbnail timeout, count:%{public}d", timeoutCount_.load());
             auto currentMilliSecond = MediaFileUtils::UTCTimeMilliSeconds();
@@ -457,15 +471,21 @@ void ThumbnailReadyManager::DownloadTimeOut(int32_t requestId, pid_t pid)
     std::shared_ptr<ThumbnailReadyManager::AstcBatchTaskInfo> timerInfo;
     CHECK_AND_RETURN(IsNeedExecuteTask(requestId, pid, timerInfo));
     if (!timerInfo->isDownloadEnd.load()) {
-        timeoutCount_++;
-        MEDIA_INFO_LOG("Download thumbnail timeout, count:%{public}d", timeoutCount_.load());
-        auto currentMilliSecond = MediaFileUtils::UTCTimeMilliSeconds();
-        lastTimeoutTime_ = timeoutCount_ > 1 ? lastTimeoutTime_ : currentMilliSecond;
-        if (currentMilliSecond - lastTimeoutTime_ > THUMB_TEN_MINUTES_WAIT_TIME) {
-            MEDIA_INFO_LOG("Download thumbnail timeout 10 minutes, reset timeout count.");
-            timeoutCount_.store(0);
+        // 竞态场景: timer 线程写 lastTimeoutTime_ 若与工作线程 (QueryNoAstcInfosOnDemand/
+        // HandleDownloadBatch) 的读改写并发, 构成裸 int64 数据竞争并使冷却窗口判断错乱。
+        // 纳入 timeoutMutex_; cvMutex/notify 在 timeoutMutex_ 释放后进行, 避免锁嵌套。
+        {
+            std::lock_guard<std::mutex> timeoutLock(timeoutMutex_);
+            timeoutCount_++;
+            MEDIA_INFO_LOG("Download thumbnail timeout, count:%{public}d", timeoutCount_.load());
+            auto currentMilliSecond = MediaFileUtils::UTCTimeMilliSeconds();
+            lastTimeoutTime_ = timeoutCount_ > 1 ? lastTimeoutTime_ : currentMilliSecond;
+            if (currentMilliSecond - lastTimeoutTime_ > THUMB_TEN_MINUTES_WAIT_TIME) {
+                MEDIA_INFO_LOG("Download thumbnail timeout 10 minutes, reset timeout count.");
+                timeoutCount_.store(0);
+            }
+            lastTimeoutTime_ = currentMilliSecond;
         }
-        lastTimeoutTime_ = currentMilliSecond;
         std::lock_guard<std::mutex> cvLock(timerInfo->cvMutex);
         timerInfo->isCancel.store(true);
         timerInfo->cv.notify_all();

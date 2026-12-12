@@ -125,14 +125,21 @@ napi_value TaskSignalNapi::Cancel(napi_env env, napi_callback_info info)
         return nullptr;
     }
 
-    if (taskSignal != nullptr && taskSignal->cancelCallback_ != nullptr) {
+    // bug25: 此前在锁外读 cancelCallback_ 判空(:128)，与 RegisterCancelCallback 持锁写(:190) 构成
+    // r↔w 竞态（RAPID locId 1004/1005）。修复：读入 callbackMutex_ 临界区内完成 shared 拷贝
+    //（swap-and-call 模式），调用仍在锁外执行——cancelCallback_ 内部触发阻塞 IPC（UserDefineIPCClient），
+    // 持锁调用一旦回调重入 RegisterCancelCallback 会自死锁。
+    TaskSignalCancelCallback cancelCallback = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(taskSignal->callbackMutex_);
+        cancelCallback = taskSignal->cancelCallback_;
+    }
+    if (cancelCallback != nullptr) {
         if (taskSignal->isCancelled_.exchange(true)) {
             NapiError::ThrowError(env, JS_E_PARAM_INVALID, "TaskSignal already cancelled");
             return result;
         }
-        std::lock_guard<std::mutex> lock(taskSignal->callbackMutex_);
-        taskSignal->cancelCallback_();
-        taskSignal->isCancelled_ = true;
+        cancelCallback();
         return result;
     }
 

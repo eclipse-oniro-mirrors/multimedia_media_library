@@ -72,6 +72,11 @@ static std::mutex registerTaskLock;
 static std::map<std::string,
     std::map<ObserverType, std::shared_ptr<MediaOnNotifyUserDefineObserver>>> multiStagesObserverNewMap;
 
+// 序列化 NotifyOnProgress 的 Find->acquire->call 关键区与 DeleteProcessHandlerSafe 的
+// release/delete 清理，闭合 SafeMap 跨操作 TOCTOU；递归锁容忍同一线程的
+// NotifyOnProgress -> (call 失败) -> DeleteProcessHandlerSafe 重入路径
+static std::recursive_mutex progressHandlerMutex;
+
 const int32_t UUID_STR_LENGTH = 37;
 const int32_t MAX_URI_SIZE = 384; // 256 for display name and 128 for relative path
 const int32_t REQUEST_ID_MAX_LEN = 64;
@@ -232,12 +237,13 @@ static void DeleteAssetHandlerSafe(AssetHandler *handler, napi_env env)
     }
 }
 
-static void DeleteProcessHandlerSafe(ProgressHandler *handler, napi_env env)
+static void DeleteProcessHandlerSafe(const std::shared_ptr<ProgressHandler> &handler, napi_env env)
 {
     if (handler == nullptr) {
         NAPI_WARN_LOG("handler is invalid");
         return;
     }
+    std::lock_guard<std::recursive_mutex> lock(progressHandlerMutex);
     if (handler->progressRef != nullptr && env != nullptr) {
         napi_delete_reference(env, handler->progressRef);
         handler->progressRef = nullptr;
@@ -246,8 +252,8 @@ static void DeleteProcessHandlerSafe(ProgressHandler *handler, napi_env env)
         napi_release_threadsafe_function(handler->progressFunc, napi_tsfn_release);
         handler->progressFunc = nullptr;
     }
-    delete handler;
-    handler = nullptr;
+    // 不再手动 delete：handler 由 shared_ptr 引用计数管理，
+    // 在途的 tsfn 回调（OnProgress）可通过持有的引用保证结构体存活
 }
 
 static void InsertInProcessMapRecord(const std::string &requestUri, const std::string &requestId,
@@ -371,15 +377,15 @@ static AssetHandler* InsertDataHandler(NotifyMode notifyMode, napi_env env,
     return assetHandler;
 }
 
-static ProgressHandler* InsertProgressHandler(napi_env env, MediaAssetManagerAsyncContext *asyncContext,
-    ProgressMode progressMode, CameraProgressMode cameraProgressMode)
+static std::shared_ptr<ProgressHandler> InsertProgressHandler(napi_env env,
+    MediaAssetManagerAsyncContext *asyncContext, ProgressMode progressMode, CameraProgressMode cameraProgressMode)
 {
     napi_ref dataHandlerRef;
     napi_threadsafe_function threadSafeFunc;
     dataHandlerRef = asyncContext->progressHandlerRef;
     asyncContext->progressHandlerRef = nullptr;
     threadSafeFunc = asyncContext->onProgressPtr;
-    ProgressHandler *progressHandler = new ProgressHandler(env, threadSafeFunc, asyncContext->requestId,
+    auto progressHandler = std::make_shared<ProgressHandler>(env, threadSafeFunc, asyncContext->requestId,
         dataHandlerRef);
     progressHandler->progressMode = progressMode;
     progressHandler->cameraProgressMode = cameraProgressMode;
@@ -1765,7 +1771,7 @@ void MediaAssetManagerNapi::OnHandleProgress(napi_env env, MediaAssetManagerAsyn
     CHECK_NULL_PTR_RETURN_VOID(asyncContext, "asyncContext is nullptr");
     MEDIA_INFO_LOG("OnHandleProgress, progressMode: %{public}d, cameraProgressMode: %{public}d.",
         static_cast<int32_t>(progressMode), static_cast<int32_t>(cameraProgressMode));
-    ProgressHandler *progressHandler = InsertProgressHandler(env, asyncContext, progressMode, cameraProgressMode);
+    auto progressHandler = InsertProgressHandler(env, asyncContext, progressMode, cameraProgressMode);
     if (progressHandler == nullptr) {
         NAPI_ERR_LOG("progressHandler is nullptr");
         return;
@@ -1985,7 +1991,8 @@ void MediaAssetManagerNapi::OnDataPrepared(napi_env env, napi_value cb, void *co
     DeleteAssetHandlerSafe(assetHandler, env);
 }
 
-void CallPreparedCallbackAfterProgress(napi_env env, ProgressHandler *progressHandler, napi_value napiValueOfMedia)
+void CallPreparedCallbackAfterProgress(napi_env env, const std::shared_ptr<ProgressHandler> &progressHandler,
+    napi_value napiValueOfMedia)
 {
     MediaCallTranscode::CallTranscodeRelease(progressHandler->requestId);
     MediaAssetManagerNapi::progressHandlerMap_.Erase(progressHandler->requestId);
@@ -2035,7 +2042,7 @@ void CallPreparedCallbackAfterProgress(napi_env env, ProgressHandler *progressHa
     DeleteAssetHandlerSafe(assetHandler, env);
 }
 
-void CallProgressCallback(napi_env env, ProgressHandler* progressHandler, int32_t process)
+void CallProgressCallback(napi_env env, const std::shared_ptr<ProgressHandler> &progressHandler, int32_t process)
 {
     if (progressHandler == nullptr) {
         NAPI_ERR_LOG("progressHandler is nullptr");
@@ -2082,10 +2089,17 @@ void CallProgressCallback(napi_env env, ProgressHandler* progressHandler, int32_
 
 void MediaAssetManagerNapi::OnProgress(napi_env env, napi_value cb, void *context, void *data)
 {
-    ProgressHandler *progressHandler = reinterpret_cast<ProgressHandler *>(data);
+    // data 是 NotifyOnProgress 堆分配的 shared_ptr 令牌：持有它保证本回调执行期间
+    // ProgressHandler 结构体不会因并发的 Cancel/DeleteProcessHandlerSafe 而被释放
+    std::unique_ptr<std::shared_ptr<ProgressHandler>> token(
+        static_cast<std::shared_ptr<ProgressHandler> *>(data));
+    if (token == nullptr) {
+        NAPI_ERR_LOG("progressHandler token is nullptr");
+        return;
+    }
+    std::shared_ptr<ProgressHandler> progressHandler = *token;
     if (progressHandler == nullptr) {
         NAPI_ERR_LOG("progressHandler handler is nullptr");
-        DeleteProcessHandlerSafe(progressHandler, env);
         return;
     }
     double process = progressHandler->outputResult;
@@ -2107,7 +2121,7 @@ void MediaAssetManagerNapi::OnProgress(napi_env env, napi_value cb, void *contex
         }
         NAPI_INFO_LOG("CallPreparedCallbackAfterProgress type %{public}d, requestId: %{public}s.",
             type, progressHandler->requestId.c_str());
-        CallPreparedCallbackAfterProgress(env, progressHandler, napiValueOfMedia);
+        CallPreparedCallbackAfterProgress(env, *token, napiValueOfMedia);
         return;
     }
     if (progressHandler->progressRef == nullptr) {
@@ -2263,7 +2277,7 @@ void MediaAssetManagerNapi::NotifyOnProgress(int32_t type, int32_t progress, std
 {
     NAPI_DEBUG_LOG("NotifyOnProgress start %{public}d, type:%{public}d, requestId:%{public}s", progress, type,
         requestId.c_str());
-    ProgressHandler *progressHandler = nullptr;
+    std::shared_ptr<ProgressHandler> progressHandler;
     if (!MediaAssetManagerNapi::progressHandlerMap_.Find(requestId, progressHandler)) {
         NAPI_ERR_LOG("not find key from map");
         return;
@@ -2273,7 +2287,15 @@ void MediaAssetManagerNapi::NotifyOnProgress(int32_t type, int32_t progress, std
         return;
     }
 
-    if (!OnHandleProgressOutputResult(type, progress, progressHandler)) {
+    // 持锁覆盖读字段/acquire/call 全序列，与 DeleteProcessHandlerSafe 的 release+置空互斥，
+    // 消除 tsfn 句柄 use-after-release 与结构体 use-after-free（队列无上限，blocking 不会阻塞）
+    std::lock_guard<std::recursive_mutex> lock(progressHandlerMutex);
+    // Find 在锁外执行，期间条目可能已被取消清理并置空 progressFunc，锁内需重检
+    if (progressHandler->progressFunc == nullptr) {
+        NAPI_WARN_LOG("progressHandler->progressFunc is nullptr, requestId: %{public}s", requestId.c_str());
+        return;
+    }
+    if (!OnHandleProgressOutputResult(type, progress, progressHandler.get())) {
         return;
     }
     napi_status status = napi_acquire_threadsafe_function(progressHandler->progressFunc);
@@ -2281,12 +2303,20 @@ void MediaAssetManagerNapi::NotifyOnProgress(int32_t type, int32_t progress, std
         NAPI_ERR_LOG("napi_acquire_threadsafe_function fail, status: %{public}d", static_cast<int32_t>(status));
         return;
     }
-    status = napi_call_threadsafe_function(progressHandler->progressFunc, (void *)progressHandler, napi_tsfn_blocking);
+    // 令牌随事件入队：OnProgress 持有 shared_ptr 引用，保证回调执行期间结构体
+    // 不会被并发的 Cancel/delete 释放
+    std::unique_ptr<std::shared_ptr<ProgressHandler>> token =
+        std::make_unique<std::shared_ptr<ProgressHandler>>(progressHandler);
+    status = napi_call_threadsafe_function(progressHandler->progressFunc, token.get(), napi_tsfn_blocking);
+    // 事件已入队即完成本次使用，释放 acquire 的引用，保证最终引用计数可归零销毁
+    napi_release_threadsafe_function(progressHandler->progressFunc, napi_tsfn_release);
     if (status != napi_ok) {
         NAPI_ERR_LOG("napi_call_threadsafe_function fail, status: %{public}d", static_cast<int32_t>(status));
         DeleteProcessHandlerSafe(progressHandler, progressHandler->env);
         return;
     }
+    // 入队成功，令牌所有权移交 JS 线程回调 OnProgress（其内部以 unique_ptr 接管并释放）
+    token.release();
 }
 
 void MediaAssetManagerNapi::GetImageSourceNapiObject(const std::string &fileUri, napi_value &imageSourceNapiObj,
@@ -2635,11 +2665,13 @@ static bool IsMapRecordCanceled(const std::string &requestId, std::string &photo
     return true;
 }
 
-void MediaAssetManagerNapi::DeleteProgressHandler(const std::string &requestId)
+void MediaAssetManagerNapi::DeleteProgressHandler(napi_env env, const std::string &requestId)
 {
-    ProgressHandler *progressHandler = nullptr;
+    std::shared_ptr<ProgressHandler> progressHandler;
     if (MediaAssetManagerNapi::progressHandlerMap_.Find(requestId, progressHandler)) {
+        // 先摘除记录再清理，避免残留 progressFunc=nullptr 的条目被后续 NotifyOnProgress 命中
         MediaAssetManagerNapi::progressHandlerMap_.Erase(requestId);
+        DeleteProcessHandlerSafe(progressHandler, env);
     }
 }
 
@@ -2660,7 +2692,7 @@ napi_value MediaAssetManagerNapi::JSCancelRequest(napi_env env, napi_callback_in
     bool hasFastRequestInProcess = IsFastRequestCanceled(requestId, photoId);
     bool hasMapRecordInProcess = IsMapRecordCanceled(requestId, photoId, requestUri, env);
     if (hasMapRecordInProcess) {
-        DeleteProgressHandler(requestId);
+        DeleteProgressHandler(env, requestId);
     }
 
     if (hasFastRequestInProcess || hasMapRecordInProcess) {
@@ -3033,6 +3065,7 @@ void MediaAssetManagerNapi::JSRequestVideoFileExecute(napi_env env, void *data)
         slowMotionReqsMutex_.unlock();
         if (reqs > MAX_REQUEST_NUM) {
             NAPI_ERR_LOG("transcode thread is full");
+            MediaAssetManagerNapi::progressHandlerMap_.Erase(context->requestId);
             DeleteProcessHandlerSafe(context->progressHandler, env);
             context->SaveError(E_INNER_FAIL);
             if (context->assetHandler != nullptr) {
@@ -3051,6 +3084,7 @@ void MediaAssetManagerNapi::JSRequestVideoFileExecute(napi_env env, void *data)
             StartSlowMotionThreadForProgress();
         } else {
             EraseFromSlowMotionReqs(context->requestId);
+            MediaAssetManagerNapi::progressHandlerMap_.Erase(context->requestId);
             DeleteProcessHandlerSafe(context->progressHandler, env);
         }
         return;
@@ -3126,8 +3160,15 @@ void MediaAssetManagerNapi::SlowMotionRun()
 void MediaAssetManagerNapi::StartSlowMotionThreadForProgress()
 {
     MEDIA_INFO_LOG("enter StartSlowMotionThreadForProgress");
-    CHECK_IF_EQUAL(!isTranscodeRunning_.load(), "SlowMotionThreadForProgress is running");
-    isTranscodeRunning_.store(true);
+    // bug53: load 检查与 store 置位曾是两步非原子 RMW，两线程可同时通过检查后各自 spawn 一个
+    // SlowMotionRun 线程（双线程重复消费）。改为 compare_exchange 单步 CAS：仅一个线程能把
+    // false 换成 true，失败方立即返回，不会重复进入 spawn 路径；线程退出路径 store(false) 后
+    // 允许新请求重新 spawn 属预期行为。
+    bool expected = false;
+    if (!isTranscodeRunning_.compare_exchange_strong(expected, true)) {
+        MEDIA_ERR_LOG("SlowMotionThreadForProgress is running");
+        return;
+    }
     std::thread([]() { MediaAssetManagerNapi::SlowMotionRun(); }).detach();
 }
 
@@ -3315,8 +3356,9 @@ void MediaAssetManagerNapi::CancelToDeleteSource(napi_env env, const std::string
         onPreparedResult_.Erase(requestId);
         DeleteAssetHandlerSafe(assetHandler, env);
     }
-    ProgressHandler *progressHandler = nullptr;
+    std::shared_ptr<ProgressHandler> progressHandler;
     if (MediaAssetManagerNapi::progressHandlerMap_.Find(requestId, progressHandler)) {
+        MediaAssetManagerNapi::progressHandlerMap_.Erase(requestId);
         DeleteProcessHandlerSafe(progressHandler, env);
     }
 }

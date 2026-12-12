@@ -61,9 +61,9 @@ private:
     int32_t RegisterNetObserver();
     void UnregisterNetObserver();
     void PauseDownloadTask();
-    void ResumeDownloadTask();
     void SubmitDownloadToCloudSync();
     void OnDownloadComplete(int64_t fileId, bool success);
+    void OnDownloadCompleteLocked(int64_t fileId, bool success);
     void HandleCallback(const std::string &uri, bool success);
     bool PrepareDownloadUris(std::vector<std::string> &uriVec);
     void SubmitBatchesAndWait(const std::vector<std::string> &uriVec);
@@ -85,7 +85,7 @@ private:
 
     OHOS::sptr<AnalysisNetConnectObserver> netObserver_;
     std::mutex netObserverMutex_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::condition_variable cv_;
 
     SafeVector<int64_t> downloadIds_;

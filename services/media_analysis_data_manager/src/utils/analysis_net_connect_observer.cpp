@@ -27,17 +27,17 @@ namespace OHOS::Media {
 
 void AnalysisNetConnectObserver::SetNetConnStatus(const NetBearer status)
 {
-    netStatus_ = status;
+    netStatus_.store(status, std::memory_order_release);
 }
 
 void AnalysisNetConnectObserver::SetRequiredNetBearerBitmap(uint32_t netBearerBitmap)
 {
-    requiredNetBearerBitmap_ = netBearerBitmap;
+    requiredNetBearerBitmap_.store(netBearerBitmap, std::memory_order_release);
 }
 
 uint32_t AnalysisNetConnectObserver::GetCurrentNetBearerBitmap() const
 {
-    switch (netStatus_) {
+    switch (netStatus_.load(std::memory_order_acquire)) {
         case NetBearer::BEARER_ETHERNET:
             return static_cast<uint32_t>(NetBearer::BEARER_ETHERNET);
         case NetBearer::BEARER_WIFI:
@@ -55,7 +55,7 @@ bool AnalysisNetConnectObserver::IfNeedCanceled() const
     if (currentNetBearerBitmap == 0) {
         return true;
     }
-    if (requiredNetBearerBitmap_ == static_cast<uint32_t>(NetBearer::BEARER_ALL)) {
+    if (requiredNetBearerBitmap_.load(std::memory_order_acquire) == static_cast<uint32_t>(NetBearer::BEARER_ALL)) {
         return false;
     }
     // 检查当前网络是否满足要求（或者为 WiFi）

@@ -2957,7 +2957,7 @@ void UpdateProgressData(T &dto, const FileAssetsInfo &info,
     dto.changeInfo->processedSize += info.size;
     dto.resultList.push_back(result);
     if (handle != nullptr) {
-        handle->targetPath_ = "";
+        handle->ClearTargetPath();
         handle->CalculateProgress();
     }
 }
@@ -3002,7 +3002,7 @@ int32_t DoMoveFilesToDir(const std::vector<FileAssetsInfo> &infos, std::shared_p
         std::string storagePath = (dto.targetDir == FILE_MANAGEMENT_PREFIX) ? dto.targetDir + info.displayName
             : dto.targetDir + '/' + info.displayName;
         if (handle != nullptr) {
-            handle->targetPath_ = storagePath;
+            handle->SetTargetPath(storagePath);
         }
         FileAssetsInfo updateInfo;
         updateInfo.fileId = info.fileId;
@@ -3160,7 +3160,7 @@ int32_t DoMoveFilesByPath(const std::vector<FileAssetsInfo> &moveAssetInfos, std
         std::string localTargetPath = info.data;
         CHECK_AND_RETURN_RET_LOG(localTargetPath != "", E_INNER_FAIL, "targetPath is invalid");
         if (handle != nullptr) {
-            handle->targetPath_ = localTargetPath;
+            handle->SetTargetPath(localTargetPath);
         }
         CHECK_AND_RETURN_RET_LOG(all_of(dto.targetAlbumId.begin(), dto.targetAlbumId.end(), ::isdigit),
             E_INVALID_PARAM, "albumId is not digit.");

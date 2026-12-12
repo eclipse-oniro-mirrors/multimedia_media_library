@@ -65,13 +65,16 @@ void MediaLibraryRestore::CheckRestore(const int32_t &errCode)
         return;
     }
     MEDIA_INFO_LOG("Restore is called");
-    CHECK_AND_RETURN_LOG((!isRestoring_), "RdbStore is restoring");
+    // bug33: check(!isRestoring_) 与 set(isRestoring_=true) 原为两条独立原子指令，数据库损坏时
+    // 多个 RDB 失败路径可并发进入并各自 detach restore 线程，对同一 DB 并发执行破坏性 Restore("")。
+    // compare_exchange 将 check-set 合并为单条原子指令，仅一个线程能转出并起线程。
+    bool expected = false;
+    CHECK_AND_RETURN_LOG(isRestoring_.compare_exchange_strong(expected, true), "RdbStore is restoring");
 
     std::string date = DfxUtils::GetCurrentDateMillisecond();
     VariantMap map = {{KEY_DB_CORRUPT, std::move(date)}};
     PostEventUtils::GetInstance().PostErrorProcess(ErrType::DB_CORRUPT_ERR, map);
 
-    isRestoring_ = true;
     std::thread([] {
         MEDIA_INFO_LOG("MediaLibraryRestore::Restore [start]");
         auto rdb = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
@@ -166,8 +169,12 @@ void MediaLibraryRestore::ResetHAModeSwitchStatus()
 
 void MediaLibraryRestore::DoRdbBackup()
 {
-    CHECK_AND_RETURN_LOG((!isBackuping_.load()), "DoRdbBackup: is backuping, return");
-    isBackuping_ = true;
+    // bug34: CheckBackup 的 isBackuping_ 检查与此处置位分离，状态事件(SCREEN_OFF/CHARGING 等)
+    // 并发回调时两个调用方均可通过检查并各起一条 backup 线程，并发 Backup 同一 RdbStore
+    // 致 WAL 争用/备份文件损坏。compare_exchange 将 check-set 原子化，仅一个线程能置位。
+    bool expected = false;
+    CHECK_AND_RETURN_LOG(isBackuping_.compare_exchange_strong(expected, true),
+        "DoRdbBackup: is backuping, return");
 
     std::thread([] {
         MEDIA_INFO_LOG("DoRdbBackup: Backup [start]");

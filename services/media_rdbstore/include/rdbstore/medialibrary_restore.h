@@ -16,6 +16,7 @@
 #define OHOS_MEDIALIBRARY_RESTORE_H
 
 #include <mutex>
+#include <atomic>
 #include <string>
 #include <memory>
 #include "result_set.h"

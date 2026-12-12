@@ -238,7 +238,6 @@ bool MediaDataShareClient::IsNoIpc(Uri &uri, OperationObject &object, const Data
 
 int32_t MediaDataShareClient::GetBundleInfo(AppExecFwk::BundleInfo &bundleInfo)
 {
-    std::lock_guard<std::mutex> lock(bundleMgrMutex_);
     auto bundleMgr = GetSysBundleManager();
     if (bundleMgr == nullptr) {
         NAPI_ERR_LOG("bundleMgr is null");
@@ -256,7 +255,6 @@ int32_t MediaDataShareClient::GetBundleInfo(AppExecFwk::BundleInfo &bundleInfo)
 
 std::string MediaDataShareClient::GetBundleName()
 {
-    std::lock_guard<std::mutex> lock(bundleMgrMutex_);
     auto bundleMgr = GetSysBundleManager();
     if (bundleMgr == nullptr) {
         NAPI_ERR_LOG("GetBundleName: bundleMgr is null");
@@ -271,7 +269,17 @@ std::string MediaDataShareClient::GetBundleName()
     return bundleName;
 }
 
+// bug21: GetSysBundleManager 改为内部持 bundleMgrMutex_ 的线程安全入口；原函数体降为
+// GetSysBundleManagerLocked（调用方须持锁）。此前函数体自身不加锁，bundleMgr_ 懒初始化的
+// 写与并发读完全依赖调用方持锁纪律——新增入口一旦绕过锁即复现竞态。
 sptr<AppExecFwk::IBundleMgr> MediaDataShareClient::GetSysBundleManager()
+{
+    std::lock_guard<std::mutex> lock(bundleMgrMutex_);
+    return GetSysBundleManagerLocked();
+}
+
+// 契约：调用方必须已持有 bundleMgrMutex_，否则 bundleMgr_ 读写存在竞态
+sptr<AppExecFwk::IBundleMgr> MediaDataShareClient::GetSysBundleManagerLocked()
 {
     if (bundleMgr_ != nullptr) {
         return bundleMgr_;

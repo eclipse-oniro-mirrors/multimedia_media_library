@@ -46,6 +46,8 @@ public:
     std::string GetDeviceType();
     std::string GetStorageDescriptionByDeviceType(const std::string &language);
 private:
+    // storages 被 MTP 请求线程与挂载/卸载事件线程交叉访问，须持锁
+    std::mutex storagesMutex_;
     std::vector<std::shared_ptr<Storage>> storages;
 };
 } // namespace Media

@@ -40,7 +40,8 @@ public:
     EXPORT static void RegisterTaskCancelFlag(int32_t requestId, std::shared_ptr<std::atomic<bool>> cancelFlag);
     EXPORT static void UnregisterTaskCancelFlag(int32_t requestId);
 public:
-    bool cancelled_{false};
+    // bug25: cancelled_ 此前为裸 bool，Cancel 线程写 vs 其他线程读存在撕裂风险，改为 atomic 与 isCancelled_ 统一
+    std::atomic<bool> cancelled_{false};
     int32_t requestId_;
     static thread_local napi_ref sTaskSignalConstructor_;
     std::atomic<bool> isCancelled_{false};

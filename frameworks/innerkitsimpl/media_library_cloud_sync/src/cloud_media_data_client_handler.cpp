@@ -73,17 +73,20 @@ std::string CloudMediaDataClientHandler::GetTraceId() const
 void CloudMediaDataClientHandler::SetCloudType(const int32_t cloudType)
 {
     this->cloudType_ = cloudType;
+    std::lock_guard<std::mutex> lock(headerMutex_);
     this->header_[PhotoColumn::CLOUD_TYPE] = std::to_string(cloudType);
 }
 
 void CloudMediaDataClientHandler::SetSceneType(int32_t sceneType)
 {
     this->sceneType_ = IntToSceneType(sceneType);
+    std::lock_guard<std::mutex> lock(headerMutex_);
     this->header_[SCENE_TYPE] = std::to_string(sceneType);
 }
 
-std::unordered_map<std::string, std::string> &CloudMediaDataClientHandler::GetHeader()
+std::unordered_map<std::string, std::string> CloudMediaDataClientHandler::GetHeader() const
 {
+    std::lock_guard<std::mutex> lock(headerMutex_);
     return header_;
 }
 

@@ -26,6 +26,7 @@ using namespace std;
 
 namespace OHOS {
 namespace Media {
+std::mutex MediaOnNotifyAssetManagerObserver::clientObserversMutex_;
 static const uint32_t MAX_PARCEL_SIZE = 200 * 1024;
 
 void MediaOnNotifyAssetManagerObserver::OnChange(const ChangeInfo &changeInfo)
@@ -59,17 +60,26 @@ void MediaOnNotifyAssetManagerObserver::OnChange(const ChangeInfo &changeInfo)
     NAPI_INFO_LOG("assetManagerInfo is: %{public}s", callbackWrapper.assetManagerInfo_->ToString(true).c_str());
 
     Notification::NotifyUriType infoUriType = callbackWrapper.assetManagerInfo_->notifyUri;
-    if (clientObservers_.find(infoUriType) == clientObservers_.end()) {
-        NAPI_ERR_LOG("invalid infoUriType");
-        NAPI_ERR_LOG("invalid assetManagerInfo_->notifyUri: %{public}d", static_cast<int32_t>(infoUriType));
-        for (const auto& pair : clientObservers_) {
-            NAPI_ERR_LOG("invalid clientObservers_ infoUriType: %{public}d", static_cast<int32_t>(pair.first));
+    // 竞态修复（PCB bug24）：本 OnChange 运行在 DataShare 回调线程，原先对 clientObservers_ 的
+    // find / range-for / operator[] 均无锁，与 JS 线程 CloudMediaAssetManagerNapi 注册/解注册的
+    // push_back / erase 并发会撕裂 std::map 红黑树。这里以 clientObserversMutex_ 与写侧互斥，
+    // 锁内仅做判存在并按值拷贝出 vector<shared_ptr<ClientObserver>>；锁释放后再经
+    // OnChangeForBatchDownloadProgress -> napi_send_event 投递到 JS 线程回调，保证持锁期间无
+    // napi 调用、不会因 JS 侧重入 register/unregister 形成重入死锁。
+    {
+        std::lock_guard<std::mutex> lock(clientObserversMutex_);
+        if (clientObservers_.find(infoUriType) == clientObservers_.end()) {
+            NAPI_ERR_LOG("invalid infoUriType");
+            NAPI_ERR_LOG("invalid assetManagerInfo_->notifyUri: %{public}d", static_cast<int32_t>(infoUriType));
+            for (const auto& pair : clientObservers_) {
+                NAPI_ERR_LOG("invalid clientObservers_ infoUriType: %{public}d", static_cast<int32_t>(pair.first));
+            }
+            return;
         }
-        return;
+        callbackWrapper.env_ = env_;
+        callbackWrapper.observerUriType_ = infoUriType;
+        callbackWrapper.clientObservers_ = clientObservers_[infoUriType];
     }
-    callbackWrapper.env_ = env_;
-    callbackWrapper.observerUriType_ = infoUriType;
-    callbackWrapper.clientObservers_ = clientObservers_[infoUriType];
     OnChangeForBatchDownloadProgress(callbackWrapper);
 }
 

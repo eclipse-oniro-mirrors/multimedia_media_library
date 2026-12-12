@@ -255,6 +255,9 @@ static void PrewarmTrashAlbumUriAsync()
 }
 static SafeMap<int32_t, std::shared_ptr<ThumbnailBatchGenerateObserver>> thumbnailGenerateObserverMap;
 static SafeMap<int32_t, std::shared_ptr<ThumbnailGenerateHandler>> thumbnailGenerateHandlerMap;
+// 序列化 OnChange 的 Find->acquire->call 关键区与 DeleteThumbnailHandler 的 release+Erase，
+// 消除 tsfn 句柄 use-after-release；递归锁容忍 OnChange 错误路径持锁调 ReleaseThumbnailTask 的重入
+static std::recursive_mutex thumbnailHandlerMutex;
 static std::atomic<int32_t> requestIdCounter_ = 0;
 static std::atomic<int32_t> requestIdCallback_ = 0;
 static map<string, ListenerType> ListenerTypeMaps = {
@@ -8143,11 +8146,15 @@ static void UnregisterThumbnailGenerateObserver(int32_t requestId)
 
 static void DeleteThumbnailHandler(int32_t requestId)
 {
+    std::lock_guard<std::recursive_mutex> lock(thumbnailHandlerMutex);
     std::shared_ptr<ThumbnailGenerateHandler> dataHandler;
     if (!thumbnailGenerateHandlerMap.Find(requestId, dataHandler)) {
         return;
     }
-    napi_release_threadsafe_function(dataHandler->threadSafeFunc_, napi_tsfn_release);
+    if (dataHandler->threadSafeFunc_ != nullptr) {
+        napi_release_threadsafe_function(dataHandler->threadSafeFunc_, napi_tsfn_release);
+        dataHandler->threadSafeFunc_ = nullptr;
+    }
     thumbnailGenerateHandlerMap.Erase(requestId);
 }
 
@@ -8177,7 +8184,10 @@ static void CreateThumbnailHandler(napi_env env,
     }
     std::shared_ptr<ThumbnailGenerateHandler> dataHandler =
         std::make_shared<ThumbnailGenerateHandler>(asyncContext->callbackRef, threadSafeFunc);
-    thumbnailGenerateHandlerMap.Insert(requestId, dataHandler);
+    {
+        std::lock_guard<std::recursive_mutex> lock(thumbnailHandlerMutex);
+        thumbnailGenerateHandlerMap.Insert(requestId, dataHandler);
+    }
 }
 
 void MediaLibraryNapi::OnThumbnailGenerated(napi_env env, napi_value cb, void *context, void *data)
@@ -8337,7 +8347,13 @@ void ThumbnailBatchGenerateObserver::OnChange(const ChangeInfo &changeInfo)
             continue;
         }
         std::shared_ptr<ThumbnailGenerateHandler> dataHandler;
+        // 持锁覆盖 Find->acquire->call 全序列，与 DeleteThumbnailHandler 的 release+Erase 互斥，
+        // 消除 tsfn 句柄 use-after-release（队列无上限，blocking 不会阻塞）
+        std::lock_guard<std::recursive_mutex> lock(thumbnailHandlerMutex);
         if (!thumbnailGenerateHandlerMap.Find(requestIdCallback_, dataHandler)) {
+            continue;
+        }
+        if (dataHandler->threadSafeFunc_ == nullptr) {
             continue;
         }
 
@@ -8348,6 +8364,8 @@ void ThumbnailBatchGenerateObserver::OnChange(const ChangeInfo &changeInfo)
             continue;
         }
         status = napi_call_threadsafe_function(dataHandler->threadSafeFunc_, NULL, napi_tsfn_blocking);
+        // 事件已入队即完成本次使用，释放 acquire 的引用，保证最终引用计数可归零销毁
+        napi_release_threadsafe_function(dataHandler->threadSafeFunc_, napi_tsfn_release);
         if (status != napi_ok) {
             ReleaseThumbnailTask(requestIdCallback_);
             NAPI_ERR_LOG("napi_call_threadsafe_function fail, status: %{public}d", static_cast<int32_t>(status));
@@ -13218,6 +13236,10 @@ int32_t MediaLibraryNapi::AddClientObserver(napi_env env, napi_ref ref,
     std::map<Notification::NotifyUriType, std::vector<std::shared_ptr<ClientObserver>>> &clientObservers,
     const Notification::NotifyUriType uriType)
 {
+    // 竞态修复（PCB bug24）：写 MediaOnNotifyNewObserver::clientObservers_ 原先无锁，与读侧
+    // MediaOnNotifyNewObserver::OnChange（持 trashMutex_）不构成互斥对，map 并发读写会撕裂红黑树。
+    // 写侧统一补齐 trashMutex_，与读侧同锁配对。锁内 napi 引用比较为同步接口，无 JS 回调、无重入。
+    std::lock_guard<std::mutex> lock(ChangeListenerNapi::trashMutex_);
     auto iter = clientObservers.find(uriType);
     if (iter == clientObservers.end()) {
         shared_ptr<ClientObserver> clientObserver = make_shared<ClientObserver>(uriType, ref);
@@ -13283,7 +13305,13 @@ int32_t MediaLibraryNapi::RegisterObserverExecute(napi_env env, napi_ref ref, Ch
     }
 
     shared_ptr<ClientObserver> clientObserver = make_shared<ClientObserver>(uriType, ref);
-    observer->clientObservers_[uriType].push_back(clientObserver);
+    {
+        // 竞态修复（PCB bug24）：新建 observer 分支写入 clientObservers_ 与读侧 OnChange 互斥。
+        // 锁作用域止步于 map 写入：后续 SyncUpdateSingleListener 内部会获取 trashMutex_，
+        // std::mutex 不可重入，不得纳入本锁作用域。
+        std::lock_guard<std::mutex> lock(ChangeListenerNapi::trashMutex_);
+        observer->clientObservers_[uriType].push_back(clientObserver);
+    }
     RegisterUnregisterHandlerFunctions::SyncUpdateSingleListener(listObj, registerUriType, observer);
     listObj.newObservers_.push_back(observer);
     NAPI_INFO_LOG("success to register observer, ret: %{public}d, uri: %{public}s", ret, registerUri.c_str());
@@ -13343,6 +13371,9 @@ int32_t MediaLibraryNapi::OverrideExistingAvailabilityObserver(napi_env env, nap
     MediaOnNotifyNewObserver& observer, Notification::NotifyUriType registerUriType)
 {
     NAPI_INFO_LOG("Found existing availability observer, overriding...");
+    // 竞态修复（PCB bug24）：覆盖可用性回调对 clientObservers_ 做 find/clear/push_back 组合写，
+    // 以 trashMutex_ 与读侧 OnChange 互斥；napi_delete_reference 为同步接口，持锁安全。
+    std::lock_guard<std::mutex> lock(ChangeListenerNapi::trashMutex_);
     auto& clientObservers = observer.clientObservers_;
     auto iter = clientObservers.find(registerUriType);
 
@@ -13376,7 +13407,12 @@ int32_t MediaLibraryNapi::CreateAndRegisterNewAvailabilityObserver(napi_env env,
     }
 
     auto clientObserver = make_shared<ClientObserver>(registerUriType, ref);
-    observer->clientObservers_[registerUriType].push_back(clientObserver);
+    {
+        // 竞态修复（PCB bug24）：可用性 observer 首次注册写入 clientObservers_，与读侧 OnChange
+        // 以 trashMutex_ 互斥。
+        std::lock_guard<std::mutex> lock(ChangeListenerNapi::trashMutex_);
+        observer->clientObservers_[registerUriType].push_back(clientObserver);
+    }
     listObj.newObservers_.push_back(observer);
 
     NAPI_INFO_LOG("Register availability observer success");
@@ -13559,16 +13595,22 @@ int32_t MediaLibraryNapi::UnregisterAvailabilityObserverExecute(napi_env env, Ch
         return E_OK;
     }
 
-    auto& clientObserversMap = targetObserver->clientObservers_;
-    if (clientObserversMap.count(registerUriType)) {
-        auto& observers = clientObserversMap[registerUriType];
-        for (auto& co : observers) {
-            if (co && co->ref_) {
-                napi_delete_reference(env, co->ref_);
-                co->ref_ = nullptr;
+    {
+        // 竞态修复（PCB bug24）：解注册清空 clientObservers_（find/遍历删除/erase）与读侧 OnChange
+        // 以 trashMutex_ 互斥。锁作用域止步于 map 操作，UnregisterObserverExtProvider 的 IPC 调用
+        // 保持在锁外执行。
+        std::lock_guard<std::mutex> lock(ChangeListenerNapi::trashMutex_);
+        auto& clientObserversMap = targetObserver->clientObservers_;
+        if (clientObserversMap.count(registerUriType)) {
+            auto& observers = clientObserversMap[registerUriType];
+            for (auto& co : observers) {
+                if (co && co->ref_) {
+                    napi_delete_reference(env, co->ref_);
+                    co->ref_ = nullptr;
+                }
             }
+            clientObserversMap.erase(registerUriType);
         }
-        clientObserversMap.erase(registerUriType);
     }
 
     int32_t ret = UserFileClient::UnregisterObserverExtProvider(Uri(registerUri), targetObserver);
@@ -13587,6 +13629,9 @@ int32_t MediaLibraryNapi::RemoveClientObserver(napi_env env, napi_ref ref,
     map<Notification::NotifyUriType, vector<shared_ptr<ClientObserver>>> &clientObservers,
     const Notification::NotifyUriType uriType)
 {
+    // 竞态修复（PCB bug24）：解注册的 find/erase 与读侧 OnChange（持 trashMutex_）以同一把锁互斥，
+    // 与 AddClientObserver 构成完整的读写互斥对。锁内均为同步 napi 接口，无重入。
+    std::lock_guard<std::mutex> lock(ChangeListenerNapi::trashMutex_);
     if (clientObservers.find(uriType) == clientObservers.end()) {
         NAPI_ERR_LOG("invalid register uriType");
         return JS_E_PARAM_INVALID;
@@ -13653,7 +13698,14 @@ int32_t MediaLibraryNapi::UnregisterObserverExecute(napi_env env,
         auto& clientObservers = (*it)->clientObservers_;
 
         ret = RemoveClientObserver(env, ref, clientObservers, uriType);
-        if (ret == E_OK && clientObservers.empty()) {
+        // 竞态修复（PCB bug24）：RemoveClientObserver 释放锁后在锁内重新确认 map 是否已空，
+        // 避免并发注册/解注册时误删 observer；UnregisterObserverExtProvider 的 IPC 保持锁外执行。
+        bool observersEmpty = false;
+        {
+            std::lock_guard<std::mutex> lock(ChangeListenerNapi::trashMutex_);
+            observersEmpty = clientObservers.empty();
+        }
+        if (ret == E_OK && observersEmpty) {
             ret = UserFileClient::UnregisterObserverExtProvider(Uri(registerUri),
                 static_cast<shared_ptr<DataShare::DataShareObserver>>(*it));
             if (ret != E_OK) {

@@ -78,6 +78,10 @@ private:
 
     // 一阶段拖尾
     std::string lastSavePhotoId_;
+    // 保护 lastSavePhotoId_ 的并发读写: 两个 binder 线程并发 SaveCameraPhoto 时,
+    // std::string 的无锁 Set/Get 会产生撕裂读甚至 UAF (读写已释放的堆 buffer),
+    // 故 Set/Get 必须持锁拷贝。该锁为叶子锁, 不与 mapMutex_ 嵌套。
+    std::mutex lastSavePhotoIdMutex_;
 };
 } // namespace OHOS::Media
 #endif // OHOS_MEDIA_MULTISTAGES_CAMERA_CAPTURE_MANAGER_H

@@ -80,7 +80,10 @@ public:
 
 private:
     std::atomic<int32_t> cloudType_;
-    static inline thread_local std::atomic<int32_t> sceneType_{0};
+    // 不得用 thread_local：ipc stub 线程 SetSceneType 与 DAO 线程 GetSceneType 跨线程访问，
+    // thread_local 会让读方永远拿到本线程初值 0，导致 PHOTO_IS_SHARED 谓词取错值；
+    // 改为进程级 atomic，保证与 cloudType_ 一致的跨线程可见性
+    static inline std::atomic<int32_t> sceneType_{0};
     CloudMediaContext() = default;
 
     void SetSceneType(int32_t sceneType)

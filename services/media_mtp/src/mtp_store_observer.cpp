@@ -15,6 +15,7 @@
 #define MLOG_TAG "MtpStoreObserver"
 
 #include "mtp_store_observer.h"
+#include <mutex>
 #include <thread>
 #include "common_event_manager.h"
 #include "common_event_support.h"
@@ -26,6 +27,8 @@ namespace Media {
 namespace {
 const std::string KEY_FS_UUID                 = "fsUuid";
 const std::string KEY_VOLUME_STATE            = "volumeState";
+// observer_/context_ 的读写由 Start/Stop/Attach/OnReceiveEvent 多线程交叉访问，须持锁
+std::mutex stateMutex_;
 std::shared_ptr<MtpStoreObserver> observer_   = nullptr;
 std::shared_ptr<MtpOperationContext> context_ = nullptr;
 const std::vector<std::string> events_        = {
@@ -51,6 +54,7 @@ MtpStoreObserver::MtpStoreObserver(const EventFwk::CommonEventSubscribeInfo &sub
 bool MtpStoreObserver::StartObserver()
 {
     MEDIA_INFO_LOG("MtpStoreObserver StartObserver");
+    std::lock_guard<std::mutex> lock(stateMutex_);
     CHECK_AND_RETURN_RET_LOG(observer_ == nullptr, false, "observer_ is registered");
 
     static EventFwk::MatchingSkills matchingSkills;
@@ -59,10 +63,15 @@ bool MtpStoreObserver::StartObserver()
     }
 
     EventFwk::CommonEventSubscribeInfo subscribeInfo(matchingSkills);
-    observer_ = std::make_shared<MtpStoreObserver>(subscribeInfo);
-    CHECK_AND_RETURN_RET_LOG(observer_ != nullptr, false, "observer_ is nullptr");
+    auto observer = std::make_shared<MtpStoreObserver>(subscribeInfo);
+    CHECK_AND_RETURN_RET_LOG(observer != nullptr, false, "observer_ is nullptr");
 
-    bool ret = EventFwk::CommonEventManager::SubscribeCommonEvent(observer_);
+    bool ret = EventFwk::CommonEventManager::SubscribeCommonEvent(observer);
+    if (!ret) {
+        MEDIA_ERR_LOG("MtpStoreObserver SubscribeCommonEvent failed");
+        return false;
+    }
+    observer_ = observer;  // 订阅成功后再提交，避免并发 Start 重复订阅
     MEDIA_INFO_LOG("MtpStoreObserver StartObserver end, ret = %{public}d", ret);
     return ret;
 }
@@ -70,11 +79,17 @@ bool MtpStoreObserver::StartObserver()
 bool MtpStoreObserver::StopObserver()
 {
     MEDIA_INFO_LOG("MtpStoreObserver StopObserver");
-    CHECK_AND_RETURN_RET_LOG(observer_ != nullptr, false, "observer_ is not registered");
+    std::shared_ptr<MtpStoreObserver> observer;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        CHECK_AND_RETURN_RET_LOG(observer_ != nullptr, false, "observer_ is not registered");
+        observer = observer_;
+        observer_ = nullptr;
+        context_ = nullptr;
+    }
 
-    bool ret = EventFwk::CommonEventManager::UnSubscribeCommonEvent(observer_);
-    observer_ = nullptr;
-    context_ = nullptr;
+    // 反订阅在锁外执行，工作线程持快照不受影响
+    bool ret = EventFwk::CommonEventManager::UnSubscribeCommonEvent(observer);
     MEDIA_INFO_LOG("MtpStoreObserver StopObserver end, ret = %{public}d", ret);
     return ret;
 }
@@ -89,11 +104,18 @@ void MtpStoreObserver::OnReceiveEvent(const EventFwk::CommonEventData &eventData
     std::string fsUuid = want.GetStringParam(KEY_FS_UUID);
     int volumeState = want.GetIntParam(KEY_VOLUME_STATE, CHECKING);
 
-    std::thread([&, fsUuid, volumeState] {
+    // 锁内快照 context_ 并按值传入线程：并发 StopObserver 置空全局后，
+    // 工作线程持有的引用计数仍保证 context 存活，消除 detached 线程的 UAF
+    std::shared_ptr<MtpOperationContext> context;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        context = context_;
+    }
+    std::thread([fsUuid, volumeState, context] {
         CHECK_AND_RETURN_LOG(!fsUuid.empty(), "SendThread: fsUuid is empty");
-        CHECK_AND_RETURN_LOG(context_ != nullptr, "SendThread: context_ is nullptr");
+        CHECK_AND_RETURN_LOG(context != nullptr, "SendThread: context_ is nullptr");
 
-        std::shared_ptr<MtpEvent> eventPtr = std::make_shared<MtpEvent>(context_);
+        std::shared_ptr<MtpEvent> eventPtr = std::make_shared<MtpEvent>(context);
         CHECK_AND_RETURN_LOG(eventPtr != nullptr, "SendThread: eventPtr is null");
 
         switch (volumeState) {
@@ -112,6 +134,7 @@ void MtpStoreObserver::OnReceiveEvent(const EventFwk::CommonEventData &eventData
 
 void MtpStoreObserver::AttachContext(const std::shared_ptr<MtpOperationContext> &context)
 {
+    std::lock_guard<std::mutex> lock(stateMutex_);
     context_ = context;
 }
 

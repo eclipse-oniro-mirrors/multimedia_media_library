@@ -625,6 +625,8 @@ void LcdAgingManager::SaveIsActiveLcdAgingToPrefs(bool isActive)
 
 bool LcdAgingManager::GetIsActiveLcdAging()
 {
+    // 懒加载 check(-1)→load→store 非原子 RMW：并发下可能重复读 prefs 并互相覆盖，
+    // 但 prefs 源数据稳定，后果仅为重复 IO，属良性；如需强一致可改 compare_exchange
     int32_t value = isActiveLcdAging_.load();
     if (value == -1) {
         value = LoadIsActiveLcdAgingFromPrefs() ? 1 : 0;

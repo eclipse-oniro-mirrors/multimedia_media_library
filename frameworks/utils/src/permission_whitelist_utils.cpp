@@ -234,13 +234,20 @@ int32_t PermissionWhitelistUtils::CheckWhiteList()
         "current is not normal hap, no need check");
 
     static std::once_flag loadFlag;
+    // call_once 须在 whiteListMutex_ 锁外执行：InitWhiteList -> LoadWhiteList 内部会获取
+    // whiteListMutex_（非递归锁），若先持锁再 call_once 将死锁
     std::call_once(loadFlag, []() {
         if (InitWhiteList() != E_OK) {
             MEDIA_ERR_LOG("whitelist init fail, all auth will deny");
         }
     });
 
-    CHECK_AND_RETURN_RET_WARN_LOG(!whiteList_.empty(), E_SUCCESS, "whiteList_ is empty");
+    {
+        // whiteList_ 可被事件回调（OnReceiveEvent -> LoadWhiteList -> ParseWhiteList）swap 重载，
+        // call_once 只管首次初始化，reload 后的 empty() 读仍须持 whiteListMutex_；锁内不做 IPC
+        std::lock_guard<std::mutex> lock(whiteListMutex_);
+        CHECK_AND_RETURN_RET_WARN_LOG(!whiteList_.empty(), E_SUCCESS, "whiteList_ is empty");
+    }
 
     std::string hapBundleName = GetClientBundleName();
     CHECK_AND_RETURN_RET_LOG(!hapBundleName.empty(), E_PERMISSION_DENIED, "get caller hapBundleName name fail");
@@ -256,10 +263,21 @@ int32_t PermissionWhitelistUtils::CheckWhiteList()
         "Failed to get bundle info for %{public}s, Error: %{public}d", hapBundleName.c_str(), state);
 
     std::string appIdentifier = bundleInfo.signatureInfo.appIdentifier;
-    auto it = whiteList_.find(appIdentifier);
-    CHECK_AND_RETURN_RET_LOG((it != whiteList_.end()), E_PERMISSION_DENIED, "appIdentifier not in whiteList");
+    bool inWhiteList = false;
+    int32_t whiteListApiVersion = 0;
+    {
+        // whiteList_ 可被 ParseWhiteList 在 whiteListMutex_ 内 swap，无锁 find 与 swap 并发会读到
+        // 失效桶/迭代器，find 与取值（it->second）须整体置于 whiteListMutex_ 临界区内；
+        // GetBundleInfoV9/GetSysBundleManager 等 IPC 已在锁外完成，锁内无 IPC
+        std::lock_guard<std::mutex> lock(whiteListMutex_);
+        auto it = whiteList_.find(appIdentifier);
+        inWhiteList = (it != whiteList_.end());
+        if (inWhiteList) {
+            whiteListApiVersion = it->second;
+        }
+    }
+    CHECK_AND_RETURN_RET_LOG(inWhiteList, E_PERMISSION_DENIED, "appIdentifier not in whiteList");
 
-    const int32_t whiteListApiVersion = it->second;
     CHECK_AND_RETURN_RET_WARN_LOG(whiteListApiVersion != 0, E_SUCCESS, "the whiteListApiVersion of appIdentifier is 0");
 
     int32_t systemApiVersion = GetSdkApiVersion();

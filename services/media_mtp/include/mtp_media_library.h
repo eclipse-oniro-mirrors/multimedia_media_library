@@ -84,6 +84,11 @@ public:
     EXPORT int32_t CopyGalleryAlbum(const std::shared_ptr<MtpOperationContext> &context, const std::string &albumName,
         const PathMap &paths, uint32_t &outObjectHandle);
 private:
+    // 以下 *Locked 风格私有工具函数（AddToHandlePathMap/Modify*/Move*/MoveObjectSub/
+    // ScanDir*/AddPathToMap/GetHandlesMap/GetHandles(handle)/ErasePathInfo*/AddExternalStorage/
+    // CorrectStorageId 及文件内 static IsRootPath）直接读写 handleToPathMap/pathToHandleMap/
+    // storageIdToPathMap，自身不加锁；调用方必须已持有 g_mutex（src/mtp_media_library.cpp），
+    // 新增调用点须在 WriteLock/ReadLock 域内，否则与观察线程/Observes 线程构成数据竞争
     void AddToHandlePathMap(const std::string &path, const uint32_t id);
     void ModifyHandlePathMap(const std::string &from, const std::string &to);
     void ModifyPathHandleMap(const std::string &path, const uint32_t id);

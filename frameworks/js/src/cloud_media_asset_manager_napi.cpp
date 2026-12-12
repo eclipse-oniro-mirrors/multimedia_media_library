@@ -1294,6 +1294,10 @@ int32_t CloudMediaAssetManagerNapi::AddClientObserver(napi_env env, napi_ref ref
     std::map<Notification::NotifyUriType, std::vector<std::shared_ptr<ClientObserver>>> &clientObservers,
     const Notification::NotifyUriType uriType)
 {
+    // 竞态修复（PCB bug24）：写 MediaOnNotifyAssetManagerObserver::clientObservers_ 与 DataShare
+    // 回调线程 OnChange 读并发，统一以 clientObserversMutex_ 互斥。锁内的 napi 引用比较为同步
+    // 接口，不会回调 JS、无重入风险。
+    std::lock_guard<std::mutex> lock(MediaOnNotifyAssetManagerObserver::clientObserversMutex_);
     auto iter = clientObservers.find(uriType);
     if (iter == clientObservers.end()) {
         shared_ptr<ClientObserver> clientObserver = make_shared<ClientObserver>(uriType, ref);
@@ -1359,7 +1363,12 @@ int32_t CloudMediaAssetManagerNapi::RegisterObserverExecute(napi_env env, napi_r
     }
     NAPI_INFO_LOG("Enter Register DownloadProgressChange Observer");
     shared_ptr<ClientObserver> clientObserver = make_shared<ClientObserver>(uriType, ref);
-    observer->clientObservers_[uriType].push_back(clientObserver);
+    {
+        // 竞态修复（PCB bug24）：新建 observer 分支向 clientObservers_ 插入节点，与 OnChange 读侧
+        // 以 clientObserversMutex_ 互斥。
+        std::lock_guard<std::mutex> lock(MediaOnNotifyAssetManagerObserver::clientObserversMutex_);
+        observer->clientObservers_[uriType].push_back(clientObserver);
+    }
     listObj.observers_.push_back(observer);
     NAPI_INFO_LOG("Success To Register Observer, ret: %{public}d, uri: %{public}s", ret, registerUri.c_str());
     return ret;
@@ -1370,6 +1379,9 @@ int32_t CloudMediaAssetManagerNapi::RemoveClientObserver(napi_env env, napi_ref 
     map<Notification::NotifyUriType, vector<shared_ptr<ClientObserver>>> &clientObservers,
     const Notification::NotifyUriType uriType)
 {
+    // 竞态修复（PCB bug24）：解注册的 find/erase 与 OnChange 读侧以 clientObserversMutex_ 互斥，
+    // 与 AddClientObserver 使用同一把锁形成读写互斥对。
+    std::lock_guard<std::mutex> lock(MediaOnNotifyAssetManagerObserver::clientObserversMutex_);
     if (clientObservers.find(uriType) == clientObservers.end()) {
         NAPI_ERR_LOG("invalid register uriType");
         return JS_E_PARAM_INVALID;
@@ -1434,7 +1446,14 @@ int32_t CloudMediaAssetManagerNapi::UnregisterObserverExecute(napi_env env,
         auto& clientObservers = (*it)->clientObservers_;
 
         ret = RemoveClientObserver(env, ref, clientObservers, uriType);
-        if (ret == E_OK && clientObservers.empty()) {
+        // 竞态修复（PCB bug24）：RemoveClientObserver 释放锁后在锁内重新确认 map 是否已空，
+        // UnregisterObserverExtProvider 的 IPC 调用保持在锁外执行。
+        bool observersEmpty = false;
+        {
+            std::lock_guard<std::mutex> lock(MediaOnNotifyAssetManagerObserver::clientObserversMutex_);
+            observersEmpty = clientObservers.empty();
+        }
+        if (ret == E_OK && observersEmpty) {
             ret = UserFileClient::UnregisterObserverExtProvider(Uri(registerUri),
                 static_cast<shared_ptr<DataShare::DataShareObserver>>(*it));
             if (ret != E_OK) {

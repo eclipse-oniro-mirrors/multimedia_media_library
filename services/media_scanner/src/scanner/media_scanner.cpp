@@ -72,14 +72,14 @@ MediaScannerObj::MediaScannerObj(const std::string &path, const std::shared_ptr<
     }
     // when path is /Photo, it means update or clone scene
     skipPhoto_ = path.compare("/storage/cloud/files/Photo") != 0;
-    stopFlag_ = make_shared<bool>(false);
+    stopFlag_ = make_shared<std::atomic<bool>>(false);
 }
 
 MediaScannerObj::MediaScannerObj(MediaScannerObj::ScanType type, MediaLibraryApi api) : type_(type), api_(api)
 {
 }
 
-void MediaScannerObj::SetStopFlag(std::shared_ptr<bool> &flag)
+void MediaScannerObj::SetStopFlag(std::shared_ptr<std::atomic<bool>> &flag)
 {
     stopFlag_ = flag;
 }
@@ -951,7 +951,8 @@ int32_t MediaScannerObj::WalkFileTree(const string &path, int32_t parentId)
     }
 
     while ((ent = readdir(dirPath)) != nullptr) {
-        if (*stopFlag_) {
+        // bug31: 与主线程 MediaScanExecutor::Stop 的 store 之间需原子可见，原裸读构成数据竞争
+        if (stopFlag_->load(std::memory_order_relaxed)) {
             err = E_STOP;
             break;
         }
