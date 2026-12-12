@@ -68,8 +68,7 @@ static void AuditLakePhotoAction(const ConsistencyCheck::PhotoRecord &record, La
     CHECK_AND_RETURN_LOG(it != actionInfoMap.end(), "unknown action: %{public}d", static_cast<int32_t>(action));
     const auto &[type, reason] = it->second;
     CheckAuditReporter::ReportPhoto(record, type, std::to_string(static_cast<int32_t>(CheckScene::LAKE)));
-    MEDIA_INFO_LOG("audit %{public}s, type: %{public}s, reason: %{public}s",
-        record.ToString().c_str(), type.c_str(), reason.c_str());
+    MEDIA_INFO_LOG("audit %{public}s, type: %{public}s", record.ToString().c_str(), type.c_str());
 }
 
 // Delete redundant file: temp first (skip for time_pending=-5), then final.

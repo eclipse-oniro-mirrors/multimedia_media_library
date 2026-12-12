@@ -81,7 +81,7 @@ int32_t OperationPersistence::Remove(const std::string &scene, const std::vector
     std::set<std::string> toRemove(fileIds.begin(), fileIds.end());
     std::vector<std::string> remaining;
     for (const auto &id : existing) {
-        CHECK_AND_CONTINUE(toRemove.find(id) != toRemove.end());
+        CHECK_AND_CONTINUE(toRemove.find(id) == toRemove.end());
         remaining.push_back(id);
     }
     if (remaining.empty()) {
