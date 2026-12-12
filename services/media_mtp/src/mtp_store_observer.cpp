@@ -28,7 +28,7 @@ namespace {
 const std::string KEY_FS_UUID                 = "fsUuid";
 const std::string KEY_VOLUME_STATE            = "volumeState";
 // observer_/context_ 的读写由 Start/Stop/Attach/OnReceiveEvent 多线程交叉访问，须持锁
-std::mutex stateMutex_;
+std::mutex g_stateMutex;
 std::shared_ptr<MtpStoreObserver> observer_   = nullptr;
 std::shared_ptr<MtpOperationContext> context_ = nullptr;
 const std::vector<std::string> events_        = {
@@ -54,7 +54,7 @@ MtpStoreObserver::MtpStoreObserver(const EventFwk::CommonEventSubscribeInfo &sub
 bool MtpStoreObserver::StartObserver()
 {
     MEDIA_INFO_LOG("MtpStoreObserver StartObserver");
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    std::lock_guard<std::mutex> lock(g_stateMutex);
     CHECK_AND_RETURN_RET_LOG(observer_ == nullptr, false, "observer_ is registered");
 
     static EventFwk::MatchingSkills matchingSkills;
@@ -81,7 +81,7 @@ bool MtpStoreObserver::StopObserver()
     MEDIA_INFO_LOG("MtpStoreObserver StopObserver");
     std::shared_ptr<MtpStoreObserver> observer;
     {
-        std::lock_guard<std::mutex> lock(stateMutex_);
+        std::lock_guard<std::mutex> lock(g_stateMutex);
         CHECK_AND_RETURN_RET_LOG(observer_ != nullptr, false, "observer_ is not registered");
         observer = observer_;
         observer_ = nullptr;
@@ -108,7 +108,7 @@ void MtpStoreObserver::OnReceiveEvent(const EventFwk::CommonEventData &eventData
     // 工作线程持有的引用计数仍保证 context 存活，消除 detached 线程的 UAF
     std::shared_ptr<MtpOperationContext> context;
     {
-        std::lock_guard<std::mutex> lock(stateMutex_);
+        std::lock_guard<std::mutex> lock(g_stateMutex);
         context = context_;
     }
     std::thread([fsUuid, volumeState, context] {
@@ -134,7 +134,7 @@ void MtpStoreObserver::OnReceiveEvent(const EventFwk::CommonEventData &eventData
 
 void MtpStoreObserver::AttachContext(const std::shared_ptr<MtpOperationContext> &context)
 {
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    std::lock_guard<std::mutex> lock(g_stateMutex);
     context_ = context;
 }
 

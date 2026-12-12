@@ -30,7 +30,7 @@ const std::string USER_CLIENT_CHANGE = "userDefineChange";
 
 static std::shared_ptr<MediaOnNotifyUserDefineObserver> observer_ = nullptr;
 static LowQualityMemoryNumHandler handler_ = nullptr;
-static std::mutex callbackMutex_;
+static std::mutex g_callbackMutex;
 
 MediaLowQualityMemoryCallback::~MediaLowQualityMemoryCallback()
 {
@@ -67,7 +67,7 @@ int32_t MediaLowQualityMemoryCallback::RegisterLowQualityMemoryNumObserver(
         static_cast<std::shared_ptr<DataShare::DataShareObserver>>(dataObserver), false);
  
     {
-        std::lock_guard<std::mutex> lock(callbackMutex_);
+        std::lock_guard<std::mutex> lock(g_callbackMutex);
         observer_ = dataObserver;
     }
     return ret;
@@ -95,7 +95,7 @@ int32_t MediaLowQualityMemoryCallback::UnregisterLowQualityMemoryNumObserver(
     // 锁内快照：读取与置空均与 Register/析构的写互斥，IPC 在锁外执行
     std::shared_ptr<MediaOnNotifyUserDefineObserver> observer;
     {
-        std::lock_guard<std::mutex> lock(callbackMutex_);
+        std::lock_guard<std::mutex> lock(g_callbackMutex);
         observer = observer_;
     }
     if (observer == nullptr) {
@@ -109,7 +109,7 @@ int32_t MediaLowQualityMemoryCallback::UnregisterLowQualityMemoryNumObserver(
     }
     MEDIA_INFO_LOG("UnregisterObserverExtProvider success");
     {
-        std::lock_guard<std::mutex> lock(callbackMutex_);
+        std::lock_guard<std::mutex> lock(g_callbackMutex);
         observer_ = nullptr;
     }
     return E_OK;

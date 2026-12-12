@@ -76,6 +76,20 @@ PhotoCustomRestoreOperation &PhotoCustomRestoreOperation::GetInstance()
     return *PhotoCustomRestoreOperation::instance_;
 }
 
+bool PhotoCustomRestoreOperation::PopRestoreTask(RestoreTaskInfo &restoreTaskInfo)
+{
+    // 竞态场景: 其它 IPC 线程 AddTask push 或 CancelAllTask 拷贝队列时, 本处无锁
+    // 的 empty/front/pop 会命中 push 扩容中途失效的 deque 内部结构 (UAF/堆损坏)。
+    // front+pop 在锁内原子完成; DoCustomRestore 耗时且含 ffrt 等待, 必须在锁外执行。
+    std::lock_guard<std::mutex> lock(queueMutex_);
+    if (this->taskQueue_.empty()) {
+        return false;
+    }
+    restoreTaskInfo = this->taskQueue_.front();
+    this->taskQueue_.pop();
+    return true;
+}
+
 PhotoCustomRestoreOperation &PhotoCustomRestoreOperation::Start()
 {
     if (this->isRunning_.exchange(true)) {
@@ -86,20 +100,8 @@ PhotoCustomRestoreOperation &PhotoCustomRestoreOperation::Start()
     RegisterAccountObserver();
 #endif
     CleanTimeoutCustomRestoreTaskDir();
-    while (true) {
-        RestoreTaskInfo restoreTaskInfo;
-        {
-            // 竞态场景: 其它 IPC 线程 AddTask push 或 CancelAllTask 拷贝队列时, 本处无锁
-            // 的 empty/front/pop 会命中 push 扩容中途失效的 deque 内部结构 (UAF/堆损坏)。
-            // front+pop 在锁内原子完成 (isRunning_ 已保证仅一个 Start 在排空队列, 提前 pop
-            // 不改变对队列外部的可见语义); DoCustomRestore 耗时且含 ffrt 等待, 必须锁外执行。
-            std::lock_guard<std::mutex> lock(queueMutex_);
-            if (this->taskQueue_.empty()) {
-                break;
-            }
-            restoreTaskInfo = this->taskQueue_.front();
-            this->taskQueue_.pop();
-        }
+    RestoreTaskInfo restoreTaskInfo;
+    while (PopRestoreTask(restoreTaskInfo)) {
         if (IsCancelTask(restoreTaskInfo)) {
             CancelTaskFinish(restoreTaskInfo);
             continue;

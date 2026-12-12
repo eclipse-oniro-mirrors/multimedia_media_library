@@ -8314,6 +8314,24 @@ napi_value MediaLibraryNapi::PhotoAccessStartCreateThumbnailTask(napi_env env, n
     return result;
 }
 
+static void CallThumbnailThreadSafeFunc(const std::shared_ptr<ThumbnailGenerateHandler> &dataHandler,
+    int32_t requestId)
+{
+    napi_status status = napi_acquire_threadsafe_function(dataHandler->threadSafeFunc_);
+    if (status != napi_ok) {
+        ReleaseThumbnailTask(requestId);
+        NAPI_ERR_LOG("napi_acquire_threadsafe_function fail, status: %{public}d", static_cast<int32_t>(status));
+        return;
+    }
+    status = napi_call_threadsafe_function(dataHandler->threadSafeFunc_, NULL, napi_tsfn_blocking);
+    // 事件已入队即完成本次使用，释放 acquire 的引用，保证最终引用计数可归零销毁
+    napi_release_threadsafe_function(dataHandler->threadSafeFunc_, napi_tsfn_release);
+    if (status != napi_ok) {
+        ReleaseThumbnailTask(requestId);
+        NAPI_ERR_LOG("napi_call_threadsafe_function fail, status: %{public}d", static_cast<int32_t>(status));
+    }
+}
+
 void ThumbnailBatchGenerateObserver::OnChange(const ChangeInfo &changeInfo)
 {
     if (changeInfo.changeType_ != static_cast<int32_t>(NotifyType::NOTIFY_THUMB_UPDATE)) {
@@ -8357,20 +8375,7 @@ void ThumbnailBatchGenerateObserver::OnChange(const ChangeInfo &changeInfo)
             continue;
         }
 
-        napi_status status = napi_acquire_threadsafe_function(dataHandler->threadSafeFunc_);
-        if (status != napi_ok) {
-            ReleaseThumbnailTask(requestIdCallback_);
-            NAPI_ERR_LOG("napi_acquire_threadsafe_function fail, status: %{public}d", static_cast<int32_t>(status));
-            continue;
-        }
-        status = napi_call_threadsafe_function(dataHandler->threadSafeFunc_, NULL, napi_tsfn_blocking);
-        // 事件已入队即完成本次使用，释放 acquire 的引用，保证最终引用计数可归零销毁
-        napi_release_threadsafe_function(dataHandler->threadSafeFunc_, napi_tsfn_release);
-        if (status != napi_ok) {
-            ReleaseThumbnailTask(requestIdCallback_);
-            NAPI_ERR_LOG("napi_call_threadsafe_function fail, status: %{public}d", static_cast<int32_t>(status));
-            continue;
-        }
+        CallThumbnailThreadSafeFunc(dataHandler, requestIdCallback_);
     }
 }
 

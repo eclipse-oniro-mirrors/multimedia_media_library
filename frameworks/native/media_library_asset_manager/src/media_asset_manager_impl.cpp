@@ -66,7 +66,7 @@ using Uri = OHOS::Uri;
 
 static const std::string MEDIA_ASSET_MANAGER_CLASS = "MediaAssetManagerImpl";
 const std::string API_VERSION_STR = "api_version";
-static std::mutex multiStagesCaptureLock;
+static std::mutex g_multiStagesCaptureLock;
 
 const int32_t LOW_QUALITY_IMAGE = 1;
 
@@ -83,13 +83,13 @@ static SafeMap<std::string, AssetHandler*> inProcessFastRequests;
 static std::shared_ptr<DataShare::DataShareHelper> sDataShareHelper_ = nullptr;
 // bug26: sDataShareHelper_ 为文件级静态 shared_ptr，CreateDataHelper 的 check-then-init 曾在无锁下
 // 与 8 处读点并发，shared_ptr 控制块指针可被撕裂（UB）。统一用专用mutex保护：写仅在 CreateDataHelper
-// 锁内完成；所有读点经 GetDataShareHelper() 取锁内快照拷贝。该锁不与 multiStagesCaptureLock /
-// MediaAssetManagerImpl::mutex_ 反向嵌套（锁序恒为 multiStagesCaptureLock -> sDataShareHelperMutex）。
-static std::mutex sDataShareHelperMutex;
+// 锁内完成；所有读点经 GetDataShareHelper() 取锁内快照拷贝。该锁不与 g_multiStagesCaptureLock /
+// MediaAssetManagerImpl::mutex_ 反向嵌套（锁序恒为 g_multiStagesCaptureLock -> g_sDataShareHelperMutex）。
+static std::mutex g_sDataShareHelperMutex;
 
 static std::shared_ptr<DataShare::DataShareHelper> GetDataShareHelper()
 {
-    std::lock_guard<std::mutex> lock(sDataShareHelperMutex);
+    std::lock_guard<std::mutex> lock(g_sDataShareHelperMutex);
     return sDataShareHelper_;
 }
 
@@ -115,7 +115,7 @@ MediaAssetManagerImpl::~MediaAssetManagerImpl()
 {
 }
 
-// Caller must hold multiStagesCaptureLock：从 inProcessUriMap 摘除记录，
+// Caller must hold g_multiStagesCaptureLock：从 inProcessUriMap 摘除记录，
 // 调用方随即取得 handler 所有权（并发的 Cancel/OnChange 找不到记录即不会重复 delete）
 static void DeleteInProcessMapRecordLocked(const std::string &requestUri, const std::string &requestId)
 {
@@ -149,10 +149,10 @@ static void DeleteInProcessMapRecordLocked(const std::string &requestUri, const 
 
 static void DeleteInProcessMapRecord(const std::string &requestUri, const std::string &requestId)
 {
-    MEDIA_INFO_LOG("DeleteInProcessMapRecord lock multiStagesCaptureLock");
-    std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
+    MEDIA_INFO_LOG("DeleteInProcessMapRecord lock g_multiStagesCaptureLock");
+    std::lock_guard<std::mutex> lock(g_multiStagesCaptureLock);
     DeleteInProcessMapRecordLocked(requestUri, requestId);
-    MEDIA_INFO_LOG("DeleteInProcessMapRecord unlock multiStagesCaptureLock");
+    MEDIA_INFO_LOG("DeleteInProcessMapRecord unlock g_multiStagesCaptureLock");
 }
 
 static AssetHandler* CreateAssetHandler(const std::string &photoId, const std::string &requestId,
@@ -193,9 +193,9 @@ static bool IsMapRecordCanceled(const std::string &requestId, std::string &photo
 {
     AssetHandler *assetHandler = nullptr;
     {
-        // 查找+摘除在同一锁持有期间完成：与 OnChange 的摘除在 multiStagesCaptureLock 上
+        // 查找+摘除在同一锁持有期间完成：与 OnChange 的摘除在 g_multiStagesCaptureLock 上
         // 互斥，杜绝双方同时取到同一裸指针后各自 delete 的双重释放
-        std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
+        std::lock_guard<std::mutex> lock(g_multiStagesCaptureLock);
         for (auto &record : inProcessUriMap) {
             auto it = record.second.find(requestId);
             if (it == record.second.end()) {
@@ -231,8 +231,8 @@ static void DeleteDataHandler(NativeNotifyMode notifyMode, const std::string &re
 static void InsertInProcessMapRecord(const std::string &requestUri, const std::string &requestId,
     AssetHandler *handler)
 {
-    MEDIA_INFO_LOG("InsertInProcessMapRecord lock multiStagesCaptureLock");
-    std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
+    MEDIA_INFO_LOG("InsertInProcessMapRecord lock g_multiStagesCaptureLock");
+    std::lock_guard<std::mutex> lock(g_multiStagesCaptureLock);
     std::map<std::string, AssetHandler*> assetHandler;
     auto uriLocal = MediaFileUtils::GetUriWithoutDisplayname(requestUri);
     if (inProcessUriMap.find(uriLocal) != inProcessUriMap.end()) {
@@ -243,7 +243,7 @@ static void InsertInProcessMapRecord(const std::string &requestUri, const std::s
         assetHandler[requestId] = handler;
         inProcessUriMap[uriLocal] = assetHandler;
     }
-    MEDIA_INFO_LOG("InsertInProcessMapRecord unlock multiStagesCaptureLock");
+    MEDIA_INFO_LOG("InsertInProcessMapRecord unlock g_multiStagesCaptureLock");
 }
 
 static std::string GenerateRequestId()
@@ -449,9 +449,9 @@ void MediaAssetManagerImpl::CreateDataHelper(int32_t systemAbilityId)
     UserFileClient::Init(remoteObj);
     {
         // bug26: check-then-init 曾无锁，两线程可同时通过判空重复创建（泄漏）或读到半构造
-        // shared_ptr（撕裂 UB）。将"判空 + 创建 + 赋值"整体纳入 sDataShareHelperMutex 临界区，
+        // shared_ptr（撕裂 UB）。将"判空 + 创建 + 赋值"整体纳入 g_sDataShareHelperMutex 临界区，
         // 后续经 GetDataShareHelper() 快照读天然 happens-before，TOCTOU 闭合。
-        std::lock_guard<std::mutex> lock(sDataShareHelperMutex);
+        std::lock_guard<std::mutex> lock(g_sDataShareHelperMutex);
         if (sDataShareHelper_ == nullptr) {
             const sptr<IRemoteObject> &token = remoteObj;
             auto &client = IPC::MediaCommonClient::GetInstance();
@@ -912,7 +912,7 @@ void MultiStagesTaskObserver::OnChange(const ChangeInfo &changeInfo)
         // 而不会对同一指针 delete，消除 double-free；锁外 notify 避免非递归锁重入
         std::vector<AssetHandler *> pendingHandlers;
         {
-            std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
+            std::lock_guard<std::mutex> lock(g_multiStagesCaptureLock);
             if (inProcessUriMap.find(uriString) == inProcessUriMap.end()) {
                 MEDIA_INFO_LOG("current uri does not in process, uri: %{public}s",
                     MediaFileUtils::DesensitizeUri(uriString).c_str());
@@ -945,14 +945,14 @@ void MultiStagesTaskObserver::OnChange(const ChangeInfo &changeInfo)
 
 std::map<std::string, AssetHandler *> MultiStagesTaskObserver::GetAssetHandlers(const std::string uriString)
 {
-    MEDIA_INFO_LOG("GetAssetHandlers lock multiStagesCaptureLock");
-    std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
+    MEDIA_INFO_LOG("GetAssetHandlers lock g_multiStagesCaptureLock");
+    std::lock_guard<std::mutex> lock(g_multiStagesCaptureLock);
     if (inProcessUriMap.find(uriString) == inProcessUriMap.end()) {
         MEDIA_INFO_LOG("current uri does not in process, uri: %{public}s", uriString.c_str());
-        MEDIA_INFO_LOG("GetAssetHandlers unlock multiStagesCaptureLock");
+        MEDIA_INFO_LOG("GetAssetHandlers unlock g_multiStagesCaptureLock");
         return std::map<std::string, AssetHandler*>();
     }
-    MEDIA_INFO_LOG("GetAssetHandlers unlock multiStagesCaptureLock");
+    MEDIA_INFO_LOG("GetAssetHandlers unlock g_multiStagesCaptureLock");
     return inProcessUriMap[uriString];
 }
 

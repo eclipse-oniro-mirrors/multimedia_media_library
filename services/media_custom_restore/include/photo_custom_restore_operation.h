@@ -119,6 +119,7 @@ private:
 #endif
 
 private:
+    bool PopRestoreTask(RestoreTaskInfo &restoreTaskInfo);
     void DoCustomRestore(RestoreTaskInfo &restoreTaskInfo);
     void InitRestoreTask(RestoreTaskInfo &restoreTaskInfo, int32_t fileNum);
     void ReleaseCustomRestoreTask(RestoreTaskInfo &restoreTaskInfo);

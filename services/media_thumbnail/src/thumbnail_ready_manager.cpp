@@ -185,6 +185,28 @@ void ThumbnailReadyManager::AddQueryNoAstcRulesOnlyLocal(NativeRdb::RdbPredicate
     rdbPredicate.EndWrap();
 }
 
+void ThumbnailReadyManager::HandleThumbTimeout(NativeRdb::RdbPredicates &rdbPredicate)
+{
+    // 竞态场景: "计数检查->清零->刷新 lastTimeoutTime_"为复合读改写, 与 HandleDownloadBatch/
+    // DownloadTimeOut 的并发 fetch_add/写时间交错会覆盖合法自增或篡改 10 分钟冷却窗口;
+    // 且 lastTimeoutTime_ 为裸 int64, 无锁并发读写属数据竞争。整体纳入 timeoutMutex_,
+    // 与其它两处 RMW 站点互斥, 闭合 check-then-act。
+    std::lock_guard<std::mutex> timeoutLock(timeoutMutex_);
+    if (ThumbnailUtils::IsMobileNetworkEnabled() && timeoutCount_ < RETRY_DOWNLOAD_THUMB_LIMIT) {
+        return;
+    }
+    CHECK_AND_PRINT_LOG(timeoutCount_ < RETRY_DOWNLOAD_THUMB_LIMIT,
+        "timeoutCount_:%{public}d is over three, just query local", timeoutCount_.load());
+    auto currentMilliSecond = MediaFileUtils::UTCTimeMilliSeconds();
+    if (currentMilliSecond - lastTimeoutTime_ > THUMB_TEN_MINUTES_WAIT_TIME) {
+        MEDIA_INFO_LOG("Download thumbnail timeout 10 minutes, reset timeout count.");
+        timeoutCount_.store(0);
+        lastTimeoutTime_ = currentMilliSecond;
+    } else {
+        AddQueryNoAstcRulesOnlyLocal(rdbPredicate);
+    }
+}
+
 bool ThumbnailReadyManager::QueryNoAstcInfosOnDemand(ThumbRdbOpt &opts,
     std::shared_ptr<ThumbnailReadyManager::AstcBatchTaskInfo> taskInfo,
     NativeRdb::RdbPredicates rdbPredicate, int &err)
@@ -201,26 +223,7 @@ bool ThumbnailReadyManager::QueryNoAstcInfosOnDemand(ThumbRdbOpt &opts,
 
     rdbPredicate.EqualTo(PhotoColumn::PHOTO_THUMBNAIL_READY, "0");
     rdbPredicate.EqualTo(PhotoColumn::PHOTO_IS_SHARED, "0");
-    bool isMobileNetworkEnabled = ThumbnailUtils::IsMobileNetworkEnabled();
-    {
-        // 竞态场景: "计数检查->清零->刷新 lastTimeoutTime_"为复合读改写, 与 HandleDownloadBatch/
-        // DownloadTimeOut 的并发 fetch_add/写时间交错会覆盖合法自增或篡改 10 分钟冷却窗口;
-        // 且 lastTimeoutTime_ 为裸 int64, 无锁并发读写属数据竞争。整体纳入 timeoutMutex_,
-        // 与其它两处 RMW 站点互斥, 闭合 check-then-act。
-        std::lock_guard<std::mutex> timeoutLock(timeoutMutex_);
-        if (!isMobileNetworkEnabled || timeoutCount_ >= RETRY_DOWNLOAD_THUMB_LIMIT) {
-            CHECK_AND_PRINT_LOG(timeoutCount_ < RETRY_DOWNLOAD_THUMB_LIMIT,
-                "timeoutCount_:%{public}d is over three, just query local", timeoutCount_.load());
-            auto currentMilliSecond = MediaFileUtils::UTCTimeMilliSeconds();
-            if (currentMilliSecond - lastTimeoutTime_ > THUMB_TEN_MINUTES_WAIT_TIME) {
-                MEDIA_INFO_LOG("Download thumbnail timeout 10 minutes, reset timeout count.");
-                timeoutCount_.store(0);
-                lastTimeoutTime_ = currentMilliSecond;
-            } else {
-                AddQueryNoAstcRulesOnlyLocal(rdbPredicate);
-            }
-        }
-    }
+    HandleThumbTimeout(rdbPredicate);
     rdbPredicate.EqualTo(CONST_MEDIA_DATA_DB_TIME_PENDING, "0");
     rdbPredicate.EqualTo(PhotoColumn::PHOTO_CLEAN_FLAG, "0");
     rdbPredicate.EqualTo(CONST_MEDIA_DATA_DB_DATE_TRASHED, "0");

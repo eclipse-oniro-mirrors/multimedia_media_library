@@ -92,6 +92,7 @@ private:
     ~ThumbnailReadyManager();
 
     void AddQueryNoAstcRulesOnlyLocal(NativeRdb::RdbPredicates &rdbPredicate);
+    void HandleThumbTimeout(NativeRdb::RdbPredicates &rdbPredicate);
     bool QueryNoAstcInfosOnDemand(ThumbRdbOpt &opts, std::shared_ptr<ThumbnailReadyManager::AstcBatchTaskInfo> taskInfo,
         NativeRdb::RdbPredicates rdbPredicate, int &err);
     void HandleDownloadBatch(int32_t requestId, pid_t pid);
