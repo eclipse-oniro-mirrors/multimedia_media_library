@@ -230,6 +230,8 @@ public:
     EXPORT static void BackupPhotoDir();
     EXPORT static void RecoverMediaTempDir();
     EXPORT static std::string DesensitizeName(const std::string &name);
+    // 严格脱敏：每6个字符簇保留1个，其余替换为*，保留数上限6个，异常时返回全*
+    EXPORT static std::string DesensitizeNameStrict(const std::string &name);
     EXPORT static void CheckDirStatus(const std::unordered_set<std::string> &dirCheckSet, const std::string &dir);
     EXPORT static int32_t CreateDirectoryAndCopyFiles(const std::string &srcDir, const std::string &dstDir);
     EXPORT static void ModifyFile(const std::string path, int64_t modifiedTime);

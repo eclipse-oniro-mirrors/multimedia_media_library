@@ -184,6 +184,65 @@ std::string MediaFileUtils::DesensitizeName(const std::string &name)
     return MediaPathUtils::DesensitizeName(name);
 }
 
+// 严格脱敏：按 ICU 字符簇（grapheme cluster）切分，每6个簇保留1个，其余替换为*。
+// 保留数下限1、上限6，保留字符均匀分布。ICU 初始化或解析失败时返回全*，不泄露原始明文。
+std::string MediaFileUtils::DesensitizeNameStrict(const std::string &name)
+{
+    static constexpr int32_t MIN_CLUSTER_TO_KEEP = 1;   // 最少保留1个字符簇
+    static constexpr int32_t CLUSTERS_PER_KEEP = 6;     // 每6个字符簇保留1个
+    static constexpr int32_t MAX_KEEP = 6;              // 最多保留6个字符簇
+    if (name.empty()) {
+        return name;
+    }
+
+    UErrorCode status = U_ZERO_ERROR;
+    icu::UnicodeString uName = icu::UnicodeString::fromUTF8(icu::StringPiece(name.data(), (int32_t)name.length()));
+    if (uName.isBogus()) {
+        MEDIA_INFO_LOG("DesensitizeNameStrict: uName is bogus, name length:%{public}zu", name.length());
+        return std::string(name.length(), '*');
+    }
+
+    std::unique_ptr<icu::BreakIterator> it(
+        icu::BreakIterator::createCharacterInstance(icu::Locale::getRoot(), status));
+    if (it == nullptr || U_FAILURE(status)) {
+        MEDIA_INFO_LOG("DesensitizeNameStrict: create character iterator failed, status:%{public}d", status);
+        return std::string(name.length(), '*');
+    }
+    it->setText(uName);
+
+    std::vector<int32_t> boundaries;
+    for (int32_t pos = it->first(); pos != icu::BreakIterator::DONE; pos = it->next()) {
+        boundaries.push_back(pos);
+    }
+    int32_t clusterCount = static_cast<int32_t>(boundaries.size()) - 1;
+    if (clusterCount <= 0) {
+        MEDIA_INFO_LOG("DesensitizeNameStrict: clusterCount is zero, name length:%{public}zu", name.length());
+        return std::string(name.length(), '*');
+    }
+
+    int32_t keepCount = clusterCount / CLUSTERS_PER_KEEP;
+    keepCount = (keepCount < MIN_CLUSTER_TO_KEEP) ? MIN_CLUSTER_TO_KEEP : keepCount;
+    keepCount = (keepCount > MAX_KEEP) ? MAX_KEEP : keepCount;
+    int32_t keepStep = (keepCount > 1) ? (clusterCount / keepCount) : clusterCount;
+
+    icu::UnicodeString out;
+    int32_t kept = 0;
+    int32_t nextKeep = 0;
+    for (int32_t i = 0; i < clusterCount; i++) {
+        if (i == nextKeep && kept < keepCount) {
+            out.append(uName.tempSubStringBetween(boundaries[i], boundaries[i + 1]));
+            kept++;
+            nextKeep += keepStep;
+        } else {
+            out.append(static_cast<UChar32>('*'));
+        }
+    }
+
+    std::string result;
+    out.toUTF8String(result);
+    return result;
+}
+
 bool MediaFileUtils::IsFileExistsWithExtRetry(const string &fileName)
 {
     if (MediaPureFileUtils::IsFileExists(fileName)) {
