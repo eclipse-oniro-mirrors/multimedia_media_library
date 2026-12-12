@@ -196,6 +196,7 @@ export class PhotoPickerComponent extends ViewPU {
         this.onDeselectEx = void 0;
         this.onItemClicked = void 0;
         this.onItemClickedNotify = void 0;
+        this.onItemLongPressed = void 0;
         this.onUnselectableItemClicked = void 0;
         this.onEnterPhotoBrowser = void 0;
         this.onExitPhotoBrowser = void 0;
@@ -245,6 +246,7 @@ export class PhotoPickerComponent extends ViewPU {
         void 0 !== e.onDeselectEx && (this.onDeselectEx = e.onDeselectEx);
         void 0 !== e.onItemClicked && (this.onItemClicked = e.onItemClicked);
         void 0 !== e.onItemClickedNotify && (this.onItemClickedNotify = e.onItemClickedNotify);
+        void 0 !== e.onItemLongPressed && (this.onItemLongPressed = e.onItemLongPressed);
         void 0 !== e.onUnselectableItemClicked && (this.onUnselectableItemClicked = e.onUnselectableItemClicked);
         void 0 !== e.onEnterPhotoBrowser && (this.onEnterPhotoBrowser = e.onEnterPhotoBrowser);
         void 0 !== e.onExitPhotoBrowser && (this.onExitPhotoBrowser = e.onExitPhotoBrowser);
@@ -638,6 +640,7 @@ export class PhotoPickerComponent extends ViewPU {
                     maxVideoSelectNumber: null === (P = this.pickerOptions) || void 0 === P ? void 0 : P.maxVideoSelectNumber,
                     isOnItemClickedSet: !!this.onItemClicked,
                     isOnItemClickedNotifySet: !!this.onItemClickedNotify,
+                    isOnItemLongPressedSet: !!this.onItemLongPressed,
                     isOnRecommendedLabelClickedSet: !!this.onRecommendedLabelClicked,
                     isUnSelectableItemClickedSet: !!this.onUnselectableItemClicked,
                     isPreviewForSingleSelectionSupported: null === (_ = this.pickerOptions) || void 0 === _ ? void 0 : _.isPreviewForSingleSelectionSupported,
@@ -713,6 +716,8 @@ export class PhotoPickerComponent extends ViewPU {
             this.handleItemClick(e); 
         } else if ('itemClickedNotify' === o) {
             this.handleItemClickedNotify(e);
+        } else if ('itemLongPress' === o) {
+            this.handleItemLongPress(e);
         } else if ('unSelectableItemClicked' === o) {
             this.handleUnselectableItemClicked(e);
         } else if ('onPhotoBrowserStateChanged' === o) {
@@ -939,6 +944,18 @@ export class PhotoPickerComponent extends ViewPU {
             let i = this.getItemInfo(e);
             this.onItemClickedNotify(i, o);
             console.info('PhotoPickerComponent onReceive: onItemClickedNotify = ' + o);
+        }
+    }
+
+    handleItemLongPress(e) {
+        if (this.onItemLongPressed) {
+            let uri = e.uri;
+            if (uri) {
+                let longPressedItemInfo = new BaseItemInfo();
+                longPressedItemInfo.uri = uri;
+                this.onItemLongPressed(longPressedItemInfo);
+                console.info('PhotoPickerComponent onReceive: onItemLongPressed');
+            }
         }
     }
 
