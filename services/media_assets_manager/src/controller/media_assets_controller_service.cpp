@@ -18,6 +18,8 @@
 #include <functional>
 
 #include "media_assets_controller_service.h"
+#include "medialibrary_meta_recovery.h"
+#include "rebuild_vo.h"
 #include "media_assets_service.h"
 #include "media_albums_service.h"
 #include "media_share_assets_service.h"
@@ -149,6 +151,8 @@ using namespace std;
 using namespace OHOS::Security::AccessToken;
 using namespace Notification;
 static const size_t FACARD_MAX_REGISTER_OBSERVER = 500;
+constexpr int32_t REBUILD_ARGUMENT_ERROR = 23800151;
+constexpr int32_t REBUILD_QUERY_FAILED = 23800310;
 
 using SpecialRequestHandle = int32_t (MediaAssetsControllerService::*)(
     MessageParcel &, MessageParcel &, OHOS::Media::IPC::IPCContext &);
@@ -167,6 +171,11 @@ const std::map<uint32_t, SpecialRequestHandle> SPECIAL_HANDLERS = {
 };
 
 const std::map<uint32_t, RequestHandle> HANDLERS = {
+    {static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_REBUILD), &MediaAssetsControllerService::RebuildDatabase},
+    {static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_GET_REBUILD_INFO),
+        &MediaAssetsControllerService::GetRebuildInfo},
+    {static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_CLEAR_REBUILD_INFO),
+        &MediaAssetsControllerService::ClearRebuildInfo},
     {
         static_cast<uint32_t>(MediaLibraryBusinessCode::REMOVE_FORM_INFO),
         &MediaAssetsControllerService::RemoveFormInfo
@@ -1533,6 +1542,54 @@ int32_t MediaAssetsControllerService::SetCompositeDisplayMode(MessageParcel &dat
     }
     ret = MediaAssetsService::GetInstance().SetCompositeDisplayMode(reqBody.fileId, reqBody.compositeDisplayMode);
     return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+}
+
+int32_t MediaAssetsControllerService::RebuildDatabase(MessageParcel &data, MessageParcel &reply)
+{
+    if (!PermissionUtils::CheckCallerPermission(PERM_REBUILD_DB) ||
+        !PermissionUtils::CheckCallerPermission(PERM_ACCESS_MEDIALIB_THUMB_DB)) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_PERMISSION_DENIED);
+    }
+    IPC::MediaEmptyObjVo request;
+    const int32_t result = IPC::UserDefineIPC().ReadRequestBody(data, request);
+    if (result != E_OK) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, REBUILD_ARGUMENT_ERROR);
+    }
+    return IPC::UserDefineIPC().WriteResponseBody(reply,
+        MediaLibraryMetaRecovery::GetInstance().StartForceRebuild());
+}
+
+int32_t MediaAssetsControllerService::GetRebuildInfo(MessageParcel &data, MessageParcel &reply)
+{
+    if (!PermissionUtils::CheckCallerPermission(PERM_REBUILD_DB) ||
+        !PermissionUtils::CheckCallerPermission(PERM_ACCESS_MEDIALIB_THUMB_DB)) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_PERMISSION_DENIED);
+    }
+    IPC::MediaEmptyObjVo request;
+    const int32_t result = IPC::UserDefineIPC().ReadRequestBody(data, request);
+    if (result != E_OK) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, REBUILD_ARGUMENT_ERROR);
+    }
+    RebuildProgressRespBody response;
+    response.progressJson = MediaLibraryMetaRecovery::GetInstance().GetForceRebuildInfo();
+    if (response.progressJson.empty()) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, REBUILD_QUERY_FAILED);
+    }
+    return IPC::UserDefineIPC().WriteResponseBody(reply, response);
+}
+
+int32_t MediaAssetsControllerService::ClearRebuildInfo(MessageParcel &data, MessageParcel &reply)
+{
+    if (!PermissionUtils::CheckCallerPermission(PERM_REBUILD_DB) ||
+        !PermissionUtils::CheckCallerPermission(PERM_ACCESS_MEDIALIB_THUMB_DB)) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_PERMISSION_DENIED);
+    }
+    IPC::MediaEmptyObjVo request;
+    if (IPC::UserDefineIPC().ReadRequestBody(data, request) != E_OK) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, REBUILD_ARGUMENT_ERROR);
+    }
+    return IPC::UserDefineIPC().WriteResponseBody(reply,
+        MediaLibraryMetaRecovery::GetInstance().ClearForceRebuildInfo());
 }
 
 int32_t MediaAssetsControllerService::GetAssets(

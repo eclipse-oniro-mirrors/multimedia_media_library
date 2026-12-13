@@ -400,3 +400,31 @@ PHOTO_MONTH_STATISTIC:
   PENDING_PHYSICAL_PHOTO_SIZE: { type: INT64, desc: The total size of pending assets in physical path }
   TOTAL_COUNT: { type: INT64, desc: The total number of no record files and pending files }
   TOTAL_SIZE: { type: INT64, desc: The total size of no record files and physical pending files }
+
+MEDIALIB_META_RECOVERY_ERROR:
+  __BASE: { type: FAULT, level: CRITICAL, desc: Media recovery and database rebuild result metrics, preserve: true }
+  ERR_FILE: { type: STRING, desc: Error source file name }
+  LINE: { type: UINT32, desc: Error source line number }
+  ERROR_CODE: { type: INT32, desc: Public API error code }
+  TYPE: { type: STRING, desc: Operation type }
+  REBUILD_RESULT: { type: UINT8, desc: "0-COMPLETED, 1-FAILED, 2-PAUSED_FOR_RESUME, 3-REJECTED" }
+  REBUILD_STAGE:
+    type: UINT8
+    desc: >-
+      0-NONE, 1-ADMISSION, 2-PREPARE, 3-RESTORE_ALBUM, 4-RESTORE_META, 5-SCAN_LOCAL, 6-SCAN_LAKE, 7-VERIFY,
+      8-IMPORT_DB, 9-FINALIZE
+  FAILURE_REASON: { type: UINT8, desc: "Structured failure or rejection reason enum 0..13, 255-UNKNOWN" }
+  INNER_ERROR_CODE: { type: INT32, desc: "Internal SQLite, slave-restore, or system error code" }
+  REBUILD_FLAGS:
+    type: UINT8
+    desc: >-
+      0-SLAVE_EXIST, 1-SLAVE_INVALID, 2-CORRUPT_FLAG, 3-ALBUM_META, 4-CLOUD_SYNC,
+      5-SUB_USER, 6-RESUMED, 7-SLAVE_INVALIDATE_FAILED
+  FREE_SPACE_MB: { type: UINT32, desc: Available storage space in MB }
+  DB_SIZE_KB: { type: UINT32, desc: Target or rebuilt database size in KB }
+  TOTAL_COST_MS: { type: UINT32, desc: End-to-end rebuild duration in ms }
+  STAGE_COSTS_MS: { type: UINT32, arrsize: 9, desc: Per-stage cost in ms matching REBUILD_STAGE 1..9 }
+  REBUILD_SUMMARY_COUNTS:
+    type: UINT32
+    arrsize: 6
+    desc: "0-photos, 1-albums, 2-metaSkipped, 3-recoveredFromScan, 4-fieldMismatch, 5-consistent"

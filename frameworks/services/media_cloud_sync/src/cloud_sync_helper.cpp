@@ -25,6 +25,9 @@
 #include "settings_data_manager.h"
 #include "hi_audit.h"
 #include "cloud_sync_utils.h"
+#ifdef META_RECOVERY_SUPPORT
+#include "medialibrary_meta_recovery.h"
+#endif
 
 namespace OHOS {
 namespace Media {
@@ -213,6 +216,12 @@ void CloudSyncHelper::OnTimerCallback()
     if (!IsSyncSwitchOpen() && !CloudSyncUtils::IsSharedAlbumCloudSyncSwitchOn()) {
         return;
     }
+#ifdef META_RECOVERY_SUPPORT
+    if (MediaLibraryMetaRecovery::GetInstance().IsForceRebuildBlockingTasks()) {
+        MEDIA_INFO_LOG("Skip cloud sync start during database rebuild");
+        return;
+    }
+#endif
 
     MEDIA_INFO_LOG("cloud sync manager start sync");
     auto callback = make_shared<MediaCloudSyncCallback>();

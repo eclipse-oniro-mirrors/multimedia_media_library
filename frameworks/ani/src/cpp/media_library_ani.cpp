@@ -14,6 +14,8 @@
  */
 #define MLOG_TAG "MediaLibraryAni"
 #include "media_library_ani.h"
+#include "media_library_rebuild_ani.h"
+#include "rebuild/media_rebuild_notify_info.h"
 
 #include <iostream>
 #include <string>
@@ -335,6 +337,12 @@ const std::array photoAccessHelperMethos = {
         reinterpret_cast<void *>(MediaLibraryAni::PhotoAccessGetSupportedPhotoFormats)},
     ani_native_function {"startAssetAnalysisInner", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::StartAssetAnalysis)},
+    ani_native_function {"rebuildInner", nullptr, reinterpret_cast<void *>(MediaRebuildAni::Rebuild)},
+    ani_native_function {"getRebuildInfoInner", nullptr, reinterpret_cast<void *>(MediaRebuildAni::GetRebuildInfo)},
+    ani_native_function {"clearRebuildInfoInner", nullptr, reinterpret_cast<void *>(MediaRebuildAni::ClearRebuildInfo)},
+    ani_native_function {"queryExtInner", nullptr, reinterpret_cast<void *>(MediaRebuildAni::QueryExt)},
+    ani_native_function {"onRebuildProgress", nullptr, reinterpret_cast<void *>(MediaLibraryAni::OnRebuildProgress)},
+    ani_native_function {"offRebuildProgress", nullptr, reinterpret_cast<void *>(MediaLibraryAni::OffRebuildProgress)},
     ani_native_function {"invokeAnalysisToolInner", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::InvokeAnalysisTool)},
     ani_native_function {"cancelAnalysisToolInner", nullptr,
@@ -10245,6 +10253,175 @@ ani_object MediaLibraryAni::ConvertAssetToCompatibleAsset(ani_env *env, ani_obje
     }
 
     return assets;
+}
+
+namespace {
+constexpr auto REBUILD_PROGRESS_URI_TYPE = Notification::REBUILD_PROGRESS_URI;
+constexpr char REBUILD_PROGRESS_EVENT[] = "rebuildProgress";
+constexpr int32_t REBUILD_SUBSCRIPTION_FAILED = 23800310;
+
+bool MatchRebuildObserver(const std::shared_ptr<MediaOnNotifyNewObserverAni> &observer)
+{
+    return observer != nullptr && observer->uriType_ == REBUILD_PROGRESS_URI_TYPE;
+}
+
+bool SameRebuildCallback(ani_env *env, ani_ref registered, ani_ref requested)
+{
+    ani_boolean equal = ANI_FALSE;
+    return registered != nullptr && env->Reference_StrictEquals(registered, requested, &equal) == ANI_OK && equal;
+}
+
+int32_t AppendRebuildCallback(ani_env *env, const std::shared_ptr<MediaOnNotifyNewObserverAni> &observer,
+    ani_ref callback, ani_ref &saved)
+{
+    lock_guard<mutex> guard(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
+    auto &callbacks = observer->ClientObserverAnis_[REBUILD_PROGRESS_URI_TYPE];
+    const auto matches = [env, callback](const auto &client) {
+        return SameRebuildCallback(env, client->ref_, callback);
+    };
+    if (std::any_of(callbacks.begin(), callbacks.end(), matches)) {
+        return E_OK;
+    }
+    if (env->GlobalReference_Create(callback, &saved) != ANI_OK) {
+        return REBUILD_SUBSCRIPTION_FAILED;
+    }
+    callbacks.push_back(make_shared<ClientObserverAni>(REBUILD_PROGRESS_URI_TYPE, saved));
+    return E_OK;
+}
+
+void ClearRebuildObserverCallbacks(ani_env *env, const std::shared_ptr<MediaOnNotifyNewObserverAni> &observer)
+{
+    lock_guard<mutex> guard(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
+    auto it = observer->ClientObserverAnis_.find(REBUILD_PROGRESS_URI_TYPE);
+    if (it == observer->ClientObserverAnis_.end()) {
+        return;
+    }
+    for (auto &client : it->second) {
+        if (client != nullptr && client->ref_ != nullptr) {
+            env->GlobalReference_Delete(client->ref_);
+            client->ref_ = nullptr;
+        }
+    }
+    it->second.clear();
+}
+
+int32_t AddRebuildObserver(ani_env *env, ani_ref callback, std::mutex &observersMutex)
+{
+    auto uriType = REBUILD_PROGRESS_URI_TYPE;
+    std::string uri = REBUILD_PROGRESS_EVENT;
+    ani_ref saved {};
+    {
+        lock_guard<mutex> listLock(observersMutex);
+        auto &observers = g_listObj->newObservers_;
+        const auto existing = std::find_if(observers.begin(), observers.end(), MatchRebuildObserver);
+        if (existing != observers.end()) {
+            return AppendRebuildCallback(env, *existing, callback, saved);
+        }
+    }
+    auto observer = make_shared<MediaOnNotifyNewObserverAni>(uriType, uri, env);
+    const int32_t appendError = AppendRebuildCallback(env, observer, callback, saved);
+    if (appendError != E_OK) {
+        return appendError;
+    }
+    const int32_t error = UserFileClient::RegisterObserverExtProvider(Uri(uri), observer, false);
+    if (error != E_OK) {
+        ClearRebuildObserverCallbacks(env, observer);
+        return MediaRebuildAni::NormalizeRebuildError(error);
+    }
+    {
+        lock_guard<mutex> listLock(observersMutex);
+        auto &observers = g_listObj->newObservers_;
+        if (std::find_if(observers.begin(), observers.end(), MatchRebuildObserver) == observers.end()) {
+            observers.push_back(std::move(observer));
+            return E_OK;
+        }
+    }
+    (void)UserFileClient::UnregisterObserverExtProvider(Uri(uri), observer);
+    ClearRebuildObserverCallbacks(env, observer);
+    lock_guard<mutex> listLock(observersMutex);
+    auto &observers = g_listObj->newObservers_;
+    const auto existing = std::find_if(observers.begin(), observers.end(), MatchRebuildObserver);
+    if (existing != observers.end()) {
+        return AppendRebuildCallback(env, *existing, callback, saved);
+    }
+    return REBUILD_SUBSCRIPTION_FAILED;
+}
+
+std::shared_ptr<MediaOnNotifyNewObserverAni> DetachRebuildObserver(ani_env *env, ani_ref callback,
+    std::mutex &observersMutex)
+{
+    lock_guard<mutex> listLock(observersMutex);
+    auto &observers = g_listObj->newObservers_;
+    const auto item = std::find_if(observers.begin(), observers.end(), MatchRebuildObserver);
+    if (item == observers.end()) {
+        return nullptr;
+    }
+    auto observer = *item;
+    {
+        lock_guard<mutex> guard(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
+        auto &callbacks = observer->ClientObserverAnis_.at(REBUILD_PROGRESS_URI_TYPE);
+        const auto matches = [env, callback](const auto &client) {
+            if (callback != nullptr && !SameRebuildCallback(env, client->ref_, callback)) {
+                return false;
+            }
+            env->GlobalReference_Delete(client->ref_);
+            client->ref_ = nullptr;
+            return true;
+        };
+        callbacks.erase(std::remove_if(callbacks.begin(), callbacks.end(), matches), callbacks.end());
+        if (!callbacks.empty()) {
+            return nullptr;
+        }
+    }
+    observers.erase(item);
+    return observer;
+}
+}
+
+void MediaLibraryAni::OnRebuildProgress(ani_env *env, ani_object object, ani_fn_object callback)
+{
+    ani_boolean isUndefined = ANI_FALSE;
+    ani_boolean isNull = ANI_FALSE;
+    if (callback == nullptr || (env->Reference_IsUndefined(callback, &isUndefined) == ANI_OK && isUndefined) ||
+        (env->Reference_IsNull(callback, &isNull) == ANI_OK && isNull)) {
+        AniError::ThrowError(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "Missing rebuild progress callback");
+        return;
+    }
+    std::string state;
+    int32_t error = MediaRebuildAni::ReadRebuildProgress(env, object, state);
+    if (error == E_OK) {
+        error = g_listObj == nullptr ? REBUILD_SUBSCRIPTION_FAILED : AddRebuildObserver(env, callback, sOnOffMutex_);
+    }
+    if (error != E_OK) {
+        AniError::ThrowError(env, error, "Subscribe to rebuild progress failed");
+    }
+}
+
+void MediaLibraryAni::OffRebuildProgress(ani_env *env, ani_object object, ani_fn_object callback)
+{
+    if (Unwrap(env, object) == nullptr) {
+        AniError::ThrowError(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "Unsubscribe from rebuild progress failed");
+        return;
+    }
+    ani_boolean omitted = ANI_FALSE;
+    if (callback == nullptr || (env->Reference_IsUndefined(callback, &omitted) == ANI_OK && omitted)) {
+        callback = nullptr;
+    }
+    const auto observer = g_listObj != nullptr ? DetachRebuildObserver(env, callback, sOnOffMutex_) : nullptr;
+    int32_t unregisterError = E_OK;
+    if (observer != nullptr) {
+        const int32_t unregisterRc =
+            UserFileClient::UnregisterObserverExtProvider(Uri(REBUILD_PROGRESS_EVENT), observer);
+        unregisterError = MediaRebuildAni::NormalizeRebuildError(unregisterRc);
+    }
+    std::string state;
+    int32_t error = MediaRebuildAni::ReadRebuildProgress(env, object, state);
+    if (error == E_OK) {
+        error = unregisterError;
+    }
+    if (error != E_OK) {
+        AniError::ThrowError(env, error, "Unsubscribe from rebuild progress failed");
+    }
 }
 } // namespace Media
 } // namespace OHOS

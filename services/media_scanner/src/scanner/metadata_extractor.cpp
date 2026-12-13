@@ -839,14 +839,18 @@ void ParseIOSVideoLocation(const shared_ptr<Meta> &customMeta, std::unique_ptr<M
 void PopulateExtractedAVLocationMeta(std::shared_ptr<Meta> &meta, std::unique_ptr<Metadata> &data,
     const shared_ptr<Meta> &customMeta)
 {
-    float floatTempMeta;
-    bool hasLat = meta->GetData(Tag::MEDIA_LATITUDE, floatTempMeta);
-    if (hasLat) {
-        data->SetLatitude(static_cast<double>(floatTempMeta));
-    }
-    bool hasLon = meta->GetData(Tag::MEDIA_LONGITUDE, floatTempMeta);
-    if (hasLon) {
-        data->SetLongitude(static_cast<double>(floatTempMeta));
+    bool hasLat = false;
+    bool hasLon = false;
+    if (meta != nullptr) {
+        float floatTempMeta;
+        hasLat = meta->GetData(Tag::MEDIA_LATITUDE, floatTempMeta);
+        if (hasLat) {
+            data->SetLatitude(static_cast<double>(floatTempMeta));
+        }
+        hasLon = meta->GetData(Tag::MEDIA_LONGITUDE, floatTempMeta);
+        if (hasLon) {
+            data->SetLongitude(static_cast<double>(floatTempMeta));
+        }
     }
     if (hasLat && hasLon) {
         return;
@@ -909,11 +913,16 @@ void MetadataExtractor::FillExtractedMetadata(const std::unordered_map<int32_t, 
 {
     PopulateExtractedAVMetadataOne(resultMap, data);
     PopulateExtractedAVMetadataTwo(resultMap, data);
-    shared_ptr<Meta> customMeta = make_shared<Meta>();
-    bool isValid = meta->GetData(PHOTO_DATA_VIDEO_CUSTOM_INFO, customMeta);
-    if (!isValid) {
-        MEDIA_WARN_LOG("Unable to retrieve customInfo from Meta");
-        customMeta = nullptr;
+    shared_ptr<Meta> customMeta = nullptr;
+    if (meta != nullptr) {
+        customMeta = make_shared<Meta>();
+        bool isValid = meta->GetData(PHOTO_DATA_VIDEO_CUSTOM_INFO, customMeta);
+        if (!isValid) {
+            MEDIA_WARN_LOG("Unable to retrieve customInfo from Meta");
+            customMeta = nullptr;
+        }
+    } else {
+        MEDIA_WARN_LOG("AV meta is nullptr, skip customInfo extraction");
     }
     PopulateVideoTimeInfo(customMeta, resultMap, data);
     PopulateExtractedAVLocationMeta(meta, data, customMeta);
@@ -958,14 +967,16 @@ static int32_t GetTransfertype(const std::string transfertypeStr)
 int32_t MetadataExtractor::ExtractAVLogMetadata(std::shared_ptr<Meta> &meta)
 {
     int32_t videoMode = static_cast<int32_t>(VideoMode::DEFAULT);
-    CHECK_AND_RETURN_RET_LOG(meta != nullptr, E_ERR, "meta is nullptr");
+    CHECK_AND_RETURN_RET(meta != nullptr, videoMode);
     Meta logMeta = *meta;
     auto iter = logMeta.Find("transfer_characteristics");
     if (iter == logMeta.end()) {
         return videoMode;
     }
     shared_ptr<Meta> customInfoMeta;
-    logMeta.GetData("customInfo", customInfoMeta);
+    if (!logMeta.GetData("customInfo", customInfoMeta) || customInfoMeta == nullptr) {
+        return videoMode;
+    }
     Meta customInfo = *customInfoMeta;
     auto iterCus = customInfo.Find("com.openharmony.video.sei.h_log");
     if (iterCus != customInfo.end()) {

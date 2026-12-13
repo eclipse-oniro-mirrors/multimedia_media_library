@@ -13,11 +13,14 @@
  * limitations under the License.
  */
 
+#include <fstream>
 #include <gtest/gtest.h>
+#include <sys/stat.h>
 #include <set>
 #include <string>
 
 #include "get_self_permissions.h"
+#include "media_column.h"
 #include "medialibrary_errno.h"
 #define private public
 #include "medialibrary_meta_recovery.h"
@@ -72,15 +75,33 @@ HWTEST_F(MedialibraryMetaRecoveryJsonTest, MedialibraryMetaRecoveryJsonTest_00, 
     FileAsset fileAsset2;
     MediaLibraryMetaRecovery &recoveryJsonManager = MediaLibraryMetaRecovery::GetInstance();
 
-    EXPECT_TRUE(CreateFile(originPath));
+    ASSERT_TRUE(CreateFile(originPath));
     InitFileAsset(fileAsset1);
     fileAsset1.SetFilePath(originPath);
+    fileAsset1.SetTimePending(0);
+    fileAsset1.SetIsShared(0);
 
     ret = recoveryJsonManager.WriteMetadataToFile(filePath, fileAsset1);
-    EXPECT_EQ(ret, E_OK);
-    ret = recoveryJsonManager.ReadMetadataFromFile(filePath, fileAsset2);
-    EXPECT_EQ(ret, E_OK);
+    ASSERT_EQ(ret, E_OK);
+    EXPECT_EQ(recoveryJsonManager.ReadMetadataFromFile(filePath, fileAsset2), E_INVALID_VALUES);
+    {
+        std::ofstream original(originPath, std::ios::binary | std::ios::trunc);
+        original << "metadata recovery fixture";
+        ASSERT_TRUE(original.good());
+    }
+    ASSERT_EQ(recoveryJsonManager.ReadMetadataFromFile(filePath, fileAsset2), E_OK);
 
+    // Relations and derived sync/thumbnail state are excluded from the backup.
+    fileAsset1.SetMemberValue(PhotoColumn::PHOTO_STRONG_ASSOCIATION, 0);
+    fileAsset1.SetMemberValue(PhotoColumn::PHOTO_ASSOCIATE_FILE_ID, 0);
+    fileAsset1.SetMemberValue(PhotoColumn::PHOTO_DIRTY, 0);
+    fileAsset1.SetMemberValue(PhotoColumn::PHOTO_THUMB_STATUS, 0);
+    fileAsset1.SetMemberValue(PhotoColumn::PHOTO_LCD_VISIT_TIME, int64_t{0});
+    // Recovery uses the current original for file size and modification time.
+    struct stat info {};
+    ASSERT_EQ(stat(originPath.c_str(), &info), 0);
+    fileAsset1.SetSize(info.st_size);
+    fileAsset1.SetDateModified(info.st_mtim.tv_sec * 1000 + info.st_mtim.tv_nsec / 1000000);
     EXPECT_TRUE(CompareFileAsset(fileAsset1, fileAsset2));
     EXPECT_EQ(remove(originPath.c_str()), 0);
     EXPECT_EQ(remove(filePath.c_str()), 0);

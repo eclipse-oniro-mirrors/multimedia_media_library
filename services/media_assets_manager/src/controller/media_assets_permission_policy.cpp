@@ -37,6 +37,12 @@ namespace OHOS::Media {
  *   must have the system and write permissions, or must have the device-cloud permission.
  */
 static std::unordered_map<uint32_t, std::vector<std::vector<PermissionType>>> mediaAssetsPermissionPolicy = {
+    {static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_REBUILD),
+        {{SYSTEMAPI_PERM, WRITE_PERM, ACCESS_MEDIALIB_THUMB_DB_PERM}}},
+    {static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_GET_REBUILD_INFO),
+        {{SYSTEMAPI_PERM, WRITE_PERM, ACCESS_MEDIALIB_THUMB_DB_PERM}}},
+    {static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_CLEAR_REBUILD_INFO),
+        {{SYSTEMAPI_PERM, WRITE_PERM, ACCESS_MEDIALIB_THUMB_DB_PERM}}},
     // MEDIA_BUSINESS_CODE_START begin
     {static_cast<uint32_t>(MediaLibraryBusinessCode::REMOVE_FORM_INFO), {{SYSTEMAPI_PERM, WRITE_PERM}}},
     {static_cast<uint32_t>(MediaLibraryBusinessCode::REMOVE_GALLERY_FORM_INFO), {{SYSTEMAPI_PERM, WRITE_PERM}}},
@@ -175,7 +181,7 @@ static std::unordered_map<uint32_t, std::vector<std::vector<PermissionType>>> me
         {{SYSTEMAPI_PERM, WRITE_PERM}}},
     {static_cast<uint32_t>(MediaLibraryBusinessCode::SLOW_MOTION_TRANSCODE), {{READ_PERM}}},
     {static_cast<uint32_t>(MediaLibraryBusinessCode::SLOW_MOTION_TRANSCODE_PROGRESS), {{READ_PERM}}},
-	{static_cast<uint32_t>(MediaLibraryBusinessCode::CANCEL_SLOW_MOTION_TRANSCODE), {{READ_PERM}}},
+    {static_cast<uint32_t>(MediaLibraryBusinessCode::CANCEL_SLOW_MOTION_TRANSCODE), {{READ_PERM}}},
     {static_cast<uint32_t>(MediaLibraryBusinessCode::CAMERA_INNER_ADD_IMAGE), {{}}},
     {static_cast<uint32_t>(MediaLibraryBusinessCode::ACQUIRE_DEBUG_DATABASE), {{SYSTEMAPI_PERM}}},
     {static_cast<uint32_t>(MediaLibraryBusinessCode::RELEASE_DEBUG_DATABASE), {{SYSTEMAPI_PERM}}},

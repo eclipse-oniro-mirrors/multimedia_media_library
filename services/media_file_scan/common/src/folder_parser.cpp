@@ -16,21 +16,24 @@
 
 #include "folder_parser.h"
 
-#include <cctype>
-#include <chrono>
 #include <filesystem>
 #include <sys/stat.h>
-
+#include <chrono>
+#include <cctype>
+#include <cinttypes>
 #include "album_accurate_refresh.h"
 #include "file_const.h"
-#include "medialibrary_tracer.h"
+#include "medialibrary_errno.h"
 #include "media_file_utils.h"
 #include "media_log.h"
 #include "media_log_utils.h"
 #include "media_string_utils.h"
 #include "photo_album_column.h"
-#include "photo_album_upload_status_operation.h"
 #include "result_set_utils.h"
+#include "file_scan_utils.h"
+#include "photo_album_upload_status_operation.h"
+#include "medialibrary_tracer.h"
+#include "media_string_utils.h"
 #include "settings_data_manager.h"
 
 using namespace std;
@@ -150,7 +153,35 @@ CommonAlbumInfo FolderParser::GetAlbumInfo()
 
 int32_t FolderParser::InsertAlbumInfo()
 {
+    return InsertAlbumInfo(false);
+}
+
+int32_t FolderParser::InsertAlbumInfo(bool forRecovery)
+{
     MEDIA_INFO_LOG("get or create album operation start");
+    if (forRecovery) {
+        CHECK_AND_RETURN_RET(commonAlbumInfo_.albumId <= 0, E_OK);
+        CHECK_AND_RETURN_RET(GetConvertedLpath(storagePath_, commonAlbumInfo_.lpath) == E_OK, E_INVALID_PATH);
+        CHECK_AND_RETURN_RET(!IsFolderSkip(), E_NO_SUCH_FILE);
+        CHECK_AND_RETURN_RET(GetMediaLibraryRdb() != nullptr, E_HAS_DB_ERROR);
+        auto rows = mediaLibraryRdb_->QuerySql(
+            "SELECT album_id, bundle_name FROM PhotoAlbum WHERE LOWER(lpath) = LOWER(?) AND dirty != 4",
+            std::vector<NativeRdb::ValueObject>{commonAlbumInfo_.lpath});
+        int32_t count = 0;
+        CHECK_AND_RETURN_RET(rows != nullptr && rows->GetRowCount(count) == NativeRdb::E_OK, E_HAS_DB_ERROR);
+        CHECK_AND_RETURN_RET_LOG(count <= 1, E_INVALID_VALUES, "Recovery album lpath is ambiguous");
+        GetDisplayName(commonAlbumInfo_.lpath, commonAlbumInfo_.displayName);
+        commonAlbumInfo_.albumName = commonAlbumInfo_.displayName;
+        if (count == 0) {
+            rows->Close();
+            return InsertAlbum(commonAlbumInfo_, true);
+        }
+        CHECK_AND_RETURN_RET(rows->GoToFirstRow() == NativeRdb::E_OK, E_HAS_DB_ERROR);
+        commonAlbumInfo_.albumId = GetInt32Val(PhotoAlbumColumns::ALBUM_ID, rows);
+        commonAlbumInfo_.bundleName = GetStringVal(PhotoAlbumColumns::ALBUM_BUNDLE_NAME, rows);
+        rows->Close();
+        return commonAlbumInfo_.albumId > 0 ? E_OK : E_HAS_DB_ERROR;
+    }
     CHECK_AND_RETURN_RET_LOG(!commonAlbumInfo_.lpath.empty(), E_ERR, "input lpath is empty, check input param");
 
     // 3. Get whether the album in the PhotoAlnumb table already exists according to lpath.
@@ -158,7 +189,6 @@ int32_t FolderParser::InsertAlbumInfo()
     CHECK_AND_RETURN_RET_LOG(GetMediaLibraryRdb() != nullptr, E_ERR, "InsertAlbumInfo rdb is null.");
 
     CHECK_AND_RETURN_RET_LOG(PreProcessFolder() == FolderOperationType::INSERT, E_ERR, "do not pass the preprocess");
-
     // 4. get the displayName
     GetDisplayName(commonAlbumInfo_.lpath, commonAlbumInfo_.displayName);
 
@@ -182,7 +212,7 @@ int32_t FolderParser::InsertAlbumInfo()
     commonAlbumInfo_.albumName = albumName;
 
     // 7. insert
-    int32_t res = InsertAlbum(commonAlbumInfo_);
+    int32_t res = InsertAlbum(commonAlbumInfo_, forRecovery);
     if (res == E_OK) {
         hasInsert = true;
     }
@@ -294,7 +324,7 @@ void BuildAlbumTypeByLPath(const std::string &lPath, NativeRdb::ValuesBucket& va
     value.PutInt(PhotoAlbumColumns::ALBUM_SUBTYPE, albumSubType);
 }
 
-int32_t FolderParser::InsertAlbum(CommonAlbumInfo &commonAlbumInfo)
+int32_t FolderParser::InsertAlbum(CommonAlbumInfo &commonAlbumInfo, bool forRecovery)
 {
     MediaLibraryTracer tracer;
     tracer.Start("FolderParser::InsertAlbum");
@@ -312,6 +342,15 @@ int32_t FolderParser::InsertAlbum(CommonAlbumInfo &commonAlbumInfo)
     value.PutString(PhotoAlbumColumns::UNIQUE_ID, MediaFileUtils::GenerateUUID());
 
     int64_t albumId = 0;
+    if (forRecovery) {
+        auto store = MediaLibraryRdbStore::GetRawChecked();
+        CHECK_AND_RETURN_RET_LOG(store != nullptr, E_HAS_DB_ERROR, "Recovery database unavailable");
+        int32_t ret = store->Insert(albumId, PhotoAlbumColumns::TABLE, value);
+        CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK && albumId > 0, E_HAS_DB_ERROR,
+            "Cannot create recovery album");
+        commonAlbumInfo.albumId = static_cast<int32_t>(albumId);
+        return E_OK;
+    }
     AccurateRefresh::AlbumAccurateRefresh albumRefresh;
     int32_t ret = albumRefresh.Insert(albumId, PhotoAlbumColumns::TABLE, value);
     CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK && albumId > 0, E_ERR,

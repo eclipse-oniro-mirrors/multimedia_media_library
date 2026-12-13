@@ -26,6 +26,8 @@ public:
     ~LakeFileParser() = default;
 
     FileUpdateType GetFileUpdateType() override;
+    int32_t GetRecoveryValues(int32_t albumId, const std::string &bundleName, const std::string &albumName,
+        NativeRdb::ValuesBucket &values);
     void SetCloudPath() override;
     // 释放本地：对端云合一图仅更新 position 为 CLOUD，对本地图片删除记录
     void UpdateTrashedAssetInfo();

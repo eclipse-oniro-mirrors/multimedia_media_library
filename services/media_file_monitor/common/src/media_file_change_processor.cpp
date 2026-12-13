@@ -28,6 +28,9 @@
 #include "media_file_monitor_proxy_wrapper.h"
 #include "media_notify_suppress_manager.h"
 #include "parameters.h"
+#ifdef META_RECOVERY_SUPPORT
+#include "medialibrary_meta_recovery.h"
+#endif
 
 namespace OHOS::Media {
 
@@ -54,6 +57,12 @@ void MediaFileChangeProcessor::SetFileMonitorProxy(
     const std::shared_ptr<MediaFileMonitorProxyWrapper>& fileMonitorProxy)
 {
     fileMonitorProxy_ = fileMonitorProxy;
+    hasMonitorProxy_.store(fileMonitorProxy != nullptr, std::memory_order_release);
+}
+
+bool MediaFileChangeProcessor::HasFileMonitorProxy() const
+{
+    return hasMonitorProxy_.load(std::memory_order_acquire);
 }
 
 int32_t MediaFileChangeProcessor::OnFileChanged()
@@ -77,6 +86,12 @@ void MediaFileChangeProcessor::ProcessFileChanged()
 
     int32_t count = 0;
     while (true) {
+#ifdef META_RECOVERY_SUPPORT
+        if (MediaLibraryMetaRecovery::GetInstance().IsForceRebuildBlockingTasks()) {
+            MEDIA_INFO_LOG("Defer file monitor notifications while database rebuild is active");
+            return;
+        }
+#endif
         std::vector<FileMonitorService::FileMsgModel> msgs;
         auto ret = fileMonitorProxy_->SearchMonitorData(msgs);
         CHECK_AND_RETURN_LOG(ret == E_OK, "SearchMonitorData failed, ret: %{public}d", ret);
@@ -89,6 +104,12 @@ void MediaFileChangeProcessor::ProcessFileChanged()
         ids.reserve(msgs.size());
 
         for (const auto& fileInfo: msgs) {
+#ifdef META_RECOVERY_SUPPORT
+            if (MediaLibraryMetaRecovery::GetInstance().IsForceRebuildBlockingTasks()) {
+                UpdateMonitorRequests(ids);
+                return;
+            }
+#endif
             ids.push_back(fileInfo.id);
             if (shouldProcessMsg_) {
                 ProcessSingleFileChange(fileInfo);

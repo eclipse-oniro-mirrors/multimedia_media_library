@@ -15,6 +15,7 @@
 
 #define MLOG_TAG "AccurateRefresh::MediaOnNotifyNewObserver"
 #include "medialibrary_notify_new_observer.h"
+#include "rebuild/media_rebuild_notify_info.h"
 
 #include "media_file_utils.h"
 #include "media_notification_utils.h"
@@ -199,6 +200,23 @@ bool MediaOnNotifyNewObserver::ProcessDbAvailabilityData(NewJsOnChangeCallbackWr
     return true;
 }
 
+bool MediaOnNotifyNewObserver::ProcessRebuildProgressData(NewJsOnChangeCallbackWrapper &callbackWrapper,
+    shared_ptr<MessageParcel> &parcel)
+{
+    callbackWrapper.ChangeListenScene = PhotoChangeListenScene::Other;
+    callbackWrapper.rebuildProgressInfo_ = NotificationUtils::UnmarshalRebuildProgressData(*parcel);
+    if (callbackWrapper.rebuildProgressInfo_ == nullptr) { return false; }
+    const auto type = Notification::REBUILD_PROGRESS_URI;
+    const auto found = clientObservers_.find(type);
+    CHECK_AND_RETURN_RET_LOG(found != clientObservers_.end(), false, "No rebuildProgress observer");
+    callbackWrapper.clientObservers_ = found->second;
+    callbackWrapper.observerUriType_ = type;
+    callbackWrapper.env_ = env_;
+    // Asset coalescing drops payloads; rebuild phase/terminal events must keep their exact data.
+    ReadyForCallbackEvent(callbackWrapper);
+    return true;
+}
+
 void MediaOnNotifyNewObserver::OnChange(const ChangeInfo &changeInfo)
 {
     MediaLibraryTracer tracer;
@@ -208,21 +226,8 @@ void MediaOnNotifyNewObserver::OnChange(const ChangeInfo &changeInfo)
         "changeInfo.data_ is null or changeInfo.size_ is invalid");
     CHECK_AND_RETURN_LOG(changeInfo.size_ <= MAX_PARCEL_SIZE, "The size of the parcel exceeds the limit.");
     
-    uint8_t *parcelData = static_cast<uint8_t *>(malloc(changeInfo.size_));
-    CHECK_AND_RETURN_LOG(parcelData != nullptr, "parcelData malloc failed");
-    
-    if (memcpy_s(parcelData, changeInfo.size_, changeInfo.data_, changeInfo.size_) != 0) {
-        NAPI_ERR_LOG("parcelData copy parcel data failed");
-        free(parcelData);
-        return;
-    }
-    
-    shared_ptr<MessageParcel> parcel = make_shared<MessageParcel>();
-    if (!parcel->ParseFrom(reinterpret_cast<uintptr_t>(parcelData), changeInfo.size_)) {
-        NAPI_ERR_LOG("Parse parcelData failed");
-        free(parcelData);
-        return;
-    }
+    auto parcel = CreateTempParcelFromChangeInfo(changeInfo);
+    CHECK_AND_RETURN_LOG(parcel != nullptr, "Create notification parcel failed");
 
     auto tempParcel = CreateTempParcelFromChangeInfo(changeInfo);
     CHECK_AND_RETURN_LOG(tempParcel != nullptr, "Create temp parcel failed");
@@ -230,6 +235,12 @@ void MediaOnNotifyNewObserver::OnChange(const ChangeInfo &changeInfo)
     NewJsOnChangeCallbackWrapper callbackWrapper;
     {
         std::lock_guard<std::mutex> lock(ChangeListenerNapi::trashMutex_);
+        if (clientObservers_.count(Notification::REBUILD_PROGRESS_URI) != 0) {
+            auto rebuildParcel = CreateTempParcelFromChangeInfo(changeInfo);
+            if (rebuildParcel != nullptr && ProcessRebuildProgressData(callbackWrapper, rebuildParcel)) {
+                return;
+            }
+        }
         if (ProcessDbAvailabilityData(callbackWrapper, tempParcel)) {
             return;
         }
@@ -410,6 +421,7 @@ void MediaOnNotifyNewObserver::ReadyForCallbackEvent(const NewJsOnChangeCallback
     jsCallback->singleAlbumClientChangeInfo_ = callbackWrapper.singleAlbumClientChangeInfo_;
     jsCallback->ChangeListenScene = callbackWrapper.ChangeListenScene;
     jsCallback->dbAvailabilityInfo_ = callbackWrapper.dbAvailabilityInfo_;
+    jsCallback->rebuildProgressInfo_ = callbackWrapper.rebuildProgressInfo_;
     OnJsCallbackEvent(jsCallback);
 }
 
@@ -517,7 +529,13 @@ static void OnChangeNotifyDetail(NewJsOnChangeCallbackWrapper* wrapper)
     napi_value buildResult = nullptr;
     auto ret = ProcessSceneSpecificNotifications(env, scope, wrapper, mediaChangeInfo);
     CHECK_AND_RETURN(ret);
-    buildResult = HandleObserverUriType(env, scope, wrapper, mediaChangeInfo);
+    if (wrapper->observerUriType_ == Notification::REBUILD_PROGRESS_URI) {
+        if (wrapper->rebuildProgressInfo_ != nullptr) {
+            buildResult = MediaLibraryNapi::CreateRebuildProgressInfo(env, wrapper->rebuildProgressInfo_->progressJson);
+        }
+    } else {
+        buildResult = HandleObserverUriType(env, scope, wrapper, mediaChangeInfo);
+    }
     if (buildResult == nullptr) {
         NAPI_ERR_LOG("Failed to build result");
         napi_close_handle_scope(env, scope);
