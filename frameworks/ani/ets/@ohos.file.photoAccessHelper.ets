@@ -5527,6 +5527,18 @@ export class ContextRecoveryInfo {
     LIGHT = 1,
     DARK = 2
   }
+
+  export enum SortType {
+    DATE_TAKEN_ASC = 0,
+    DATE_TAKEN_DESC = 1,
+    DATE_ADDED_ASC = 2,
+    DATE_ADDED_DESC = 3,
+    DISPLAY_NAME_ASC = 4,
+    DISPLAY_NAME_DESC = 5,
+    FILE_SIZE_ASC = 6,
+    FILE_SIZE_DESC = 7
+  }
+
   export class BaseSelectOptions {
     MIMEType: PhotoViewMIMETypes | undefined;
     maxSelectNumber: int | undefined;
@@ -5562,6 +5574,7 @@ export class ContextRecoveryInfo {
     defaultRecommendationType: RecommendationType | undefined;
     pickerColorMode: PickerColorMode | undefined;
     textColor?: string;
+    sortType: SortType | undefined;
   }
 
   export class PhotoSelectOptions extends BaseSelectOptions {
