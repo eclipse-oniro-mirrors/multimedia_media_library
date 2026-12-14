@@ -105,7 +105,7 @@ int32_t LakeFileOperations::MoveLakeFile(const std::string &srcPath, const std::
     size_t destPos = destPath.find_last_of('/');
     CHECK_AND_RETURN_RET_LOG(destPos != std::string::npos, E_ERR, "destPath not contain '/'");
     std::string parentDir = destPath.substr(0, destPos);
-    if (!MediaFileUtils::IsFileExists(parentDir) && !MediaFileUtils::CreateDirectory(parentDir)) {
+    if (!MediaPureFileUtils::IsFileExists(parentDir) && !MediaPureFileUtils::CreateDirectory(parentDir)) {
         MEDIA_ERR_LOG("create dir %{private}s error, the file path is %{public}s",
             DfxUtils::GetSafePath(parentDir).c_str(), DfxUtils::GetSafePath(destPath).c_str());
     }
