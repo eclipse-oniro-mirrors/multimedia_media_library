@@ -416,7 +416,8 @@ int32_t YuvPipeline::SaveTwoPictureForFirstStage(const std::string& filePath, co
     }
 
     // 落盘效果图
-    ret = MediaChangeEffect::TakeEffectForPicture(editedPicture, editData);
+    EditdataOperation operation {editData, true};
+    ret = MediaChangeEffect::TakeEffectForPicture(editedPicture, operation);
     if (ret != E_OK) {
         MEDIA_ERR_LOG("TakeEffectForPicture failed, ret: %{public}d, photoId: %{public}s, editDataLen: %{public}zu.",
             ret, photoId.c_str(), editData.size());
@@ -681,7 +682,8 @@ int32_t YuvPipeline::SaveTwoPictureForOnProcess(
         MediaPathUtils::DesensitizePath(path).c_str(), assetInfo.GetPhotoId().c_str());
 
     // 3.添加水印+落盘
-    FileUtils::SavePictureWithFilters(picture, path, editData, editDataSourcePath);
+    EditdataOperation operation {editData, true};
+    FileUtils::SavePictureWithFilters(picture, path, operation, editDataSourcePath);
     EnableYuvAndNotify(assetInfo, picture);
 
     FileUtils::DealPicture(assetInfo.GetMimeType(), path, picture, true);
@@ -818,7 +820,8 @@ int32_t YuvPipeline::ProcessEnhancementForSaveTwoImage(const CameraAssetInfo& as
         E_HAS_FS_ERROR, "Failed to read editdata.");
 
     // 3.添加水印+落盘
-    FileUtils::SavePictureWithFilters(picture, path, editData, editDataSourcePath);
+    EditdataOperation operation {editData, true};
+    FileUtils::SavePictureWithFilters(picture, path, operation, editDataSourcePath);
     FileUtils::DealPicture(assetInfo.GetMimeType(), path, picture, true);
 
     resultPictureForOnProcess_ = picture;
