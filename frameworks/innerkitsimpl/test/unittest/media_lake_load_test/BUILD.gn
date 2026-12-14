@@ -34,11 +34,13 @@ ohos_unittest("media_lake_load_test") {
   cflags = [ "-fno-access-control" ]
 
   media_lake_scanner_source = [
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_check_decision.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_check_scenario.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_file_operations.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_file_parser.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_file_scanner.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_folder_parser.cpp",
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_repair_executor.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_scan_policy.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/media_lake_check.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/media_lake_check_manager.cpp",
@@ -72,6 +74,8 @@ ohos_unittest("media_lake_load_test") {
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/file_manager_scan_rule_config.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/lake_scan_rule_config.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/dir_scan_anomaly_helper.cpp",
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/operation_persistence.cpp",
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/task_coordinator.cpp",
   ]
   media_file_monitor_source = [
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_monitor/common/src/file_monitor_wrapper.cpp",
@@ -96,6 +100,7 @@ ohos_unittest("media_lake_load_test") {
     "./src/dir_scan_anomaly_helper_test.cpp",
     "./src/folder_scanner_test.cpp",
     "./src/global_scanner_test.cpp",
+    "./src/lake_check_decision_test.cpp",
     "./src/lake_file_operations_test.cpp",
     "./src/file_parser_test.cpp",
     "./src/file_manager_parser_test.cpp",
@@ -106,6 +111,7 @@ ohos_unittest("media_lake_load_test") {
     "./src/consistency_check_data_types_test.cpp",
     "./src/folder_scanner_utils_test.cpp",
     "./src/scan_rule_config_test.cpp",
+    "./src/task_coordinator_test.cpp",
     "../medialibrary_unittest_utils/src/medialibrary_unittest_utils.cpp",
     "${MEDIALIB_SERVICES_PATH}/media_dfx/src/dfx_anco_manager.cpp",
     "${MEDIALIB_SERVICES_PATH}/media_dfx/src/dfx_reporter.cpp",

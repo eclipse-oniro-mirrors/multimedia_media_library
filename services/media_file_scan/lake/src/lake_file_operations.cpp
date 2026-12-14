@@ -27,6 +27,7 @@
 #include "media_column.h"
 #include "media_file_utils.h"
 #include "media_log.h"
+#include "media_path_utils.h"
 #include "media_pure_file_utils.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_tracer.h"
@@ -48,7 +49,7 @@ namespace OHOS::Media {
 constexpr uint32_t RENAME_MAX_RETRY_COUNT = 10000;
 constexpr int32_t ERRNO_FILE_NOT_EXIST = 2;
 constexpr int64_t LAKE_MODIFY_TIME_THRESHOLD_MS = 5000;
-// LCOV_EXCL_START
+
 static void UpdateModifyTime(const string &path, int64_t localMtime)
 {
     struct timeval times[2];
@@ -65,6 +66,36 @@ static void UpdateModifyTime(const string &path, int64_t localMtime)
     }
 }
 
+static int32_t MoveLakeFileWithTemp(const std::string &srcPath, const std::string &destPath)
+{
+    MEDIA_DEBUG_LOG("MoveLakeFileWithTemp from %{public}s to %{public}s", DfxUtils::GetSafePath(srcPath).c_str(),
+        DfxUtils::GetSafePath(destPath).c_str());
+    size_t destPos = destPath.find_last_of('/');
+    CHECK_AND_RETURN_RET_LOG(destPos != std::string::npos, E_ERR, "destPath not contain '/'");
+    std::string parentDir = destPath.substr(0, destPos);
+    if (!MediaPureFileUtils::IsFileExists(parentDir) && !MediaPureFileUtils::CreateDirectory(parentDir)) {
+        MEDIA_ERR_LOG("create dir %{private}s error, the file path is %{public}s",
+            DfxUtils::GetSafePath(parentDir).c_str(), DfxUtils::GetSafePath(destPath).c_str());
+    }
+    std::string tempPath = MediaPathUtils::GetTempFilePath(destPath);
+    if (!MediaFileUtils::CopyFileUtil(srcPath, tempPath)) {
+        MEDIA_ERR_LOG("copy to temp path failed, srcPath: %{public}s", DfxUtils::GetSafePath(srcPath).c_str());
+        return E_ERR;
+    }
+    int64_t srcMtime = 0;
+    if (MediaFileUtils::GetDateModified(srcPath, srcMtime)) {
+        MediaFileUtils::UpdateModifyTimeInMsec(tempPath, srcMtime);
+    }
+    if (rename(tempPath.c_str(), destPath.c_str()) != 0) {
+        MEDIA_ERR_LOG("rename failed, tempPath: %{public}s, destPath: %{public}s, errno: %{public}d",
+            DfxUtils::GetSafePath(tempPath).c_str(), DfxUtils::GetSafePath(destPath).c_str(), errno);
+        MediaFileUtils::DeleteFile(tempPath);
+        return E_ERR;
+    }
+    MediaFileUtils::DeleteFile(srcPath);
+    return E_OK;
+}
+
 int32_t LakeFileOperations::MoveLakeFile(const std::string &srcPath, const std::string &destPath)
 {
     MEDIA_INFO_LOG("MoveLakeFile from %{public}s to %{public}s", DfxUtils::GetSafePath(srcPath).c_str(),
@@ -72,7 +103,7 @@ int32_t LakeFileOperations::MoveLakeFile(const std::string &srcPath, const std::
     int64_t originalDataModified = 0;
     bool isDateModifiedValid = MediaFileUtils::GetDateModified(srcPath, originalDataModified);
     size_t destPos = destPath.find_last_of('/');
-    CHECK_AND_RETURN_RET_LOG(destPos != std::string::npos, 0, "destPath not contain '/'");
+    CHECK_AND_RETURN_RET_LOG(destPos != std::string::npos, E_ERR, "destPath not contain '/'");
     std::string parentDir = destPath.substr(0, destPos);
     if (!MediaPureFileUtils::IsFileExists(parentDir) && !MediaPureFileUtils::CreateDirectory(parentDir)) {
         MEDIA_ERR_LOG("create dir %{private}s error, the file path is %{public}s",
@@ -210,9 +241,37 @@ static int32_t UpdateAssetHiddenState(AccurateRefreshBase &refresh, int32_t medi
     values.PutInt(MediaColumn::MEDIA_HIDDEN, static_cast<int32_t>(hiddenInfo.hiddenState));
     values.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME,
         hiddenInfo.hiddenState == HiddenState::HIDDEN ? MediaFileUtils::UTCTimeMilliSeconds() : 0);
+    values.PutLong(PhotoColumn::MEDIA_TIME_PENDING, static_cast<int32_t>(TIME_PENDING_HIDE_PROCESSING));
     int32_t changedRows = refresh.UpdateWithDateTime(values, predicates);
     CHECK_AND_RETURN_RET_LOG(changedRows > 0, E_ERR, "update hidden state error");
     return E_OK;
+}
+
+static void RollbackTimePending(AccurateRefreshBase &refresh, int32_t mediaId)
+{
+    AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_ID, mediaId);
+    ValuesBucket values;
+    values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
+    int32_t changedRows = refresh.UpdateWithDateTime(values, predicates);
+    MEDIA_WARN_LOG("rollback time_pending, id: %{public}d, changedRows: %{public}d", mediaId, changedRows);
+}
+
+static void RollbackHiddenState(AccurateRefreshBase &refresh, int32_t mediaId,
+    const HiddenStateInfo &hiddenInfo)
+{
+    CHECK_AND_RETURN(hiddenInfo.NeedUpdate());
+    AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_ID, mediaId);
+    ValuesBucket values;
+    HiddenState rollbackState =
+        (hiddenInfo.hiddenState == HiddenState::HIDDEN) ? HiddenState::NOT_HIDDEN : HiddenState::HIDDEN;
+    values.PutInt(MediaColumn::MEDIA_HIDDEN, static_cast<int32_t>(rollbackState));
+    values.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME,
+        rollbackState == HiddenState::HIDDEN ? MediaFileUtils::UTCTimeMilliSeconds() : 0);
+    values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
+    int32_t changedRows = refresh.UpdateWithDateTime(values, predicates);
+    MEDIA_WARN_LOG("rollback hidden state, id: %{public}d, changedRows: %{public}d", mediaId, changedRows);
 }
 
 static int32_t UpdateAfterMoveAssetsToLake(AccurateRefreshBase &refresh,
@@ -359,7 +418,8 @@ static void DeleteTempImageAndVideo(shared_ptr<NativeRdb::ResultSet> &resultSet)
 }
 
 static int32_t MoveAssetToLake(AccurateRefreshBase &refresh,
-    shared_ptr<NativeRdb::ResultSet> &resultSet, std::vector<MoveAssetsToLakeUpdateData> &updateDatas)
+    shared_ptr<NativeRdb::ResultSet> &resultSet, std::vector<MoveAssetsToLakeUpdateData> &updateDatas,
+    bool useTempMove)
 {
     int32_t mediaId = GetInt32Val(MediaColumn::MEDIA_ID, resultSet);
     std::string innerLakePath = GetStringVal(PhotoColumn::PHOTO_STORAGE_PATH, resultSet);
@@ -393,7 +453,8 @@ static int32_t MoveAssetToLake(AccurateRefreshBase &refresh,
     updateData.displayName = tmpDisplayName;
     updateData.storagePath = tmpInnerLakePath;
     string livePhotoPath = ConvertToLivePhoto(resultSet, outerLakePath);
-    int32_t ret = LakeFileOperations::MoveLakeFile(livePhotoPath, tmpInnerLakePath);
+    int32_t ret = useTempMove ? MoveLakeFileWithTemp(livePhotoPath, tmpInnerLakePath)
+                              : LakeFileOperations::MoveLakeFile(livePhotoPath, tmpInnerLakePath);
     CHECK_AND_PRINT_LOG(ret == E_OK,
         "move asset %{public}s to %{public}s error, errno: %{public}d.",
         DfxUtils::GetSafePath(livePhotoPath).c_str(),
@@ -560,18 +621,25 @@ int32_t LakeFileOperations::MoveAssetsToLake(AccurateRefreshBase &refresh, const
         return E_OK;
     }
 
-    UpdateTimePendingAsHideInProgress(predicates, hiddenInfo);
     int32_t successCount = 0;
+    int32_t batchRet = UpdateTimePendingAsHideInProgress(predicates, hiddenInfo);
+    CHECK_AND_RETURN_RET_LOG(batchRet == E_OK, successCount, "batch update time_pending failed");
     while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
         int32_t mediaId = GetInt32Val(MediaColumn::MEDIA_ID, resultSet);
         // 1. 先更新hidden状态
         int32_t hiddenRet = UpdateAssetHiddenState(refresh, mediaId, hiddenInfo);
-        CHECK_AND_CONTINUE(hiddenRet == E_OK);
+        if (hiddenRet != E_OK) {
+            RollbackTimePending(refresh, mediaId);
+            continue;
+        }
         // 2. 移动源文件
         std::vector<MoveAssetsToLakeUpdateData> updateDatas;
-        MoveAssetToLake(refresh, resultSet, updateDatas);
+        MoveAssetToLake(refresh, resultSet, updateDatas, hiddenInfo.NeedUpdate());
+        if (updateDatas.empty()) {
+            RollbackHiddenState(refresh, mediaId, hiddenInfo);
+            continue;
+        }
         // 3. 更新file_source_type
-        CHECK_AND_CONTINUE(!updateDatas.empty());
         int32_t ret = UpdateAfterMoveAssetsToLake(refresh, updateDatas, FileSourceType::MEDIA_HO_LAKE);
         successCount += (ret == E_OK ? 1 : 0);
     }
@@ -645,8 +713,9 @@ int32_t LakeFileOperations::MoveAssetsFromLake(AccurateRefreshBase &refresh,
         return E_OK;
     }
 
-    UpdateTimePendingAsHideInProgress(predicates, hiddenInfo);
     int32_t successCount = 0;
+    int32_t batchRet = UpdateTimePendingAsHideInProgress(predicates, hiddenInfo);
+    CHECK_AND_RETURN_RET_LOG(batchRet == E_OK, successCount, "batch update time_pending failed");
     while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
         int32_t mediaId = GetInt32Val(MediaColumn::MEDIA_ID, resultSet);
         std::string innerLakePath = GetStringVal(PhotoColumn::PHOTO_STORAGE_PATH, resultSet);
@@ -655,13 +724,18 @@ int32_t LakeFileOperations::MoveAssetsFromLake(AccurateRefreshBase &refresh,
 
         // 1. 先更新hidden状态
         int32_t hiddenRet = UpdateAssetHiddenState(refresh, mediaId, hiddenInfo);
-        CHECK_AND_CONTINUE(hiddenRet == E_OK);
+        if (hiddenRet != E_OK) {
+            RollbackTimePending(refresh, mediaId);
+            continue;
+        }
         // 2. 移动湖内文件到湖外
-        ret = MoveLakeFile(innerLakePath, outerLakePath);
-        CHECK_AND_PRINT_LOG(ret == E_OK, "move asset %{public}s to %{public}s error, errno: %{public}d",
-            DfxUtils::GetSafePath(innerLakePath).c_str(), DfxUtils::GetSafePath(outerLakePath).c_str(), errno);
+        ret = hiddenInfo.NeedUpdate() ? MoveLakeFileWithTemp(innerLakePath, outerLakePath)
+                                      : LakeFileOperations::MoveLakeFile(innerLakePath, outerLakePath);
+        if (ret != E_OK) {
+            RollbackHiddenState(refresh, mediaId, hiddenInfo);
+            continue;
+        }
         ConvertToMovingPhoto(outerLakePath);
-        CHECK_AND_CONTINUE(ret == E_OK);
         // 3. 更新file_source_type
         int32_t dbRet = UpdateAssetAfterMoveFromLake(refresh, mediaId, FileSourceType::MEDIA);
         successCount += (dbRet == E_OK ? 1 : 0);
@@ -834,10 +908,10 @@ int32_t LakeFileOperations::RenamePhoto(AccurateRefreshBase &refresh, const int3
 int32_t LakeFileOperations::UpdateTimePendingAsHideInProgress(const AbsRdbPredicates &predicates,
     const HiddenStateInfo &hiddenInfo)
 {
-    int64_t startTime = MediaFileUtils::UTCTimeMilliSeconds();
     CHECK_AND_RETURN_RET(hiddenInfo.NeedUpdate(), E_OK);
+    int64_t startTime = MediaFileUtils::UTCTimeMilliSeconds();
     ValuesBucket values;
-    values.PutLong(PhotoColumn::MEDIA_TIME_PENDING, static_cast<int32_t>(TIME_PENDING_HIDE_IN_PROGRESS));
+    values.PutLong(PhotoColumn::MEDIA_TIME_PENDING, static_cast<int32_t>(TIME_PENDING_HIDE_RESERVED));
 
     AssetAccurateRefresh assetRefresh;
     int32_t changedRows = assetRefresh.UpdateWithDateTime(values, predicates);

@@ -317,5 +317,82 @@ HWTEST_F(ConsistencyCheckManagerTest, OnDeviceStatusChanged_StopAll_ChargingLost
     MEDIA_INFO_LOG("End OnDeviceStatusChanged_StopAll_ChargingLost_004");
 }
 
+// Interrupt
+
+/**
+ * @tc.name: Interrupt_SetsFlagAndClearsQueue_001
+ * @tc.desc: Interrupt() sets isInterrupted_ and clears pendingScenes_
+ * @tc.type: FUNC
+ */
+HWTEST_F(ConsistencyCheckManagerTest, Interrupt_SetsFlagAndClearsQueue_001, TestSize.Level1)
+{
+    auto& manager = ConsistencyCheckManager::GetInstance();
+    manager.isInterrupted_.store(false);
+    manager.pendingScenes_.push_back(CheckScene::LAKE);
+    manager.pendingScenes_.push_back(CheckScene::LAKE);
+    EXPECT_FALSE(manager.isInterrupted_.load());
+    EXPECT_EQ(manager.pendingScenes_.size(), 2);
+
+    manager.Interrupt();
+
+    EXPECT_TRUE(manager.isInterrupted_.load());
+    EXPECT_EQ(manager.pendingScenes_.size(), 0);
+}
+
+/**
+ * @tc.name: Interrupt_DoesNotDisableCheck_001
+ * @tc.desc: Interrupt() does not set checkEnabled_ to false
+ * @tc.type: FUNC
+ */
+HWTEST_F(ConsistencyCheckManagerTest, Interrupt_DoesNotDisableCheck_001, TestSize.Level1)
+{
+    auto& manager = ConsistencyCheckManager::GetInstance();
+    manager.checkEnabled_ = true;
+    manager.isInterrupted_.store(false);
+
+    manager.Interrupt();
+
+    EXPECT_TRUE(manager.checkEnabled_);
+}
+
+/**
+ * @tc.name: Interrupt_WithRunningScene_NotifiesScanner_001
+ * @tc.desc: Interrupt() with running scene calls GlobalScanner::InterruptScanner()
+ * @tc.type: FUNC
+ */
+HWTEST_F(ConsistencyCheckManagerTest, Interrupt_WithRunningScene_NotifiesScanner_001, TestSize.Level1)
+{
+    auto& manager = ConsistencyCheckManager::GetInstance();
+    auto& scanner = GlobalScanner::GetInstance();
+    scanner.scannerStatus_ = ScannerStatus::CHECK_SCAN;
+    manager.runningScene_ = CheckScene::LAKE;
+    manager.isInterrupted_.store(false);
+    scanner.isNotInterruptScanner_.store(true);
+
+    manager.Interrupt();
+
+    EXPECT_TRUE(manager.isInterrupted_.load());
+    EXPECT_FALSE(scanner.isNotInterruptScanner_.load());
+}
+
+/**
+ * @tc.name: Interrupt_WithoutRunningScene_NoScannerNotify_001
+ * @tc.desc: Interrupt() without running scene does not call InterruptScanner
+ * @tc.type: FUNC
+ */
+HWTEST_F(ConsistencyCheckManagerTest, Interrupt_WithoutRunningScene_NoScannerNotify_001, TestSize.Level1)
+{
+    auto& manager = ConsistencyCheckManager::GetInstance();
+    auto& scanner = GlobalScanner::GetInstance();
+    manager.runningScene_ = CheckScene::IDLE;
+    manager.isInterrupted_.store(false);
+    scanner.isNotInterruptScanner_.store(true);
+
+    manager.Interrupt();
+
+    EXPECT_TRUE(manager.isInterrupted_.load());
+    EXPECT_TRUE(scanner.isNotInterruptScanner_.load());
+}
+
 } // namespace Media
 } // namespace OHOS

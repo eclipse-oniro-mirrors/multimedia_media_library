@@ -110,6 +110,7 @@
 #ifdef MEDIALIBRARY_FACARD_SUPPORT
 #include "medialibrary_facard_operations.h"
 #endif
+#include "medialibrary_type_const.h"
 #include "vision_db_sqls_more.h"
 #include "uuid.h"
 #include "parameters.h"
@@ -145,6 +146,7 @@
 #include "dfx_anco_manager.h"
 #include "global_scanner.h"
 #include "file_scan_utils.h"
+#include "media_lake_check.h"
 #endif
 #include "media_upgrade.h"
 #include <functional>
@@ -4422,5 +4424,28 @@ void MediaLibraryDataManager::HandleSpecialOpen(Uri &uri)
     DfxManager::GetInstance()->HandleSpecialOpen(bundleName, operation);
 }
 // LCOV_EXCL_STOP
+
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+static void RepairHidePendingTask(AsyncTaskData *data)
+{
+    RepairHidePendingPhotos();
+}
+
+int32_t MediaLibraryDataManager::RepairHidePending()
+{
+    shared_ptr<MediaLibraryAsyncWorker> asyncWorker = MediaLibraryAsyncWorker::GetInstance();
+    CHECK_AND_RETURN_RET_LOG(asyncWorker != nullptr, NativeRdb::E_ERROR, "Can not get asyncWorker");
+
+    AsyncTaskData* taskData = new (std::nothrow) AsyncTaskData();
+    CHECK_AND_RETURN_RET_LOG(taskData != nullptr, NativeRdb::E_ERROR, "Failed to allocate new taskData");
+
+    shared_ptr<MediaLibraryAsyncTask> repairTask = make_shared<MediaLibraryAsyncTask>(RepairHidePendingTask, taskData);
+    CHECK_AND_RETURN_RET_LOG(repairTask, NativeRdb::E_ERROR, "fail to create medialibrary async task");
+    int32_t ret = asyncWorker->AddTask(repairTask, false);
+    CHECK_AND_RETURN_RET_LOG(ret == E_OK, NativeRdb::E_ERROR,
+        "fail to add repair-hide-pending-task to asyncWorker, ret %{public}d", ret);
+    return NativeRdb::E_OK;
+}
+#endif
 }  // namespace Media
 }  // namespace OHOS

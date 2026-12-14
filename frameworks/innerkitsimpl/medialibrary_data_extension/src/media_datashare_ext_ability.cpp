@@ -346,6 +346,9 @@ void MediaDataShareExtAbility::OnStart(const AAFwk::Want &want)
     MediaShareAssetsService::GetInstance().RestartRemoveShareAlbumAndAsset();
     dataManager->RestoreInvalidHDCCloudDataPos();
     PhotoAlbumUploadStatusOperation::JudgeUploadAlbumEnable();
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+    dataManager->RepairHidePending();
+#endif
     // New startup logic should be added BEFORE this line to ensure START_SUCCESS captures the full startup time
     DfxReporter::ReportStartResult(DfxType::START_SUCCESS, 0, startTime);
 }

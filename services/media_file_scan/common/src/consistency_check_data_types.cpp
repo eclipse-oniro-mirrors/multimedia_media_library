@@ -66,6 +66,11 @@ std::string PhotoRecord::ToString() const
     ss << "PhotoRecord["
         << "fileId: " << fileId << ", "
         << "storagePath: " << MediaLogUtils::GarbleFilePath(storagePath) << ", "
+        << "position: " << position << ", "
+        << "fileSourceType: " << fileSourceType << ", "
+        << "hidden: " << hidden << ", "
+        << "timePending: " << timePending << ", "
+        << "size: " << size << ", "
         << "albumRecord: " << albumRecord.ToString() << "]";
     return ss.str();
 }

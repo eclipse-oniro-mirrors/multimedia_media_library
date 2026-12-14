@@ -332,6 +332,7 @@ protected:
     void RestoreAiRetouchData(void);
     void CloneActiveLcdAgingFromOldDevice();
     void CreateCloneFileInfoDb();
+    void PreprocessPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore, bool needAlbumRefresh = false);
 
 protected:
     std::atomic<uint64_t> migrateDatabaseAlbumNumber_{0};

@@ -15,18 +15,34 @@
 #ifndef MEDIA_LAKE_CHECK_H
 #define MEDIA_LAKE_CHECK_H
 
-#include <cstdint>
+#include <memory>
 #include <vector>
 #include <functional>
 
+#include "consistency_check_data_types.h"
 #include "file_const.h"
 
-namespace OHOS::Media {
+#define EXPORT __attribute__ ((visibility ("default")))
+
+namespace OHOS {
+namespace NativeRdb {
+class RdbStore;
+}
+namespace Media {
+
 void CheckAndIfNeedDeleteAssets(int32_t albumId, const std::vector<int32_t>& scannerFileIds, int32_t& deleteNum);
 bool CheckAndIfNeedDeletePhotoAlbum(int32_t& deletePhotoAlbumNum, std::function<bool()> isInterrupted);
 void ClearLakeAlbum();
 
 bool MediaInLakeNeedCheck();
 void MediaInLakeSetCheckFinish();
+
+std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileId, int32_t batchSize,
+    const std::vector<int64_t> &timePendings = {}, std::shared_ptr<NativeRdb::RdbStore> rdbStore = nullptr);
+void ResetLakeHideReservedPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore);
+void RepairHidePendingPhotos();
+EXPORT void RepairLakePhotosForClone(std::shared_ptr<NativeRdb::RdbStore> rawStore, bool needAlbumRefresh);
+std::vector<std::string> BuildUrisFromRecords(const std::vector<ConsistencyCheck::PhotoRecord> &records);
+}
 }
 #endif // MEDIA_LAKE_CHECK_H
