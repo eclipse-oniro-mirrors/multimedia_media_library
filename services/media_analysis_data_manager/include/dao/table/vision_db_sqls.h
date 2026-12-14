@@ -43,6 +43,7 @@
 #include "vision_multi_crop_column.h"
 #include "vision_dedup_selection_column.h"
 #include "vision_profile_column.h"
+#include "vision_photo_behavior_column.h"
 
 namespace OHOS {
 namespace Media {
@@ -286,6 +287,18 @@ const std::string CREATE_TAB_ANALYSIS_POSE = "CREATE TABLE IF NOT EXISTS " + VIS
     "caption_version TEXT, " \
     "caption_vector TEXT, " \
     "analysis_version TEXT)"
+
+#define SQL_CREATE_TAB_ANALYSIS_PHOTO_BEHAVIOR_INFO \
+    "CREATE TABLE IF NOT EXISTS tab_analysis_photo_behavior_info (" \
+    "file_id INTEGER PRIMARY KEY, " \
+    "score INT DEFAULT -1, " \
+    "behavior INT DEFAULT 0, " \
+    "view BLOB DEFAULT NULL, " \
+    "deepview BLOB DEFAULT NULL, " \
+    "behavior_time BIGINT, " \
+    "expired_flag INT DEFAULT 0, " \
+    "need_update_score INT DEFAULT 0, " \
+    "version TEXT DEFAULT '1.0')"
 
 const std::string CREATE_TAB_ANALYSIS_TOTAL = "CREATE TABLE IF NOT EXISTS " + VISION_TOTAL_TABLE + " (" +
     ID + " INTEGER PRIMARY KEY AUTOINCREMENT, " +
