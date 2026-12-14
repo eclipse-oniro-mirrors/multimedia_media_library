@@ -218,6 +218,7 @@ void FetchFileResultAni::GetFetchResult(unique_ptr<FetchFileResultAni> &obj)
 ani_object FetchFileResultAni::FetchFileResultAniConstructor(ani_env *env, ani_class clazz)
 {
     CHECK_COND_RET(env != nullptr, nullptr, "env is nullptr");
+    std::lock_guard<std::mutex> lock(sObjectMutex_);
     unique_ptr<FetchFileResultAni> obj = make_unique<FetchFileResultAni>();
     CHECK_COND_RET(obj != nullptr, nullptr, "obj is nullptr");
     obj->propertyPtr = make_shared<FetchResultProperty>();
@@ -412,6 +413,7 @@ ani_object FetchFileResultAni::GetAllObjects(ani_env *env, [[maybe_unused]] ani_
     MediaLibraryTracer tracer;
     tracer.Start("GetAllObjects");
     CHECK_COND_RET(env != nullptr, nullptr, "env is nullptr");
+    std::lock_guard<std::mutex> lock(sObjectMutex_);
 
     auto aniContext = make_unique<FetchFileResultAniContext>();
     CHECK_COND_RET(aniContext != nullptr, nullptr, "aniContext is nullptr");
@@ -432,6 +434,7 @@ ani_status FetchFileResultAni::Close(ani_env *env, [[maybe_unused]] ani_object f
 {
     ANI_INFO_LOG("fetch result close");
     CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
+    std::lock_guard<std::mutex> lock(sObjectMutex_);
     FetchFileResultAni* fetchFileResultAni = Unwrap(env, fetchFileResultHandle);
     if (fetchFileResultAni != nullptr) {
         delete fetchFileResultAni;
@@ -682,6 +685,7 @@ static ani_object GetPositionObjectComplete(ani_env *env, std::unique_ptr<FetchF
 
 ani_object FetchFileResultAni::GetFirstObject(ani_env *env, [[maybe_unused]] ani_object fetchFileResultHandle)
 {
+    std::lock_guard<std::mutex> lock(sObjectMutex_);
     auto aniContext = make_unique<FetchFileResultAniContext>();
     CHECK_COND_RET(aniContext != nullptr, nullptr, "aniContext is nullptr");
     aniContext->objectInfo = Unwrap(env, fetchFileResultHandle);
@@ -743,6 +747,7 @@ static void GetNextAsset(std::unique_ptr<FetchFileResultAniContext>& aniContext)
 
 ani_object FetchFileResultAni::GetNextObject(ani_env *env, [[maybe_unused]] ani_object fetchFileResultHandle)
 {
+    std::lock_guard<std::mutex> lock(sObjectMutex_);
     auto aniContext = make_unique<FetchFileResultAniContext>();
     CHECK_COND_RET(aniContext != nullptr, nullptr, "aniContext is nullptr");
     aniContext->objectInfo = Unwrap(env, fetchFileResultHandle);
@@ -806,6 +811,7 @@ static void GetObjectAtPosition(std::unique_ptr<FetchFileResultAniContext>& aniC
 
 ani_object FetchFileResultAni::GetPositionObject(ani_env *env, ani_object fetchFileResultHandle, ani_int index)
 {
+    std::lock_guard<std::mutex> lock(sObjectMutex_);
     auto aniContext = make_unique<FetchFileResultAniContext>();
     CHECK_COND_RET(aniContext != nullptr, nullptr, "aniContext is nullptr");
     aniContext->objectInfo = Unwrap(env, fetchFileResultHandle);
@@ -980,6 +986,7 @@ ani_object FetchFileResultAni::GetLastObject(ani_env *env, [[maybe_unused]] ani_
 {
     ani_object returnObj {};
     CHECK_COND_RET(env != nullptr, returnObj, "env is null");
+    std::lock_guard<std::mutex> lock(sObjectMutex_);
     auto aniContext = std::make_unique<FetchFileResultAniContext>();
     CHECK_COND_WITH_RET_MESSAGE(env, aniContext != nullptr, returnObj, "context is nullptr");
     aniContext->objectInfo = Unwrap(env, fetchFileResultHandle);
@@ -1114,6 +1121,7 @@ napi_value FetchFileResultAni::CreateFetchFileResultNapiByType(napi_env jsEnv, F
 ani_ref FetchFileResultAni::TransferToDynamicFetchResult(ani_env *env, [[maybe_unused]] ani_class, ani_object input)
 {
     CHECK_COND_RET(env != nullptr, nullptr, "env is null");
+    std::lock_guard<std::mutex> lock(sObjectMutex_);
     ani_ref undefinedRef {};
     env->GetUndefined(&undefinedRef);
     napi_env jsEnv;
@@ -1421,6 +1429,7 @@ ani_int FetchFileResultAni::GetIndex(ani_env *env, [[maybe_unused]] ani_object f
     ANI_ERR_LOG("GetIndex Start");
     ani_int aniInt{};
     CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is null");
+    std::lock_guard<std::mutex> lock(sObjectMutex_);
     auto aniContext = make_unique<FetchFileResultAniContext>();
     CHECK_COND_RET(aniContext != nullptr, ANI_ERROR, "aniContext is nullptr");
     aniContext->objectInfo = Unwrap(env, fetchFileResultHandle);
@@ -1489,6 +1498,7 @@ ani_boolean FetchFileResultAni::Contains(ani_env *env, [[maybe_unused]] ani_obje
     ANI_ERR_LOG("GetIndex Start");
     ani_boolean aniBool{};
     CHECK_COND_RET(env != nullptr, ANI_FALSE, "env is null");
+    std::lock_guard<std::mutex> lock(sObjectMutex_);
     auto aniContext = make_unique<FetchFileResultAniContext>();
     CHECK_COND_RET(aniContext != nullptr, ANI_FALSE, "aniContext is nullptr");
     aniContext->objectInfo = Unwrap(env, fetchFileResultHandle);

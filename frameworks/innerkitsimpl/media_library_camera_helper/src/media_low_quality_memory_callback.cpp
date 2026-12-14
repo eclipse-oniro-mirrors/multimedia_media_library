@@ -17,6 +17,8 @@
 
 #include "media_low_quality_memory_callback.h"
 
+#include <mutex>
+
 #include "media_change_info.h"
 #include "media_log.h"
 #include "medialibrary_errno.h"
@@ -28,9 +30,11 @@ const std::string USER_CLIENT_CHANGE = "userDefineChange";
 
 static std::shared_ptr<MediaOnNotifyUserDefineObserver> observer_ = nullptr;
 static LowQualityMemoryNumHandler handler_ = nullptr;
+static std::mutex g_callbackMutex;
 
 MediaLowQualityMemoryCallback::~MediaLowQualityMemoryCallback()
 {
+    std::lock_guard<std::mutex> lock(g_callbackMutex);
     observer_ = nullptr;
     handler_ = nullptr;
 }
@@ -40,7 +44,8 @@ int32_t MediaLowQualityMemoryCallback::RegisterPhotoStateCallback(
 {
     CHECK_AND_RETURN_RET_LOG(dataShareHelper != nullptr && func != nullptr, E_ERR,
         "Failed to RegisterPhotoStateCallback, func or dataShareHelper is nullptr.");
- 
+
+    std::lock_guard<std::mutex> lock(g_callbackMutex);
     if (observer_ == nullptr) {
         RegisterLowQualityMemoryNumObserver(dataShareHelper);
     }
@@ -73,6 +78,7 @@ int32_t MediaLowQualityMemoryCallback::UnregisterPhotoStateCallback(
     CHECK_AND_RETURN_RET_LOG(dataShareHelper != nullptr, E_ERR,
         "Failed to UnregisterPhotoStateCallback, dataShareHelper is nullptr.");
 
+    std::lock_guard<std::mutex> lock(g_callbackMutex);
     if (observer_ != nullptr) {
         UnregisterLowQualityMemoryNumObserver(dataShareHelper);
     }
@@ -127,11 +133,16 @@ void LowQualityMemoryNumObserver::OnChange(const UserDefineCallbackWrapper &wrap
         return;
     }
 
-    if (handler_ == nullptr) {
+    LowQualityMemoryNumHandler handler;
+    {
+        std::lock_guard<std::mutex> lock(g_callbackMutex);
+        handler = handler_;
+    }
+    if (handler == nullptr) {
         MEDIA_ERR_LOG("g_handler is nullptr, no need to callback.");
         return;
     }
-    handler_(notifyInfo->count_);
+    handler(notifyInfo->count_);
 }
 } // namespace Media
 } // namespace OHOS

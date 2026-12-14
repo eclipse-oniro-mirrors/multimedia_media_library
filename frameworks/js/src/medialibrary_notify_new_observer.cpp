@@ -597,11 +597,9 @@ ChangeInfoTaskWorker::~ChangeInfoTaskWorker()
 void ChangeInfoTaskWorker::StopWorker()
 {
     std::lock_guard<std::mutex> lock(workerMutex_);
-    if (isThreadRunning_.load()) {
-        isThreadRunning_.store(false);
-        if (workerThread_.joinable()) {
-            workerThread_.join();
-        }
+    isThreadRunning_.store(false);
+    if (workerThread_.joinable()) {
+        workerThread_.join();
     }
 }
 

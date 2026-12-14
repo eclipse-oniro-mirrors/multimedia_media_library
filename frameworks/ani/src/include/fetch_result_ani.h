@@ -17,6 +17,7 @@
 #define FRAMEWORKS_ANI_SRC_INCLUDE_FETCH_RESULT_ANI_H
 
 #include <memory>
+#include <mutex>
 #include <vector>
 #include "ani_error.h"
 #include "fetch_result.h"
@@ -113,6 +114,7 @@ private:
     static inline thread_local FetchResType sFetchResType_ = FetchResType::TYPE_FILE;
     static inline thread_local std::unique_ptr<FetchResult<PhotoAssetCustomRecord>>
         sFetchPhotoAssetCustomRecordResult_ = nullptr;
+    static inline std::mutex sObjectMutex_;
 };
 
 class FetchFileResultAniContext : public AniError {

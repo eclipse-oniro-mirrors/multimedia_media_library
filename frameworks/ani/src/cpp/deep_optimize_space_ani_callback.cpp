@@ -197,8 +197,8 @@ private:
 
     void WatcherLoop()
     {
+        std::unique_lock<std::mutex> lock(mutex_);
         while (watcherState_ != WatcherState::SHUTDOWN) {
-            std::unique_lock<std::mutex> lock(mutex_);
             cv_.wait(lock, [this] {
                 return watcherState_ == WatcherState::SHUTDOWN || !records_.empty();
             });
@@ -284,7 +284,8 @@ ani_status DeepOptimizeSpaceAniCallbackHolder::Create(ani_env *env, ani_fn_objec
     return ANI_OK;
 }
 
-int32_t DeepOptimizeSpaceAniCallbackHolder::PrepareNotifyProgress(const char *source, uint64_t &registryId)
+int32_t DeepOptimizeSpaceAniCallbackHolder::PrepareNotifyProgress(const char *source, uint64_t &registryId,
+    ani_vm *&vm, ani_ref &callbackRef)
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -292,12 +293,14 @@ int32_t DeepOptimizeSpaceAniCallbackHolder::PrepareNotifyProgress(const char *so
             return E_OK;
         }
         registryId = registryId_.load();
-    }
-
-    if (aniVm_ == nullptr || callbackRef_ == nullptr) {
-        ANI_ERR_LOG("Deep optimize space ani callback vm or callbackRef is null, source: %{public}s,"
-            " registryId: %{public}" PRIu64, source, registryId);
-        return MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR;
+        if (aniVm_ == nullptr || callbackRef_ == nullptr) {
+            ANI_ERR_LOG("Deep optimize space ani callback vm or callbackRef is null, source: %{public}s,"
+                " registryId: %{public}" PRIu64, source, registryId);
+            return MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR;
+        }
+        vm = aniVm_;
+        callbackRef = callbackRef_;
+        ++inFlightCallbacks_;
     }
     return E_OK;
 }
@@ -307,11 +310,12 @@ void DeepOptimizeSpaceAniCallbackHolder::Release()
     ani_ref callbackRef = nullptr;
     ani_vm *vm = nullptr;
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_);
         if (released_) {
             return;
         }
         released_ = true;
+        releaseCv_.wait(lock, [this] { return inFlightCallbacks_ == 0; });
         callbackRef = callbackRef_;
         callbackRef_ = nullptr;
         vm = aniVm_;
@@ -342,12 +346,13 @@ void DeepOptimizeSpaceAniCallbackHolder::CleanupRegistry()
     DeepOptimizeSpaceAniCallbackRegistry::Unregister(registryId);
 }
 
-void DeepOptimizeSpaceAniCallbackHolder::CallAniCallback(DeepOptimizeSpaceState state, int32_t progress)
+void DeepOptimizeSpaceAniCallbackHolder::CallAniCallback(ani_vm *vm, ani_ref callbackRef,
+    DeepOptimizeSpaceState state, int32_t progress)
 {
     ani_env *env = nullptr;
     ani_option interopEnabled {"--interop=disable", nullptr};
     ani_options aniArgs {1, &interopEnabled};
-    AniThreadGuard guard(aniVm_, &aniArgs, &env);
+    AniThreadGuard guard(vm, &aniArgs, &env);
     CHECK_IF_EQUAL(guard.IsAttached(), "AttachCurrentThread fail");
 
     ani_class objectClass = nullptr;
@@ -373,7 +378,7 @@ void DeepOptimizeSpaceAniCallbackHolder::CallAniCallback(DeepOptimizeSpaceState 
     CHECK_IF_EQUAL(env->Object_SetPropertyByName_Int(progressObj, DEEP_OPTIMIZE_SPACE_PROGRESS_FIELD.c_str(),
         static_cast<ani_int>(progress)) == ANI_OK, "Failed to set progress property");
 
-    ani_fn_object aniCallback = static_cast<ani_fn_object>(callbackRef_);
+    ani_fn_object aniCallback = static_cast<ani_fn_object>(callbackRef);
     std::vector<ani_ref> args = { static_cast<ani_ref>(progressObj) };
     ani_ref returnVal;
     ani_status status = env->FunctionalObject_Call(aniCallback, 1, args.data(), &returnVal);
@@ -386,14 +391,27 @@ int32_t DeepOptimizeSpaceAniCallbackHolder::NotifyProgress(DeepOptimizeSpaceStat
     const char *source)
 {
     uint64_t registryId = 0;
-    int32_t prepareRet = PrepareNotifyProgress(source, registryId);
+    ani_vm *vm = nullptr;
+    ani_ref callbackRef = nullptr;
+    int32_t prepareRet = PrepareNotifyProgress(source, registryId, vm, callbackRef);
     if (prepareRet != E_OK) {
         Release();
         CleanupRegistry();
         return prepareRet;
     }
+    if (vm == nullptr || callbackRef == nullptr) {
+        return E_OK;
+    }
 
-    CallAniCallback(state, progress);
+    CallAniCallback(vm, callbackRef, state, progress);
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (inFlightCallbacks_ > 0) {
+            --inFlightCallbacks_;
+        }
+    }
+    releaseCv_.notify_all();
 
     if (state != DeepOptimizeSpaceState::RUNNING) {
         Release();

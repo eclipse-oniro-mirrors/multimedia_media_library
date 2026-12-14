@@ -762,9 +762,11 @@ bool MtpPacketTool::GetString(const std::vector<uint8_t> &buffer, size_t &offset
 
 std::string MtpPacketTool::FormatDateTime(time_t sec)
 {
-    struct tm tm;
+    struct tm tm {};
     char buffer[TIME_LENGTH] = {0};
-    localtime_r(&sec, &tm);
+    if (localtime_r(&sec, &tm) == nullptr) {
+        return "";
+    }
     if (sprintf_s(buffer, sizeof(buffer), "%04d%02d%02dT%02d%02d%02d", tm.tm_year + BEGIN_YEAR, tm.tm_mon + 1,
         tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec) == -1) {
         return "";

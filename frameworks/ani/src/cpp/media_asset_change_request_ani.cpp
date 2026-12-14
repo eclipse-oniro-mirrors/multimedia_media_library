@@ -1151,7 +1151,7 @@ static void DeleteAssetsComplete(ani_env *env, std::unique_ptr<MediaAssetChangeR
 {
     CHECK_NULL_PTR_RETURN_VOID(context, "context is nullptr");
     ani_object errorObj {};
-    if (context->error == ERR_DEFAULT) {
+    if (context->error != ERR_DEFAULT) {
         context->HandleError(env, errorObj);
     }
     context.reset();
@@ -1176,16 +1176,30 @@ static bool HasSharedAssetInDeleteUris(const std::vector<std::string>& uris)
 bool PrepareAssetDeletion(ani_env *env, const std::vector<std::string>& uris,
     MediaAssetChangeRequestAniContext& context)
 {
+    int32_t expectedUserId = -1;
+    bool hasExpectedUserId = false;
     for (const auto& uri : uris) {
-        std::string userId = MediaLibraryAniUtils::GetUserIdFromUri(uri);
-        int32_t userIdInt = -1;
-        auto [ptr, ec] = std::from_chars(userId.data(), userId.data() + userId.size(), userIdInt);
-        context.userId_ = (ec == std::errc{} && ptr == userId.data() + userId.size()) ? userIdInt : -1;
-        if (uri.find(PhotoColumn::PHOTO_URI_PREFIX) == string::npos) {
+        if (uri.compare(0, PhotoColumn::PHOTO_URI_PREFIX.size(), PhotoColumn::PHOTO_URI_PREFIX) != 0) {
             ANI_INFO_LOG("uri error");
             return false;
         }
+        std::string userId = MediaLibraryAniUtils::GetUserIdFromUri(uri);
+        int32_t userIdInt = -1;
+        auto [ptr, ec] = std::from_chars(userId.data(), userId.data() + userId.size(), userIdInt);
+        if (ec != std::errc{} || ptr != userId.data() + userId.size()) {
+            userIdInt = -1;
+        }
+        if (!hasExpectedUserId) {
+            expectedUserId = userIdInt;
+            hasExpectedUserId = true;
+        } else if (userIdInt != expectedUserId) {
+            ANI_ERR_LOG("uri userId is inconsistent, expected: %{private}d, actual: %{private}d",
+                expectedUserId, userIdInt);
+            AniError::ThrowError(env, JS_E_URI, "The userId of the uri is inconsistent");
+            return false;
+        }
     }
+    context.userId_ = expectedUserId;
 
     ANI_INFO_LOG("DeleteAssetsExecute size:%{public}zu", uris.size());
     context.predicates.In(PhotoColumn::MEDIA_ID, uris);
@@ -1698,6 +1712,11 @@ static int32_t SendFile(const UniqueFd &srcFd, const UniqueFd &destFd)
                 srcFd.Get(), destFd.Get());
             return sent;
         }
+        if (sent == 0) {
+            ANI_ERR_LOG("sendfile returned 0, source may be truncated (TOCTOU). offset=%{public}" PRId64
+                ", fileSize=%{public}" PRId64, static_cast<int64_t>(offset), static_cast<int64_t>(fileSize));
+            return E_ERR;
+        }
     }
     return E_OK;
 }
@@ -2068,15 +2087,20 @@ static int SavePhotoProxyImage(const UniqueFd &destFd, sptr<PhotoProxy> photoPro
 
     // encode rgba to jpeg
     auto buffer = new (std::nothrow) uint8_t[pixelSize];
+    if (buffer == nullptr) {
+        ANI_ERR_LOG("Failed to alloc buffer for packing pixelMap, pixelSize: %{public}u", pixelSize);
+        return E_ERR;
+    }
     int64_t packedSize = 0L;
     Media::ImagePacker imagePacker;
     Media::PackOption packOption;
     packOption.format = "image/jpeg";
     imagePacker.StartPacking(buffer, pixelSize, packOption);
     imagePacker.AddImage(*pixelMap);
-    imagePacker.FinalizePacking(packedSize);
-    if (buffer == nullptr) {
-        ANI_ERR_LOG("packet pixelMap failed");
+    int32_t packRet = imagePacker.FinalizePacking(packedSize);
+    if (packRet != E_OK || packedSize <= 0 || packedSize > static_cast<int64_t>(pixelSize)) {
+        ANI_ERR_LOG("packet pixelMap failed, ret: %{public}d, packedSize: %{public}" PRId64, packRet, packedSize);
+        delete[] buffer;
         return E_ERR;
     }
     ANI_INFO_LOG("pack pixelMap success, packedSize: %{public}" PRId64, packedSize);
@@ -2148,6 +2172,12 @@ static bool WriteCacheByArrayBuffer(MediaAssetChangeRequestAniContext &context,
         if (written < 0) {
             context.SaveError(written);
             ANI_ERR_LOG("Failed to write data buffer to cache file, return %{public}d", static_cast<int>(written));
+            return false;
+        }
+        if (written == 0) {
+            context.SaveError(E_ERR);
+            ANI_ERR_LOG("write returned 0, cannot make progress, offset=%{public}zu, length=%{public}zu",
+                offset, length);
             return false;
         }
         offset += static_cast<size_t>(written);
@@ -3423,6 +3453,16 @@ static ani_object ParseArgsDeleteLocalAssetsPermanently(
     }
     CHECK_COND(env, MediaAssetChangeRequestAni::InitUserFileClient(env, aniContext), JS_INNER_FAIL);
 
+    ani_int length = 0;
+    CHECK_COND_RET(MediaLibraryAniUtils::IsArray(env, assets) == ANI_TRUE, nullptr, "invalid parameter.");
+    CHECK_COND_RET(env->Object_GetPropertyByName_Int(assets, "length", &length) == ANI_OK, nullptr,
+        "Call method <get>length failed.");
+    if (length > 0 && static_cast<size_t>(length) > BATCH_DELETE_MAX_NUMBER) {
+        AniError::ThrowError(env, isUri ? JS_ERR_PARAMETER_INVALID : OHOS_INVALID_PARAM_CODE,
+            "Exceeded the maximum batch output quantity, cannot be deleted.");
+        return nullptr;
+    }
+
     vector<ani_object> assetArray;
     CHECK_COND_RET(MediaLibraryAniUtils::GetAniValueArray(env, assets, assetArray) == ANI_OK, nullptr,
         "Failed to get uri array from assets");
@@ -3475,7 +3515,7 @@ static void DeleteLocalAssetsPermanentlyComplete(ani_env *env, unique_ptr<MediaA
     ANI_DEBUG_LOG("enter DeleteLocalAssetsPermanentlyCallback.");
     CHECK_NULL_PTR_RETURN_VOID(context, "context is nullptr");
     ani_object errorObj {};
-    if (context->error == ERR_DEFAULT) {
+    if (context->error != ERR_DEFAULT) {
         context->HandleError(env, errorObj);
     }
     context.reset();
@@ -3514,6 +3554,15 @@ static ani_object ParseArgsDeleteAssetsPermanentlyWithUri(
         return nullptr;
     }
     CHECK_COND(env, MediaAssetChangeRequestAni::InitUserFileClient(env, aniContext), JS_E_INNER_FAIL);
+
+    ani_int length = 0;
+    CHECK_COND_RET(MediaLibraryAniUtils::IsArray(env, assetUris) == ANI_TRUE, nullptr, "invalid parameter.");
+    CHECK_COND_RET(env->Object_GetPropertyByName_Int(assetUris, "length", &length) == ANI_OK, nullptr,
+        "Call method <get>length failed.");
+    if (length > 0 && static_cast<size_t>(length) > BATCH_DELETE_MAX_NUMBER) {
+        AniError::ThrowError(env, JS_E_PARAM_INVALID, "size of assetUris is 0 or over 500.");
+        return nullptr;
+    }
 
     vector<ani_object> uriArray;
     CHECK_COND_RET(MediaLibraryAniUtils::GetAniValueArray(env, assetUris, uriArray) == ANI_OK, nullptr,
@@ -3571,7 +3620,7 @@ static void DeleteAssetsPermanentlyWithUriComplete(ani_env *env, unique_ptr<Medi
     ANI_DEBUG_LOG("enter DeleteAssetsPermanentlyWithUriComplete.");
     CHECK_NULL_PTR_RETURN_VOID(context, "context is nullptr");
     ani_object errorObj {};
-    if (context->error == ERR_DEFAULT) {
+    if (context->error != ERR_DEFAULT) {
         context->HandleError(env, errorObj);
     }
     context.reset();

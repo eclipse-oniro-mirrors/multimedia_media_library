@@ -17,6 +17,9 @@
 #define MEDIALIBRARY_TRANSCODE_DATA_AGING_OPERATION
 
 #include <memory>
+#include <atomic>
+#include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -61,6 +64,8 @@ public:
     EXPORT int32_t AgingTmpCompatibleDuplicate(int32_t fileId, const std::string &filePath);
 private:
     std::atomic_bool isAgingDup_ {false};
+    std::mutex agingMutex_;
+    std::thread agingThread_;
     static std::unique_ptr<MediaLibraryTranscodeDataAgingOperation> instance_;
     static std::mutex mutex_;
     void AgingTmpCompatibleDuplicatesThread();

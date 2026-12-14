@@ -894,6 +894,21 @@ int32_t FileAsset::GetOpenStatus(int32_t fd)
     }
 }
 
+int32_t FileAsset::ConsumeOpenStatus(int32_t fd)
+{
+    lock_guard<mutex> lock(openStatusMapMutex_);
+    CHECK_AND_RETURN_RET(openStatusMap_ != nullptr, E_INVALID_VALUES);
+
+    auto it = openStatusMap_->find(fd);
+    if (it == openStatusMap_->end()) {
+        MEDIA_ERR_LOG("can not find this fd: [%{public}d]", fd);
+        return E_INVALID_VALUES;
+    }
+    int32_t openStatus = it->second;
+    openStatusMap_->erase(it);
+    return openStatus;
+}
+
 unordered_map<string, variant<int32_t, int64_t, string, double>> &FileAsset::GetMemberMap()
 {
     return member_;
@@ -903,6 +918,17 @@ variant<int32_t, int64_t, string, double> &FileAsset::GetMemberValue(const strin
 {
     std::shared_lock<std::shared_mutex> sharedlock(memberMapMutex_);
     return member_[name];
+}
+
+bool FileAsset::GetMemberValue(const string &name, variant<int32_t, int64_t, string, double> &value) const
+{
+    std::shared_lock<std::shared_mutex> sharedlock(memberMapMutex_);
+    auto it = member_.find(name);
+    if (it == member_.end()) {
+        return false;
+    }
+    value = it->second;
+    return true;
 }
 
 const string &FileAsset::GetStrMember(const string &name) const

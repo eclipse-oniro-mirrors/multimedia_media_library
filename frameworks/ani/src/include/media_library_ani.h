@@ -160,13 +160,8 @@ public:
 
 class MediaOnNotifyObserver : public DataShare::DataShareObserver {
 public:
-    MediaOnNotifyObserver(const ChangeListenerAni &listObj, std::string uri, ani_ref ref) : listObj_(listObj)
-    {
-        uri_ = uri;
-        ref_ = ref;
-    }
-
-    ~MediaOnNotifyObserver() = default;
+    MediaOnNotifyObserver(const ChangeListenerAni &listObj, std::string uri, ani_ref ref, ani_env *env);
+    ~MediaOnNotifyObserver();
 
     void OnChange(const ChangeInfo &changeInfo) override
     {
@@ -178,6 +173,8 @@ public:
     ChangeListenerAni listObj_;
     std::string uri_;
     ani_ref ref_;
+    ani_env *env_ = nullptr;
+    ani_vm *vm_ = nullptr;
 };
 
 class MediaLibraryAni {

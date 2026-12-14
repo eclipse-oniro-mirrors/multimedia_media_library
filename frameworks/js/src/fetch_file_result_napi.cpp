@@ -43,6 +43,25 @@ thread_local napi_ref FetchFileResultNapi::photoAccessHelperConstructor_ = nullp
 
 const uint32_t MAX_SIZE = 500;
 
+static napi_status QueueFetchResultAsyncWork(napi_env env, napi_value resource,
+    std::unique_ptr<FetchFileResultAsyncContext> &asyncContext,
+    void (*execute)(napi_env, void *), void (*complete)(napi_env, napi_status, void *))
+{
+    napi_status status = napi_create_async_work(env, nullptr, resource, execute, complete,
+        static_cast<void *>(asyncContext.get()), &asyncContext->work);
+    if (status != napi_ok) {
+        return status;
+    }
+    status = napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        napi_delete_async_work(env, asyncContext->work);
+        asyncContext->work = nullptr;
+        return status;
+    }
+    asyncContext.release();
+    return napi_ok;
+}
+
 FetchFileResultNapi::FetchFileResultNapi()
     : env_(nullptr) {}
 
@@ -94,55 +113,107 @@ napi_value FetchFileResultNapi::Init(napi_env env, napi_value exports)
     return nullptr;
 }
 
-void FetchFileResultNapi::GetFetchResult(unique_ptr<FetchFileResultNapi> &obj)
+bool FetchFileResultNapi::SetFileFetchResult(unique_ptr<FetchFileResultNapi> &obj)
 {
+    if (sFetchFileResult_ == nullptr) {
+        NAPI_ERR_LOG("file result is null");
+        return false;
+    }
+    auto fileResult = make_shared<FetchResult<FileAsset>>(move(sFetchFileResult_->GetDataShareResultSet()));
+    obj->propertyPtr->fetchFileResult_ = fileResult;
+    obj->propertyPtr->fetchFileResult_->SetInfo(sFetchFileResult_);
+    obj->propertyPtr->fetchFileResult_->SetUserId(sFetchFileResult_->GetUserId());
+    return true;
+}
+
+bool FetchFileResultNapi::SetAlbumFetchResult(unique_ptr<FetchFileResultNapi> &obj)
+{
+    if (sFetchAlbumResult_ == nullptr) {
+        NAPI_ERR_LOG("album result is null");
+        return false;
+    }
+    auto albumResult = make_shared<FetchResult<AlbumAsset>>(move(sFetchAlbumResult_->GetDataShareResultSet()));
+    obj->propertyPtr->fetchAlbumResult_ = albumResult;
+    obj->propertyPtr->fetchAlbumResult_->SetInfo(sFetchAlbumResult_);
+    obj->propertyPtr->fetchAlbumResult_->SetUserId(sFetchAlbumResult_->GetUserId());
+    return true;
+}
+
+bool FetchFileResultNapi::SetPhotoAlbumFetchResult(unique_ptr<FetchFileResultNapi> &obj)
+{
+    if (sFetchPhotoAlbumResult_ == nullptr) {
+        NAPI_ERR_LOG("photo album result is null");
+        return false;
+    }
+    auto photoAlbumResult =
+        make_shared<FetchResult<PhotoAlbum>>(move(sFetchPhotoAlbumResult_->GetDataShareResultSet()));
+    obj->propertyPtr->fetchPhotoAlbumResult_ = photoAlbumResult;
+    obj->propertyPtr->fetchPhotoAlbumResult_->SetInfo(sFetchPhotoAlbumResult_);
+    obj->propertyPtr->fetchPhotoAlbumResult_->SetUserId(sFetchPhotoAlbumResult_->GetUserId());
+    return true;
+}
+
+bool FetchFileResultNapi::SetSmartAlbumFetchResult(unique_ptr<FetchFileResultNapi> &obj)
+{
+    if (sFetchSmartAlbumResult_ == nullptr) {
+        NAPI_ERR_LOG("smart album result is null");
+        return false;
+    }
+    auto smartResult = make_shared<FetchResult<SmartAlbumAsset>>(
+        move(sFetchSmartAlbumResult_->GetDataShareResultSet()));
+    obj->propertyPtr->fetchSmartAlbumResult_ = smartResult;
+    obj->propertyPtr->fetchSmartAlbumResult_->SetInfo(sFetchSmartAlbumResult_);
+    return true;
+}
+
+bool FetchFileResultNapi::SetCustomRecordFetchResult(unique_ptr<FetchFileResultNapi> &obj)
+{
+    if (sFetchPhotoAssetCustomRecordResult_ == nullptr) {
+        NAPI_ERR_LOG("custom record result is null");
+        return false;
+    }
+    auto recordResult = make_shared<FetchResult<PhotoAssetCustomRecord>>(
+        move(sFetchPhotoAssetCustomRecordResult_->GetDataShareResultSet()));
+    obj->propertyPtr->fetchCustomRecordResult_ = recordResult;
+    obj->propertyPtr->fetchCustomRecordResult_->SetInfo(sFetchPhotoAssetCustomRecordResult_);
+    return true;
+}
+
+bool FetchFileResultNapi::SetAlbumOrderFetchResult(unique_ptr<FetchFileResultNapi> &obj)
+{
+    if (sFetchAlbumOrderResult_ == nullptr) {
+        NAPI_ERR_LOG("album order result is null");
+        return false;
+    }
+    auto albumOrderResult = make_shared<FetchResult<AlbumOrder>>(
+        move(sFetchAlbumOrderResult_->GetDataShareResultSet()));
+    obj->propertyPtr->fetchAlbumOrderResult_ = albumOrderResult;
+    obj->propertyPtr->fetchAlbumOrderResult_->SetInfo(sFetchAlbumOrderResult_);
+    return true;
+}
+
+bool FetchFileResultNapi::GetFetchResult(unique_ptr<FetchFileResultNapi> &obj)
+{
+    if (obj == nullptr || obj->propertyPtr == nullptr) {
+        NAPI_ERR_LOG("fetch result object is null");
+        return false;
+    }
     switch (sFetchResType_) {
-        case FetchResType::TYPE_FILE: {
-            auto fileResult = make_shared<FetchResult<FileAsset>>(move(sFetchFileResult_->GetDataShareResultSet()));
-            obj->propertyPtr->fetchFileResult_ = fileResult;
-            obj->propertyPtr->fetchFileResult_->SetInfo(sFetchFileResult_);
-            obj->propertyPtr->fetchFileResult_->SetUserId(sFetchFileResult_->GetUserId());
-            break;
-        }
-        case FetchResType::TYPE_ALBUM: {
-            auto albumResult = make_shared<FetchResult<AlbumAsset>>(move(sFetchAlbumResult_->GetDataShareResultSet()));
-            obj->propertyPtr->fetchAlbumResult_ = albumResult;
-            obj->propertyPtr->fetchAlbumResult_->SetInfo(sFetchAlbumResult_);
-            obj->propertyPtr->fetchAlbumResult_->SetUserId(sFetchAlbumResult_->GetUserId());
-            break;
-        }
-        case FetchResType::TYPE_PHOTOALBUM: {
-            auto photoAlbumResult =
-                make_shared<FetchResult<PhotoAlbum>>(move(sFetchPhotoAlbumResult_->GetDataShareResultSet()));
-            obj->propertyPtr->fetchPhotoAlbumResult_ = photoAlbumResult;
-            obj->propertyPtr->fetchPhotoAlbumResult_->SetInfo(sFetchPhotoAlbumResult_);
-            obj->propertyPtr->fetchPhotoAlbumResult_->SetUserId(sFetchPhotoAlbumResult_->GetUserId());
-            break;
-        }
-        case FetchResType::TYPE_SMARTALBUM: {
-            auto smartResult =
-                make_shared<FetchResult<SmartAlbumAsset>>(move(sFetchSmartAlbumResult_->GetDataShareResultSet()));
-            obj->propertyPtr->fetchSmartAlbumResult_ = smartResult;
-            obj->propertyPtr->fetchSmartAlbumResult_->SetInfo(sFetchSmartAlbumResult_);
-            break;
-        }
-        case FetchResType::TYPE_CUSTOMRECORD: {
-            auto cRecordResult = make_shared<FetchResult<PhotoAssetCustomRecord>>(
-                move(sFetchPhotoAssetCustomRecordResult_->GetDataShareResultSet()));
-            obj->propertyPtr->fetchCustomRecordResult_ = cRecordResult;
-            obj->propertyPtr->fetchCustomRecordResult_->SetInfo(sFetchPhotoAssetCustomRecordResult_);
-            break;
-        }
-        case FetchResType::TYPE_ALBUMORDER: {
-            auto albumOrderResult = make_shared<FetchResult<AlbumOrder>>(
-                move(sFetchAlbumOrderResult_->GetDataShareResultSet()));
-            obj->propertyPtr->fetchAlbumOrderResult_ = albumOrderResult;
-            obj->propertyPtr->fetchAlbumOrderResult_->SetInfo(sFetchAlbumOrderResult_);
-            break;
-        }
+        case FetchResType::TYPE_FILE:
+            return SetFileFetchResult(obj);
+        case FetchResType::TYPE_ALBUM:
+            return SetAlbumFetchResult(obj);
+        case FetchResType::TYPE_PHOTOALBUM:
+            return SetPhotoAlbumFetchResult(obj);
+        case FetchResType::TYPE_SMARTALBUM:
+            return SetSmartAlbumFetchResult(obj);
+        case FetchResType::TYPE_CUSTOMRECORD:
+            return SetCustomRecordFetchResult(obj);
+        case FetchResType::TYPE_ALBUMORDER:
+            return SetAlbumOrderFetchResult(obj);
         default:
             NAPI_ERR_LOG("unsupported FetchResType");
-            break;
+            return false;
     }
 }
 
@@ -171,7 +242,9 @@ napi_value FetchFileResultNapi::FetchFileResultNapiConstructor(napi_env env, nap
     }
     obj->env_ = env;
     obj->propertyPtr = make_shared<FetchResultProperty>();
-    GetFetchResult(obj);
+    if (!GetFetchResult(obj)) {
+        return result;
+    }
     obj->propertyPtr->fetchResType_ = sFetchResType_;
     status = napi_wrap(env, thisVar, reinterpret_cast<void *>(obj.get()),
                        FetchFileResultNapi::FetchFileResultNapiDestructor, nullptr, nullptr);
@@ -734,8 +807,11 @@ napi_value FetchFileResultNapi::JSGetFirstObject(napi_env env, napi_callback_inf
         if (status != napi_ok) {
             napi_get_undefined(env, &result);
         } else {
-            napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated);
-            asyncContext.release();
+            if (napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated) == napi_ok) {
+                asyncContext.release();
+            } else {
+                napi_delete_async_work(env, asyncContext->work);
+            }
         }
     } else {
         NAPI_ERR_LOG("JSGetFirstObject obj == nullptr, status: %{public}d", status);
@@ -785,13 +861,14 @@ napi_value FetchFileResultNapi::JSGetNextObject(napi_env env, napi_callback_info
             static_cast<void *>(asyncContext.get()), &asyncContext->work);
         if (status != napi_ok) {
             napi_get_undefined(env, &result);
-            asyncContext.release();
         } else {
-            napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated);
-            asyncContext.release();
+            if (napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated) == napi_ok) {
+                asyncContext.release();
+            } else {
+                napi_delete_async_work(env, asyncContext->work);
+            }
         }
     } else {
-        asyncContext.release();
         NAPI_ERR_LOG("JSGetNextObject obj == nullptr, status: %{public}d", status);
         NAPI_ASSERT(env, false, "JSGetNextObject obj == nullptr");
     }
@@ -840,8 +917,11 @@ napi_value FetchFileResultNapi::JSGetLastObject(napi_env env, napi_callback_info
         if (status != napi_ok) {
             napi_get_undefined(env, &result);
         } else {
-            napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated);
-            asyncContext.release();
+            if (napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated) == napi_ok) {
+                asyncContext.release();
+            } else {
+                napi_delete_async_work(env, asyncContext->work);
+            }
         }
     } else {
         NAPI_ERR_LOG("JSGetLastObject obj == nullptr, status: %{public}d", status);
@@ -890,19 +970,15 @@ napi_value FetchFileResultNapi::JSGetPositionObject(napi_env env, napi_callback_
         asyncContext->objectPtr = asyncContext->objectInfo->propertyPtr;
         CHECK_NULL_PTR_RETURN_UNDEFINED(env, asyncContext->objectPtr, result, "propertyPtr is nullptr");
 
-        status = napi_create_async_work(
-            env, nullptr, resource, [](napi_env env, void *data) {
+        status = QueueFetchResultAsyncWork(env, resource, asyncContext,
+            [](napi_env env, void *data) {
                 auto context = static_cast<FetchFileResultAsyncContext*>(data);
                 SetTranscodeInfo(context);
                 context->GetObjectAtPosition();
             },
-            reinterpret_cast<napi_async_complete_callback>(GetPositionObjectCompleteCallback),
-            static_cast<void *>(asyncContext.get()), &asyncContext->work);
+            reinterpret_cast<napi_async_complete_callback>(GetPositionObjectCompleteCallback));
         if (status != napi_ok) {
             napi_get_undefined(env, &result);
-        } else {
-            napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated);
-            asyncContext.release();
         }
     } else {
         NAPI_ASSERT(env, false, "JSGetPositionObject obj == nullptr");
@@ -913,31 +989,49 @@ napi_value FetchFileResultNapi::JSGetPositionObject(napi_env env, napi_callback_
 
 static napi_value GetAsset(napi_env env, vector<std::unique_ptr<FileAsset>> &array, int index)
 {
+    if (index < 0 || static_cast<size_t>(index) >= array.size()) {
+        return nullptr;
+    }
     return FileAssetNapi::CreateFileAsset(env, array[index]);
 }
 
 static napi_value GetAsset(napi_env env, vector<std::unique_ptr<AlbumAsset>> &array, int index)
 {
+    if (index < 0 || static_cast<size_t>(index) >= array.size()) {
+        return nullptr;
+    }
     return AlbumNapi::CreateAlbumNapi(env, array[index]);
 }
 
 static napi_value GetAsset(napi_env env, vector<std::unique_ptr<PhotoAlbum>> &array, int index)
 {
+    if (index < 0 || static_cast<size_t>(index) >= array.size()) {
+        return nullptr;
+    }
     return PhotoAlbumNapi::CreatePhotoAlbumNapi(env, array[index]);
 }
 
 static napi_value GetAsset(napi_env env, vector<std::unique_ptr<SmartAlbumAsset>> &array, int index)
 {
+    if (index < 0 || static_cast<size_t>(index) >= array.size()) {
+        return nullptr;
+    }
     return SmartAlbumNapi::CreateSmartAlbumNapi(env, array[index]);
 }
 
 static napi_value GetAsset(napi_env env, vector<std::unique_ptr<AlbumOrder>> &array, int index)
 {
+    if (index < 0 || static_cast<size_t>(index) >= array.size()) {
+        return nullptr;
+    }
     return AlbumOrderNapi::CreateAlbumOrderNapi(env, array[index]);
 }
 
 static napi_value GetAsset(napi_env env, vector<std::unique_ptr<PhotoAssetCustomRecord>> &array, int index)
 {
+    if (index < 0 || static_cast<size_t>(index) >= array.size()) {
+        return nullptr;
+    }
     return PhotoAssetCustomRecordNapi::CreateCustomRecordNapi(env, array[index]);
 }
 
@@ -1100,8 +1194,11 @@ napi_value FetchFileResultNapi::JSGetAllObject(napi_env env, napi_callback_info 
         if (status != napi_ok) {
             napi_get_undefined(env, &result);
         } else {
-            napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated);
-            asyncContext.release();
+            if (napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated) == napi_ok) {
+                asyncContext.release();
+            } else {
+                napi_delete_async_work(env, asyncContext->work);
+            }
         }
     } else {
         NAPI_ERR_LOG("JSGetAllObject obj == nullptr, status: %{public}d", status);
@@ -1180,8 +1277,11 @@ napi_value FetchFileResultNapi::JSGetRangeObjects(napi_env env, napi_callback_in
         if (status != napi_ok) {
             napi_get_undefined(env, &result);
         } else {
-            napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated);
-            asyncContext.release();
+            if (napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated) == napi_ok) {
+                asyncContext.release();
+            } else {
+                napi_delete_async_work(env, asyncContext->work);
+            }
         }
     } else {
         NAPI_ERR_LOG("JSGetRangeObjects obj == nullptr, status: %{public}d", status);
@@ -1351,6 +1451,18 @@ static napi_status ProcessIndexSet(napi_env env, void* data, const napi_value ar
         NapiError::ThrowError(env, JS_E_PARAM_INVALID, "indexSet is null or undefined");
         return napi_invalid_arg;
     }
+    bool isArray = false;
+    CHECK_COND_RET(napi_is_array(env, arg, &isArray) == napi_ok, napi_invalid_arg, "Failed to check array type");
+    if (!isArray) {
+        return napi_invalid_arg;
+    }
+    uint32_t length = 0;
+    CHECK_COND_RET(napi_get_array_length(env, arg, &length) == napi_ok, napi_invalid_arg,
+        "Failed to get array length");
+    if (length == 0 || length > MAX_SIZE) {
+        NapiError::ThrowError(env, JS_E_PARAM_INVALID, "indexSet size is invalid");
+        return napi_invalid_arg;
+    }
     napi_status status = MediaLibraryNapiUtils::GetInt32Array(env, arg, context->indexSet);
     if (status != napi_ok) {
         NapiError::ThrowError(env, JS_E_PARAM_INVALID, "indexSet is not int.");
@@ -1359,11 +1471,6 @@ static napi_status ProcessIndexSet(napi_env env, void* data, const napi_value ar
     if (context->indexSet.empty()) {
         NAPI_ERR_LOG("JSGetObjectsByIndexSet indexSet is empty!");
         NapiError::ThrowError(env, JS_E_PARAM_INVALID, "indexSet is empty");
-        return napi_invalid_arg;
-    }
-    if (context->indexSet.size() > MAX_SIZE) {
-        NAPI_ERR_LOG("JSGetObjectsByIndexSet indexSet.size exceeds MAX_SIZE");
-        NapiError::ThrowError(env, JS_E_PARAM_INVALID, "indexSet.size exceeds MAX_SIZE");
         return napi_invalid_arg;
     }
     std::set<int32_t> tempIndexSet(context->indexSet.begin(), context->indexSet.end());
@@ -1410,19 +1517,15 @@ napi_value FetchFileResultNapi::JSContains(napi_env env, napi_callback_info info
         asyncContext->objectPtr = asyncContext->objectInfo->propertyPtr;
         CHECK_NULL_PTR_RETURN_UNDEFINED(env, asyncContext->objectPtr, result, "propertyPtr is nullptr");
 
-        status = napi_create_async_work(
-            env, nullptr, resource, [](napi_env env, void *data) {
+        status = QueueFetchResultAsyncWork(env, resource, asyncContext,
+            [](napi_env env, void *data) {
                 auto context = static_cast<FetchFileResultAsyncContext*>(data);
                 SetTranscodeInfo(context);
                 context->fetchResultIndexId = context->GetObjectIndexById();
             },
-            reinterpret_cast<napi_async_complete_callback>(GetContainsCompleteCallback),
-            static_cast<void *>(asyncContext.get()), &asyncContext->work);
+            reinterpret_cast<napi_async_complete_callback>(GetContainsCompleteCallback));
         if (status != napi_ok) {
             napi_get_undefined(env, &result);
-        } else {
-            napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated);
-            asyncContext.release();
         }
     } else {
         NAPI_ERR_LOG("JSContains obj == nullptr, status: %{public}d", status);
@@ -1471,8 +1574,11 @@ napi_value FetchFileResultNapi::JSGetObjectsByIndexSet(napi_env env, napi_callba
         if (status != napi_ok) {
             napi_get_undefined(env, &result);
         } else {
-            napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated);
-            asyncContext.release();
+            if (napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated) == napi_ok) {
+                asyncContext.release();
+            } else {
+                napi_delete_async_work(env, asyncContext->work);
+            }
         }
     } else {
         NAPI_ERR_LOG("JSGetObjectsByIndexSet obj == nullptr, status: %{public}d", status);
@@ -1513,18 +1619,14 @@ napi_value FetchFileResultNapi::JSGetIndex(napi_env env, napi_callback_info info
         asyncContext->objectPtr = asyncContext->objectInfo->propertyPtr;
         CHECK_NULL_PTR_RETURN_UNDEFINED(env, asyncContext->objectPtr, result, "propertyPtr is nullptr");
 
-        status = napi_create_async_work(
-            env, nullptr, resource, [](napi_env env, void *data) {
+        status = QueueFetchResultAsyncWork(env, resource, asyncContext,
+            [](napi_env env, void *data) {
                 auto context = static_cast<FetchFileResultAsyncContext*>(data);
                 context->fetchResultIndexId = context->GetObjectIndexById();
             },
-            reinterpret_cast<napi_async_complete_callback>(GetIndexCompleteCallback),
-            static_cast<void *>(asyncContext.get()), &asyncContext->work);
+            reinterpret_cast<napi_async_complete_callback>(GetIndexCompleteCallback));
         if (status != napi_ok) {
             napi_get_undefined(env, &result);
-        } else {
-            napi_queue_async_work_with_qos(env, asyncContext->work, napi_qos_user_initiated);
-            asyncContext.release();
         }
     } else {
         NAPI_ERR_LOG("JSGetIndex obj == nullptr, status: %{public}d", status);

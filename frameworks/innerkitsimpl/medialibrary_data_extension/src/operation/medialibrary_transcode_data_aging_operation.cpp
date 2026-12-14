@@ -111,15 +111,14 @@ MediaLibraryTranscodeDataAgingOperation::MediaLibraryTranscodeDataAgingOperation
 
 MediaLibraryTranscodeDataAgingOperation::~MediaLibraryTranscodeDataAgingOperation(void)
 {
+    InterruptAgingTmpCompatibleDuplicates();
 }
 
 MediaLibraryTranscodeDataAgingOperation* MediaLibraryTranscodeDataAgingOperation::GetInstance()
 {
+    lock_guard<mutex> lock(mutex_);
     if (instance_ == nullptr) {
-        lock_guard<mutex> lock(mutex_);
-        if (instance_ == nullptr) {
-            instance_ = make_unique<MediaLibraryTranscodeDataAgingOperation>();
-        }
+        instance_ = make_unique<MediaLibraryTranscodeDataAgingOperation>();
     }
     return instance_.get();
 }
@@ -521,15 +520,25 @@ void MediaLibraryTranscodeDataAgingOperation::AgingTmpCompatibleDuplicatesThread
 void MediaLibraryTranscodeDataAgingOperation::AgingTmpCompatibleDuplicates()
 {
     MEDIA_INFO_LOG("[HeifDup] Start to delete transcode photos in background thread.");
+    std::lock_guard<std::mutex> lock(agingMutex_);
     CHECK_AND_RETURN_INFO_LOG(!isAgingDup_.load(), "[HeifDup] AgingTmpCompatibleDuplicatesThread is running.");
+    if (agingThread_.joinable()) {
+        agingThread_.join();
+    }
     isAgingDup_.store(true);
-    std::thread([&] { AgingTmpCompatibleDuplicatesThread(); }).detach();
+    agingThread_ = std::thread([this] {
+        AgingTmpCompatibleDuplicatesThread();
+        isAgingDup_.store(false);
+    });
 }
 
 void MediaLibraryTranscodeDataAgingOperation::InterruptAgingTmpCompatibleDuplicates()
 {
-    CHECK_AND_RETURN_INFO_LOG(isAgingDup_.load(), "[HeifDup] AgingTmpCompatibleDuplicatesThread is not running.");
+    std::lock_guard<std::mutex> lock(agingMutex_);
     isAgingDup_.store(false);
+    if (agingThread_.joinable() && agingThread_.get_id() != std::this_thread::get_id()) {
+        agingThread_.join();
+    }
     MEDIA_INFO_LOG("[HeifDup] Interrupt delete transcode photos is called.");
 }
 

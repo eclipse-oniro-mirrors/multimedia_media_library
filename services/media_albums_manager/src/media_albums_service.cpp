@@ -80,14 +80,41 @@ using namespace std;
 using namespace OHOS::RdbDataShareAdapter;
 
 namespace OHOS::Media {
+static bool QueryAnalysisAlbumTypeById(const std::string &albumId, int32_t &albumType, int32_t &albumSubType)
+{
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, false, "rdbStore is nullptr");
+
+    NativeRdb::RdbPredicates predicates(ANALYSIS_ALBUM_TABLE);
+    predicates.EqualTo(PhotoAlbumColumns::ALBUM_ID, albumId);
+    vector<string> columns = { PhotoAlbumColumns::ALBUM_TYPE, PhotoAlbumColumns::ALBUM_SUBTYPE };
+    auto resultSet = rdbStore->Query(predicates, columns);
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, false, "query resultSet is nullptr");
+    if (resultSet->GoToFirstRow() != NativeRdb::E_OK) {
+        MEDIA_ERR_LOG("Analysis album id %{public}s is not exist", albumId.c_str());
+        resultSet->Close();
+        return false;
+    }
+    albumType = get<int32_t>(ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ALBUM_TYPE,
+        resultSet, TYPE_INT32));
+    albumSubType = get<int32_t>(ResultSetUtils::GetValFromColumn(PhotoAlbumColumns::ALBUM_SUBTYPE,
+        resultSet, TYPE_INT32));
+    resultSet->Close();
+    return true;
+}
+
 static std::shared_ptr<PhotoAlbum> BuildAnalysisAlbumTarget(const ChangeRequestOperateAlbumAttributeDto &dto)
 {
     CHECK_AND_RETURN_RET_LOG(!dto.albumId.empty() && MediaLibraryDataManagerUtils::IsNumber(dto.albumId), nullptr,
         "invalid albumId: %{public}s", dto.albumId.c_str());
+    int32_t albumType = 0;
+    int32_t albumSubType = 0;
+    CHECK_AND_RETURN_RET_LOG(QueryAnalysisAlbumTypeById(dto.albumId, albumType, albumSubType), nullptr,
+        "analysis album not exist, albumId: %{public}s", dto.albumId.c_str());
     auto photoAlbum = std::make_shared<PhotoAlbum>();
     photoAlbum->SetAlbumId(std::atoi(dto.albumId.c_str()));
-    photoAlbum->SetPhotoAlbumType(static_cast<PhotoAlbumType>(dto.albumType));
-    photoAlbum->SetPhotoAlbumSubType(static_cast<PhotoAlbumSubType>(dto.albumSubType));
+    photoAlbum->SetPhotoAlbumType(static_cast<PhotoAlbumType>(albumType));
+    photoAlbum->SetPhotoAlbumSubType(static_cast<PhotoAlbumSubType>(albumSubType));
     return photoAlbum;
 }
 

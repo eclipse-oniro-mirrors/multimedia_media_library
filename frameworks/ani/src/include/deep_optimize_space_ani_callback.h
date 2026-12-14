@@ -17,6 +17,7 @@
 #define FRAMEWORKS_ANI_SRC_INCLUDE_DEEP_OPTIMIZE_SPACE_ANI_CALLBACK_H
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -42,12 +43,14 @@ public:
     void SetRegistryId(uint64_t registryId);
 
 private:
-    int32_t PrepareNotifyProgress(const char *source, uint64_t &registryId);
+    int32_t PrepareNotifyProgress(const char *source, uint64_t &registryId, ani_vm *&vm, ani_ref &callbackRef);
     void CleanupRegistry();
-    void CallAniCallback(DeepOptimizeSpaceState state, int32_t progress);
+    void CallAniCallback(ani_vm *vm, ani_ref callbackRef, DeepOptimizeSpaceState state, int32_t progress);
 
     std::mutex mutex_;
+    std::condition_variable releaseCv_;
     bool released_ = false;
+    uint32_t inFlightCallbacks_ = 0;
     std::atomic<uint64_t> registryId_ {0};
     ani_vm *aniVm_ = nullptr;
     ani_ref callbackRef_ = nullptr;

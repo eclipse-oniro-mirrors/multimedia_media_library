@@ -190,9 +190,12 @@ public:
     EXPORT void SetOpenStatus(int32_t fd, int32_t openStatus);
     EXPORT void RemoveOpenStatus(int32_t fd);
     EXPORT int32_t GetOpenStatus(int32_t fd);
+    EXPORT int32_t ConsumeOpenStatus(int32_t fd);
 
     EXPORT std::unordered_map<std::string, std::variant<int32_t, int64_t, std::string, double>> &GetMemberMap();
     EXPORT std::variant<int32_t, int64_t, std::string, double> &GetMemberValue(const std::string &name);
+    EXPORT bool GetMemberValue(const std::string &name,
+                               std::variant<int32_t, int64_t, std::string, double> &value) const;
 
     EXPORT std::string GetAssetJson();
     EXPORT void SetResultTypeMap(const std::string &colName, ResultSetDataType type);
