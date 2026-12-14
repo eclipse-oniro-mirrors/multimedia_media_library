@@ -238,6 +238,15 @@ static void ResetPriorityForThumbnailWorker(int32_t tid, ThumbnailTaskType taskT
     }
 }
 
+// 任务执行完成后， 源 PixelMap/Picture 已不再被任何步骤使用（PostProcess 只读写rdbUpdateCache, 不依赖 source)。及时释放，
+// 避免解码出的gralloc缓冲（dmbuf + gralloc_shared_attr ashmem)一直持有到任务对象析构，降低缩略图/ASTC批量生成时的峰值内存与
+// fd占用。
+static void ReleaseTaskResource(const std::shared_ptr<ThumbnailGenerateTask> &task)
+{
+    if (task != nullptr && task->data_ != nullptr) {
+        task->data_->thumbnailData_.source.clearAllResources();
+    }
+}
 void ThumbnailGenerateWorker::StartWorker(std::shared_ptr<ThumbnailGenerateThreadStatus> threadStatus)
 {
     std::string name("ThumbnailGenerateWorker");
@@ -256,6 +265,7 @@ void ThumbnailGenerateWorker::StartWorker(std::shared_ptr<ThumbnailGenerateThrea
             MEDIA_DEBUG_LOG("curent thread is %{public}d, with priority %{public}d", tid, priority);
             SetPriorityForThumbnailWorker(tid, taskType_);
             task->executor_(task->data_);
+            ReleaseTaskResource(task);
             ++(threadStatus->taskNum_);
             ResetPriorityForThumbnailWorker(tid, taskType_, priority);
             continue;
@@ -264,6 +274,7 @@ void ThumbnailGenerateWorker::StartWorker(std::shared_ptr<ThumbnailGenerateThrea
         if (!midPriorityTaskQueue_.Empty() && midPriorityTaskQueue_.Pop(task) && task != nullptr) {
             CpuUtils::SetSelfThreadAffinity(threadStatus->cpuAffinityType);
             task->executor_(task->data_);
+            ReleaseTaskResource(task);
             ++(threadStatus->taskNum_);
             continue;
         }
@@ -271,6 +282,7 @@ void ThumbnailGenerateWorker::StartWorker(std::shared_ptr<ThumbnailGenerateThrea
         if (!lowPriorityTaskQueue_.Empty() && lowPriorityTaskQueue_.Pop(task) && task != nullptr) {
             CpuUtils::SetSelfThreadAffinity(threadStatus->cpuAffinityTypeLowPriority);
             task->executor_(task->data_);
+            ReleaseTaskResource(task);
             ++(threadStatus->taskNum_);
         }
     }
