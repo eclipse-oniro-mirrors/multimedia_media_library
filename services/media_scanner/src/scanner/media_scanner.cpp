@@ -349,8 +349,8 @@ void MediaScannerObj::FillAssetInfoWatch()
         taskData->assetInfo.truncated_path = truncatedPath;
         taskData->assetInfo.original_path = data_->GetFilePath();
         taskData->assetInfo.type = data_->GetFileMediaType();
-        taskData->assetInfo.uri =  MediaFileUtils::GetFileAssetUri(data_->GetFilePath(), data_->GetFileName(),
-            data_->GetFileId());
+        taskData->assetInfo.uri =  MediaFileUtils::GetFileAssetUri(data_->GetFilePath(),
+            MediaFileUtils::GetFileName(data_->GetFilePath()), data_->GetFileId());
         taskData->assetInfo.added_time = data_->GetFileDateAdded();
 
         auto asyncWorker = MediaLibraryAsyncWorker::GetInstance();
