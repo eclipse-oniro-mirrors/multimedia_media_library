@@ -597,13 +597,16 @@ int32_t YuvPipeline::ProcessMultistagesPhotoInternal(const std::shared_ptr<FileA
 
     // 2.落盘
     std::string path = assetInfo.GetPath();
-    // 2.1 图片编辑过了只替换低质量裸图
+    // 2.1 图片编辑过或动态照片切换过效果模式, 只替换低质量裸图, 避免覆盖效果模式产物
     bool isEdited = fileAsset->GetPhotoEditTime() > 0;
-    if (isEdited) {
+    bool isEffectModeSwitched = fileAsset->GetMovingPhotoEffectMode() != 0;
+    if (isEdited || isEffectModeSwitched) {
         std::string editDataSourcePath;
         CameraPathUtils::GetCameraPath(CameraPathType::EDIT_DATA_SOURCE_PATH, path, editDataSourcePath);
-        MEDIA_INFO_LOG("Photo is edited, save source only, photoId: %{public}s, path: %{public}s.",
-            assetInfo.GetPhotoId().c_str(), MediaPathUtils::DesensitizePath(editDataSourcePath).c_str());
+        MEDIA_INFO_LOG("Photo is edited or effect mode switched, save source only, photoId: %{public}s, "
+            "isEdited: %{public}d, isEffectModeSwitched: %{public}d, path: %{public}s.",
+            assetInfo.GetPhotoId().c_str(), isEdited, isEffectModeSwitched,
+            MediaPathUtils::DesensitizePath(editDataSourcePath).c_str());
         return FileUtils::SavePicture(editDataSourcePath, picture, assetInfo.GetMimeType(), true);
     }
     std::string editDataCameraPath;
@@ -746,8 +749,12 @@ int32_t YuvPipeline::ProcessEnhancementPhotoInternal(const std::shared_ptr<FileA
     auto picture = yuvEnhance_.picture;
     CHECK_AND_RETURN_RET_LOG(picture != nullptr, E_ERR, "picture is nullptr.");
 
-    // 已编辑：不论手动还是自动，都只替换原图，没有复合图规格
-    if (fileAsset->GetPhotoEditTime() > 0) {
+    // 已编辑或动态照片切换过效果模式：不论手动还是自动，都只替换原图，没有复合图规格
+    bool isEdited = fileAsset->GetPhotoEditTime() > 0;
+    bool isEffectModeSwitched = fileAsset->GetMovingPhotoEffectMode() != 0;
+    if (isEdited || isEffectModeSwitched) {
+        MEDIA_INFO_LOG("Enhancement save source only, isEdited: %{public}d, isEffectModeSwitched: %{public}d.",
+            isEdited, isEffectModeSwitched);
         return ProcessEnhancementForEdit(assetInfo.GetPath(), assetInfo, picture);
     }
 

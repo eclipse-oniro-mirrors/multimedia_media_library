@@ -186,9 +186,11 @@ int32_t LocalEnhancementPipeline::OnProcessImageEnhancementDone(const OnProcessI
     ProcessEnhancementPhoto(fileAsset);
 
     // 4.更新端侧增强信息
+    // 效果模式切换与编辑对齐: 只替换 source, 不产生复合效果图
+    bool isEditedOrEffectModeSwitched =
+        fileAsset->GetPhotoEditTime() > 0 || fileAsset->GetMovingPhotoEffectMode() != 0;
     MultiStagesCaptureDao::UpdateLocalEnhancementInfo(fileId, static_cast<int32_t>(LocalEnhancementStatus::SUCCESS),
-        (assetInfo_.GetLocalEnhancementType() == LocalEnhancementType::MANUAL),
-        (fileAsset->GetPhotoEditTime() > 0));
+        (assetInfo_.GetLocalEnhancementType() == LocalEnhancementType::MANUAL), isEditedOrEffectModeSwitched);
 
     // 5.同步扫描, 生成缩略图
     AsyncScanFileForCamera(ScanQuality::DEFAULT);
@@ -240,4 +242,4 @@ void LocalEnhancementPipeline::ProcessEnhancementPhoto(const std::shared_ptr<Fil
 }
 
 } // namespace Media
-} // namespace OHOS
+} // namespace OHOS

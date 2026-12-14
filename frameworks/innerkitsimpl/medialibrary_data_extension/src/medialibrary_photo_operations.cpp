@@ -6519,7 +6519,8 @@ int32_t MediaLibraryPhotoOperations::ProcessMultistagesPhoto(const std::shared_p
     string editDataSourcePath = MediaEditUtils::GetEditDataSourcePath(path);
     string editDataCameraPath = MediaEditUtils::GetEditDataCameraPath(path);
 
-    bool isEdited = fileAsset->GetPhotoEditTime() > 0;
+    // 图片编辑过或动态照片切换过效果模式, 只替换低质量裸图, 避免覆盖效果模式产物
+    bool isEdited = fileAsset->GetPhotoEditTime() > 0 || fileAsset->GetMovingPhotoEffectMode() != 0;
     if (isEdited) {
         // 图片编辑过了只替换低质量裸图
         return FileUtils::SaveImage(editDataSourcePath, (void*)addr, bytes);
@@ -6564,7 +6565,8 @@ int32_t MediaLibraryPhotoOperations::ProcessMultistagesPhotoForPicture(const std
     std::string editDataSourcePath = MediaEditUtils::GetEditDataSourcePath(path);
     std::string editDataCameraPath = MediaEditUtils::GetEditDataCameraPath(path);
 
-    bool isEdited = fileAsset->GetPhotoEditTime() > 0;
+    // 图片编辑过或动态照片切换过效果模式, 只替换低质量裸图, 避免覆盖效果模式产物
+    bool isEdited = fileAsset->GetPhotoEditTime() > 0 || fileAsset->GetMovingPhotoEffectMode() != 0;
     if (isEdited) {
         // 图片编辑过了只替换低质量裸图
         resultPicture = nullptr;
