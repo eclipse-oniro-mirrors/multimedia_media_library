@@ -2728,7 +2728,7 @@ shared_ptr<NativeRdb::ResultSet> MediaLibraryDataManager::QuerySet(MediaLibraryC
     MEDIA_DEBUG_LOG("CheckWhereClause end");
     tracer.Finish();
 
-    if (!MediaLibraryCommonUtils::isValidQueryColums(columns)) {
+    if (!MediaLibraryCommonUtils::IsValidQueryColums(columns)) {
         errCode = E_INVALID_VALUES;
         MEDIA_ERR_LOG("illegal query columns input");
         VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__}, {KEY_ERR_CODE, errCode},
