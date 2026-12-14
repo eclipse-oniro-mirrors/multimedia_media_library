@@ -80,6 +80,7 @@
 #include "medialibrary_kvstore_manager.h"
 #include "medialibrary_meta_recovery.h"
 #include "medialibrary_object_utils.h"
+#include "medialibrary_asset_operation.h"
 #include "medialibrary_photo_operations.h"
 #include "medialibrary_ptp_operations.h"
 #include "medialibrary_restore.h"
@@ -1692,6 +1693,9 @@ int32_t MediaLibraryDataManager::Insert(MediaLibraryCommand &cmd, const DataShar
         || oprnType == OperationType::ADD_FILTERS) {
         CHECK_AND_PRINT_LOG(SetCmdBundleAndDevice(cmd) == ERR_OK,
             "MediaLibraryDataManager SetCmdBundleAndDevice failed.");
+    }
+    if (oprnType == OperationType::CREATE) {
+        MediaLibraryAssetOperations::SanitizeOwnerColumnsForNonTrustedCmd(cmd);
     }
     // boardcast operation
     if (oprnType == OperationType::SCAN) {
