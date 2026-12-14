@@ -23,6 +23,7 @@
 #define TABLE_TAB_ANALYSIS_AESTHETICS_SCORE "tab_analysis_aesthetics_score"
 #define TABLE_TAB_ANALYSIS_IMAGE_FACE "tab_analysis_image_face"
 #define TABLE_TAB_ANALYSIS_SALIENCY_DETECT "tab_analysis_saliency_detect"
+#define TABLE_TAB_ANALYSIS_PHOTO_BEHAVIOR "tab_analysis_photo_behavior_info"
 // column name should be added here
 #define COLUMN_ANALYSIS_CAPTION "caption"
 #define COLUMN_OCR_TIME "ocr_time"
@@ -192,6 +193,18 @@
     "caption_version TEXT, " \
     "caption_vector TEXT, " \
     "analysis_version TEXT)"
+
+#define SQL_UPGRADE_CREATE_TAB_ANALYSIS_PHOTO_BEHAVIOR_INFO \
+    "CREATE TABLE IF NOT EXISTS tab_analysis_photo_behavior_info (" \
+    "file_id INTEGER PRIMARY KEY, " \
+    "score INT DEFAULT -1, " \
+    "behavior INT DEFAULT 0, " \
+    "view BLOB DEFAULT NULL, " \
+    "deepview BLOB DEFAULT NULL, " \
+    "behavior_time BIGINT, " \
+    "expired_flag INT DEFAULT 0, " \
+    "need_update_score INT DEFAULT 0, " \
+    "version TEXT DEFAULT '1.0')"
 
 #define SQL_UPGRADE_CREATE_ANALYSIS_UPDATE_SEARCH_TRIGGER \
     "CREATE TRIGGER IF NOT EXISTS analysis_update_search_trigger AFTER UPDATE " \

@@ -281,6 +281,7 @@ namespace Media {
 #define CONST_PAH_ANA_FOREGROUND "phaccess_ana_foreground_operation"
 #define CONST_PAH_ANA_WATERMARK "phaccess_ana_watermark_operation"
 #define CONST_PAH_ANA_CAPTION "phaccess_ana_caption_operation"
+#define CONST_PAH_ANA_PHOTO_BEHAVIOR "phaccess_ana_photo_behavior_operation"
 // PhotoAccessHelper photo operation constants
 #define CONST_PAH_CREATE_PHOTO "datashare:///media/phaccess_photo_operation/create"
 #define CONST_PAH_SYS_CREATE_PHOTO "datashare:///media/phaccess_photo_operation/sys_create"

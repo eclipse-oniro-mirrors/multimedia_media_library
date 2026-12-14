@@ -121,6 +121,7 @@ static std::vector<std::string> createTableSqlLists = {
     CREATE_GEO_KNOWLEDGE_TABLE,
     CREATE_TAB_ANALYSIS_WATERMARK,
     SQL_CREATE_TAB_ANALYSIS_CAPTION,
+    SQL_CREATE_TAB_ANALYSIS_PHOTO_BEHAVIOR_INFO,
 };
 
 static std::vector<std::string> testTables = {
@@ -149,6 +150,7 @@ static std::vector<std::string> testTables = {
     PhotoAlbumColumns::TABLE,
     CONST_VISION_WATERMARK_TABLE,
     CONST_VISION_CAPTION_TABLE,
+    CONST_VISION_PHOTO_BEHAVIOR_TABLE,
 };
 
 void CleanVisionDataPart1(DataShare::DataSharePredicates &predicates)
@@ -243,6 +245,15 @@ void ClearAnalysisCaptionData()
     EXPECT_GE(deleteRet, 0) << "Failed to clear caption data, deleteRet" << deleteRet;
 }
 
+void ClearAnalysisPhotoBehaviorData()
+{
+    DataShare::DataSharePredicates predicates;
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand photoBehaviorCmd(photoBehaviorUri);
+    int32_t deleteRet = MediaLibraryDataManager::GetInstance()->Delete(photoBehaviorCmd, predicates);
+    EXPECT_GE(deleteRet, 0) << "Failed to clear photo behavior data, deleteRet" << deleteRet;
+}
+
 void ClearVideoFaceData()
 {
     DataShare::DataSharePredicates predicates;
@@ -335,6 +346,7 @@ void MediaLibraryVisionTest::SetUpTestCase(void)
     ClearPetTagData();
     ClearAnalysisWaterMarkData();
     ClearAnalysisCaptionData();
+    ClearAnalysisPhotoBehaviorData();
 }
 
 void MediaLibraryVisionTest::TearDownTestCase(void)
@@ -347,6 +359,7 @@ void MediaLibraryVisionTest::TearDownTestCase(void)
     ClearPetTagData();
     ClearAnalysisWaterMarkData();
     ClearAnalysisCaptionData();
+    ClearAnalysisPhotoBehaviorData();
     if (mockToken != nullptr) {
         delete mockToken;
         mockToken = nullptr;
@@ -370,6 +383,7 @@ void MediaLibraryVisionTest::SetUp(void)
     ClearPetTagData();
     ClearAnalysisWaterMarkData();
     ClearAnalysisCaptionData();
+    ClearAnalysisPhotoBehaviorData();
     MediaLibraryUnitTestUtils::CleanTestFiles();
     MediaLibraryUnitTestUtils::CleanBundlePermission();
     MediaLibraryUnitTestUtils::InitRootDirs();
@@ -4985,6 +4999,192 @@ HWTEST_F(MediaLibraryVisionTest, Vision_DeleteMainCharacter_Test_001, TestSize.L
     resultSet->GetRowCount(count);
     EXPECT_EQ(count, 0);
     MEDIA_INFO_LOG("Vision_DeleteMainCharacter_Test_001::retVal=%{public}d. End", retVal);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertPhotoBehavior_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_Test_001::Start");
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand cmd(photoBehaviorUri);
+    DataShare::DataShareValuesBucket valuesBucket;
+
+    valuesBucket.Put(FILE_ID, 200);
+    valuesBucket.Put("score", -1);
+    valuesBucket.Put("behavior", 0);
+    valuesBucket.Put("expired_flag", 0);
+    valuesBucket.Put("need_update_score", 0);
+    valuesBucket.Put("version", "1.0");
+
+    auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(retVal, 0);
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_Test_001::retVal = %{public}d. End", retVal);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_DeletePhotoBehavior_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_DeletePhotoBehavior_Test_001::Start");
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand cmd(photoBehaviorUri);
+
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 201);
+    valuesBucket.Put("score", -1);
+    valuesBucket.Put("behavior", 0);
+    valuesBucket.Put("version", "1.0");
+    auto insertRet = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(insertRet, 0);
+
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(FILE_ID, to_string(201));
+    auto retVal = MediaLibraryDataManager::GetInstance()->Delete(cmd, predicates);
+    EXPECT_EQ(retVal, 1);
+    MEDIA_INFO_LOG("Vision_DeletePhotoBehavior_Test_001::retVal = %{public}d. End", retVal);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_UpdatePhotoBehavior_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_UpdatePhotoBehavior_Test_001::Start");
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand cmd(photoBehaviorUri);
+
+    // 先插入一条记录
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 204);
+    valuesBucket.Put("score", -1);
+    valuesBucket.Put("behavior", 0);
+    valuesBucket.Put("version", "1.0");
+    auto insertRet = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(insertRet, 0);
+
+    // 更新 score 和 behavior
+    DataShare::DataShareValuesBucket updateValues;
+    updateValues.Put("score", 80);
+    updateValues.Put("behavior", 1);
+    DataShare::DataSharePredicates predicates;
+    vector<string> inValues;
+    inValues.push_back("204");
+    predicates.In(FILE_ID, inValues);
+    auto retVal = MediaLibraryDataManager::GetInstance()->Update(cmd, updateValues, predicates);
+    EXPECT_EQ(retVal, 1);
+
+    // 查询验证更新后的值
+    vector<string> columns;
+    columns.push_back("score");
+    columns.push_back("behavior");
+    int errCode = 0;
+    auto queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResultSet);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_GT(count, 0);
+    resultSet->GoToFirstRow();
+    int score = -1;
+    int behavior = 0;
+    resultSet->GetInt(0, score);
+    resultSet->GetInt(1, behavior);
+    EXPECT_EQ(score, 80);
+    EXPECT_EQ(behavior, 1);
+    MEDIA_INFO_LOG("Vision_UpdatePhotoBehavior_Test_001::score=%{public}d behavior=%{public}d. End", score, behavior);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertPhotoBehavior_Full_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_Full_Test_001::Start");
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand cmd(photoBehaviorUri);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 202);
+    valuesBucket.Put("score", 80);
+    valuesBucket.Put("behavior", 3);
+    std::vector<uint8_t> viewData(24, 1); // 24 字节，每月浏览 1 次
+    valuesBucket.Put("view", viewData);
+    std::vector<uint8_t> deepviewData(24, 2);
+    valuesBucket.Put("deepview", deepviewData);
+    valuesBucket.Put("behavior_time", (int64_t)1000);
+    valuesBucket.Put("expired_flag", 0);
+    valuesBucket.Put("need_update_score", 1);
+    valuesBucket.Put("version", "1.0");
+    auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(retVal, 0);
+
+    // 查询验证 score 和 behavior
+    vector<string> columns;
+    columns.push_back("score");
+    columns.push_back("behavior");
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(FILE_ID, to_string(202));
+    int errCode = 0;
+    auto queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResultSet);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_GT(count, 0);
+    resultSet->GoToFirstRow();
+    int score = -1;
+    int behavior = 0;
+    resultSet->GetInt(0, score);
+    resultSet->GetInt(1, behavior);
+    EXPECT_EQ(score, 80);
+    EXPECT_EQ(behavior, 3);
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_Full_Test_001::score=%{public}d behavior=%{public}d. End",
+        score, behavior);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertPhotoBehavior_Duplicate_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_Duplicate_Test_001::Start");
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand cmd(photoBehaviorUri);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 203);
+    valuesBucket.Put("score", -1);
+    valuesBucket.Put("behavior", 0);
+    valuesBucket.Put("version", "1.0");
+    auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(retVal, 0);
+    // 重复插入同 file_id（主键冲突）
+    auto retVal2 = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_LT(retVal2, 0);
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_Duplicate_Test_001::retVal=%{public}d retVal2=%{public}d. End",
+        retVal, retVal2);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertPhotoBehavior_BlobRoundtrip_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_BlobRoundtrip_Test_001::Start");
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand cmd(photoBehaviorUri);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 205);
+    valuesBucket.Put("score", 80);
+    valuesBucket.Put("behavior", 1);
+    std::vector<uint8_t> viewData(24, 3);       // 24 字节，每月浏览 3 次
+    std::vector<uint8_t> deepviewData(24, 5);   // 24 字节，每月深度浏览 5 次
+    valuesBucket.Put("view", viewData);
+    valuesBucket.Put("deepview", deepviewData);
+    auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(retVal, 0);
+
+    // 回读 view/deepview 字节数组
+    vector<string> columns;
+    columns.push_back("view");
+    columns.push_back("deepview");
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(FILE_ID, to_string(205));
+    int errCode = 0;
+    auto queryResult = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResult);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_GT(count, 0);
+    resultSet->GoToFirstRow();
+    vector<uint8_t> viewOut;
+    vector<uint8_t> deepviewOut;
+    resultSet->GetBlob(0, viewOut);
+    resultSet->GetBlob(1, deepviewOut);
+    EXPECT_EQ(viewOut, viewData);
+    EXPECT_EQ(deepviewOut, deepviewData);
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_BlobRoundtrip_Test_001::End");
 }
 } // namespace Media
 } // namespace OHOS

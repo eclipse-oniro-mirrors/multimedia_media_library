@@ -141,5 +141,16 @@ static vector<pair<int32_t, int32_t>> VersionAddMainCharacterArea(NativeRdb::Rdb
 }
 REGISTER_SYNC_UPGRADE_MODULE_TASK(
     VERSION_ADD_MAIN_CHARACTER_AREA, VISION_MODULE_NAME, VersionAddMainCharacterArea)
+
+// VERSION_ADD_PHOTO_BEHAVIOR_INFO: 新建情绪唤醒事件表
+static vector<pair<int32_t, int32_t>> VersionAddPhotoBehaviorInfo(NativeRdb::RdbStore& store)
+{
+    SqlBuilder builder;
+    auto commands = builder.AddRawSql(SQL_UPGRADE_CREATE_TAB_ANALYSIS_PHOTO_BEHAVIOR_INFO)
+                           .Build();
+    return UpgradeHelper::ExecuteCommands(commands, store);
+}
+REGISTER_SYNC_UPGRADE_MODULE_TASK(
+    VERSION_ADD_PHOTO_BEHAVIOR_INFO, VISION_MODULE_NAME, VersionAddPhotoBehaviorInfo)
 }
 }

@@ -61,6 +61,7 @@ static const std::unordered_map<std::string, TableProcessType> TABLE_PROCESS_CON
     {"tab_file_opt", TableProcessType::DROP_AND_INSERT},
     {"tab_operation_log", TableProcessType::DROP_AND_INSERT},
     {"tab_cover_record", TableProcessType::DROP_AND_INSERT},
+    {"tab_analysis_photo_behavior_info", TableProcessType::DROP_AND_INSERT},
 
     // DROP_AND_CREATE: 仅drop再create，不继承新机的数据（创建空表）
     {"tab_old_albums", TableProcessType::DROP_AND_CREATE},
