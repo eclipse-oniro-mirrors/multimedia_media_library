@@ -5196,6 +5196,54 @@ static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig
     return ANI_OK;
 }
 
+static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig, const BundleInfo &bundleInfo,
+    unique_ptr<MediaLibraryAsyncContext> &context, bool isAuthorization = true)
+{
+    CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
+    CHECK_COND_RET(context != nullptr, ANI_ERROR, "context is nullptr");
+    OHOS::DataShare::DataShareValuesBucket valuesBucket;
+    ani_object photoTypeAni {};
+    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, PHOTO_TYPE, photoTypeAni),
+        "Failed to get %{public}s", PHOTO_TYPE.c_str());
+    int32_t photoType = 0;
+    CHECK_STATUS_RET(MediaLibraryEnumAni::EnumGetValueInt32(env, static_cast<ani_enum_item>(photoTypeAni), photoType),
+        "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_TYPE.c_str());
+    valuesBucket.Put(CONST_MEDIA_DATA_DB_MEDIA_TYPE, photoType);
+ 
+    ani_object subTypeAni {};
+    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, PHOTO_SUB_TYPE, subTypeAni),
+        "Failed to get %{public}s", PHOTO_SUB_TYPE.c_str());
+    if (MediaLibraryAniUtils::IsUndefined(env, subTypeAni) == ANI_FALSE) {
+        int32_t subType = 0;
+        CHECK_STATUS_RET(MediaLibraryEnumAni::EnumGetValueInt32(env, static_cast<ani_enum_item>(subTypeAni), subType),
+            "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_SUB_TYPE.c_str());
+        valuesBucket.Put(PhotoColumn::PHOTO_SUBTYPE, photoType);
+    }
+ 
+    ani_object titleAni {};
+    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, TITLE, titleAni),
+        "Failed to get %{public}s", TITLE.c_str());
+    if (MediaLibraryAniUtils::IsUndefined(env, titleAni) == ANI_FALSE) {
+        std::string title = "";
+        CHECK_STATUS_RET(MediaLibraryAniUtils::GetString(env, titleAni, title),
+            "Failed to call GetString for %{public}s", TITLE.c_str());
+        valuesBucket.Put(MediaColumn::MEDIA_TITLE, title);
+    }
+ 
+    ani_object extensionAni {};
+    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, EXTENSION, extensionAni),
+        "Failed to get %{public}s", EXTENSION.c_str());
+    std::string extension = "";
+    CHECK_STATUS_RET(MediaLibraryAniUtils::GetString(env, extensionAni, extension),
+        "Failed to call GetString for %{public}s", EXTENSION.c_str());
+    valuesBucket.Put(CONST_ASSET_EXTENTION, extension);
+ 
+    HandleBundleInfo(valuesBucket, isAuthorization, bundleInfo);
+    context->tokenId = bundleInfo.tokenId;
+    context->valuesBucketArray.push_back(move(valuesBucket));
+    return ANI_OK;
+}
+
 static ani_status ParseArgsAgentCreateAssets(ani_env *env, ani_object appInfo, ani_object photoCreationConfigs,
     unique_ptr<MediaLibraryAsyncContext> &context)
 {
