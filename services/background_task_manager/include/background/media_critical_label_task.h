@@ -59,7 +59,7 @@ private:
     static std::mutex logMtx;
     static std::unordered_set<int32_t> lastSkippedIds;
 private:
-    static PhotoBatchInfo QueryPhotosBatch(std::shared_ptr<MediaLibraryRdbStore> &rdbStore, 
+    static PhotoBatchInfo QueryPhotosBatch(std::shared_ptr<MediaLibraryRdbStore> &rdbStore,
         int32_t limit);
     static void SendToAnlyze(AsyncTaskData *data);
     static void LogBatchResult(const std::vector<int32_t> &addedIds,

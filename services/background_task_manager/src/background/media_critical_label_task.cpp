@@ -42,13 +42,15 @@ static const std::string CONST_MEDIA_SECURE_ALBUM = "const.media.secure_album";
 std::mutex MediaCriticalLabelTask::mtx;
 std::mutex MediaCriticalLabelTask::logMtx;
 std::unordered_set<int32_t> MediaCriticalLabelTask::lastSkippedIds;
- 
+
 #ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
 namespace {
 std::string JoinFileIds(const std::vector<int32_t> &fileIds)
 {
     std::string result;
-    result.reserve(fileIds.size() * 8);
+    // Each file id is an int32 (up to 10 digits) plus a comma separator, about 8 chars on average
+    constexpr size_t AVG_CHARS_PER_FILE_ID = 8;
+    result.reserve(fileIds.size() * AVG_CHARS_PER_FILE_ID);
     for (size_t i = 0; i < fileIds.size(); ++i) {
         if (i != 0) {
             result += ",";
