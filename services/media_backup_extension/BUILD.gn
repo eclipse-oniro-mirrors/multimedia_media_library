@@ -71,6 +71,13 @@ ohos_shared_library("mediabackup") {
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/include",
   ]
 
+  if (media_library_lake_enable) {
+    include_dirs += [
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/include",
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/include",
+    ]
+  }
+
   include_common_utils_dirs = [ "${MEDIALIB_COMMON_PATH}/utils/include" ]
 
   include_media_ipc_common = [
@@ -265,6 +272,10 @@ ohos_shared_library("mediabackup") {
 
   if (media_library_reverse_clone_restore_enable) {
     defines += [ "REVERSE_RESTORE_SUPPORT" ]
+  }
+
+  if (media_library_lake_enable) {
+    defines += [ "MEDIALIBRARY_LAKE_SUPPORT" ]
   }
 
   sanitize = {

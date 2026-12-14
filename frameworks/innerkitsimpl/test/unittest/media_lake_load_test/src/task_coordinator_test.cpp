@@ -162,6 +162,41 @@ HWTEST_F(TaskCoordinatorTest, TaskGuard_Multiple_001, TestSize.Level1)
     EXPECT_TRUE(tc.CanStartTask(Task::TaskType::CONSISTENCY_CHECK));
 }
 
-// TODO
+// Non-conflict type (not a key of TASK_CONFLICTS)
+
+/**
+ * @tc.name: CanStartTask_NonConflictType_True_001
+ * @tc.desc: types not registered in TASK_CONFLICTS always return true, even with tasks running
+ * @tc.type: FUNC
+ */
+HWTEST_F(TaskCoordinatorTest, CanStartTask_NonConflictType_True_001, TestSize.Level1)
+{
+    auto& tc = Task::TaskCoordinator::GetInstance();
+    auto id = tc.StartTask(Task::TaskType::CONSISTENCY_CHECK);
+    EXPECT_NE(id, 0);
+    // LAKE_HIDE/CLONE are not keys of TASK_CONFLICTS
+    EXPECT_TRUE(tc.CanStartTask(Task::TaskType::LAKE_HIDE));
+    EXPECT_TRUE(tc.CanStartTask(Task::TaskType::CLONE));
+    tc.FinishTask(id);
+}
+
+// ClearExpiredTasksLocked
+
+/**
+ * @tc.name: CanStartTask_ExpiredLakeHideTaskCleared_001
+ * @tc.desc: LAKE_HIDE task older than timeout is cleared before conflict check
+ * @tc.type: FUNC
+ */
+HWTEST_F(TaskCoordinatorTest, CanStartTask_ExpiredLakeHideTaskCleared_001, TestSize.Level1)
+{
+    constexpr int64_t EXPIRED_TIMEOUT = 120 * 60 * 60 * 1000;
+    auto& tc = Task::TaskCoordinator::GetInstance();
+    auto id = tc.StartTask(Task::TaskType::LAKE_HIDE);
+    EXPECT_NE(id, 0);
+    // Backdate start time beyond the 2h timeout (private member, -fno-access-control)
+    tc.tasks_[id].startTime -= EXPIRED_TIMEOUT;
+    // Expired task is cleared, CONSISTENCY_CHECK is allowed and stays allowed
+    EXPECT_TRUE(tc.CanStartTask(Task::TaskType::CONSISTENCY_CHECK));
+}
 } // namespace Media
 } // namespace OHOS
