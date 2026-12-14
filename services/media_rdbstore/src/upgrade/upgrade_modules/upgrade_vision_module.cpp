@@ -128,5 +128,18 @@ static vector<pair<int32_t, int32_t>> VersionAddAestheticsVlm(NativeRdb::RdbStor
 }
 REGISTER_SYNC_UPGRADE_MODULE_TASK(
     VERSION_ADD_AESTHETICS_VLM, VISION_MODULE_NAME, VersionAddAestheticsVlm)
+
+static vector<pair<int32_t, int32_t>> VersionAddMainCharacterArea(NativeRdb::RdbStore& store)
+{
+    SqlBuilder builder;
+    auto commands = builder.AddColumn(TABLE_TAB_ANALYSIS_SALIENCY_DETECT, COLUMN_MAIN_CHARACTER_AREA,
+                                "BLOB DEFAULT NULL")
+                           .AddColumn(TABLE_TAB_ANALYSIS_SALIENCY_DETECT, COLUMN_MAIN_CHARACTER_VERSION,
+                                "TEXT DEFAULT NULL")
+                           .Build();
+    return UpgradeHelper::ExecuteCommands(commands, store);
+}
+REGISTER_SYNC_UPGRADE_MODULE_TASK(
+    VERSION_ADD_MAIN_CHARACTER_AREA, VISION_MODULE_NAME, VersionAddMainCharacterArea)
 }
 }

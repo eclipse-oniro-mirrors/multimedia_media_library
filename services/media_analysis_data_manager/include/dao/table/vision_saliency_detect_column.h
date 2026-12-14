@@ -23,6 +23,8 @@ namespace Media {
 const std::string SALIENCY_X = "saliency_x";
 const std::string SALIENCY_Y = "saliency_y";
 const std::string SALIENCY_VERSION = "saliency_version";
+const std::string MAIN_CHARACTER_AREA = "main_character_area";
+const std::string MAIN_CHARACTER_VERSION = "main_character_version";
 } // namespace Media
 } // namespace OHOS
 #endif  // FRAMEWORKS_SERVICES_MEDIA_MULTI_STAGES_CAPTURE_INCLUDE_VISION_SALIENCY_DETECT_COLUMN_H

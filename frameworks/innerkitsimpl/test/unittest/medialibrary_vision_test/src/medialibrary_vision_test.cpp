@@ -4860,5 +4860,131 @@ HWTEST_F(MediaLibraryVisionTest, Vision_DeleteFacialExpression_Test_001, TestSiz
     EXPECT_EQ(count, 0);
     MEDIA_INFO_LOG("Vision_DeleteFacialExpression_Test_001::retVal=%{public}d. End", retVal);
 }
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertMainCharacter_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertMainCharacter_Test_001::Start");
+    Uri saliencyUri(URI_SALIENCY);
+    MediaLibraryCommand cmd(saliencyUri);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 500);
+    valuesBucket.Put(SALIENCY_X, 0.5);
+    valuesBucket.Put(SALIENCY_Y, 0.6);
+    // 主角区域：2 个坐标点，每个点 8 字节，共 16 字节（最小长度）
+    std::vector<uint8_t> area = {1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0};
+    valuesBucket.Put(MAIN_CHARACTER_AREA, area);
+    valuesBucket.Put(MAIN_CHARACTER_VERSION, "1.0");
+    auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(retVal, 0);
+
+    // 查询验证 main_character_version
+    vector<string> columns;
+    columns.push_back(MAIN_CHARACTER_VERSION);
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(FILE_ID, to_string(500));
+    int errCode = 0;
+    auto queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResultSet);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_GT(count, 0);
+    resultSet->GoToFirstRow();
+    string version;
+    resultSet->GetString(0, version);
+    EXPECT_EQ(version, "1.0");
+    MEDIA_INFO_LOG("Vision_InsertMainCharacter_Test_001::version=%{public}s. End", version.c_str());
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertMainCharacter_MaxArea_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertMainCharacter_MaxArea_Test_001::Start");
+    Uri saliencyUri(URI_SALIENCY);
+    MediaLibraryCommand cmd(saliencyUri);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 501);
+    valuesBucket.Put(SALIENCY_X, 0.5);
+    valuesBucket.Put(SALIENCY_Y, 0.6);
+    std::vector<uint8_t> maxArea(480, 1); // 60 点 * 8 字节 = 480 字节
+    valuesBucket.Put(MAIN_CHARACTER_AREA, maxArea);
+    valuesBucket.Put(MAIN_CHARACTER_VERSION, "1.0");
+    auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(retVal, 0);
+    MEDIA_INFO_LOG("Vision_InsertMainCharacter_MaxArea_Test_001::retVal=%{public}d. End", retVal);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_UpdateMainCharacter_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_UpdateMainCharacter_Test_001::Start");
+    Uri saliencyUri(URI_SALIENCY);
+    MediaLibraryCommand cmd(saliencyUri);
+    DataShare::DataShareValuesBucket insertBucket;
+    insertBucket.Put(FILE_ID, 502);
+    insertBucket.Put(SALIENCY_X, 0.5);
+    insertBucket.Put(SALIENCY_Y, 0.6);
+    std::vector<uint8_t> area = {1, 0, 0, 0, 2, 0, 0, 0};
+    insertBucket.Put(MAIN_CHARACTER_AREA, area);
+    insertBucket.Put(MAIN_CHARACTER_VERSION, "1.0");
+    auto insertRet = MediaLibraryDataManager::GetInstance()->Insert(cmd, insertBucket);
+    EXPECT_GT(insertRet, 0);
+
+    // 更新主角区域和版本
+    DataShare::DataShareValuesBucket updateBucket;
+    std::vector<uint8_t> newArea = {5, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0};
+    updateBucket.Put(MAIN_CHARACTER_AREA, newArea);
+    updateBucket.Put(MAIN_CHARACTER_VERSION, "2.0");
+    DataShare::DataSharePredicates updatePred;
+    updatePred.EqualTo(FILE_ID, to_string(502));
+    auto updateRet = MediaLibraryDataManager::GetInstance()->Update(cmd, updateBucket, updatePred);
+    EXPECT_EQ(updateRet, 1);
+
+    // 查询验证版本已更新
+    vector<string> columns;
+    columns.push_back(MAIN_CHARACTER_VERSION);
+    DataShare::DataSharePredicates queryPred;
+    queryPred.EqualTo(FILE_ID, to_string(502));
+    int errCode = 0;
+    auto queryResult = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, queryPred, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResult);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_GT(count, 0);
+    resultSet->GoToFirstRow();
+    string version;
+    resultSet->GetString(0, version);
+    EXPECT_EQ(version, "2.0");
+    MEDIA_INFO_LOG("Vision_UpdateMainCharacter_Test_001::version=%{public}s. End", version.c_str());
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_DeleteMainCharacter_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_DeleteMainCharacter_Test_001::Start");
+    Uri saliencyUri(URI_SALIENCY);
+    MediaLibraryCommand cmd(saliencyUri);
+    DataShare::DataShareValuesBucket insertBucket;
+    insertBucket.Put(FILE_ID, 503);
+    insertBucket.Put(SALIENCY_X, 0.5);
+    insertBucket.Put(SALIENCY_Y, 0.6);
+    std::vector<uint8_t> area = {1, 0, 0, 0, 2, 0, 0, 0};
+    insertBucket.Put(MAIN_CHARACTER_AREA, area);
+    insertBucket.Put(MAIN_CHARACTER_VERSION, "1.0");
+    auto insertRet = MediaLibraryDataManager::GetInstance()->Insert(cmd, insertBucket);
+    EXPECT_GT(insertRet, 0);
+
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(FILE_ID, to_string(503));
+    auto retVal = MediaLibraryDataManager::GetInstance()->Delete(cmd, predicates);
+    EXPECT_EQ(retVal, 1);
+
+    // 查询验证已删除
+    vector<string> columns;
+    columns.push_back(MAIN_CHARACTER_VERSION);
+    int errCode = 0;
+    auto queryResult = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResult);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_EQ(count, 0);
+    MEDIA_INFO_LOG("Vision_DeleteMainCharacter_Test_001::retVal=%{public}d. End", retVal);
+}
 } // namespace Media
 } // namespace OHOS
