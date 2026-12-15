@@ -2238,15 +2238,17 @@ int32_t MediaLibraryPhotoOperations::SaveCameraPhoto(MediaLibraryCommand &cmd)
     MultiStagesCaptureDfxCaptureTimes::GetInstance().AddCaptureTimes(CaptureMessageType::SAVE_ASSET);
     string fileId = cmd.GetQuerySetParam(PhotoColumn::MEDIA_ID);
     string photoId;
-    if (!MediaLibraryDataManagerUtils::IsNumber(fileId)) {
+    int32_t fileIdNum = 0;
+    if (!MediaLibraryDataManagerUtils::IsNumber(fileId) ||
+        !MediaStringUtils::ConvertToInt(fileId, fileIdNum)) {
         MEDIA_ERR_LOG("MultistagesCapture, get fileId fail");
         return E_ERR;
     }
-    GetPhotoIdByFileId(stoi(fileId), photoId);
+    GetPhotoIdByFileId(fileIdNum, photoId);
     int32_t subType = 0;
     string subTypeStr = cmd.GetQuerySetParam(PhotoColumn::PHOTO_SUBTYPE);
-    if (MediaLibraryDataManagerUtils::IsNumber(subTypeStr)) {
-        subType = std::stoi(subTypeStr);
+    if (!MediaStringUtils::ConvertToInt(subTypeStr, subType)) {
+        subType = 0;
     }
 
     MultiStagesCaptureDfxSaveCameraPhoto::GetInstance().AddSaveTime(photoId, AddSaveTimeStat::START);
@@ -2261,14 +2263,14 @@ int32_t MediaLibraryPhotoOperations::SaveCameraPhoto(MediaLibraryCommand &cmd)
     }
 
     CameraPipelineType type = CameraPipelineType::UNDEFINED;
-    auto pipeline = MultistagesCameraCaptureManager::GetInstance().GetPipelineByFileId(stoi(fileId), type);
+    auto pipeline = MultistagesCameraCaptureManager::GetInstance().GetPipelineByFileId(fileIdNum, type);
     if (pipeline == nullptr) {
         MEDIA_WARN_LOG("pipeline not support, pipeline is nullptr, type: %{public}d.", static_cast<int32_t>(type));
         return ret;
     }
     // 尝试清理数据
     pipeline->SaveCameraPhotoFinished();
-    MultistagesCameraCaptureManager::GetInstance().DeletePipelineWithFileId(stoi(fileId), false);
+    MultistagesCameraCaptureManager::GetInstance().DeletePipelineWithFileId(fileIdNum, false);
     return ret;
 }
 

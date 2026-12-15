@@ -36,6 +36,7 @@
 #include "media_path_utils.h"
 #include "media_pure_file_utils.h"
 #include "media_log.h"
+#include "media_string_utils.h"
 #include "medialibrary_formmap_operations.h"
 #include "picture_manager_thread.h"
 #include "multistages_camera_capture_manager.h"
@@ -83,7 +84,8 @@ bool MultiStagesPhotoCaptureManager::Init()
 void MultiStagesPhotoCaptureManager::CancelRequestAndRemoveImage(const vector<string> &columns)
 {
     CHECK_AND_RETURN_LOG(columns.size() >= 1, "invalid param");
-    int32_t fileId = stoi(columns[0]);
+    int32_t fileId = 0;
+    CHECK_AND_RETURN_LOG(MediaStringUtils::ConvertToInt(columns[0], fileId), "file id is invalid");
     string photoId = MultiStagesCaptureRequestTaskManager::GetProcessingPhotoId(fileId);
     MEDIA_INFO_LOG("fileId: %{public}d, photoId: %{public}s", fileId, photoId.c_str());
     CancelProcessRequest(photoId);
@@ -98,12 +100,14 @@ shared_ptr<OHOS::NativeRdb::ResultSet> MultiStagesPhotoCaptureManager::HandleMul
             CHECK_AND_RETURN_RET_LOG(columns.size() >= 2, nullptr, "columns size is invalid"); // 2: id and mode
             string fileIdStr = columns[0]; // 0 indicates file id
             string deliveryModeStr = columns[1]; // 1 indicates delivery mode
-            CHECK_AND_RETURN_RET_LOG(MediaLibraryDataManagerUtils::IsNumber(fileIdStr) &&
-                fileIdStr.length() <= MAX_INT32_STR_LEN, nullptr, "file id is invalid");
-            CHECK_AND_RETURN_RET_LOG(MediaLibraryDataManagerUtils::IsNumber(deliveryModeStr) &&
-                deliveryModeStr.length() <= MAX_INT32_STR_LEN, nullptr, "delivery mode is invalid");
-            int fileId = stoi(fileIdStr);
-            int deliveryMode = stoi(deliveryModeStr);
+            CHECK_AND_RETURN_RET_LOG(MediaLibraryDataManagerUtils::IsNumber(fileIdStr), nullptr, "file id is invalid");
+            CHECK_AND_RETURN_RET_LOG(MediaLibraryDataManagerUtils::IsNumber(deliveryModeStr),
+                nullptr, "delivery mode is invalid");
+            int fileId = 0;
+            int deliveryMode = 0;
+            CHECK_AND_RETURN_RET_LOG(MediaStringUtils::ConvertToInt(fileIdStr, fileId), nullptr, "file id is invalid");
+            CHECK_AND_RETURN_RET_LOG(MediaStringUtils::ConvertToInt(deliveryModeStr, deliveryMode),
+                nullptr, "delivery mode is invalid");
             ProcessImage(fileId, deliveryMode);
             MultiStagesCaptureDfxTriggerRatio::GetInstance().SetTrigger(MultiStagesCaptureTriggerType::THIRD_PART);
             break;
@@ -117,6 +121,7 @@ shared_ptr<OHOS::NativeRdb::ResultSet> MultiStagesPhotoCaptureManager::HandleMul
             break;
         }
         case OperationType::CANCEL_PROCESS_IMAGE: {
+            CHECK_AND_RETURN_RET_LOG(columns.size() >= 1, nullptr, "columns size is invalid");
             string photoId = columns[0]; // 0 indicates photo id
             MEDIA_INFO_LOG("cancel request photoId: %{public}s", photoId.c_str());
             CancelProcessRequest(photoId);
