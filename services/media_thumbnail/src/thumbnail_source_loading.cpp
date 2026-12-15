@@ -62,6 +62,13 @@ const std::unordered_map<SourceState, SourceState> SourceLoader::LOCAL_THUMB_SOU
     { SourceState::LOCAL_ORIGIN, SourceState::FINISH },
 };
 
+const std::unordered_map<SourceState, SourceState> SourceLoader::ASTC_6X6_SILENT_UPGRADE_SOURCE_LOADING_STATES = {
+    { SourceState::BEGIN, SourceState::LOCAL_THUMB_ANY_SIZE },
+    { SourceState::LOCAL_THUMB_ANY_SIZE, SourceState::LOCAL_LCD },
+    { SourceState::LOCAL_LCD, SourceState::LOCAL_ORIGIN },
+    { SourceState::LOCAL_ORIGIN, SourceState::FINISH },
+};
+
 const std::unordered_map<SourceState, SourceState> SourceLoader::CLOUD_SOURCE_LOADING_STATES = {
     { SourceState::BEGIN, SourceState::CLOUD_THUMB },
     { SourceState::CLOUD_THUMB, SourceState::CLOUD_LCD },
@@ -125,6 +132,25 @@ const std::unordered_map<SourceState, SourceState> SourceLoader::CLOUD_THM_OR_LC
     { SourceState::BEGIN, SourceState::CLOUD_THUMB },
     { SourceState::CLOUD_THUMB, SourceState::CLOUD_LCD },
     { SourceState::CLOUD_LCD, SourceState::FINISH },
+};
+
+struct StateFunc {
+    std::string (*GetSourcePath)(ThumbnailData &data, int32_t &error);
+    bool (*IsSizeLargeEnough)(ThumbnailData &data, int32_t &minSize);
+};
+
+const std::unordered_map<SourceState, StateFunc> STATE_FUNC_MAP = {
+    { SourceState::BEGIN, { BeginSource::GetSourcePath, BeginSource::IsSizeLargeEnough } },
+    { SourceState::LOCAL_THUMB, { LocalThumbSource::GetSourcePath, LocalThumbSource::IsSizeLargeEnough } },
+    { SourceState::LOCAL_THUMB_ANY_SIZE, { LocalThumbAnySizeSource::GetSourcePath,
+        LocalThumbAnySizeSource::IsSizeLargeEnough } },
+    { SourceState::LOCAL_LCD, { LocalLcdSource::GetSourcePath, LocalLcdSource::IsSizeLargeEnough } },
+    { SourceState::LOCAL_ORIGIN, { LocalOriginSource::GetSourcePath, LocalOriginSource::IsSizeLargeEnough } },
+    { SourceState::CLOUD_THUMB, { CloudThumbSource::GetSourcePath, CloudThumbSource::IsSizeLargeEnough } },
+    { SourceState::CLOUD_LCD, { CloudLcdSource::GetSourcePath, CloudLcdSource::IsSizeLargeEnough } },
+    { SourceState::CLOUD_ORIGIN, { CloudOriginSource::GetSourcePath, CloudOriginSource::IsSizeLargeEnough } },
+    { SourceState::ERROR, { ErrorSource::GetSourcePath, ErrorSource::IsSizeLargeEnough } },
+    { SourceState::FINISH, { FinishSource::GetSourcePath, FinishSource::IsSizeLargeEnough } },
 };
 
 std::string GetLocalThumbnailPath(const std::string &path, const std::string &key)
@@ -293,6 +319,20 @@ int32_t ParseDesiredMinSide(const ThumbnailSceneType &type)
             break;
     }
     return SHORT_SIDE_THRESHOLD;
+}
+
+LoadSourceType GetLoadSourceType(SourceState state)
+{
+    switch (state) {
+        case SourceState::CLOUD_THUMB:
+            return LoadSourceType::CLOUD_THUMB;
+        case SourceState::CLOUD_LCD:
+            return LoadSourceType::CLOUD_LCD;
+        case SourceState::CLOUD_ORIGIN:
+            return LoadSourceType::CLOUD_PHOTO;
+        default:
+            return LoadSourceType::LOCAL_PHOTO;
+    }
 }
 
 void SwitchToNextState(ThumbnailData &data, SourceState &state)
@@ -602,11 +642,7 @@ bool SourceLoader::RunLoading()
         }
         SetCurrentStateFunction();
         do {
-            if (state_ < SourceState::CLOUD_THUMB) {
-                data_.stats.sourceType = LoadSourceType::LOCAL_PHOTO;
-            } else if (state_ >= SourceState::CLOUD_THUMB && state_ <= SourceState::CLOUD_ORIGIN) {
-                data_.stats.sourceType = static_cast<LoadSourceType>(state_);
-            }
+            data_.stats.sourceType = GetLoadSourceType(state_);
 
             if (!CreateSourcePixelMap()) {
                 MEDIA_ERR_LOG("SourceLoader fail to create source pixel map, status:%{public}s, path:%{public}s",
@@ -678,6 +714,20 @@ bool LocalThumbSource::IsSizeLargeEnough(ThumbnailData &data, int32_t &minSize)
     if (minSize < SHORT_SIDE_THRESHOLD) {
         return false;
     }
+    return true;
+}
+
+std::string LocalThumbAnySizeSource::GetSourcePath(ThumbnailData &data, int32_t &error)
+{
+    std::string path = GetLocalThumbnailPath(data.path, THUMBNAIL_THUMB_SUFFIX);
+    if (!IsLocalSourceAvailable(path)) {
+        return "";
+    }
+    return path;
+}
+
+bool LocalThumbAnySizeSource::IsSizeLargeEnough(ThumbnailData &data, int32_t &minSize)
+{
     return true;
 }
 

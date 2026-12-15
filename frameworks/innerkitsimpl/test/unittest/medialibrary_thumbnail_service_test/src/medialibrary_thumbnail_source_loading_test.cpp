@@ -445,6 +445,26 @@ HWTEST_F(MediaLibraryThumbnailSourceLoadingTest,
 }
 
 HWTEST_F(MediaLibraryThumbnailSourceLoadingTest,
+    ThumbnailSourceLoading_RunLoading_AnySize_test_001, TestSize.Level0)
+{
+    Size desiredSize = {64, 64};
+    ThumbnailData data;
+    data.originalPhotoPicture = nullptr;
+    data.loaderOpts.decodeInThumbSize = false;
+    data.orientation = 0;
+    data.mediaType = MEDIA_TYPE_IMAGE;
+    data.loaderOpts.loadingStates = std::unordered_map<SourceState, SourceState>();
+    data.loaderOpts.loadingStates.emplace(SourceState::BEGIN, SourceState::LOCAL_THUMB_ANY_SIZE);
+    data.loaderOpts.loadingStates.emplace(SourceState::LOCAL_THUMB_ANY_SIZE, SourceState::FINISH);
+
+    SourceLoader sourceLoader(desiredSize, data);
+
+    bool res = sourceLoader.RunLoading();
+
+    EXPECT_EQ(res, false);
+}
+
+HWTEST_F(MediaLibraryThumbnailSourceLoadingTest,
     ThumbnailSourceLoading_RunLoading_test_007, TestSize.Level0)
 {
     Size desiredSize = {64, 64};
