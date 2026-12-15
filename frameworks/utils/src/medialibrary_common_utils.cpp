@@ -376,8 +376,8 @@ bool MediaLibraryCommonUtils::IsValidQueryColums(const std::vector<std::string> 
             continue;
         }
         for (const char &c : column) {
-            bool isValid = (std::isalnum(static_cast<unsigned char>(c)) != 0) || c == '_' || c == '.' || c == "$";
-            id (!isValid) {
+            bool isValid = (std::isalnum(static_cast<unsigned char>(c)) != 0) || c == '_' || c == '.' || c == '$';
+            if (!isValid) {
                 return false;
             }
         }
