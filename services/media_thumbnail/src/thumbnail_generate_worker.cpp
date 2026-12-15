@@ -244,7 +244,7 @@ static void ResetPriorityForThumbnailWorker(int32_t tid, ThumbnailTaskType taskT
 static void ReleaseTaskResource(const std::shared_ptr<ThumbnailGenerateTask> &task)
 {
     if (task != nullptr && task->data_ != nullptr) {
-        task->data_->thumbnailData_.source.clearAllResources();
+        task->data_->thumbnailData_.source.ClearAllSource();
     }
 }
 void ThumbnailGenerateWorker::StartWorker(std::shared_ptr<ThumbnailGenerateThreadStatus> threadStatus)
