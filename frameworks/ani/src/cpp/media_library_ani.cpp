@@ -105,6 +105,7 @@
 #include "ui_content.h"
 #include "ui_extension_context.h"
 #include "ani_common_want.h"
+#include "default_album_name_callback_ani.h"
 #include "short_term_callback_ani.h"
 #include "confirm_callback_ani.h"
 #include "modal_ui_callback_ani.h"
@@ -420,6 +421,8 @@ const std::array photoAccessHelperMethos = {
         reinterpret_cast<void *>(MediaLibraryAni::MoveAssetsToDir)},
     ani_native_function {"moveAssetsByPathInner", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::MoveAssetsByPath)},
+    ani_native_function {"getPhotoPickerComponentDefaultAlbumNameInner", nullptr,
+        reinterpret_cast<void *>(MediaLibraryAni::GetPhotoPickerComponentDefaultAlbumName)},
     ani_native_function {"startDeepOptimizeSpaceInner", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::PhotoAccessStartDeepOptimizeSpace)},
     ani_native_function {"stopDeepOptimizeSpaceInner", nullptr,
@@ -5152,15 +5155,25 @@ void MediaLibraryAni::PhotoAccessSaveGalleryFormInfo(ani_env *env, ani_object ob
 static ani_status ParseBundleInfo(ani_env *env, ani_object appInfo, BundleInfo &bundleInfo)
 {
     CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, appInfo, CONFIRM_BOX_BUNDLE_NAME, bundleInfo.bundleName),
-        "Failed to get bundleName");
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, appInfo, CONFIRM_BOX_APP_NAME, bundleInfo.packageName),
-        "Failed to get appName");
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, appInfo, CONFIRM_BOX_APP_ID, bundleInfo.appId),
-        "Failed to get appId");
+    // Diagnostic probe: log each field read separately so a silent failure pinpoints the exact step
+    ani_status bundleNameStatus = MediaLibraryAniUtils::GetProperty(env, appInfo,
+        CONFIRM_BOX_BUNDLE_NAME, bundleInfo.bundleName);
+    ANI_ERR_LOG("ParseBundleInfo probe bundleName status: %{public}d, value: %{public}s",
+        static_cast<int32_t>(bundleNameStatus), bundleInfo.bundleName.c_str());
+    CHECK_STATUS_RET(bundleNameStatus, "Failed to get bundleName");
+    ani_status appNameStatus = MediaLibraryAniUtils::GetProperty(env, appInfo,
+        CONFIRM_BOX_APP_NAME, bundleInfo.packageName);
+    ANI_ERR_LOG("ParseBundleInfo probe appName status: %{public}d", static_cast<int32_t>(appNameStatus));
+    CHECK_STATUS_RET(appNameStatus, "Failed to get appName");
+    ani_status appIdStatus = MediaLibraryAniUtils::GetProperty(env, appInfo,
+        CONFIRM_BOX_APP_ID, bundleInfo.appId);
+    ANI_ERR_LOG("ParseBundleInfo probe appId status: %{public}d", static_cast<int32_t>(appIdStatus));
+    CHECK_STATUS_RET(appIdStatus, "Failed to get appId");
     uint64_t tokenId_val{0};
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, appInfo, TOKEN_ID, tokenId_val),
-        "Failed to get tokenId");
+    ani_status tokenIdStatus = MediaLibraryAniUtils::GetProperty(env, appInfo, TOKEN_ID, tokenId_val);
+    ANI_ERR_LOG("ParseBundleInfo probe tokenId status: %{public}d, value: %{public}llu",
+        static_cast<int32_t>(tokenIdStatus), static_cast<unsigned long long>(tokenId_val));
+    CHECK_STATUS_RET(tokenIdStatus, "Failed to get tokenId");
     bundleInfo.tokenId = static_cast<uint32_t>(tokenId_val);
     return ANI_OK;
 }
@@ -5178,6 +5191,62 @@ static void HandleBundleInfo(OHOS::DataShare::DataShareValuesBucket &valuesBucke
         ANI_INFO_LOG("client put ownerAlbumId: %{public}s", bundleInfo.ownerAlbumId.c_str());
     }
 }
+static void ParseCreateConfigProbe(const std::string &step, ani_status status)
+{
+    ANI_ERR_LOG("ParseCreateConfig probe %{public}s: %{public}d", step.c_str(),
+        static_cast<int32_t>(status));
+}
+static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig, PhotoCreationConfig &config)
+{
+    CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
+    ani_object photoTypeAni {};
+    ani_status status = MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, PHOTO_TYPE, photoTypeAni);
+    ParseCreateConfigProbe("photoType get", status);
+    CHECK_STATUS_RET(status, "Failed to get %{public}s", PHOTO_TYPE.c_str());
+    int32_t photoType = 0;
+    status = MediaLibraryEnumAni::EnumGetValueInt32(env, static_cast<ani_enum_item>(photoTypeAni), photoType);
+    ParseCreateConfigProbe("photoType enum", status);
+    ANI_ERR_LOG("ParseCreateConfig probe photoType value: %{public}d", photoType);
+    CHECK_STATUS_RET(status, "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_TYPE.c_str());
+    config.photoType = photoType;
+
+    ani_object subTypeAni {};
+    status = MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, PHOTO_SUB_TYPE, subTypeAni);
+    ParseCreateConfigProbe("subtype get", status);
+    CHECK_STATUS_RET(status, "Failed to get %{public}s", PHOTO_SUB_TYPE.c_str());
+    if (MediaLibraryAniUtils::IsUndefined(env, subTypeAni) == ANI_FALSE) {
+        int32_t subType = 0;
+        status = MediaLibraryEnumAni::EnumGetValueInt32(env, static_cast<ani_enum_item>(subTypeAni), subType);
+        ParseCreateConfigProbe("subtype enum", status);
+        ANI_ERR_LOG("ParseCreateConfig probe subtype value: %{public}d", subType);
+        CHECK_STATUS_RET(status, "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_SUB_TYPE.c_str());
+        config.subtype = subType;
+    }
+
+    ani_object titleAni {};
+    status = MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, TITLE, titleAni);
+    ParseCreateConfigProbe("title get", status);
+    CHECK_STATUS_RET(status, "Failed to get %{public}s", TITLE.c_str());
+    if (MediaLibraryAniUtils::IsUndefined(env, titleAni) == ANI_FALSE) {
+        std::string title = "";
+        status = MediaLibraryAniUtils::GetString(env, titleAni, title);
+        ParseCreateConfigProbe("title str", status);
+        CHECK_STATUS_RET(status, "Failed to call GetString for %{public}s", TITLE.c_str());
+        config.title = title;
+    }
+
+    ani_object extensionAni {};
+    status = MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, EXTENSION, extensionAni);
+    ParseCreateConfigProbe("extension get", status);
+    CHECK_STATUS_RET(status, "Failed to get %{public}s", EXTENSION.c_str());
+    std::string extension = "";
+    status = MediaLibraryAniUtils::GetString(env, extensionAni, extension);
+    ParseCreateConfigProbe("extension str", status);
+    ANI_ERR_LOG("ParseCreateConfig probe extension value: %{public}s", extension.c_str());
+    CHECK_STATUS_RET(status, "Failed to call GetString for %{public}s", EXTENSION.c_str());
+    config.fileNameExtension = extension;
+    return ANI_OK;
+}
 
 static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig, const BundleInfo &bundleInfo,
     unique_ptr<MediaLibraryAsyncContext> &context, bool isAuthorization = true)
@@ -5192,7 +5261,7 @@ static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig
     CHECK_STATUS_RET(MediaLibraryEnumAni::EnumGetValueInt32(env, static_cast<ani_enum_item>(photoTypeAni), photoType),
         "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_TYPE.c_str());
     valuesBucket.Put(CONST_MEDIA_DATA_DB_MEDIA_TYPE, photoType);
-
+ 
     ani_object subTypeAni {};
     CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, PHOTO_SUB_TYPE, subTypeAni),
         "Failed to get %{public}s", PHOTO_SUB_TYPE.c_str());
@@ -5202,7 +5271,7 @@ static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig
             "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_SUB_TYPE.c_str());
         valuesBucket.Put(PhotoColumn::PHOTO_SUBTYPE, photoType);
     }
-
+ 
     ani_object titleAni {};
     CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, TITLE, titleAni),
         "Failed to get %{public}s", TITLE.c_str());
@@ -5212,7 +5281,7 @@ static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig
             "Failed to call GetString for %{public}s", TITLE.c_str());
         valuesBucket.Put(MediaColumn::MEDIA_TITLE, title);
     }
-
+ 
     ani_object extensionAni {};
     CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, EXTENSION, extensionAni),
         "Failed to get %{public}s", EXTENSION.c_str());
@@ -5220,53 +5289,10 @@ static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig
     CHECK_STATUS_RET(MediaLibraryAniUtils::GetString(env, extensionAni, extension),
         "Failed to call GetString for %{public}s", EXTENSION.c_str());
     valuesBucket.Put(CONST_ASSET_EXTENTION, extension);
-
+ 
     HandleBundleInfo(valuesBucket, isAuthorization, bundleInfo);
     context->tokenId = bundleInfo.tokenId;
     context->valuesBucketArray.push_back(move(valuesBucket));
-    return ANI_OK;
-}
-
-static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig, PhotoCreationConfig &config)
-{
-    CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
-
-    ani_object photoTypeAni {};
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, PHOTO_TYPE, photoTypeAni),
-        "Failed to get %{public}s", PHOTO_TYPE.c_str());
-    int32_t photoType = 0;
-    CHECK_STATUS_RET(MediaLibraryEnumAni::EnumGetValueInt32(env, static_cast<ani_enum_item>(photoTypeAni), photoType),
-        "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_TYPE.c_str());
-    config.photoType = photoType;
-
-    ani_object subTypeAni {};
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, PHOTO_SUB_TYPE, subTypeAni),
-        "Failed to get %{public}s", PHOTO_SUB_TYPE.c_str());
-    if (MediaLibraryAniUtils::IsUndefined(env, subTypeAni) == ANI_FALSE) {
-        int32_t subType = 0;
-        CHECK_STATUS_RET(MediaLibraryEnumAni::EnumGetValueInt32(env, static_cast<ani_enum_item>(subTypeAni), subType),
-            "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_SUB_TYPE.c_str());
-        config.subtype = subType;
-    }
-
-    ani_object titleAni {};
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, TITLE, titleAni),
-        "Failed to get %{public}s", TITLE.c_str());
-    if (MediaLibraryAniUtils::IsUndefined(env, titleAni) == ANI_FALSE) {
-        std::string title = "";
-        CHECK_STATUS_RET(MediaLibraryAniUtils::GetString(env, titleAni, title),
-            "Failed to call GetString for %{public}s", TITLE.c_str());
-        config.title = title;
-    }
-
-    ani_object extensionAni {};
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, EXTENSION, extensionAni),
-        "Failed to get %{public}s", EXTENSION.c_str());
-    std::string extension = "";
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetString(env, extensionAni, extension),
-        "Failed to call GetString for %{public}s", EXTENSION.c_str());
-    config.fileNameExtension = extension;
-
     return ANI_OK;
 }
 
@@ -9104,16 +9130,20 @@ static bool InitShortTermRequest(OHOS::AAFwk::Want &want, shared_ptr<ShortTermCa
 {
     want.SetElementName(CONFIRM_BOX_PACKAGE_NAME, CONFIRM_BOX_EXT_ABILITY_NAME);
     want.SetParam(CONFIRM_BOX_EXTENSION_TYPE, CONFIRM_BOX_REQUEST_TYPE);
-
+ 
     CHECK_COND_RET(callback != nullptr, false, "ShortTermCallback is nullptr");
+    // Diagnostic probe: confirm the appInfo object marshalled from ets is not undefined/null
+    ANI_ERR_LOG("InitShortTermRequest probe appInfo undefined: %{public}d",
+        static_cast<int32_t>(MediaLibraryAniUtils::IsUndefined(params.env, params.appInfo)));
     BundleInfo bundleInfo;
     PhotoCreationConfig config;
-    CHECK_COND_RET(ParseBundleInfo(params.env, params.appInfo, bundleInfo), false, "ParseBundleInfo fail");
+    CHECK_COND_RET(ParseBundleInfo(params.env, params.appInfo, bundleInfo) == ANI_OK, false,
+        "InitShortTermRequest ParseBundleInfo fail");
     CHECK_COND_RET(ParseCreateConfig(params.env,
-        params.photoCreationConfigs, config), false, "Parse asset create config failed");
+        params.photoCreationConfigs, config) == ANI_OK, false, "InitShortTermRequest ParseCreateConfig fail");
     if (!config.title.empty() && MediaFileUtils::CheckTitleForPhoto(config.title) != E_OK) {
         // 与 JS 侧 InitShortTermRequest 保持一致：仅记录并返回失败，由外层统一抛错
-        ANI_ERR_LOG("Title contains invalid characters: %{private}s", config.title.c_str());
+        ANI_ERR_LOG("InitShortTermRequest title contains invalid characters: %{private}s", config.title.c_str());
         return false;
     }
 
@@ -9122,11 +9152,11 @@ static bool InitShortTermRequest(OHOS::AAFwk::Want &want, shared_ptr<ShortTermCa
     want.SetParam(SHORT_TERM_EXTENSION, config.fileNameExtension);
     want.SetParam(SHORT_TERM_PHOTO_TYPE, config.photoType);
     want.SetParam(SHORT_TERM_PHOTO_SUB_TYPE, config.subtype);
-
+ 
     want.SetParam(CONFIRM_BOX_BUNDLE_NAME, bundleInfo.bundleName);
     want.SetParam(CONFIRM_BOX_APP_NAME, bundleInfo.packageName);
     want.SetParam(CONFIRM_BOX_APP_ID, bundleInfo.appId);
-
+ 
     callback->SetFunc(params.resultcb);
     return true;
 }
@@ -9142,7 +9172,7 @@ ani_object MediaLibraryAni::CreateAssetWithShortTermPermission(ani_env *env, ani
     CHECK_COND_WITH_MESSAGE(env, abilityContext != nullptr, "abilityContext is null");
     auto uiContent = abilityContext->GetUIContent();
     CHECK_COND_WITH_MESSAGE(env, uiContent != nullptr, "uiContent is null");
-
+ 
     OHOS::AAFwk::Want want;
     shared_ptr<ShortTermCallback> callback = make_shared<ShortTermCallback>(env, uiContent);
     InitShortTermRequestParams shortTermParams { env, photoCreationConfig, appInfo, resultcb };
@@ -9155,13 +9185,58 @@ ani_object MediaLibraryAni::CreateAssetWithShortTermPermission(ani_env *env, ani
         ([callback](auto arg) { callback->OnReceive(arg); }),
         ([callback](auto arg1, auto arg2, auto arg3) { callback->OnError(arg1, arg2, arg3); }),
     };
+ 
+    OHOS::Ace::ModalUIExtensionConfig config;
+    config.isProhibitBack = true;
+    int32_t sessionId = uiContent->CreateModalUIExtension(want, extensionCallback, config);
+    CHECK_COND_WITH_MESSAGE(env, sessionId != DEFAULT_SESSION_ID, "get sessionId fail");
+    callback->SetSessionId(sessionId);
+    ani_string emptyString = nullptr;
+    if (MediaLibraryAniUtils::ToAniString(env, "", emptyString) != ANI_OK || emptyString == nullptr) {
+        ANI_ERR_LOG("CreateAssetWithShortTermPermission build placeholder fail");
+        return nullptr;
+    }
+    return emptyString;
+}
+
+ani_object MediaLibraryAni::GetPhotoPickerComponentDefaultAlbumName(ani_env *env, ani_object object,
+    ani_object context, ani_fn_object resultcb)
+{
+    CHECK_COND_RET(env != nullptr, nullptr, "env is nullptr");
+    auto stageModeContext = OHOS::AbilityRuntime::GetStageModeContext(env, context);
+    CHECK_COND_WITH_MESSAGE(env, stageModeContext != nullptr, "stageModeContext is null");
+    shared_ptr<OHOS::AbilityRuntime::AbilityContext> abilityContext =
+        OHOS::AbilityRuntime::Context::ConvertTo<OHOS::AbilityRuntime::AbilityContext>(stageModeContext);
+    CHECK_COND_WITH_MESSAGE(env, abilityContext != nullptr, "abilityContext is null");
+    auto uiContent = abilityContext->GetUIContent();
+    CHECK_COND_WITH_MESSAGE(env, uiContent != nullptr, "uiContent is null");
+
+    OHOS::AAFwk::Want want;
+    want.SetElementName(CONFIRM_BOX_PACKAGE_NAME, CONFIRM_BOX_EXT_DEFAULT_ALBUM_NAME_ABILITY_NAME);
+    want.SetParam(CONFIRM_BOX_EXTENSION_TYPE, CONFIRM_BOX_REQUEST_TYPE);
+    shared_ptr<DefaultAlbumNameCallback> callback = make_shared<DefaultAlbumNameCallback>(env, uiContent);
+    callback->SetFunc(resultcb);
+
+    OHOS::Ace::ModalUIExtensionCallbacks extensionCallback = {
+        ([callback](auto arg) { callback->OnRelease(arg); }),
+        ([callback](auto arg1, auto arg2) { callback->OnResult(arg1, arg2); }),
+        ([callback](auto arg) { callback->OnReceive(arg); }),
+        ([callback](auto arg1, auto arg2, auto arg3) { callback->OnError(arg1, arg2, arg3); }),
+    };
 
     OHOS::Ace::ModalUIExtensionConfig config;
     config.isProhibitBack = true;
     int32_t sessionId = uiContent->CreateModalUIExtension(want, extensionCallback, config);
     CHECK_COND_WITH_MESSAGE(env, sessionId != DEFAULT_SESSION_ID, "get sessionId fail");
     callback->SetSessionId(sessionId);
-    return nullptr;
+    // Static ArkTS: the ets native declaration has a non-null string return type; returning
+    // nullptr would be fatal on the static VM. The real result is delivered through resultcb.
+    ani_string emptyString = nullptr;
+    if (MediaLibraryAniUtils::ToAniString(env, "", emptyString) != ANI_OK || emptyString == nullptr) {
+        ANI_ERR_LOG("GetPhotoPickerComponentDefaultAlbumName build placeholder fail");
+        return nullptr;
+    }
+    return emptyString;
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -9292,7 +9367,7 @@ ani_object MediaLibraryAni::ShowAssetsCreationDialog(ani_env *env, ani_object ob
             callback->OnReceive(receive);
         },
         [callback](int32_t code, const std::string &name, const std::string &message) {
-            callback->OnError(code, name, name);
+            callback->OnError(code, name, message);
         },
     };
     OHOS::Ace::ModalUIExtensionConfig config;
@@ -9302,7 +9377,13 @@ ani_object MediaLibraryAni::ShowAssetsCreationDialog(ani_env *env, ani_object ob
     CHECK_COND_WITH_MESSAGE(env, sessionId != DEFAULT_SESSION_ID, "CreateModalUIExtension fail");
     ANI_INFO_LOG("SessionId is %{public}d.", sessionId);
     callback->SetSessionId(sessionId);
-    return nullptr;
+    ani_object emptyArray = nullptr;
+    if (MediaLibraryAniUtils::ToAniStringArray(env, std::vector<std::string> {}, emptyArray) != ANI_OK ||
+        emptyArray == nullptr) {
+        ANI_ERR_LOG("ShowAssetsCreationDialog build placeholder fail");
+        return nullptr;
+    }
+    return emptyArray;
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -9409,7 +9490,13 @@ ani_object MediaLibraryAni::RequestPhotoUrisReadPermission(ani_env *env, ani_obj
     CHECK_COND_WITH_MESSAGE(env, sessionId != DEFAULT_SESSION_ID, "CreateModalUIExtension fail");
     callback->SetSessionId(sessionId);
     ANI_INFO_LOG("set SetSessionId ok finish.");
-    return nullptr;
+    ani_object emptyArray = nullptr;
+    if (MediaLibraryAniUtils::ToAniStringArray(env, std::vector<std::string> {}, emptyArray) != ANI_OK ||
+        emptyArray == nullptr) {
+        ANI_ERR_LOG("RequestPhotoUrisReadPermission build placeholder fail");
+        return nullptr;
+    }
+    return emptyArray;
 }
 
 //startpicker
