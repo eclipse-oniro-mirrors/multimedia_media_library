@@ -289,7 +289,7 @@ void MetadataExtractor::ExtractImageTimeInfo(const unique_ptr<ImageSource> &imag
     string oldDetailTime = data->GetDetailTime();
     if(!forAdd && oldDateTaken > 0 && !oldDetailTime.empty()) {
         SetTimeInfo(oldDateTaken, oldDetailTime, data);
-        MEDIA_WARN_LOG("existing record, keep old dateTaken: %{public}lld, detailTime: %{public}s",
+        MEDIA_INFO_LOG("existing record, keep old dateTaken: %{public}lld, detailTime: %{public}s",
             static_cast<long long>(oldDateTaken), oldDetailTime.c_str());
         return;
     }
@@ -701,17 +701,18 @@ bool TrySetTimeInfoFromVideoMetadata(const shared_ptr<Meta> &customMeta,
 void MetadataExtractor::PopulateVideoTimeInfo(const shared_ptr<Meta> &customMeta,
     const std::unordered_map<int32_t, std::string> &resultMap, std::unique_ptr<Metadata> &data)
 {
-    bool forAdd = data->GetForAdd();
+    if (TrySetTimeInfoFromVideoMetadata(customMeta, resultMap, data)) {
+        return;
+    }
+
     int64_t dateTaken = data->GetDateTaken();
     string detailTime = data->GetDetailTime();
+    bool forAdd = data->GetForAdd();
         if (!forAdd && dateTaken > 0 && !detailTime.empty()) {
         SetTimeInfo(dateTaken, detailTime, data);
         MEDIA_WARN_LOG("existing record, keep old dateTaken: %{public}lld, detailTime:%{public}s",
             static_cast<long long>(dateTaken),
             detailTime.c_str());
-        return;
-    }
-    if (TrySetTimeInfoFromVideoMetadata(customMeta, resultMap, data)) {
         return;
     }
     if (dateTaken < MIN_MILSEC_TIMESTAMP) {
