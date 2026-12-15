@@ -1604,7 +1604,7 @@ void MediaAssetManagerNapi::OnHandleRequestImage(napi_env env, MediaAssetManager
         case DeliveryMode::HIGH_QUALITY:
             asyncContext->photoQuality = status;
             if (status == MultiStagesCapturePhotoStatus::QUERY_INNER_FAIL) {
-                NPAI_ERR_LOG("QueryPhotoStatus inner fail, fileId: %{public}d", asyncContext->fileId);
+                NAPI_ERR_LOG("QueryPhotoStatus inner fail, fileId: %{public}d", asyncContext->fileId);
                 ReleaseSafeFunc(asyncContext->onDataPreparedPtr);
                 ReleaseSafeFunc(asyncContext->onDataPreparedPtr2);
                 asyncContext->SaveError(E_FAIL);
