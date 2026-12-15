@@ -287,7 +287,7 @@ void MetadataExtractor::ExtractImageTimeInfo(const unique_ptr<ImageSource> &imag
     bool forAdd = data->GetForAdd();
     int64_t oldDateTaken = data->GetDateTaken();
     string oldDetailTime = data->GetDetailTime();
-    if(!forAdd && oldDateTaken > 0 && !oldDetailTime.empty()) {
+    if (!forAdd && oldDateTaken > 0 && !oldDetailTime.empty()) {
         SetTimeInfo(oldDateTaken, oldDetailTime, data);
         MEDIA_INFO_LOG("existing record, keep old dateTaken: %{public}lld, detailTime: %{public}s",
             static_cast<long long>(oldDateTaken), oldDetailTime.c_str());
@@ -708,7 +708,7 @@ void MetadataExtractor::PopulateVideoTimeInfo(const shared_ptr<Meta> &customMeta
     int64_t dateTaken = data->GetDateTaken();
     string detailTime = data->GetDetailTime();
     bool forAdd = data->GetForAdd();
-        if (!forAdd && dateTaken > 0 && !detailTime.empty()) {
+    if (!forAdd && dateTaken > 0 && !detailTime.empty()) {
         SetTimeInfo(dateTaken, detailTime, data);
         MEDIA_WARN_LOG("existing record, keep old dateTaken: %{public}lld, detailTime:%{public}s",
             static_cast<long long>(dateTaken),
