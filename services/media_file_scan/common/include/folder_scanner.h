@@ -58,6 +58,8 @@ private:
         std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> assetRefresh);
     int32_t HandleNeedUpdateAssets(FileParser &fileParser);
     int32_t HandleParentFolderByType(FolderOperationType type);
+    void ScanDirectoryEntry(std::string &path, queue<std::string> &subDirQueue, const ScanRuleConfig &scanRule,
+        const std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &assetRefresh);
     int32_t HandleFiles(std::string &currentFilePath,
         std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> assetRefresh);
     void UpdateAndNotifyAlbumInfos(bool isNeedUpdateSystemAlbum);

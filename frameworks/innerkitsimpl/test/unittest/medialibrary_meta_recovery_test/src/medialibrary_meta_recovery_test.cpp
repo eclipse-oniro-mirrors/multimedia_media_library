@@ -16,7 +16,9 @@
 #include "medialibrary_meta_recovery_test.h"
 #include "medialibrary_unittest_utils.h"
 
+#include <cerrno>
 #include <chrono>
+#include <fstream>
 #include <thread>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -232,7 +234,7 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_Backup_002, TestSize.Lev
     MediaLibraryMetaRecovery::GetInstance().recoveryState_ = MediaLibraryMetaRecoveryState::STATE_NONE;
     MediaLibraryMetaRecovery::GetInstance().CheckRecoveryState();
     sleep(1); // for async backup
-    EXPECT_EQ(access(META_RECOVERY_ALBUM_PATH.c_str(), F_OK), -1);
+    EXPECT_EQ(access(META_RECOVERY_ALBUM_PATH.c_str(), F_OK), 0);
     EXPECT_EQ(access(metaPath.c_str(), F_OK), 0);
     MEDIA_INFO_LOG("MetaRecovery_Backup_002::End");
 }
@@ -307,14 +309,18 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_StartAsyncRecovery_Test_
 
 HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_AlbumRecovery_Test_001, TestSize.Level1)
 {
-    int ret = E_OK;
-    const string albumMetaPath = "/storage/cloud/files/not_exist_file";
-    remove(albumMetaPath.c_str());
-    ret = MediaLibraryMetaRecovery::GetInstance().AlbumRecovery(albumMetaPath);
-    EXPECT_NE(ret, E_OK);
+    auto &recovery = MediaLibraryMetaRecovery::GetInstance();
+    const string albumMetaPath = "/data/test/media_rebuild_album_availability_test.json";
+    ASSERT_TRUE(remove(albumMetaPath.c_str()) == 0 || errno == ENOENT);
+    EXPECT_EQ(recovery.AlbumRecovery(albumMetaPath), E_OK);
 
-    ret = MediaLibraryMetaRecovery::GetInstance().AlbumRecovery(META_RECOVERY_ALBUM_PATH);
-    EXPECT_NE(ret, E_OK);
+    {
+        std::ofstream malformed(albumMetaPath);
+        malformed << '{';
+        ASSERT_TRUE(malformed.good());
+    }
+    EXPECT_EQ(recovery.AlbumRecovery(albumMetaPath), E_OK);
+    EXPECT_EQ(remove(albumMetaPath.c_str()), 0);
 }
 
 HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_PhotoRecovery_Test_001, TestSize.Level1)
@@ -368,10 +374,10 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_LoadAlbumMaps_Test_001, 
 
     MediaLibraryMetaRecovery::GetInstance().WritePhotoAlbumToFile(albumMetaPath, vecPhotoAlbum);
 
-    MediaLibraryMetaRecovery::GetInstance().LoadAlbumMaps(albumMetaPath);
+    ASSERT_EQ(MediaLibraryMetaRecovery::GetInstance().LoadAlbumMaps(albumMetaPath), E_OK);
 
     EXPECT_FALSE(MediaLibraryMetaRecovery::GetInstance().oldAlbumIdToLpath.empty());
-    EXPECT_EQ(MediaLibraryMetaRecovery::GetInstance().oldAlbumIdToLpath[1], "/storage/cloud/files/Pictures/Camera");
+    EXPECT_EQ(MediaLibraryMetaRecovery::GetInstance().oldAlbumIdToLpath.at(1), "/storage/cloud/files/pictures/camera");
 
     remove(albumMetaPath.c_str());
     MEDIA_INFO_LOG("MetaRecovery_LoadAlbumMaps_Test_001::End");
@@ -403,7 +409,8 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_WriteSingleMetaData_Test
     auto asset = MediaLibraryAssetOperations::QuerySinglePhoto(newFileId);
     ASSERT_NE(asset, nullptr);
 
-    int32_t writeRet = MediaLibraryMetaRecovery::GetInstance().WriteSingleMetaData(*asset);
+    int32_t writeRet = MediaLibraryMetaRecovery::GetInstance().WriteSingleMetaData(
+        *asset, MediaFileUtils::UTCTimeMilliSeconds());
     EXPECT_EQ(writeRet, E_OK);
 
     string path = GetFilePath(newFileId);
@@ -425,6 +432,31 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_WriteSingleMetaData_Test
     MEDIA_INFO_LOG("MetaRecovery_WriteSingleMetaData_Test_001::End");
 }
 
+static int32_t RestoreTestPhoto(const FileAsset &asset, bool retry)
+{
+    auto &recovery = MediaLibraryMetaRecovery::GetInstance();
+    const auto columns = MediaLibraryMetaRecovery::QueryTableColumnSchema(PhotoColumn::PHOTOS_TABLE);
+    const nlohmann::json metadata = {
+        {MediaColumn::MEDIA_NAME, asset.GetDisplayName()}, {MediaColumn::MEDIA_TYPE, asset.GetMediaType()},
+        {MediaColumn::MEDIA_DATE_ADDED, asset.GetDateAdded()},
+        {MediaColumn::MEDIA_DATE_MODIFIED, asset.GetDateModified()},
+        {MediaColumn::MEDIA_SIZE, asset.GetSize()}
+    };
+    return retry ? recovery.InsertMetadataJsonInDbRetry(asset.GetFilePath(), metadata, {}, columns) :
+        recovery.InsertMetadataJsonInDb(asset.GetFilePath(), metadata, {}, columns);
+}
+
+static int32_t RestoreTestAlbums(const vector<shared_ptr<PhotoAlbum>> &albums)
+{
+    const string path = "/data/test/media_rebuild_test_album.json";
+    auto &recovery = MediaLibraryMetaRecovery::GetInstance();
+    const int32_t rc = recovery.WritePhotoAlbumToFile(path, albums);
+    CHECK_AND_RETURN_RET(rc == E_OK, rc);
+    const int32_t restoreRc = recovery.AlbumRecovery(path);
+    EXPECT_EQ(remove(path.c_str()), 0);
+    return restoreRc;
+}
+
 HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_InsertMetadataInDb_Test_001, TestSize.Level1)
 {
     MEDIA_INFO_LOG("MetaRecovery_InsertMetadataInDb_Test_001::Start");
@@ -443,7 +475,7 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_InsertMetadataInDb_Test_
 
     ClearPhotoApi10();
 
-    int32_t ret = MediaLibraryMetaRecovery::GetInstance().InsertMetadataInDb(testAsset);
+    int32_t ret = RestoreTestPhoto(testAsset, false);
     EXPECT_EQ(ret, E_OK);
 
     NativeRdb::RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
@@ -472,7 +504,7 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_InsertMetadataInDbRetry_
     testAsset.SetDateModified(123456789);
     testAsset.SetSize(2048);
 
-    int32_t ret = MediaLibraryMetaRecovery::GetInstance().InsertMetadataInDbRetry(testAsset);
+    int32_t ret = RestoreTestPhoto(testAsset, true);
     EXPECT_EQ(ret, E_OK);
 
     NativeRdb::RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
@@ -490,13 +522,13 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_UpdatePhotoOwnerAlbumId_
     MEDIA_INFO_LOG("MetaRecovery_UpdatePhotoOwnerAlbumId_Test_001::Start");
 
     MediaLibraryMetaRecovery::GetInstance().oldAlbumIdToLpath[100] = "/storage/cloud/files/Pictures/Camera";
-    MediaLibraryMetaRecovery::GetInstance().lpathToNewAlbumId["/storage/cloud/files/Pictures/Camera"] = 200;
+    MediaLibraryMetaRecovery::GetInstance().lpathToNewAlbumId["/storage/cloud/files/pictures/camera"] = 200;
 
     NativeRdb::ValuesBucket values;
     values.PutInt(PhotoColumn::PHOTO_OWNER_ALBUM_ID, 100);
 
-    bool ret = MediaLibraryMetaRecovery::GetInstance().UpdatePhotoOwnerAlbumId(values);
-    EXPECT_TRUE(ret);
+    auto ret = MediaLibraryMetaRecovery::GetInstance().ResolvePhotoOwnerAlbumId(values);
+    EXPECT_EQ(ret, MediaLibraryMetaRecovery::OwnerAlbumIdUpdate::UPDATED);
 
     NativeRdb::ValueObject valueObject;
     ASSERT_TRUE(values.GetObject(PhotoColumn::PHOTO_OWNER_ALBUM_ID, valueObject));
@@ -515,16 +547,17 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_UpdatePhotoOwnerAlbumId_
     NativeRdb::ValuesBucket values;
     values.PutInt(PhotoColumn::PHOTO_OWNER_ALBUM_ID, 999);
 
-    bool ret = MediaLibraryMetaRecovery::GetInstance().UpdatePhotoOwnerAlbumId(values);
-    EXPECT_FALSE(ret);
+    auto ret = MediaLibraryMetaRecovery::GetInstance().ResolvePhotoOwnerAlbumId(values);
+    EXPECT_EQ(ret, MediaLibraryMetaRecovery::OwnerAlbumIdUpdate::UNMAPPED);
 
     NativeRdb::ValuesBucket values2;
     values2.PutInt(PhotoColumn::PHOTO_OWNER_ALBUM_ID, 100);
 
     MediaLibraryMetaRecovery::GetInstance().oldAlbumIdToLpath[100] = "/storage/cloud/files/Pictures/Camera";
+    MediaLibraryMetaRecovery::GetInstance().lpathToNewAlbumId["/storage/cloud/files/pictures/camera"] = 100;
 
-    ret = MediaLibraryMetaRecovery::GetInstance().UpdatePhotoOwnerAlbumId(values2);
-    EXPECT_TRUE(ret);
+    ret = MediaLibraryMetaRecovery::GetInstance().ResolvePhotoOwnerAlbumId(values2);
+    EXPECT_EQ(ret, MediaLibraryMetaRecovery::OwnerAlbumIdUpdate::UNCHANGED);
 
     MEDIA_INFO_LOG("MetaRecovery_UpdatePhotoOwnerAlbumId_Test_002::End");
 }
@@ -555,7 +588,7 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_InsertAlbumMetadataInDb_
     album1->SetUploadStatus(0);
     vecPhotoAlbum.push_back(album1);
 
-    int32_t ret = MediaLibraryMetaRecovery::GetInstance().InsertMetadataInDb(vecPhotoAlbum);
+    int32_t ret = RestoreTestAlbums(vecPhotoAlbum);
     EXPECT_EQ(ret, E_OK);
 
     NativeRdb::RdbPredicates predicates(PhotoAlbumColumns::TABLE);
@@ -600,10 +633,10 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_InsertAlbumMetadataInDb_
     album1->SetUploadStatus(0);
     vecPhotoAlbum.push_back(album1);
 
-    int32_t ret = MediaLibraryMetaRecovery::GetInstance().InsertMetadataInDb(vecPhotoAlbum);
+    int32_t ret = RestoreTestAlbums(vecPhotoAlbum);
     EXPECT_EQ(ret, E_OK);
 
-    ret = MediaLibraryMetaRecovery::GetInstance().InsertMetadataInDb(vecPhotoAlbum);
+    ret = RestoreTestAlbums(vecPhotoAlbum);
     EXPECT_EQ(ret, E_OK);
 
     NativeRdb::RdbPredicates predicates(PhotoAlbumColumns::TABLE);
@@ -786,6 +819,7 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_WriteMetaStatusToFile_Te
 
     string statusPath = "/storage/cloud/files/.meta/status.json";
     MediaPureFileUtils::CreateDirectory("/storage/cloud/files/.meta");
+    ASSERT_TRUE(remove(statusPath.c_str()) == 0 || errno == ENOENT);
 
     int32_t ret = MediaLibraryMetaRecovery::GetInstance().WriteMetaStatusToFile("1", 10);
     EXPECT_EQ(ret, E_OK);
@@ -807,8 +841,7 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_WriteMetaStatusToFile_Te
 
     int32_t totalCount = MediaLibraryMetaRecovery::GetInstance().ReadMetaRecoveryCountFromFile();
     EXPECT_EQ(totalCount, 60);
-
-    remove(statusPath.c_str());
+    EXPECT_EQ(remove(statusPath.c_str()), 0);
     MEDIA_INFO_LOG("MetaRecovery_WriteMetaStatusToFile_Test_001::End");
 }
 
@@ -888,7 +921,7 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_DoDataBaseRecovery_Test_
     ASSERT_NE(rdbStore, nullptr);
     rdbStore->ExecuteSql(CLEAR_ALBUMS);
 
-    MediaLibraryMetaRecovery::GetInstance().DoDataBaseRecovery();
+    MediaLibraryMetaRecovery::GetInstance().DoLegacyDataBaseRecovery();
 
     NativeRdb::RdbPredicates predicates(PhotoAlbumColumns::TABLE);
     predicates.EqualTo(PhotoAlbumColumns::ALBUM_NAME, "RecoveryTestAlbum");
@@ -953,41 +986,25 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_PhotoBackup_Test_001, Te
 {
     MEDIA_INFO_LOG("MetaRecovery_PhotoBackup_Test_001::Start");
 
-    vector<shared_ptr<FileAsset>> photoVector;
-
     int32_t testFileId1 = CreatePhotoApi10(MediaType::MEDIA_TYPE_IMAGE, "backup_test1.jpg");
     int32_t testFileId2 = CreatePhotoApi10(MediaType::MEDIA_TYPE_IMAGE, "backup_test2.jpg");
-    EXPECT_TRUE(testFileId1 > 0);
-    EXPECT_TRUE(testFileId2 > 0);
-
-    auto asset1 = MediaLibraryAssetOperations::QuerySinglePhoto(testFileId1);
-    auto asset2 = MediaLibraryAssetOperations::QuerySinglePhoto(testFileId2);
-
-    if (asset1) {
-        photoVector.push_back(asset1);
-    }
-    if (asset2) {
-        photoVector.push_back(asset2);
-    }
-
-    int32_t processCount = 0;
-    int32_t successCount = 0;
-
-    MediaLibraryMetaRecovery::GetInstance().recoveryState_ = MediaLibraryMetaRecoveryState::STATE_BACKING_UP;
-    MediaLibraryMetaRecovery::GetInstance().PhotoBackup(photoVector, processCount, successCount);
-
-    EXPECT_EQ(processCount, 2);
-    EXPECT_EQ(successCount, 2);
-
-    for (auto &asset : photoVector) {
-        if (asset) {
-            string path = asset->GetFilePath();
-            string metaPath;
-            if (PhotoFileUtils::GetMetaPathFromOrignalPath(path, metaPath) == E_OK) {
-                EXPECT_EQ(access(metaPath.c_str(), F_OK), 0);
-                remove(metaPath.c_str());
-            }
-        }
+    ASSERT_GT(testFileId1, 0);
+    ASSERT_GT(testFileId2, 0);
+    auto &recovery = MediaLibraryMetaRecovery::GetInstance();
+    auto raw = MediaLibraryRdbStore::GetRawChecked();
+    ASSERT_NE(raw, nullptr);
+    ASSERT_EQ(raw->ExecuteSql("UPDATE Photos SET position=1, metadata_flags=? WHERE file_id IN (?, ?)",
+        {static_cast<int32_t>(MetadataFlags::TYPE_NEW), testFileId1, testFileId2}), E_OK);
+    const auto before = recovery.backupSuccCnt_.load();
+    recovery.recoveryState_ = MediaLibraryMetaRecoveryState::STATE_BACKING_UP;
+    recovery.PhotoBackupBatch();
+    recovery.recoveryState_ = MediaLibraryMetaRecoveryState::STATE_NONE;
+    EXPECT_GE(recovery.backupSuccCnt_.load() - before, 2);
+    for (auto id : {testFileId1, testFileId2}) {
+        string metaPath;
+        ASSERT_EQ(PhotoFileUtils::GetMetaPathFromOrignalPath(GetFilePath(id), metaPath), E_OK);
+        EXPECT_EQ(access(metaPath.c_str(), F_OK), 0);
+        remove(metaPath.c_str());
     }
 
     MEDIA_INFO_LOG("MetaRecovery_PhotoBackup_Test_001::End");
@@ -996,21 +1013,11 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_PhotoBackup_Test_001, Te
 HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_PhotoBackup_Test_002, TestSize.Level1)
 {
     MEDIA_INFO_LOG("MetaRecovery_PhotoBackup_Test_002::Start");
-
-    vector<shared_ptr<FileAsset>> photoVector;
-
-    shared_ptr<FileAsset> nullAsset = nullptr;
-    photoVector.push_back(nullAsset);
-
-    int32_t processCount = 0;
-    int32_t successCount = 0;
-
-    MediaLibraryMetaRecovery::GetInstance().recoveryState_ = MediaLibraryMetaRecoveryState::STATE_BACKING_UP;
-    MediaLibraryMetaRecovery::GetInstance().PhotoBackup(photoVector, processCount, successCount);
-
-    EXPECT_EQ(processCount, 1);
-    EXPECT_EQ(successCount, 0);
-
+    auto &recovery = MediaLibraryMetaRecovery::GetInstance();
+    const auto before = recovery.backupSuccCnt_.load();
+    FileAsset assetWithoutPath;
+    EXPECT_NE(recovery.WriteSingleMetaData(assetWithoutPath, MediaFileUtils::UTCTimeMilliSeconds()), E_OK);
+    EXPECT_EQ(recovery.backupSuccCnt_.load(), before);
     MEDIA_INFO_LOG("MetaRecovery_PhotoBackup_Test_002::End");
 }
 
@@ -1343,10 +1350,10 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_DuplicateHandling_Test_0
     MediaPureFileUtils::CreateDirectory("/storage/cloud/files/.meta/Photo");
     MediaLibraryMetaRecovery::GetInstance().WriteMetadataToFile(metaPath, testAsset);
 
-    int32_t ret1 = MediaLibraryMetaRecovery::GetInstance().InsertMetadataInDb(testAsset);
+    int32_t ret1 = RestoreTestPhoto(testAsset, false);
     EXPECT_EQ(ret1, E_OK);
 
-    int32_t ret2 = MediaLibraryMetaRecovery::GetInstance().InsertMetadataInDb(testAsset);
+    int32_t ret2 = RestoreTestPhoto(testAsset, false);
     EXPECT_EQ(ret2, E_OK);
 
     NativeRdb::RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
@@ -1381,7 +1388,7 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_RetryMechanism_Test_001,
     MediaPureFileUtils::CreateDirectory("/storage/cloud/files/.meta/Photo");
     MediaLibraryMetaRecovery::GetInstance().WriteMetadataToFile(metaPath, testAsset);
 
-    int32_t ret = MediaLibraryMetaRecovery::GetInstance().InsertMetadataInDbRetry(testAsset);
+    int32_t ret = RestoreTestPhoto(testAsset, true);
     EXPECT_EQ(ret, E_OK);
 
     NativeRdb::RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
@@ -1404,7 +1411,7 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_Cleanup_Test_001, TestSi
 
     for (int i = 0; i < 5; i++) {
         FileAsset testAsset;
-        testAsset.SetFilePath("/storage/cloud/files/Photo/cleanup_test" + to_string(i) + ".jpg");
+        testAsset.SetFilePath("/storage/cloud/files/Photo/cleanup_test/cleanup_test" + to_string(i) + ".jpg");
         testAsset.SetDisplayName("cleanup_test" + to_string(i) + ".jpg");
         testAsset.SetMediaType(MEDIA_TYPE_IMAGE);
         testAsset.SetDateAdded(6666666666 + i * 1000);
@@ -1422,8 +1429,8 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_Cleanup_Test_001, TestSi
     EXPECT_EQ(ret, E_OK);
 
     for (int i = 0; i < 5; i++) {
-        string photoPath = "/storage/cloud/files/Photo/cleanup_test" + to_string(i) + ".jpg";
-        MediaLibraryMetaRecovery::GetInstance().DeleteMetaDataByPath(photoPath);
+        string photoPath = "/storage/cloud/files/Photo/cleanup_test/cleanup_test" + to_string(i) + ".jpg";
+        EXPECT_EQ(MediaLibraryMetaRecovery::GetInstance().DeleteMetaDataByPath(photoPath), E_OK);
     }
 
     for (int i = 0; i < 5; i++) {

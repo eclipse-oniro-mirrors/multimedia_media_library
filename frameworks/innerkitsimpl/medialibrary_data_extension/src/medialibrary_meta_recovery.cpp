@@ -1,10 +1,10 @@
 /*
- * Copyright (c) 2024 Huawei Device Co., Ltd.
+ * Copyright (C) 2024 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- * http://www.apache.org/licenses/LICENSE-2.0
+ *     http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -16,223 +16,157 @@
 
 #include "medialibrary_meta_recovery.h"
 
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cerrno>
+#include <charconv>
+#include <chrono>
+#include <cinttypes>
+#include <cmath>
+#include <cstdlib>
+#include <fcntl.h>
+#include <filesystem>
+#include <functional>
+#include <limits>
+#include <mutex>
+#include <optional>
+#include <string_view>
+#include <sys/statvfs.h>
+#include <thread>
+#include <tuple>
+#include <type_traits>
+#include <unistd.h>
+#include <variant>
+
 #include "acl.h"
 #ifdef HAS_BATTERY_MANAGER_PART
 #include "battery_srv_client.h"
 #endif
-#include "cloud_sync_helper.h"
+#include "cloud_sync_manager.h"
+#include "cloud_sync_utils.h"
+#include "application_context.h"
+#include "rdb_helper.h"
+#include "medialibrary_restore.h"
+#include "medialibrary_subscriber.h"
+#ifdef MEDIALIBRARY_FILE_MGR_SUPPORT
+#include "media_file_change_manager.h"
+#endif
+#include "reverse_clone_restore_marker.h"
+#include "media_change_info.h"
+#include <fstream>
 #include "dfx_utils.h"
 #include "directory_ex.h"
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+#include "account_manager.h"
+#include "account_scope.h"
+#endif
+#include "fdsan_fd.h"
 #include "hisysevent.h"
+#include "ipc_skeleton.h"
+#include "media_asset_bucket_type.h"
+#include "media_edit_utils.h"
+#include "media_image_framework_utils.h"
+#include "media_player_framework_utils.h"
+#include "media_scanner_db.h"
 #include "media_scanner_manager.h"
+#include "global_scanner.h"
+#include "media_unique_number_column.h"
 #include "medialibrary_album_fusion_utils.h"
+#include "medialibrary_db_const.h"
 #include "medialibrary_kvstore_manager.h"
 #include "medialibrary_notify.h"
+#include "medialibrary_notify_new.h"
 #include "medialibrary_photo_operations.h"
+#include "medialibrary_rdb_utils.h"
+#include "medialibrary_tracer.h"
+#include "metadata_extractor.h"
+#include "mimetype_utils.h"
+#include "moving_photo_file_utils.h"
 #include "photo_file_utils.h"
 #include "post_event_utils.h"
+#include "parameters.h"
+#include "permission_utils.h"
 #include "preferences_helper.h"
+#include "rdb_sql_utils.h"
 #include "result_set_utils.h"
+#include "scanner_utils.h"
+#include "thumbnail_file_utils.h"
+#include "thumbnail_utils.h"
 #ifdef HAS_THERMAL_MANAGER_PART
 #include "thermal_mgr_client.h"
 #endif
-#include "parameters.h"
 #include "media_string_utils.h"
 #include "media_path_utils.h"
 #include "media_pure_file_utils.h"
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+#include <sstream>
+#include <sys/vfs.h>
+
+#include "file_const.h"
+#include "file_scan_utils.h"
+#endif
+
+#include "meta_backup_serializer.h"
+#include "rebuild_admission.h"
+#include "rebuild_dfx_reporter.h"
+#include "rebuild_meta_restorer.h"
+#include "rebuild_staging_calibrator.h"
+#include "rebuild_status_store.h"
+#include "rebuild_file_id_cleaner.h"
+#include "rebuild_import_promoter.h"
+#include "rebuild_post_processor.h"
 
 namespace OHOS {
 namespace Media {
 using namespace std;
+using namespace Rebuild;
 using json = nlohmann::json;
 
-namespace {
-    const string META_RECOVERY_ROOT_DIR = ROOT_MEDIA_DIR + ".meta/";
-    const string META_RECOVERY_META_PATH = ROOT_MEDIA_DIR + ".meta/Photo";
-    const string META_RECOVERY_ALBUM_PATH = META_RECOVERY_ROOT_DIR + "album.json";
-    const string META_STATUS_PATH = META_RECOVERY_ROOT_DIR + "status.json";
-    constexpr int32_t QUERY_BATCH_SIZE = 500;
-    constexpr int32_t META_RETRY_MAX_COUNTS = 10;
-    constexpr int32_t META_RETRY_INTERVAL = 100;
-    const std::string RECOVERY_CONFIG = "/data/storage/el2/base/preferences/recovery_config.xml";
-    const std::string BACKUP_PHOTO_COUNT = "BACKUP_PHOTO_COUNT";
-    const std::string BACKUP_COST_TIME = "BACKUP_COST_TIME";
-    const std::string REBUILT_COUNT = "REBUILT_COUNT";
-    const std::string RECOVERY_BACKUP_TOTAL_COUNT = "RECOVERY_BACKUP_TOTAL_COUNT";
-    const std::string RECOVERY_SUCC_PHOTO_COUNT = "RECOVERY_SUCC_PHOTO_COUNT";
-    const std::string RECOVERY_COST_TIME = "RECOVERY_COST_TIME";
-    static const std::unordered_set<std::string> EXCLUDED_COLUMNS = {
-        MediaColumn::MEDIA_ID,
-        MediaColumn::MEDIA_VIRTUAL_PATH,
-        PhotoColumn::PHOTO_THUMBNAIL_READY,
-        PhotoColumn::PHOTO_METADATA_FLAGS,
-    };
-}  // namespace
-
-static void SetStartupParam()
+static int32_t CheckRebuildSpace(const string &mainDbPath, RebuildSessionContext &context)
 {
-    static constexpr uint32_t BASE_USER_RANGE = 200000; // for get uid
-    uid_t uid = getuid() / BASE_USER_RANGE;
-    const string key = "multimedia.medialibrary.startup." + to_string(uid);
-    string value = "true";
-    int ret = system::SetParameter(key.c_str(), value.c_str());
-    if (ret != 0) {
-        MEDIA_ERR_LOG("Failed to set startup, result: %{public}d", ret);
-    } else {
-        MEDIA_INFO_LOG("Set startup success: %{public}s", to_string(uid).c_str());
+    const string rdbDir = filesystem::path(mainDbPath).parent_path().string();
+    struct statvfs vfs {};
+    if (statvfs(rdbDir.c_str(), &vfs) != 0) {
+        const int err = errno;
+        context.rawErrorCode = err != 0 ? -err : E_HAS_FS_ERROR;
+        context.errFile = "medialibrary_meta_recovery.cpp";
+        context.errLine = static_cast<uint32_t>(__LINE__);
+        MEDIA_WARN_LOG("CheckRebuildSpace: statvfs failed, errno=%{public}d", err);
+        return E_HAS_FS_ERROR;
     }
-}
-
-static int32_t RefreshThumbnail()
-{
-    MediaLibraryKvStoreManager::GetInstance().RebuildInvalidKvStore(KvStoreValueType::MONTH_ASTC);
-    MediaLibraryKvStoreManager::GetInstance().RebuildInvalidKvStore(KvStoreValueType::YEAR_ASTC);
-    Acl::AclSetDatabase();
+    const uint64_t availBytes = static_cast<uint64_t>(vfs.f_bavail) * static_cast<uint64_t>(vfs.f_frsize);
+    context.freeSpaceMb = static_cast<uint32_t>(availBytes / (1024ULL * 1024ULL));
+    uint64_t dbSize = 0;
+    struct stat dbStat {};
+    if (lstat(mainDbPath.c_str(), &dbStat) == 0 && dbStat.st_size > 0) {
+        dbSize = static_cast<uint64_t>(dbStat.st_size);
+    }
+    const uint64_t requiredBytes = std::max<uint64_t>(REBUILD_MIN_FREE_BYTES, dbSize * static_cast<uint64_t>(2));
+    if (availBytes < requiredBytes) {
+        context.failReason = static_cast<uint8_t>(RebuildDfxReason::NO_SPACE);
+        context.rawErrorCode = -ENOSPC;
+        context.errFile = "medialibrary_meta_recovery.cpp";
+        context.errLine = static_cast<uint32_t>(__LINE__);
+        MEDIA_ERR_LOG("Insufficient space for rebuild: avail=%{public}llu required=%{public}llu",
+            static_cast<unsigned long long>(availBytes), static_cast<unsigned long long>(requiredBytes));
+        return REBUILD_FAILED;
+    }
     return E_OK;
 }
 
-static int32_t RefreshAlbumCount()
+static bool SetStartupParam()
 {
-    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_HAS_DB_ERROR, "RefreshAlbumCount: failed to get rdb store handler");
-
-    MediaLibraryRdbUtils::UpdateAllAlbums(rdbStore);
-    auto watch = MediaLibraryNotify::GetInstance();
-    CHECK_AND_RETURN_RET_LOG(watch != nullptr, E_ERR, "Can not get MediaLibraryNotify Instance");
-
-    watch->Notify(PhotoAlbumColumns::ALBUM_URI_PREFIX, NotifyType::NOTIFY_ADD);
-    watch->Notify(PhotoAlbumColumns::ALBUM_URI_PREFIX, NotifyType::NOTIFY_UPDATE);
-    return E_OK;
+    auto currentTime = to_string(MediaFileUtils::UTCTimeSeconds());
+    MEDIA_INFO_LOG("SetParameterForClone currentTime:%{public}s", currentTime.c_str());
+    bool retFlag = system::SetParameter(CLONE_FLAG, currentTime);
+    if (!retFlag) {
+        MEDIA_ERR_LOG("Failed to set parameter cloneFlag, retFlag:%{public}d", retFlag);
+    }
+    return retFlag;
 }
 
-static std::optional<std::string> GetStringFromJson(const nlohmann::json &j, const std::string &key)
-{
-    if (j.contains(key) && j.at(key).is_string()) {
-        std::string value = j.at(key);
-        MEDIA_DEBUG_LOG("get string json ok, %{private}s: %{private}s", key.c_str(), value.c_str());
-        return std::optional<std::string>(value);
-    } else {
-        MEDIA_ERR_LOG("get key: %{private}s failed", key.c_str());
-        return std::nullopt;
-    }
-}
-
-static std::optional<int64_t> GetNumberFromJson(const nlohmann::json &j, const std::string &key)
-{
-    if (j.contains(key) && j.at(key).is_number_integer()) {
-        int64_t value = j.at(key);
-        return std::optional<int64_t>(value);
-    } else {
-        MEDIA_ERR_LOG("get key: %{private}s failed", key.c_str());
-        return std::nullopt;
-    }
-}
-
-static std::optional<double> GetDoubleFromJson(const nlohmann::json &j, const std::string &key)
-{
-    if (j.contains(key) && j.at(key).is_number_float()) {
-        double value = j.at(key);
-        MEDIA_DEBUG_LOG("get double json ok, %{private}s: %{private}f", key.c_str(), value);
-        return std::optional<double>(value);
-    } else {
-        MEDIA_ERR_LOG("get key: %{private}s failed", key.c_str());
-        return std::nullopt;
-    }
-}
-
-static void SetValuesFromFileAsset(const FileAsset &fileAsset, NativeRdb::ValuesBucket &values,
-    const std::unordered_map<std::string, ResultSetDataType> &columnInfoMap)
-{
-    for (const auto &[name, type] : columnInfoMap) {
-        if (type == TYPE_STRING) {
-            values.PutString(name, fileAsset.GetStrMember(name));
-        } else if (type == TYPE_INT32) {
-            values.PutInt(name, fileAsset.GetInt32Member(name));
-        } else if (type == TYPE_INT64) {
-            values.PutLong(name, fileAsset.GetInt64Member(name));
-        } else if (type == TYPE_DOUBLE) {
-            values.PutDouble(name, fileAsset.GetDoubleMember(name));
-        } else {
-            MEDIA_DEBUG_LOG("Invalid fileasset value type, name = %{private}s, type = %{public}d", name.c_str(), type);
-        }
-    }
-}
-
-static void SetValuesFromPhotoAlbum(shared_ptr<PhotoAlbum> &photoAlbumPtr, NativeRdb::ValuesBucket &values)
-{
-    if (photoAlbumPtr == nullptr) {
-        MEDIA_ERR_LOG("photoAlbumPtr is null in SetValuesFromPhotoAlbum");
-        return;
-    }
-    values.PutInt(PhotoAlbumColumns::ALBUM_TYPE, photoAlbumPtr->GetPhotoAlbumType());
-    values.PutInt(PhotoAlbumColumns::ALBUM_SUBTYPE, photoAlbumPtr->GetPhotoAlbumSubType());
-    values.PutString(PhotoAlbumColumns::ALBUM_NAME, photoAlbumPtr->GetAlbumName());
-    values.PutLong(PhotoAlbumColumns::ALBUM_DATE_MODIFIED, photoAlbumPtr->GetDateModified());
-    values.PutInt(PhotoAlbumColumns::CONTAINS_HIDDEN, photoAlbumPtr->GetContainsHidden());
-    values.PutString(PhotoAlbumColumns::ALBUM_BUNDLE_NAME, photoAlbumPtr->GetBundleName());
-    values.PutString(PhotoAlbumColumns::ALBUM_LOCAL_LANGUAGE, photoAlbumPtr->GetLocalLanguage());
-    values.PutInt(PhotoAlbumColumns::ALBUM_IS_LOCAL, photoAlbumPtr->GetIsLocal());
-    values.PutLong(PhotoAlbumColumns::ALBUM_DATE_ADDED, photoAlbumPtr->GetDateAdded());
-    values.PutString(PhotoAlbumColumns::ALBUM_LPATH, photoAlbumPtr->GetLPath());
-    values.PutInt(PhotoAlbumColumns::ALBUM_PRIORITY, photoAlbumPtr->GetPriority());
-    values.PutInt(PhotoAlbumColumns::UPLOAD_STATUS, photoAlbumPtr->GetUploadStatus());
-}
-
-static bool GetPhotoAlbumFromJsonPart1(const nlohmann::json &j, PhotoAlbum &photoAlbum)
-{
-    bool ret = true;
-
-    optional<string> bundleName = GetStringFromJson(j, PhotoAlbumColumns::ALBUM_BUNDLE_NAME);
-    if (bundleName.has_value()) {
-        photoAlbum.SetBundleName(bundleName.value());
-    } else {
-        ret = false;
-    }
-
-    optional<string> localLanguage = GetStringFromJson(j, PhotoAlbumColumns::ALBUM_LOCAL_LANGUAGE);
-    if (localLanguage.has_value()) {
-        photoAlbum.SetLocalLanguage(localLanguage.value());
-    } else {
-        ret = false;
-    }
-
-    optional<int64_t> dateAdded = GetNumberFromJson(j, PhotoAlbumColumns::ALBUM_DATE_ADDED);
-    if (dateAdded.has_value()) {
-        photoAlbum.SetDateAdded(dateAdded.value());
-    } else {
-        ret = false;
-    }
-
-    optional<int64_t> isLocal = GetNumberFromJson(j, PhotoAlbumColumns::ALBUM_IS_LOCAL);
-    if (isLocal.has_value()) {
-        photoAlbum.SetIsLocal((int32_t)isLocal.value());
-    } else {
-        ret = false;
-    }
-
-    optional<string> lPath = GetStringFromJson(j, PhotoAlbumColumns::ALBUM_LPATH);
-    if (lPath.has_value()) {
-        photoAlbum.SetLPath(lPath.value());
-    } else {
-        ret = false;
-    }
-
-    optional<int64_t> priority = GetNumberFromJson(j, PhotoAlbumColumns::ALBUM_PRIORITY);
-    if (priority.has_value()) {
-        photoAlbum.SetPriority((int32_t)priority.value());
-    } else {
-        ret = false;
-    }
-
-    optional<int64_t> uploadStatus = GetNumberFromJson(j, PhotoAlbumColumns::UPLOAD_STATUS);
-    if (uploadStatus.has_value()) {
-        photoAlbum.SetUploadStatus((int32_t)uploadStatus.value());
-    } else {
-        ret = false;
-    }
-
-    return ret;
-}
+// Recovery updates verified fields and adds missing assets without deleting existing rows.
 
 MediaLibraryMetaRecovery &MediaLibraryMetaRecovery::GetInstance()
 {
@@ -242,25 +176,51 @@ MediaLibraryMetaRecovery &MediaLibraryMetaRecovery::GetInstance()
 
 void MediaLibraryMetaRecovery::CheckRecoveryState()
 {
+    auto &restore = MediaLibraryRestore::GetInstance();
+    if (restore.IsRestoring() || restore.IsBackuping() || HasPendingForceRebuild()) {
+        return;
+    }
+    bool inactive = false;
+    if (!metaBackupRunning_.compare_exchange_strong(inactive, true)) {
+        return;
+    }
     MediaLibraryMetaRecoveryState expect = MediaLibraryMetaRecoveryState::STATE_NONE;
-    if (recoveryState_.compare_exchange_strong(expect, MediaLibraryMetaRecoveryState::STATE_BACKING_UP)) {
-        std::thread([this]() {
+    if (recoveryState_.compare_exchange_strong(expect, MediaLibraryMetaRecoveryState::STATE_BACKING_UP) &&
+        !restore.IsRestoring() && !restore.IsBackuping() && !HasPendingForceRebuild()) {
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+        const int32_t accountId = ResolveRecoveryAccountId();
+#endif
+        std::thread([
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+            accountId,
+#endif
+            this]() {
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+            const AccountScope scope(accountId);
+#endif
+            struct BackupRunningGuard {
+                atomic<bool> &running;
+                ~BackupRunningGuard() { running.store(false); }
+            } runningGuard {metaBackupRunning_};
             int64_t backupStartTime = MediaFileUtils::UTCTimeMilliSeconds();
             this->DoBackupMetadata();
             int64_t backupTotalTime = MediaFileUtils::UTCTimeMilliSeconds() - backupStartTime;
             backupCostTime_ += backupTotalTime;
             MediaLibraryMetaRecoveryState expect = MediaLibraryMetaRecoveryState::STATE_BACKING_UP;
             if (recoveryState_.compare_exchange_strong(expect, MediaLibraryMetaRecoveryState::STATE_NONE)) {
-                MEDIA_INFO_LOG("End backing up normaly");
+                MEDIA_INFO_LOG("End backing up normaly, elapse time %{public}" PRId64 " ms", backupTotalTime);
             } else {
-                MEDIA_INFO_LOG("End backing up interrupted");
+                MEDIA_INFO_LOG("End backing up interrupted, elapse time %{public}" PRId64 " ms", backupTotalTime);
             }
         }).detach();
     } else {
+        if (expect == MediaLibraryMetaRecoveryState::STATE_NONE) {
+            recoveryState_.store(MediaLibraryMetaRecoveryState::STATE_NONE);
+        }
+        metaBackupRunning_.store(false);
         MEDIA_INFO_LOG("Ignore backing up, current status = %{public}d", expect);
     }
 }
-
 void MediaLibraryMetaRecovery::InterruptRecovery()
 {
     switch (recoveryState_.load()) {
@@ -284,693 +244,205 @@ void MediaLibraryMetaRecovery::InterruptRecovery()
     }
 }
 
-void MediaLibraryMetaRecovery::LoadAlbumMaps(const string &path)
+bool MediaLibraryMetaRecovery::RecoverAndFinalizeStaging(RebuildSessionContext &context,
+    const shared_ptr<NativeRdb::RdbStore> &stage, int32_t &failureCode)
 {
-    // 1. album.json to oldAlbumIdToLpath
-    int32_t ret = E_OK;
-    std::vector<shared_ptr<PhotoAlbum>> vecPhotoAlbum;
-    ret = ReadPhotoAlbumFromFile(path, vecPhotoAlbum);
-    CHECK_AND_RETURN_LOG(ret == E_OK, "read album file failed, path=%{public}s", DfxUtils::GetSafePath(path).c_str());
-
-    for (auto it : vecPhotoAlbum) {
-        oldAlbumIdToLpath[it->GetAlbumId()] = it->GetLPath();
-        MEDIA_INFO_LOG("oldAlbumIdToLpath, json id %{public}d, path=%{public}s", it->GetAlbumId(),
-            MediaPathUtils::DesensitizePath(it->GetLPath()).c_str());
-    }
-    // 2. db PhotoAlbum to lpathToNewAlbumId
-    NativeRdb::RdbPredicates predicates(PhotoAlbumColumns::TABLE);
-    vector<string> columns = {PhotoAlbumColumns::ALBUM_ID,
-        PhotoAlbumColumns::ALBUM_LPATH};
-    auto resultSet = MediaLibraryRdbStore::QueryWithFilter(predicates, columns);
-    CHECK_AND_RETURN_LOG(resultSet != nullptr, "resultSet == nullptr)");
-
-    while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
-        int albumId = GetInt32Val(PhotoAlbumColumns::ALBUM_ID, resultSet);
-        string lPath = GetStringVal(PhotoAlbumColumns::ALBUM_LPATH, resultSet);
-        lpathToNewAlbumId[lPath] = albumId;
-        MEDIA_INFO_LOG("lpathToNewAlbumId, path=%{public}s db id %{public}d, ",
-            MediaPathUtils::DesensitizePath(lPath).c_str(), albumId);
-    }
-    return;
-}
-
-void MediaLibraryMetaRecovery::DoDataBaseRecovery()
-{
-    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
-    SetStartupParam();
-    StopCloudSync();
-    RefreshThumbnail();
-    MEDIA_INFO_LOG("Album recovery start");
-    if (AlbumRecovery(cloudFilesDir + ".meta/album.json") != E_OK) {
-        MEDIA_ERR_LOG("Recovery Album failed");
-    }
-    MEDIA_INFO_LOG("Album recovery end");
-
-    LoadAlbumMaps(cloudFilesDir + ".meta/album.json");
-
-    MEDIA_INFO_LOG("Photo recovery start");
-    if (PhotoRecovery(META_RECOVERY_META_PATH) != E_OK) {
-        MEDIA_ERR_LOG("Recover Photo failed");
-    }
-    MEDIA_INFO_LOG("Photo recovery end");
-
-    RefreshAlbumCount();
-    RestartCloudSync();
-    oldAlbumIdToLpath.clear();
-    lpathToNewAlbumId.clear();
-}
-
-int32_t MediaLibraryMetaRecovery::AlbumRecovery(const string &path)
-{
-    int32_t ret = E_OK;
-    std::vector<shared_ptr<PhotoAlbum>> vecPhotoAlbum;
-
-    do {
-        ret = access(path.c_str(), F_OK | R_OK);
-        CHECK_AND_BREAK_ERR_LOG(ret == E_OK,
-            "file is not exist or no read access, path=%{public}s", DfxUtils::GetSafePath(path).c_str());
-
-        ret = ReadPhotoAlbumFromFile(path, vecPhotoAlbum);
-        CHECK_AND_BREAK_ERR_LOG(ret == E_OK, "read album file failed, errCode = %{public}d", ret);
-
-        ret = InsertMetadataInDb(vecPhotoAlbum);
-        CHECK_AND_BREAK_ERR_LOG(ret == E_OK, "AlbumRecovery: insert album failed, errCode = %{public}d", ret);
-        MEDIA_INFO_LOG("AlbumRecovery: photo album is recovered successful");
-    } while (false);
-
-    return ret;
-}
-
-static int32_t GetTotalBackupFileCount()
-{
-    int count = 0;
-    if (access(META_RECOVERY_META_PATH.c_str(), F_OK) != E_OK) {
-        return count;
-    }
-
-    filesystem::path dir(META_RECOVERY_META_PATH);
-    std::error_code ec;
-    auto iter = filesystem::recursive_directory_iterator(dir, ec);
-    CHECK_AND_RETURN_RET_LOG(!ec, count, "Iterator creation failed: %{public}s", ec.message().c_str());
-    for (; iter != filesystem::recursive_directory_iterator(); iter.increment(ec)) {
-        if (ec) {
-            MEDIA_ERR_LOG("Iteration error: %{public}s", ec.message().c_str());
-            ec.clear(); // 清除错误，尝试继续处理其他文件
-            continue;
-        }
-        if (iter->is_regular_file() && iter->path().extension() == ".json") {
-            ++count;
-        }
-    }
-
-    return count;
-}
-
-int32_t MediaLibraryMetaRecovery::PhotoRecovery(const string &path)
-{
-    string realPath;
-    int32_t bucket_id = -1;
-
-    if (!PathToRealPath(path, realPath)) {
-        if (errno == ENOENT) {
-            // Delte Metastatus Json;
-            remove(META_STATUS_PATH.c_str());
-            // Delete status
-            metaStatus.clear();
-            MEDIA_ERR_LOG("no meta file no need to recovery");
-            return E_OK;
-        }
-        MEDIA_ERR_LOG("Failed to get real path %{private}s, errno %{public}d", path.c_str(), errno);
-        return E_INVALID_PATH;
-    }
-
-    recoveryTotalBackupCnt_ = GetTotalBackupFileCount();
-    MEDIA_INFO_LOG("recovery success total backup");
-
-    if (!ScannerUtils::IsDirectory(realPath)) {
-        MEDIA_ERR_LOG("The path %{private}s is not a directory", realPath.c_str());
-        return E_INVALID_PATH;
-    }
-
-    int err = ScanMetaDir(path, bucket_id);
-    if (err != E_OK) {
-        MEDIA_ERR_LOG("Failed to ScanMetaDir, errCode=%{public}d", err);
-    }
-
-    recoverySuccCnt_ += ReadMetaRecoveryCountFromFile();
-
-    // Delte Metastatus Json;
-    err = remove(META_STATUS_PATH.c_str());
-    if (err != E_OK) {
-        MEDIA_WARN_LOG("Remove META_STATUS_PATH failed, errCode=%{public}d", err);
-    }
-    // Delete status
-    metaStatus.clear();
-
-    return err;
-}
-
-int32_t MediaLibraryMetaRecovery::WriteSingleMetaDataById(int32_t rowId)
-{
-    int ret = E_OK;
-
-    MEDIA_DEBUG_LOG("WriteSingleMetaDataById : rowId %{public}d", rowId);
-    auto asset = MediaLibraryAssetOperations::QuerySinglePhoto(rowId);
-    CHECK_AND_RETURN_RET_LOG(asset != nullptr, E_HAS_DB_ERROR, "QuerySinglePhoto : rowId %{public}d failed", rowId);
-
-    ret = WriteSingleMetaData(*asset);
-    if (ret == E_OK) {
-        backupSuccCnt_++;
-    }
-    return ret;
-}
-
-int32_t MediaLibraryMetaRecovery::WriteSingleMetaData(const FileAsset &asset)
-{
-    string metaFilePath;
-    int32_t ret = E_OK;
-
-    ret = PhotoFileUtils::GetMetaPathFromOrignalPath(asset.GetPath(), metaFilePath);
-    if (ret != E_OK) {
-        MEDIA_ERR_LOG("invalid photo path, path = %{public}s", DfxUtils::GetSafePath(asset.GetPath()).c_str());
-        return ret;
-    }
-
-    // Create direcotry
-    const string metaParentPath = MediaPathUtils::GetParentPath(metaFilePath);
-    if (!MediaPureFileUtils::CreateDirectory(metaParentPath)) {
-        MEDIA_ERR_LOG("photo: CreateDirectory failed, filePath = %{public}s",
-            DfxUtils::GetSafePath(metaParentPath).c_str());
-        return E_HAS_FS_ERROR;
-    }
-
-    // Create metadata file
-    ret = WriteMetadataToFile(metaFilePath, asset);
-    if (ret != E_OK) {
-        MEDIA_ERR_LOG("photo: WriteMetadataToFile failed, filePath = %{public}s",
-            DfxUtils::GetSafePath(metaFilePath).c_str());
-        return ret;
-    }
-
-    // Up to date
-    ret = UpdateMetadataFlagInDb(asset.GetId(), MetadataFlags::TYPE_UPTODATE);
-    if (ret != E_OK) {
-        MEDIA_ERR_LOG("photo: Up to date failed, filePath = %{public}s", DfxUtils::GetSafePath(metaFilePath).c_str());
-        return ret;
-    }
-
-    return ret;
-}
-
-void MediaLibraryMetaRecovery::DoBackupMetadata()
-{
-    int32_t temp = 0;
-    int32_t tempLevel = 0;
-    int32_t batteryCapacity = 0;
-
-#ifdef HAS_THERMAL_MANAGER_PART
-    auto& thermalMgrClient = PowerMgr::ThermalMgrClient::GetInstance();
-    temp = static_cast<int32_t>(thermalMgrClient.GetThermalSensorTemp(PowerMgr::SensorType::SHELL));
-    tempLevel = static_cast<int32_t>(thermalMgrClient.GetThermalLevel());
-#endif
-#ifdef HAS_BATTERY_MANAGER_PART
-    batteryCapacity = PowerMgr::BatterySrvClient::GetInstance().GetCapacity();
-#endif
-    MEDIA_INFO_LOG("Start backing up, batteryCap = %{public}d, temp = %{public}d(%{public}d)",
-        batteryCapacity, temp, tempLevel);
-
-    // Backing up photo albums
-    AlbumBackup();
-
-    // Backing up photos
-    PhotoBackupBatch();
-}
-
-void MediaLibraryMetaRecovery::AlbumBackup()
-{
-    vector<shared_ptr<PhotoAlbum>> photoAlbumVector;
-    MediaLibraryAssetOperations::QueryTotalAlbum(photoAlbumVector);
-    int photoAlbumCount = photoAlbumVector.size();
-    if (photoAlbumCount <= 0) {
-        MEDIA_INFO_LOG("AlbumBackup: no photo albums need to backup");
-        return;
-    }
-
-    MEDIA_INFO_LOG("AlbumBackup: album count = %{public}d", photoAlbumCount);
-    if (E_OK != WritePhotoAlbumToFile(META_RECOVERY_ALBUM_PATH, photoAlbumVector)) {
-        MEDIA_ERR_LOG("AlbumBackup: WritePhotoAlbumToFile failed");
-    }
-}
-
-void MediaLibraryMetaRecovery::PhotoBackupBatch()
-{
-    int32_t photoTotalCount = 0;
-    int32_t photoProcessedCount = 0;
-    int32_t photoSuccessedCount = 0;
-    vector<shared_ptr<FileAsset>> photoVector;
-    do {
-        if (recoveryState_.load() != MediaLibraryMetaRecoveryState::STATE_BACKING_UP) {
-            MEDIA_INFO_LOG("Photo backing up process is interrupted");
-            break;
-        }
-
-        photoVector.clear();
-        MediaLibraryAssetOperations::QueryTotalPhoto(photoVector, QUERY_BATCH_SIZE);
-        if (photoVector.size() > 0) {
-            photoTotalCount += photoVector.size();
-            PhotoBackup(photoVector, photoProcessedCount, photoSuccessedCount);
-        }
-    } while (photoVector.size() == QUERY_BATCH_SIZE);
-    MEDIA_INFO_LOG("Photo backup end, result = %{public}d/%{public}d/%{public}d",
-        photoSuccessedCount, photoProcessedCount, photoTotalCount);
-    backupSuccCnt_ += photoSuccessedCount;
-}
-
-void MediaLibraryMetaRecovery::PhotoBackup(const vector<shared_ptr<FileAsset>> &photoVector,
-                                           int32_t &processCount,
-                                           int32_t &successCount)
-{
-    for (auto &asset : photoVector) {
-        // Check interrupt request
-        if (recoveryState_.load() != MediaLibraryMetaRecoveryState::STATE_BACKING_UP) {
-            MEDIA_INFO_LOG("Photo backing up process is interrupted");
-            break;
-        }
-
-        processCount++;
-
-        if (!asset) {
-            MEDIA_ERR_LOG("Photo asset pointer is null");
-            continue;
-        }
-
-        if (E_OK != WriteSingleMetaData(*asset)) {
-            MEDIA_ERR_LOG("WriteSingleMetaData failed");
-            continue;
-        }
-
-        successCount++;
-    }
-}
-
-int32_t MediaLibraryMetaRecovery::ScanMetaDir(const string &path, int32_t bucket_id)
-{
-    int err = E_OK;
-    DIR *dirPath = nullptr;
-    struct dirent *ent = nullptr;
-    size_t len = path.length();
-    struct stat statInfo;
-
-    if (len >= FILENAME_MAX - 1) {
-        return ERR_INCORRECT_PATH;
-    }
-
-    auto fName = (char *)calloc(FILENAME_MAX, sizeof(char));
-    if (fName == nullptr) {
-        return ERR_MEM_ALLOC_FAIL;
-    }
-
-    if (strcpy_s(fName, FILENAME_MAX, path.c_str()) != ERR_SUCCESS) {
-        FREE_MEMORY_AND_SET_NULL(fName);
-        return ERR_MEM_ALLOC_FAIL;
-    }
-    fName[len++] = '/';
-    if ((dirPath = opendir(path.c_str())) == nullptr) {
-        MEDIA_ERR_LOG("Failed to opendir %{private}s, errno %{private}d", path.c_str(), errno);
-        FREE_MEMORY_AND_SET_NULL(fName);
-        VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__}, {KEY_ERR_CODE, -errno},
-            {KEY_OPT_FILE, path}, {KEY_OPT_TYPE, OptType::SCAN}};
-        PostEventUtils::GetInstance().PostErrorProcess(ErrType::FILE_OPT_ERR, map);
-        return ERR_NOT_ACCESSIBLE;
-    }
-
-    int32_t recoverySuccessCnt = 0;
-    while ((ent = readdir(dirPath)) != nullptr) {
-        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) {
-            continue;
-        }
-
-        if (strncpy_s(fName + len, FILENAME_MAX - len, ent->d_name, FILENAME_MAX - len)) {
-            continue;
-        }
-
-        if (lstat(fName, &statInfo) == -1) {
-            continue;
-        }
-
-        string currentPath = fName;
-        if (S_ISDIR(statInfo.st_mode)) {
-            int32_t cur_bucket = atoi(ent->d_name);
-            MEDIA_INFO_LOG("currentPath=%{public}s, path=%{public}s, cur_bucket %{public}d recovery start",
-                           DfxUtils::GetSafePath(currentPath).c_str(), DfxUtils::GetSafePath(path).c_str(), cur_bucket);
-
-            // Recovery after interrupt, skip bucket which scanned.
-            if (metaStatus.find(cur_bucket) != metaStatus.end()) {
-                MEDIA_INFO_LOG("skip bucket id=%{public}d", cur_bucket);
-                continue;
-            }
-            (void)ScanMetaDir(currentPath, cur_bucket);
-            RefreshAlbumCount();
-            continue;
-        }
-
-        MEDIA_DEBUG_LOG("currentPath=%{public}s, path=%{public}s",
-            DfxUtils::GetSafePath(currentPath).c_str(), DfxUtils::GetSafePath(path).c_str());
-
-        FileAsset fileAsset;
-        if (ReadMetadataFromFile(currentPath, fileAsset) != E_OK) {
-            MEDIA_ERR_LOG("ScanMetaDir: ReadMetadataFrom file failed");
-            continue;
-        }
-
-        // Insert fileAsset to DB
-        if (InsertMetadataInDbRetry(fileAsset) == E_OK) {
-            recoverySuccessCnt++;
-        }
-    }
-
-    closedir(dirPath);
-    FREE_MEMORY_AND_SET_NULL(fName);
-
-    if (bucket_id != -1) {
-        err = WriteMetaStatusToFile(to_string(bucket_id), recoverySuccessCnt);
-        if (err != E_OK) {
-            MEDIA_ERR_LOG("write meta status failed");
-        }
-        MEDIA_INFO_LOG("cur_bucket %{public}d recovery end", bucket_id);
-    }
-
-    return err;
-}
-
-bool MediaLibraryMetaRecovery::WriteJsonFile(const std::string &filePath, const nlohmann::json &j)
-{
-    const string parentDir = MediaPathUtils::GetParentPath(filePath);
-    if (!MediaPureFileUtils::CreateDirectory(parentDir)) {
-        MEDIA_ERR_LOG("CreateDirectory failed, dir = %{public}s", DfxUtils::GetSafePath(parentDir).c_str());
+    MediaLibraryRdbStore::ScopedRebuildStagingStore scope(stage);
+    (void)stage->ExecuteAndGetLong(context.metaCount, "SELECT COUNT(1) FROM Photos");
+    CHECK_AND_RETURN_RET(RestoreRecoveryRecords(context, failureCode), false);
+    const int32_t rc = FinalizeRecoveryStaging(*stage, context.taskId);
+    if (rc != E_OK) {
+        failureCode = rc;
         return false;
     }
-
-    std::ofstream outFile(filePath, std::ofstream::out | std::ofstream::trunc);
-    if (!outFile.is_open()) {
-        MEDIA_ERR_LOG("open filePath: %{public}s failed", MediaPathUtils::DesensitizePath(filePath).c_str());
-        return false;
-    }
-    std::string jsonString = j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-    outFile << jsonString << std::endl;
-    outFile.close();
     return true;
 }
 
-bool MediaLibraryMetaRecovery::ReadJsonFile(const std::string &filePath, nlohmann::json &j)
+static int32_t OpenRecoveryStage(const string &stagePath, bool preparing,
+    shared_ptr<NativeRdb::RdbStore> &stage)
 {
-    std::ifstream inFile(filePath);
-    if (!inFile.is_open()) {
-        MEDIA_ERR_LOG("open filePath: %{public}s failed", MediaPathUtils::DesensitizePath(filePath).c_str());
-        return false;
+    const int32_t rc = MediaLibraryRdbStore::OpenRebuildStagingStore(stagePath, preparing, stage);
+    if (rc != E_OK) {
+        MEDIA_ERR_LOG("Cannot open rebuild staging database, rc=%{public}d", rc);
+        const int32_t closeResult = MediaLibraryRdbStore::CloseRebuildStagingStore(stagePath, stage);
+        CHECK_AND_PRINT_LOG(closeResult == E_OK, "Cannot close failed rebuild staging store, rc=%{public}d",
+            closeResult);
     }
-    std::string buffer = std::string((istreambuf_iterator<char>(inFile)), istreambuf_iterator<char>());
-    j = json::parse(buffer, nullptr, false);
-    inFile.close();
-    return !j.is_discarded();
+    return rc;
 }
 
-int32_t MediaLibraryMetaRecovery::WriteMetadataToFile(const string &filePath, const FileAsset &fileAsset)
+static bool SyncRecoveryStageDirectory(const filesystem::path &directory, RebuildSessionContext &context,
+    int32_t &failureCode)
 {
-    json jsonMetadata;
-    AddMetadataToJson(jsonMetadata, fileAsset);
-    if (!WriteJsonFile(filePath, jsonMetadata)) {
-        MEDIA_ERR_LOG("WriteJsonFile failed");
-        return E_FILE_OPER_FAIL;
+    if (SyncRecoveryDirectory(directory.string())) {
+        return true;
+    }
+    context.retryableFailure = true;
+    failureCode = E_HAS_FS_ERROR;
+    return false;
+}
+
+static bool ValidateAndResetRecoveryStage(const filesystem::path &directory, const string &stagePath,
+    const json &progress, bool preparing, int32_t &failureCode)
+{
+    const bool unrecorded = preparing && progress["staging"].is_null();
+    CHECK_AND_RETURN_RET_LOG(IsRecoveryStageDirectory(directory, nullptr, unrecorded), false,
+        "Rebuild staging directory unavailable");
+    const auto identity = ReadRecoveryFileIdentity(stagePath, true);
+    const bool matchesLedger = !identity.is_null() && identity == progress["staging"];
+    CHECK_AND_RETURN_RET_LOG(matchesLedger || (unrecorded && (!identity.is_null() || !HasRecoveryStatus(stagePath))),
+        false, "Rebuild staging database changed");
+    if (preparing && !identity.is_null()) {
+        const int32_t discard = MediaLibraryRdbStore::DeleteRebuildStagingStore(stagePath);
+        if (discard != E_OK) {
+            failureCode = discard;
+        }
+        CHECK_AND_RETURN_RET_LOG(discard == E_OK, false,
+            "Cannot replace incomplete rebuild staging schema, rc=%{public}d", discard);
+    }
+    return true;
+}
+
+bool MediaLibraryMetaRecovery::PrepareRebuildStaging(RebuildSessionContext &context,
+    const string &stagePath, int32_t &failureCode)
+{
+    auto &progress = *context.progress;
+    const auto &statusPath = context.statusPath;
+    const auto &taskId = context.taskId;
+    const auto directory = filesystem::path(stagePath).parent_path();
+    const bool preparing = progress["phase"] == PHASE_PREPARING;
+    const int64_t prepareStart = MediaFileUtils::UTCTimeMilliSeconds();
+    CHECK_AND_RETURN_RET(ValidateAndResetRecoveryStage(directory, stagePath, progress, preparing, failureCode), false);
+    MEDIA_INFO_LOG("[REBUILD] stage_open task=%{public}s create=%{public}d path=%{private}s",
+        taskId.c_str(), preparing, stagePath.c_str());
+    shared_ptr<NativeRdb::RdbStore> stage;
+    const int32_t openResult = OpenRecoveryStage(stagePath, preparing, stage);
+    if (openResult != E_OK) {
+        failureCode = openResult;
+        return false;
+    }
+    bool ready = true;
+    if (preparing) {
+        progress["staging"] = ReadRecoveryFileIdentity(stagePath, true);
+        progress["phase"] = PHASE_ALBUMS;
+        ready = !progress["staging"].is_null() && SyncRecoveryStageDirectory(directory, context, failureCode) &&
+            WriteRecoveryStatus(statusPath, progress);
+    }
+    if (ready) {
+        ready = RecoverAndFinalizeStaging(context, stage, failureCode);
+    }
+    const int32_t closeResult = MediaLibraryRdbStore::CloseRebuildStagingStore(stagePath, stage);
+    if (ready && closeResult != E_OK) {
+        failureCode = closeResult;
+    }
+    CHECK_AND_RETURN_RET_LOG(ready && closeResult == E_OK &&
+        SyncRecoveryStageDirectory(directory, context, failureCode), false,
+        "Cannot finish rebuild staging database, ready=%{public}d, closeRc=%{public}d", ready, closeResult);
+    progress["phase"] = PHASE_PROMOTING;
+    CHECK_AND_RETURN_RET_LOG(WriteRecoveryStatus(statusPath, progress), false,
+        "Cannot persist rebuild promoting phase");
+    MEDIA_INFO_LOG("[REBUILD] stage_ready task=%{public}s costMs=%{public}" PRId64, taskId.c_str(),
+        MediaFileUtils::UTCTimeMilliSeconds() - prepareStart);
+    return true;
+}
+
+static int32_t RecordRebuildStageFailure(RebuildSessionContext &context, const string &stagePath,
+    int32_t failureCode, uint32_t line)
+{
+    if (context.rawErrorCode == 0) {
+        context.rawErrorCode = failureCode;
+    }
+    const uint32_t stageSizeKb = QueryRebuildDbSizeKb(stagePath);
+    if (stageSizeKb > 0) {
+        context.dbSizeKb = stageSizeKb;
+    }
+    if (context.errFile == nullptr || context.errFile[0] == '\0') {
+        context.errFile = "medialibrary_meta_recovery.cpp";
+        context.errLine = line;
+    }
+    return failureCode;
+}
+
+static int32_t PrepareForceRecoveryPrereqs(const string &mainPath, RebuildSessionContext &context)
+{
+    auto &progress = *context.progress;
+    if (progress["phase"] == PHASE_PROMOTING) {
+        return E_OK;
+    }
+    if (progress["phase"] != PHASE_VERIFYING && !WaitForceSourcesReady()) {
+        context.failReason = static_cast<uint8_t>(RebuildDfxReason::SOURCE_UNAVAILABLE);
+        context.errFile = "medialibrary_meta_recovery.cpp";
+        context.errLine = static_cast<uint32_t>(__LINE__);
+        return REBUILD_SOURCE_UNAVAILABLE;
+    }
+    const int32_t spaceResult = CheckRebuildSpace(mainPath, context);
+    if (spaceResult != E_OK) {
+        if (spaceResult == E_HAS_FS_ERROR) {
+            context.retryableFailure = true;
+        }
+        return spaceResult;
+    }
+    if (!StopForceCloud(context)) {
+        if (context.failReason == 0) {
+            context.failReason = static_cast<uint8_t>(RebuildDfxReason::STOP_CLOUD_FAILED);
+        }
+        if (context.errFile == nullptr || context.errFile[0] == '\0') {
+            context.errFile = "medialibrary_meta_recovery.cpp";
+            context.errLine = static_cast<uint32_t>(__LINE__);
+        }
+        return REBUILD_FAILED;
     }
     return E_OK;
 }
 
-void MediaLibraryMetaRecovery::AddMetadataToJson(nlohmann::json &j, const FileAsset &fileAsset)
+int32_t MediaLibraryMetaRecovery::DoDataBaseRecovery(RebuildSessionContext &context)
 {
-    std::unordered_map<std::string, ResultSetDataType> columnInfoMap = QueryRecoveryPhotosTableColumnInfo();
-    if (columnInfoMap.empty()) {
-        MEDIA_ERR_LOG("QueryRecoveryPhotosTableColumnInfo failed");
-        return;
+    if (!SetStartupParam()) {
+        context.retryableFailure = true;
+        context.errFile = "medialibrary_meta_recovery.cpp";
+        context.errLine = static_cast<uint32_t>(__LINE__);
+        return REBUILD_FAILED;
     }
-
-    for (const auto &[key, type] : columnInfoMap) {
-        if (type == TYPE_STRING) {
-            string value = fileAsset.GetStrMember(key);
-            MEDIA_DEBUG_LOG("Writejson string: %{private}s: %{private}s", key.c_str(), value.c_str());
-            j[key] = json::string_t(value);
-        } else if (type == TYPE_INT32) {
-            int32_t value = fileAsset.GetInt32Member(key);
-            MEDIA_DEBUG_LOG("Writejson int32_t: %{private}s: %{public}d", key.c_str(), value);
-            j[key] = json::number_integer_t(value);
-        } else if (type == TYPE_INT64) {
-            int64_t value = fileAsset.GetInt64Member(key);
-            j[key] = json::number_integer_t(value);
-        } else if (type == TYPE_DOUBLE) {
-            double value = fileAsset.GetDoubleMember(key);
-            MEDIA_DEBUG_LOG("Writejson double: %{private}s: %{public}f", key.c_str(), value);
-            j[key] = json::number_float_t(value);
-        } else {
-            MEDIA_ERR_LOG("WriteFile: error type: %{public}d", type);
-        }
+    auto &progress = *context.progress;
+    if (progress["phase"] == PHASE_FINALIZING) {
+        return E_OK;
     }
-}
-
-bool MediaLibraryMetaRecovery::GetMetadataFromJson(const nlohmann::json &j, FileAsset &fileAsset)
-{
-    std::unordered_map<std::string, ResultSetDataType> columnInfoMap = QueryRecoveryPhotosTableColumnInfo();
-    if (columnInfoMap.empty()) {
-        MEDIA_ERR_LOG("QueryRecoveryPhotosTableColumnInfo failed");
-        return false;
+    auto main = MediaLibraryRdbStore::GetRawChecked();
+    if (main == nullptr) {
+        context.retryableFailure = true;
+        context.rawErrorCode = E_HAS_DB_ERROR;
+        context.errFile = "medialibrary_meta_recovery.cpp";
+        context.errLine = static_cast<uint32_t>(__LINE__);
+        return E_HAS_DB_ERROR;
     }
-
-    bool ret = true;
-    for (const auto &[name, type] : columnInfoMap) {
-        if (type == TYPE_STRING) {
-            optional<string> value = GetStringFromJson(j, name);
-            if (value.has_value()) {
-                fileAsset.SetMemberValue(name, value.value());
-            } else {
-                ret = false;
-            }
-        } else if (type == TYPE_INT32) {
-            optional<int64_t> value = GetNumberFromJson(j, name);
-            if (value.has_value()) {
-                fileAsset.SetMemberValue(name, (int32_t)value.value());
-            } else {
-                ret = false;
-            }
-        } else if (type == TYPE_INT64) {
-            optional<int64_t> value = GetNumberFromJson(j, name);
-            if (value.has_value()) {
-                fileAsset.SetMemberValue(name, (int64_t)value.value());
-            } else {
-                ret = false;
-            }
-        } else if (type == TYPE_DOUBLE) {
-            optional<double> value = GetDoubleFromJson(j, name);
-            if (value.has_value()) {
-                fileAsset.SetMemberValue(name, (double)value.value());
-            } else {
-                ret = false;
-            }
-        } else {
-            MEDIA_ERR_LOG("ReadFile: error %{public}d", type);
-        }
+    const int32_t prereqRc = PrepareForceRecoveryPrereqs(main->GetPath(), context);
+    if (prereqRc != E_OK) {
+        return prereqRc;
     }
-
-    return ret;
-}
-
-int32_t MediaLibraryMetaRecovery::ReadMetadataFromFile(const string &filePath, FileAsset &fileAsset)
-{
-    int ret = E_OK;
-    json jsonMetadata;
-    if (!ReadJsonFile(filePath, jsonMetadata)) {
-        MEDIA_ERR_LOG("ReadJsonFile failed");
-        return E_FILE_OPER_FAIL;
+    const auto directory = GetRecoveryStageDirectory(main->GetPath(), context.taskId);
+    const string stagePath = (directory / filesystem::path(main->GetPath()).filename()).string();
+    int32_t failureCode = E_HAS_DB_ERROR;
+    if (progress["phase"] != PHASE_PROMOTING && !PrepareRebuildStaging(context, stagePath, failureCode)) {
+        return RecordRebuildStageFailure(context, stagePath, failureCode, __LINE__);
     }
-
-    if (!GetMetadataFromJson(jsonMetadata, fileAsset)) {
-        MEDIA_ERR_LOG("GetMetadataFromJson not all right");
+    if (!PromoteRecoveryDatabase(*main, stagePath, context, VerifyRecoveryStagingForImport, failureCode)) {
+        return RecordRebuildStageFailure(context, stagePath, failureCode, __LINE__);
     }
-
-    // Meida file path
-    string mediaFilePath = filePath;
-    size_t pos = mediaFilePath.find(META_RECOVERY_META_RELATIVE_PATH);
-    if (pos != string::npos) {
-        mediaFilePath.replace(pos, META_RECOVERY_META_RELATIVE_PATH.length(), META_RECOVERY_PHOTO_RELATIVE_PATH);
-    }
-    if (MediaStringUtils::EndsWith(mediaFilePath, META_RECOVERY_META_FILE_SUFFIX)) {
-        mediaFilePath.erase(mediaFilePath.length() - META_RECOVERY_META_FILE_SUFFIX.length());
-    }
-    fileAsset.SetFilePath(mediaFilePath);
-
-    struct stat statInfo = { 0 };
-    if (stat(mediaFilePath.c_str(), &statInfo) != 0) {
-        MEDIA_ERR_LOG("ReadMetadataFromFile: stat syscall err %{public}d", errno);
-        ret = E_SYSCALL;
-        if (errno == ENOENT) {
-            remove(filePath.c_str());
-        }
-    }
-
-    return ret;
-}
-
-void MediaLibraryMetaRecovery::AddPhotoAlbumToJson(nlohmann::json &j, const PhotoAlbum &photoAlbum)
-{
-    j = json {
-        {PhotoAlbumColumns::ALBUM_ID, json::number_integer_t(photoAlbum.GetAlbumId())},
-        {PhotoAlbumColumns::ALBUM_TYPE, json::number_integer_t(photoAlbum.GetPhotoAlbumType())},
-        {PhotoAlbumColumns::ALBUM_SUBTYPE, json::number_integer_t(photoAlbum.GetPhotoAlbumSubType())},
-        {PhotoAlbumColumns::ALBUM_NAME, json::string_t(photoAlbum.GetAlbumName())},
-        {PhotoAlbumColumns::ALBUM_DATE_MODIFIED, json::number_integer_t(photoAlbum.GetDateModified())},
-        {PhotoAlbumColumns::CONTAINS_HIDDEN, json::number_integer_t(photoAlbum.GetContainsHidden())},
-        {PhotoAlbumColumns::ALBUM_ORDER, json::number_integer_t(photoAlbum.GetOrder())},
-        {PhotoAlbumColumns::ALBUM_BUNDLE_NAME, json::string_t(photoAlbum.GetBundleName())},
-        {PhotoAlbumColumns::ALBUM_LOCAL_LANGUAGE, json::string_t(photoAlbum.GetLocalLanguage())},
-        {PhotoAlbumColumns::ALBUM_DATE_ADDED, json::number_integer_t(photoAlbum.GetDateAdded())},
-        {PhotoAlbumColumns::ALBUM_IS_LOCAL, json::number_integer_t(photoAlbum.GetIsLocal())},
-        {PhotoAlbumColumns::ALBUM_LPATH, json::string_t(photoAlbum.GetLPath())},
-        {PhotoAlbumColumns::ALBUM_PRIORITY, json::number_integer_t(photoAlbum.GetPriority())},
-        {PhotoAlbumColumns::UPLOAD_STATUS, json::number_integer_t(photoAlbum.GetUploadStatus())}
-    };
-}
-
-bool MediaLibraryMetaRecovery::GetPhotoAlbumFromJson(const nlohmann::json &j, PhotoAlbum &photoAlbum)
-{
-    bool ret = true;
-    optional<int64_t> albumId = GetNumberFromJson(j, PhotoAlbumColumns::ALBUM_ID);
-    if (albumId.has_value()) {
-        photoAlbum.SetAlbumId((int32_t)albumId.value());
-    } else {
-        ret = false;
-    }
-
-    optional<int64_t> albumType = GetNumberFromJson(j, PhotoAlbumColumns::ALBUM_TYPE);
-    if (albumType.has_value()) {
-        int32_t type = (int32_t)albumType.value();
-        photoAlbum.SetPhotoAlbumType(static_cast<PhotoAlbumType>(type));
-    } else {
-        ret = false;
-    }
-
-    optional<int64_t> albumSubType = GetNumberFromJson(j, PhotoAlbumColumns::ALBUM_SUBTYPE);
-    if (albumSubType.has_value()) {
-        int32_t type = (int32_t)albumSubType.value();
-        photoAlbum.SetPhotoAlbumSubType(static_cast<PhotoAlbumSubType>(type));
-    } else {
-        ret = false;
-    }
-
-    optional<string> albumName = GetStringFromJson(j, PhotoAlbumColumns::ALBUM_NAME);
-    if (albumName.has_value()) {
-        photoAlbum.SetAlbumName(albumName.value());
-    } else {
-        ret = false;
-    }
-
-    optional<int64_t> dateModified = GetNumberFromJson(j, PhotoAlbumColumns::ALBUM_DATE_MODIFIED);
-    if (dateModified.has_value()) {
-        photoAlbum.SetDateModified(dateModified.value());
-    } else {
-        ret = false;
-    }
-
-    optional<int64_t> containsHidden = GetNumberFromJson(j, PhotoAlbumColumns::CONTAINS_HIDDEN);
-    if (containsHidden.has_value()) {
-        photoAlbum.SetContainsHidden((int32_t)containsHidden.value());
-    } else {
-        ret = false;
-    }
-
-    optional<int64_t> order = GetNumberFromJson(j, PhotoAlbumColumns::ALBUM_ORDER);
-    if (order.has_value()) {
-        photoAlbum.SetOrder((int32_t)order.value());
-    } else {
-        ret = false;
-    }
-
-    return (ret && GetPhotoAlbumFromJsonPart1(j, photoAlbum));
-    // !! Do not add upgrade code here !!
-}
-
-int32_t MediaLibraryMetaRecovery::WritePhotoAlbumToFile(const string &filePath,
-                                                        const vector<shared_ptr<PhotoAlbum>> &vecPhotoAlbum)
-{
-    MEDIA_DEBUG_LOG("WritePhotoAlbumToFile start\n");
-
-    const string parentDir = MediaPathUtils::GetParentPath(filePath);
-    if (!MediaPureFileUtils::CreateDirectory(parentDir)) {
-        MEDIA_ERR_LOG("CreateDirectory failed, dir = %{public}s", DfxUtils::GetSafePath(parentDir).c_str());
-        return false;
-    }
-
-    json jsonArray = json::array();
-    for (auto &album : vecPhotoAlbum) {
-        if (album == nullptr) {
-            MEDIA_ERR_LOG("album == nullptr");
-            continue;
-        }
-
-        json jsonPhotoAlbumItem;
-        OHOS::Media::PhotoAlbum &photoAlbumRef = *album.get();
-        AddPhotoAlbumToJson(jsonPhotoAlbumItem, photoAlbumRef);
-
-        jsonArray.push_back(jsonPhotoAlbumItem);
-    }
-
-    if (!WriteJsonFile(filePath, jsonArray)) {
-        MEDIA_ERR_LOG("WriteJsonFile failed");
-        return E_FILE_OPER_FAIL;
-    }
-
-    MEDIA_DEBUG_LOG("WritePhotoAlbumToFile end\n");
-    return E_OK;
-}
-
-int32_t MediaLibraryMetaRecovery::ReadPhotoAlbumFromFile(const string &filePath,
-                                                         vector<shared_ptr<PhotoAlbum>> &photoAlbumVector)
-{
-    json jsonArray;
-    if (!ReadJsonFile(filePath, jsonArray)) {
-        MEDIA_ERR_LOG("ReadJsonFile failed");
-        return E_FILE_OPER_FAIL;
-    }
-    if (!jsonArray.is_array()) {
-        MEDIA_ERR_LOG("json not is array");
-        return E_ERR;
-    }
-
-    int ret = E_OK;
-    for (const json &j : jsonArray) {
-        PhotoAlbum photoAlbum;
-        if (!GetPhotoAlbumFromJson(j, photoAlbum)) {
-            MEDIA_WARN_LOG("GetPhotoAlbumFromJson failed");
-            ret = E_ERR;
-        }
-        if (photoAlbum.GetPhotoAlbumSubType() != 1 && photoAlbum.GetLPath() == "") {
-            continue;
-        }
-        photoAlbumVector.emplace_back(make_shared<PhotoAlbum>(photoAlbum));
-    }
-
-    return ret;
+    return progress["phase"] == PHASE_FINALIZING ? E_OK : E_HAS_DB_ERROR;
 }
 
 int32_t MediaLibraryMetaRecovery::WriteMetaStatusToFile(const string &keyPath, const int32_t status)
 {
     json j;
-    if (!ReadJsonFile(META_STATUS_PATH, j)) {
+    if (!ReadJsonFile(GetLegacyMetaStatusPath(), j) || !j.is_object()) {
         MEDIA_WARN_LOG("ReadFile META_STATUS_PATH failed, will write new META_STATUS_PATH file");
         j = json::object();
     }
 
     j[keyPath] = json::number_integer_t(status);
 
-    if (!WriteJsonFile(META_STATUS_PATH, j)) {
-        MEDIA_ERR_LOG("WriteJsonFile failed");
+    if (!WriteRecoveryStatus(GetLegacyMetaStatusPath(), j)) {
+        MEDIA_ERR_LOG("Write recovery bucket status failed");
         return E_FILE_OPER_FAIL;
     }
 
@@ -980,12 +452,15 @@ int32_t MediaLibraryMetaRecovery::WriteMetaStatusToFile(const string &keyPath, c
 int32_t MediaLibraryMetaRecovery::ReadMetaStatusFromFile(set<int32_t> &status)
 {
     json j;
-    if (!ReadJsonFile(META_STATUS_PATH, j)) {
+    if (!ReadJsonFile(GetLegacyMetaStatusPath(), j) || !j.is_object()) {
         MEDIA_ERR_LOG("ReadFile META_STATUS_PATH failed");
         return E_FILE_OPER_FAIL;
     }
 
     for (const auto& [key, value] : j.items()) {
+        if (!IsNormalPhotoBucket(key)) {
+            continue;
+        }
         if (!value.is_number_integer()) {
             MEDIA_ERR_LOG("key: %{public}s not is number", key.c_str());
             continue;
@@ -1004,12 +479,15 @@ int32_t MediaLibraryMetaRecovery::ReadMetaRecoveryCountFromFile()
     json j;
     int32_t recoverySuccessCnt = 0;
 
-    if (!ReadJsonFile(META_STATUS_PATH, j)) {
+    if (!ReadJsonFile(GetLegacyMetaStatusPath(), j) || !j.is_object()) {
         MEDIA_ERR_LOG("ReadFile META_STATUS_PATH failed");
         return E_FILE_OPER_FAIL;
     }
 
     for (const auto& [key, value] : j.items()) {
+        if (!IsNormalPhotoBucket(key)) {
+            continue;
+        }
         if (!value.is_number_integer()) {
             MEDIA_ERR_LOG("key: %{public}s not is number", key.c_str());
             continue;
@@ -1022,245 +500,508 @@ int32_t MediaLibraryMetaRecovery::ReadMetaRecoveryCountFromFile()
     return recoverySuccessCnt;
 }
 
-bool MediaLibraryMetaRecovery::UpdatePhotoOwnerAlbumId(NativeRdb::ValuesBucket &values)
-{
-    NativeRdb::ValueObject valueObject;
-    if (!values.GetObject(PhotoColumn::PHOTO_OWNER_ALBUM_ID, valueObject)) {
-        return false;
-    }
-
-    int32_t oldOwnerAlbumId = 0;
-    valueObject.GetInt(oldOwnerAlbumId);
-    if (oldAlbumIdToLpath.find(oldOwnerAlbumId) == oldAlbumIdToLpath.end()) {
-        return false;
-    }
-
-    const std::string &lpath = oldAlbumIdToLpath[oldOwnerAlbumId];
-    if (lpathToNewAlbumId.end() == lpathToNewAlbumId.find(lpath)) {
-        return false;
-    }
-
-    int32_t newOwnerAlbumId = lpathToNewAlbumId[lpath];
-    if (newOwnerAlbumId == oldOwnerAlbumId) {
-        return false;
-    }
-
-    MEDIA_DEBUG_LOG("convert album %{public}d to %{public}d", oldOwnerAlbumId, newOwnerAlbumId);
-    values.Delete(PhotoColumn::PHOTO_OWNER_ALBUM_ID);
-    values.PutInt(PhotoColumn::PHOTO_OWNER_ALBUM_ID, newOwnerAlbumId);
-
-    return true;
-}
-
-int32_t MediaLibraryMetaRecovery::InsertMetadataInDbRetry(const FileAsset &fileAsset)
-{
-    int32_t retry_cnt = 0;
-    do {
-        if (InsertMetadataInDb(fileAsset) == E_OK) {
-            break;
-        }
-
-        retry_cnt++;
-        MEDIA_ERR_LOG("InsertMetadataInDb failed, retry_cnt = %{public}d", retry_cnt);
-        this_thread::sleep_for(chrono::milliseconds(META_RETRY_INTERVAL));
-    } while (retry_cnt < META_RETRY_MAX_COUNTS);
-
-    if (retry_cnt >= META_RETRY_MAX_COUNTS) {
-        MEDIA_ERR_LOG("InsertMetadataInDb finally failed, retry_cnt = %{public}d", retry_cnt);
-        VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__}, {KEY_ERR_CODE, E_DB_FAIL},
-            {KEY_OPT_TYPE, OptType::CREATE}};
-        PostEventUtils::GetInstance().PostErrorProcess(ErrType::RECOVERY_ERR, map);
-        return ERR_FAIL;
-    }
-
-    return E_OK;
-}
-
-int32_t MediaLibraryMetaRecovery::InsertMetadataInDb(const FileAsset &fileAsset)
-{
-    std::string filePath = fileAsset.GetFilePath();
-    MEDIA_DEBUG_LOG("InsertMetadataInDb: photo filepath = %{public}s", DfxUtils::GetSafePath(filePath).c_str());
-    if (MediaLibraryAssetOperations::CheckExist(filePath) == E_OK) {
-        MEDIA_DEBUG_LOG("InsertMetadataInDb: insert: photo is exist in db, ignore");
-        return E_OK;
-    }
-
-    std::unordered_map<std::string, ResultSetDataType> columnInfoMap = QueryRecoveryPhotosTableColumnInfo();
-    if (columnInfoMap.empty()) {
-        MEDIA_ERR_LOG("QueryRecoveryPhotosTableColumnInfo failed");
-        return E_ERR;
-    }
-
-    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-    if (rdbStore == nullptr) {
-        MEDIA_ERR_LOG("GetRdbStore failed, return nullptr");
-        return E_HAS_DB_ERROR;
-    }
-
-    NativeRdb::ValuesBucket valuesBucket;
-    SetValuesFromFileAsset(fileAsset, valuesBucket, columnInfoMap);
-
-    // set meta flags uptodate, to avoid backup db into meta again
-    if (UpdatePhotoOwnerAlbumId(valuesBucket)) {
-        valuesBucket.PutInt(PhotoColumn::PHOTO_METADATA_FLAGS, static_cast<int>(MetadataFlags::TYPE_DIRTY));
-    } else {
-        valuesBucket.PutInt(PhotoColumn::PHOTO_METADATA_FLAGS, static_cast<int>(MetadataFlags::TYPE_UPTODATE));
-    }
-
-    int64_t outRowId = -1;
-    int32_t errCode = rdbStore->Insert(outRowId, PhotoColumn::PHOTOS_TABLE, valuesBucket);
-    if (errCode != NativeRdb::E_OK) {
-        MEDIA_ERR_LOG("Insert photo failed, errCode = %{public}d", errCode);
-        return errCode;
-    }
-
-    return E_OK;
-}
-
-int32_t MediaLibraryMetaRecovery::InsertMetadataInDb(const std::vector<shared_ptr<PhotoAlbum>> &vecPhotoAlbum)
-{
-    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_HAS_DB_ERROR, "GetRdbStore failed, return nullptr)");
-
-    for (auto iter : vecPhotoAlbum) {
-        MEDIA_INFO_LOG("InsertMetadataInDb: album name = %{private}s", iter->GetAlbumName().c_str());
-        NativeRdb::RdbPredicates predicates(PhotoAlbumColumns::TABLE);
-        vector<string> columns = {PhotoAlbumColumns::ALBUM_ID,
-            PhotoAlbumColumns::ALBUM_LPATH};
-        predicates.IsNotNull(PhotoAlbumColumns::ALBUM_LPATH)->And()->EqualTo(PhotoAlbumColumns::ALBUM_LPATH,
-                             iter->GetLPath());
-        auto resultSet = MediaLibraryRdbStore::QueryWithFilter(predicates, columns);
-        if (resultSet == nullptr) {
-            MEDIA_ERR_LOG("resultSet == nullptr)");
-            continue;
-        }
-        if (resultSet->GoToNextRow() == NativeRdb::E_OK) {
-            MEDIA_ERR_LOG("skip duplicate lpath %{public}s", iter->GetLPath().c_str());
-            continue;
-        }
-        std::shared_ptr<TransactionOperations> trans = make_shared<TransactionOperations>(__func__);
-        int32_t errCode = NativeRdb::E_OK;
-        std::function<int(void)> func = [&]()->int {
-            // Insert album item
-            NativeRdb::ValuesBucket valuesBucket;
-            SetValuesFromPhotoAlbum(iter, valuesBucket);
-            int64_t outRowId = -1;
-            errCode = trans->Insert(outRowId, PhotoAlbumColumns::TABLE, valuesBucket);
-            if (errCode != NativeRdb::E_OK) {
-                MEDIA_ERR_LOG("InsertMetadataInDb: insert album failed, errCode = %{public}d", errCode);
-                return errCode;
-            }
-
-            // Update album order inserted just now
-            int32_t changedRows = -1;
-            NativeRdb::RdbPredicates predicatesOrder(PhotoAlbumColumns::TABLE);
-            predicatesOrder.And()->EqualTo(PhotoAlbumColumns::ALBUM_ID, outRowId)
-                                 ->And()
-                                 ->NotEqualTo(PhotoAlbumColumns::ALBUM_ORDER, iter->GetOrder());
-            valuesBucket.Clear();
-            valuesBucket.PutInt(PhotoAlbumColumns::ALBUM_ORDER, iter->GetOrder());
-            errCode = trans->Update(changedRows, valuesBucket, predicatesOrder);
-            if (errCode != E_OK) {
-                MEDIA_ERR_LOG("Update album order failed, err = %{public}d", errCode);
-                return E_HAS_DB_ERROR;
-            }
-            if (changedRows > 0) {
-                MEDIA_INFO_LOG("Update album order");
-            }
-            return errCode;
-        };
-        errCode = trans->RetryTrans(func);
-        if (errCode != E_OK) {
-            MEDIA_ERR_LOG("InsertMetadataInDb: trans retry fail!, ret:%{public}d", errCode);
-            return errCode;
-        }
-    }
-
-    return E_OK;
-}
-
-int32_t MediaLibraryMetaRecovery::UpdateMetadataFlagInDb(const int32_t fieldId, const MetadataFlags &flag)
-{
-    int32_t errCode = E_OK;
-
-    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-    if (!rdbStore) {
-        MEDIA_ERR_LOG("GetRdbStore failed");
-        return E_HAS_DB_ERROR;
-    }
-
-    NativeRdb::RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
-    predicates.EqualTo(MediaColumn::MEDIA_ID, fieldId);
-
-    NativeRdb::ValuesBucket values;
-    values.PutInt(PhotoColumn::PHOTO_METADATA_FLAGS, static_cast<int>(flag));
-
-    int32_t changedRows = -1;
-    errCode = rdbStore->Update(changedRows, values, predicates);
-    if (errCode != E_OK) {
-        MEDIA_ERR_LOG("Database update failed, err = %{public}d", errCode);
-        return E_HAS_DB_ERROR;
-    }
-    return E_OK;
-}
-
 int32_t MediaLibraryMetaRecovery::SetRdbRebuiltStatus(bool status)
 {
-    rdbRebuilt_ = status;
+    rdbRebuilt_.store(status);
     reBuiltCount_++;
     return E_OK;
 }
 
-int32_t MediaLibraryMetaRecovery::StartAsyncRecovery()
+static void RecoveryStartTimeSave()
 {
-    StatisticRestore();
+    int32_t errCode;
+    shared_ptr<NativePreferences::Preferences> prefs =
+        NativePreferences::PreferencesHelper::GetPreferences(
+            MediaPathUtils::AdaptPreferencesPathForAllDevice(RECOVERY_CONFIG, true), errCode);
+    if (!prefs) {
+        MEDIA_ERR_LOG("get preferences error: %{public}d", errCode);
+        return;
+    }
+    prefs->PutLong(RECOVERY_START_TIME, MediaFileUtils::UTCTimeMilliSeconds());
+    prefs->FlushSync();
+}
 
-    MediaLibraryMetaRecoveryState oldState = recoveryState_.exchange(MediaLibraryMetaRecoveryState::STATE_RECOVERING);
-    if (oldState == MediaLibraryMetaRecoveryState::STATE_RECOVERING) {
-        MEDIA_INFO_LOG("recovery process is already running");
+static int64_t RecoveryStartTimeRestore()
+{
+    int32_t errCode;
+    shared_ptr<NativePreferences::Preferences> prefs =
+        NativePreferences::PreferencesHelper::GetPreferences(
+            MediaPathUtils::AdaptPreferencesPathForAllDevice(RECOVERY_CONFIG, true), errCode);
+    if (!prefs) {
+        MEDIA_ERR_LOG("get preferences error: %{public}d", errCode);
+        return MediaFileUtils::UTCTimeMilliSeconds();
+    }
+    return prefs->GetLong(RECOVERY_START_TIME, 0);
+}
+
+bool MediaLibraryMetaRecovery::IsRecovering() const
+{
+    return recoveryState_.load() == MediaLibraryMetaRecoveryState::STATE_RECOVERING;
+}
+
+static int64_t FlushForcePhaseTiming(RebuildSessionContext &context, int64_t now)
+{
+    if (context.timedPhase.empty()) {
+        return 0;
+    }
+    const int64_t elapsed = std::max<int64_t>(0, now - context.phaseStart);
+    const int64_t total = context.phaseCosts.value(context.timedPhase, int64_t(0)) + elapsed;
+    context.phaseCosts[context.timedPhase] = total;
+    context.phaseStart = now;
+    return total;
+}
+
+static void UpdateForceTiming(const json &progress, RebuildSessionContext &context)
+{
+    const int64_t now = MediaFileUtils::UTCTimeMilliSeconds();
+    const string phase = progress.value("phase", string(PHASE_PREPARING));
+    if (context.timedPhase == phase) {
+        return;
+    }
+    const string previousPhase = context.timedPhase;
+    if (!previousPhase.empty()) {
+        const int64_t totalCost = FlushForcePhaseTiming(context, now);
+        MEDIA_INFO_LOG("[REBUILD] phase_done task=%{public}s phase=%{public}s costMs=%{public}" PRId64,
+            context.taskId.c_str(), previousPhase.c_str(), totalCost);
+    }
+    MEDIA_INFO_LOG("[REBUILD] phase_transition task=%{public}s from=%{public}s to=%{public}s",
+        context.taskId.c_str(), previousPhase.empty() ? "none" : previousPhase.c_str(), phase.c_str());
+    context.timedPhase = phase;
+    context.phaseStart = now;
+}
+
+void MediaLibraryMetaRecovery::DecorateForceProgress(json &progress)
+{
+    auto &context = *g_forceContext;
+    UpdateForceTiming(progress, context);
+    const json stats = progress.value("stats", EmptyForceStats());
+    metaSkippedCnt_ = stats.value("metaSkippedCount", int64_t(0));
+    recoveredFromScanCnt_ = stats.value("recoveredFromScanCount", int64_t(0));
+    fieldMismatchCnt_ = stats.value("fieldMismatchCount", int64_t(0));
+    consistentCnt_ = stats.value("consistentCount", int64_t(0));
+    recoverySuccCnt_ = ForceBucketTotal(progress, "meta_buckets", 1);
+    recoveryTotalBackupCnt_ = ForceBucketTotal(progress, "meta_buckets", 0);
+}
+
+void MediaLibraryMetaRecovery::TickForceRebuildProgress()
+{
+    auto *context = g_forceContext;
+    if (context == nullptr || context->progress == nullptr || context->reporting) {
+        return;
+    }
+    context->reporting = true;
+    PublishForceProgress(*context->progress, true);
+    context->reporting = false;
+}
+
+void MediaLibraryMetaRecovery::StartForceRebuildWorker(json progress, const string &path,
+    int32_t callerUid, int32_t callerPid, uint64_t callerToken, bool resumed,
+    int64_t admissionCostMs, int32_t restoreRawRc)
+{
+    const uint64_t generation = g_forceTaskGeneration.fetch_add(1) + 1;
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    const int32_t accountId = ResolveRecoveryAccountId();
+#endif
+    std::thread([
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+        accountId,
+#endif
+        this, progress = std::move(progress), path, callerUid, callerPid, callerToken, resumed,
+        admissionCostMs, restoreRawRc, generation]() mutable {
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+        const AccountScope account(accountId);
+#endif
+        RunForceRebuild(std::move(progress), path, callerUid, callerPid, callerToken, resumed,
+            admissionCostMs, restoreRawRc, generation);
+    }).detach();
+}
+
+static bool CleanupFailedForceRebuild(NativeRdb::RdbStore *main, const string &path,
+    const json &progress)
+{
+    const auto &taskId = progress["task_id"].get_ref<const string &>();
+    string imported;
+    if (main != nullptr && ReadImportedTask(*main, imported) && imported == taskId) {
+        CHECK_AND_RETURN_RET_LOG(main->ExecuteSql("DROP TABLE IF EXISTS media_rebuild_commit") == E_OK, false,
+            "[REBUILD] failed task marker cleanup");
+    }
+    const string mainPath = main != nullptr ? main->GetPath() :
+        (filesystem::path(path).parent_path() / "media_library.db").string();
+    CHECK_AND_RETURN_RET_LOG(RemoveForceStaging(mainPath, progress), false, "[REBUILD] failed staging cleanup");
+    CHECK_AND_RETURN_RET(ClearOwnedForceFlag(), false);
+    if (!RemoveRecoveryStatus(path)) {
+        CHECK_AND_PRINT_LOG(WriteRecoveryStatus(path, progress), "[REBUILD] cannot retain failed task for cleanup");
+        return false;
+    }
+    return true;
+}
+
+int32_t MediaLibraryMetaRecovery::CompleteForceRebuild(RebuildSessionContext &context, int32_t result,
+    int64_t count, json &terminalEvent)
+{
+    auto &progress = *context.progress;
+    const auto &path = context.statusPath;
+    const string phase = progress.value("phase", string(PHASE_PREPARING));
+    const auto &taskId = progress["task_id"].get_ref<const string &>();
+    const int32_t rawRc = context.rawErrorCode != 0 ? context.rawErrorCode : result;
+    if (result != E_OK) {
+        auto main = MediaLibraryRdbStore::GetRawChecked();
+        bool cleaned = CleanupFailedForceRebuild(main.get(), path, progress);
+        for (int32_t delay : FORCE_RETRY_BACKOFF_MS) {
+            if (cleaned) {
+                break;
+            }
+            this_thread::sleep_for(chrono::milliseconds(delay));
+            cleaned = CleanupFailedForceRebuild(main.get(), path, progress);
+        }
+        MEDIA_WARN_LOG("[REBUILD] terminal failure task=%{public}s phase=%{public}s rc=%{public}d cleaned=%{public}d",
+            taskId.c_str(), phase.c_str(), result, cleaned);
+        if (cleaned) {
+            ResumeFailedForceCloud(context);
+        }
+        Notification::MediaLibraryNotifyNew::AddDbAvailabilityItem("unavailable", "rebuild failed");
+        if (result != REBUILD_SOURCE_UNAVAILABLE) {
+            result = REBUILD_FAILED;
+        }
+    }
+    if (result == E_OK) {
+        rdbRebuilt_.store(false);
+    }
+    context.taskId = taskId;
+    context.finalRc = result;
+    context.recoveredPhotos = result == E_OK ? count : 0;
+    FlushForcePhaseTiming(context, MediaFileUtils::UTCTimeMilliSeconds());
+    recoveryCostTime_.store(std::max<int64_t>(0, MediaFileUtils::UTCTimeMilliSeconds() - context.startedAt));
+    terminalEvent = result == E_OK ? BuildCompletedForceProgress(progress, count) :
+        json {{"state", static_cast<int32_t>(RebuildProgressState::FAILED)},
+            {"processedCount", ForceStateForPhase(phase) == 1 ? context.metaCount : context.checkedCount},
+            {"errorCode", result}};
+    MEDIA_INFO_LOG("[REBUILD] finish task=%{public}s result=%{public}d rawRc=%{public}d totalCostMs=%{public}" PRId64,
+        taskId.c_str(), result, rawRc, recoveryCostTime_.load());
+    ReportRebuildSessionDfx(context, result == E_OK ? RebuildDfxResult::COMPLETED : RebuildDfxResult::FAILED,
+        result, rawRc, phase);
+    return result;
+}
+
+struct RebuildSessionInit {
+    int32_t callerUid {0};
+    int32_t callerPid {0};
+    uint64_t callerToken {0};
+    bool resumed {false};
+    int64_t admissionCostMs {0};
+    int32_t restoreRawRc {0};
+};
+
+static void InitRebuildSessionContext(RebuildSessionContext &context, const string &path, json &progress,
+    const RebuildSessionInit &init)
+{
+    context.statusPath = path;
+    context.taskId = ReadJsonStringOrDefault(progress, "task_id");
+    context.progress = &progress;
+    context.callerUid = init.callerUid;
+    context.callerPid = init.callerPid;
+    context.callerToken = init.callerToken;
+    context.resumed = init.resumed;
+    const string dbPath = (filesystem::path(path).parent_path() / CONST_MEDIA_DATA_ABILITY_DB_NAME).string();
+    context.envFlags = CollectRebuildEnvFlags(dbPath);
+    context.freeSpaceMb = QueryRebuildFreeSpaceMb(dbPath);
+    context.dbSizeKb = QueryRebuildDbSizeKb(dbPath);
+    context.trigger = init.resumed ? "ResumeForceRebuild" : "StartForceRebuild";
+    context.accepted = true;
+    context.admissionCostMs = init.admissionCostMs;
+    context.restoreRawRc = init.restoreRawRc;
+    context.cloudStopped = progress.value("cloud_stopped", false);
+    context.startedAt = progress.value("started_at_ms", context.startedAt);
+    context.timedPhase = progress.value("phase", string(PHASE_PREPARING));
+    context.phaseStart = MediaFileUtils::UTCTimeMilliSeconds();
+    context.lastState = ForceStateForPhase(context.timedPhase);
+    context.lastReportMs = context.phaseStart;
+}
+
+int32_t MediaLibraryMetaRecovery::RecoverFromStoredForceProgress(RebuildSessionContext &context,
+    bool priorImportIntent)
+{
+    auto &progress = *context.progress;
+    // Persist the import marker before starting an import.
+    progress["import_attempted"] = !context.importIntentWriteFailed &&
+        (priorImportIntent || progress.value("import_attempted", false));
+    context.cloudStopped = context.cloudStopped || progress.value("cloud_stopped", false);
+    progress["cloud_stopped"] = context.cloudStopped;
+    RestoreForceCounters(progress);
+    const auto lastState = static_cast<RebuildProgressState>(context.lastState);
+    context.lastCount = lastState == RebuildProgressState::REBUILDING ? context.metaCount : context.checkedCount;
+    const int32_t result = DoDataBaseRecovery(context);
+    RollbackForceUnit();
+    context.unitStore.reset();
+    DecorateForceProgress(progress);
+    return result;
+}
+
+static void RetainForceRebuild(RebuildSessionContext &context, const string &phase, int32_t result)
+{
+    PublishForcePendingState(true);
+    MEDIA_WARN_LOG("[REBUILD] retry exhausted; retain task=%{public}s phase=%{public}s rc=%{public}d",
+        context.taskId.c_str(), phase.c_str(), result);
+    FlushForcePhaseTiming(context, MediaFileUtils::UTCTimeMilliSeconds());
+    ReportRebuildSessionDfx(context, RebuildDfxResult::RETAIN, REBUILD_FAILED,
+        context.rawErrorCode != 0 ? context.rawErrorCode : result, phase);
+}
+
+static void ResetForceAttemptState(RebuildSessionContext &context, size_t attempt)
+{
+    context.retryAttempt = attempt;
+    context.retryableFailure = false;
+    context.rawErrorCode = 0;
+    context.failReason = 0;
+    context.errFile = "";
+    context.errLine = 0;
+}
+
+static int32_t FinalizeRecoveredMainStore(RebuildSessionContext &context, int64_t &count)
+{
+    auto main = MediaLibraryRdbStore::GetRawChecked();
+    if (main == nullptr) {
+        context.rawErrorCode = E_HAS_DB_ERROR;
+        context.errFile = "medialibrary_meta_recovery.cpp";
+        context.errLine = static_cast<uint32_t>(__LINE__);
+        return REBUILD_FAILED;
+    }
+    const auto resetFileId = [](int64_t maxFileId) {
+        return ResetRecoveryFileIdState(maxFileId, PHASE_FINALIZING);
+    };
+    return FinishConfirmedForceImport(main, context, resetFileId, count) ? E_OK : REBUILD_FAILED;
+}
+
+static void SleepForceRetryBackoff(RebuildSessionContext &context, const string &phase,
+    int32_t result, bool retain, size_t attempt)
+{
+    const int32_t delay = FORCE_RETRY_BACKOFF_MS[attempt];
+    MEDIA_WARN_LOG("[REBUILD] retry task=%{public}s phase=%{public}s rc=%{public}d preserve=%{public}d "
+        "delayMs=%{public}d", context.taskId.c_str(), phase.c_str(), result, retain, delay);
+    FlushForcePhaseTiming(context, MediaFileUtils::UTCTimeMilliSeconds());
+    this_thread::sleep_for(chrono::milliseconds(delay));
+    context.phaseStart = MediaFileUtils::UTCTimeMilliSeconds();
+}
+
+optional<int32_t> MediaLibraryMetaRecovery::RunForceRebuildAttempts(RebuildSessionContext &context, int64_t &count)
+{
+    auto &progress = *context.progress;
+    const auto &path = context.statusPath;
+    for (size_t attempt = 0;; ++attempt) {
+        ResetForceAttemptState(context, attempt);
+        const bool priorImportIntent = progress.value("import_attempted", false);
+        const auto reload = ReloadForceProgress(path, progress);
+        if (reload == ForceDatabaseMatch::REPLACED) {
+            CacheForceProgress(path, json());
+            (void)HasPendingForceRebuild();
+            MEDIA_WARN_LOG("[REBUILD] task status was replaced; stop worker task=%{public}s", context.taskId.c_str());
+            return nullopt;
+        }
+        const bool reloadDeferred = reload == ForceDatabaseMatch::DEFER;
+        int32_t result = E_HAS_FS_ERROR;
+        if (reloadDeferred) {
+            context.rawErrorCode = E_HAS_FS_ERROR;
+            context.errFile = "medialibrary_meta_recovery.cpp";
+            context.errLine = static_cast<uint32_t>(__LINE__);
+        } else {
+            result = RecoverFromStoredForceProgress(context, priorImportIntent);
+        }
+        if (result == E_OK) {
+            result = FinalizeRecoveredMainStore(context, count);
+            if (result == E_OK) {
+                return E_OK;
+            }
+        }
+        const string phase = progress.value("phase", string(PHASE_PREPARING));
+        const bool retain = reloadDeferred || IsForceImportUnsettled(progress);
+        const bool retryable = context.retryableFailure || result == E_HAS_FS_ERROR ||
+            result == NativeRdb::E_SQLITE_IOERR || IsForceDatabaseBusy(result);
+        const auto action = ChooseForceRetryAction(retain, retryable, attempt);
+        if (action == ForceRetryAction::FINISH) {
+            return result;
+        }
+        // Keep the acquired recovery slot during backoff and reload only committed progress.
+        CacheForceProgress(path, json());
+        if (action == ForceRetryAction::RETAIN) {
+            RetainForceRebuild(context, phase, result);
+            return nullopt;
+        }
+        SleepForceRetryBackoff(context, phase, result, retain, attempt);
+    }
+}
+
+void MediaLibraryMetaRecovery::RunForceRebuild(json progress, const string &path,
+    int32_t callerUid, int32_t callerPid, uint64_t callerToken, bool resumed,
+    int64_t admissionCostMs, int32_t restoreRawRc, uint64_t generation)
+{
+    struct BackgroundStatusRefreshGuard {
+        ~BackgroundStatusRefreshGuard()
+        {
+            MedialibrarySubscriber::RefreshBackgroundTaskStatus();
+#ifdef MEDIALIBRARY_FILE_MGR_SUPPORT
+            if (!MediaLibraryMetaRecovery::GetInstance().IsForceRebuildBlockingTasks()) {
+                MediaFileChangeManager::ResumeDeferredFileChanges();
+            }
+#endif
+        }
+    } refreshBgOnExit;
+    ForceStateReset reset(recoveryState_);
+    MedialibrarySubscriber::RefreshBackgroundTaskStatus();
+    RebuildSessionContext context;
+    const RebuildSessionInit init {callerUid, callerPid, callerToken, resumed, admissionCostMs, restoreRawRc};
+    InitRebuildSessionContext(context, path, progress, init);
+    context.decorate = [this](json &p) { DecorateForceProgress(p); };
+    context.tick = [this]() { TickForceRebuildProgress(); };
+    context.save = [&context, &progress]() { return WriteRecoveryStatus(context.statusPath, progress); };
+    context.notifyProgress = NotifyRebuildPhase;
+    ForceContextScope scope(context);
+    int64_t count = 0;
+    const auto result = RunForceRebuildAttempts(context, count);
+    CHECK_AND_RETURN(result.has_value());
+    json terminalEvent;
+    const int32_t completed = CompleteForceRebuild(context, *result, count, terminalEvent);
+    {
+        lock_guard<mutex> control(g_forceControlMutex);
+        CacheForceProgress(path, json());
+        g_forceActive.store(false);
+        recoveryState_.store(MediaLibraryMetaRecoveryState::STATE_NONE);
+        reset.armed = false;
+    }
+    if (terminalEvent.is_object()) {
+        NotifyForceProgress(terminalEvent);
+    }
+    if (completed == E_OK) {
+        TriggerForceRebuildSideEffects(generation);
+    }
+}
+
+int32_t MediaLibraryMetaRecovery::StartLegacyMetaRecovery(bool isNeedReport)
+{
+    auto &restore = MediaLibraryRestore::GetInstance();
+    if (metaBackupRunning_.load() || restore.IsRestoring() || restore.IsBackuping()) {
         return E_OK;
     }
-
-    if (oldState == MediaLibraryMetaRecoveryState::STATE_NONE) {
-        bool hasStatusFile = bool(access(META_STATUS_PATH.c_str(), F_OK) == E_OK);
-        MEDIA_INFO_LOG("rebuild status %{public}d, has status file %{public}d", rdbRebuilt_, hasStatusFile);
-        if (!hasStatusFile && !rdbRebuilt_) {
-            MEDIA_INFO_LOG("StartAsyncRecovery: no need to recovery");
-            recoveryState_.exchange(MediaLibraryMetaRecoveryState::STATE_NONE);
-            return E_OK;
-        }
-        oldState = hasStatusFile ? MediaLibraryMetaRecoveryState::STATE_RECOVERING_ABORT :
-                                    MediaLibraryMetaRecoveryState::STATE_NONE;
+    auto state = recoveryState_.load();
+    do {
+        if (state != MediaLibraryMetaRecoveryState::STATE_NONE &&
+            state != MediaLibraryMetaRecoveryState::STATE_RECOVERING_ABORT) { return E_OK; }
+    } while (!recoveryState_.compare_exchange_weak(state, MediaLibraryMetaRecoveryState::STATE_RECOVERING));
+    if (metaBackupRunning_.load() || restore.IsRestoring() || restore.IsBackuping()) {
+        recoveryState_.store(state);
+        return E_OK;
     }
-
-    if (oldState == MediaLibraryMetaRecoveryState::STATE_RECOVERING_ABORT) {
-        ReadMetaStatusFromFile(metaStatus);
-    } else {
-        // Create status.json if not exist
-        const string parentDir = MediaPathUtils::GetParentPath(META_STATUS_PATH);
-        if (MediaPureFileUtils::CreateDirectory(parentDir)) {
-            MediaFileUtils::CreateFile(META_STATUS_PATH);
-        } else {
-            MEDIA_ERR_LOG("CreateDirectory failed, dir = %{public}s", DfxUtils::GetSafePath(parentDir).c_str());
-        }
+    StatisticRestore();
+    const string statusPath = GetLegacyMetaStatusPath();
+    const bool hasStatus = HasRecoveryStatus(statusPath);
+    if (!hasStatus && !rdbRebuilt_.load()) {
+        recoveryState_.store(MediaLibraryMetaRecoveryState::STATE_NONE);
+        MEDIA_INFO_LOG("StartAsyncRecovery: no need to recovery");
+        return E_OK;
     }
-
-    std::thread([this]() {
-        MEDIA_INFO_LOG("Start recovery");
-        int64_t recoveryStartTime = MediaFileUtils::UTCTimeMilliSeconds();
-        this->DoDataBaseRecovery();
-        int64_t recoveryTotalTime = MediaFileUtils::UTCTimeMilliSeconds() - recoveryStartTime;
-        bool isStatusFileExist = bool(access(META_STATUS_PATH.c_str(), F_OK) == E_OK);
-        if (isStatusFileExist) {
-            recoveryState_.exchange(MediaLibraryMetaRecoveryState::STATE_RECOVERING_ABORT);
-        } else {
-            recoveryState_.exchange(MediaLibraryMetaRecoveryState::STATE_NONE);
-        }
-        recoveryCostTime_ += recoveryTotalTime;
-        RecoveryStatistic();
-    }).detach();
-
+    metaStatus.clear();
+    const int32_t prepareRc = hasStatus ? ReadMetaStatusFromFile(metaStatus) :
+        (WriteRecoveryStatus(statusPath, json::object()) ? E_OK : E_FILE_OPER_FAIL);
+    if (prepareRc != E_OK) {
+        recoveryState_.store(MediaLibraryMetaRecoveryState::STATE_RECOVERING_ABORT);
+        MEDIA_ERR_LOG("[LEGACY_META] cannot prepare bucket progress rc=%{public}d", prepareRc);
+        return prepareRc;
+    }
+    LaunchLegacyMetaWorker(isNeedReport);
     return E_OK;
+}
+
+void MediaLibraryMetaRecovery::LaunchLegacyMetaWorker(bool isNeedReport)
+{
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    const int32_t accountId = ResolveRecoveryAccountId();
+#endif
+    std::thread([
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+        accountId,
+#endif
+        this, isNeedReport]() {
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+        const AccountScope scope(accountId);
+#endif
+        const int64_t start = MediaFileUtils::UTCTimeMilliSeconds();
+        DoLegacyDataBaseRecovery();
+        const int64_t cost = MediaFileUtils::UTCTimeMilliSeconds() - start;
+        recoveryCostTime_.fetch_add(cost);
+        const bool pending = HasRecoveryStatus(GetLegacyMetaStatusPath());
+        recoveryState_.store(pending ? MediaLibraryMetaRecoveryState::STATE_RECOVERING_ABORT :
+            MediaLibraryMetaRecoveryState::STATE_NONE);
+        if (isNeedReport) {
+            StatisticReport();
+        } else {
+            StatisticSave();
+        }
+        MEDIA_INFO_LOG("[LEGACY_META] finish pending=%{public}d rebuilt=%{public}d recovered=%{public}" PRId64
+            " costMs=%{public}" PRId64, pending, rdbRebuilt_.load(), recoverySuccCnt_.load(), cost);
+    }).detach();
+}
+
+void MediaLibraryMetaRecovery::DoLegacyDataBaseRecovery()
+{
+    activeRebuildProgress_ = nullptr;
+    activeRebuildStatusPath_.clear();
+    excludedLakePaths_.clear();
+    oldAlbumIdToLpath.clear();
+    lpathToNewAlbumId.clear();
+    emptyLpathUserAlbumIds_.clear();
+    recoverySuccCnt_.store(0);
+    recoveryTotalBackupCnt_.store(0);
+    metaSkippedCnt_.store(0);
+    recoveredFromScanCnt_.store(0);
+    fieldMismatchCnt_.store(0);
+    consistentCnt_.store(0);
+    MEDIA_INFO_LOG("[LEGACY_META] begin target=main rebuilt=%{public}d", rdbRebuilt_.load());
+    SetStartupParam();
+    const bool cloudStopped = CloudSyncUtils::IsCloudSyncSwitchOn() &&
+        FileManagement::CloudSync::CloudSyncManager::GetInstance().StopSync(CONST_BUNDLE_NAME, true) == E_OK;
+    RefreshThumbnail();
+    const string root = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
+    const string albumPath = root + ".meta/album.json";
+    const int32_t albumRc = AlbumRecovery(albumPath);
+    MEDIA_INFO_LOG("[LEGACY_META] album recovery rc=%{public}d", albumRc);
+    int32_t photoRc = albumRc;
+    if (albumRc == E_OK) {
+        if (HasRecoveryStatus(albumPath)) {
+            LoadAlbumMaps(albumPath);
+        }
+        photoRc = PhotoRecovery(root + ".meta/Photo");
+    }
+    if (photoRc == E_OK) {
+        CHECK_AND_PRINT_LOG(RemoveRecoveryStatus(GetLegacyMetaStatusPath()), "[LEGACY_META] status cleanup failed");
+        rdbRebuilt_.store(false);
+    }
+    MEDIA_INFO_LOG("[LEGACY_META] photo recovery rc=%{public}d", photoRc);
+    RefreshLegacyAlbumCount();
+    RestartCloudSync(cloudStopped && CloudSyncUtils::IsCloudSyncSwitchOn());
+    oldAlbumIdToLpath.clear();
+    lpathToNewAlbumId.clear();
+    emptyLpathUserAlbumIds_.clear();
+    excludedLakePaths_.clear();
+}
+
+int32_t MediaLibraryMetaRecovery::StartAsyncRecovery()
+{
+    return StartAsyncRecovery(true);
+}
+
+int32_t MediaLibraryMetaRecovery::StartAsyncRecovery(bool isNeedReport)
+{
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    const int32_t accountId = ResolveRecoveryAccountId();
+    const AccountScope scope(accountId);
+#endif
+    ResumeForceRebuild();
+    lock_guard<mutex> control(g_forceControlMutex);
+    const string formalPath = (filesystem::path(GetRecoveryRdbDirectory()) / FORCE_STATUS_FILE).string();
+    json formal;
+    if (IsForceRebuilding() || ReadForceStatus(formalPath, formal) != ForceStatusRead::MISSING) {
+        return E_OK;
+    }
+    return StartLegacyMetaRecovery(isNeedReport);
 }
 
 int32_t MediaLibraryMetaRecovery::DeleteMetaDataByPath(const string &filePath)
@@ -1276,7 +1017,7 @@ int32_t MediaLibraryMetaRecovery::DeleteMetaDataByPath(const string &filePath)
         MEDIA_ERR_LOG("remove metafile failed %{public}d, path %s", errno, DfxUtils::GetSafePath(metaFilePath).c_str());
     }
 
-    MEDIA_INFO_LOG("DeleteMetaDataByPath: metafile removed successful, %{public}s",
+    MEDIA_DEBUG_LOG("metafile removed Succ. %{public}s",
         DfxUtils::GetSafePath(metaFilePath).c_str());
     return E_OK;
 }
@@ -1289,86 +1030,24 @@ void MediaLibraryMetaRecovery::StopCloudSync()
 
 void MediaLibraryMetaRecovery::RestartCloudSync()
 {
-    MEDIA_INFO_LOG("Begin reset cloud cursor");
-    FileManagement::CloudSync::CloudSyncManager::GetInstance().ResetCursor();
-
-    int32_t ret = FileManagement::CloudSync::CloudSyncManager::GetInstance().StartSync(CONST_BUNDLE_NAME);
-    if (ret != 0) {
-        MEDIA_ERR_LOG("StartCloudSync fail, errcode=%{public}d", ret);
-    }
-    MEDIA_INFO_LOG("End StartCloudSync");
+    RestartCloudSync(false);
 }
 
-ResultSetDataType MediaLibraryMetaRecovery::GetDataType(const std::string &name)
+void MediaLibraryMetaRecovery::RestartCloudSync(bool triggerFullSync)
 {
-    auto it = GetFileAssetMemberMap().find(name);
-    if (it == GetFileAssetMemberMap().end()) {
-        MEDIA_ERR_LOG("FILEASSET_MEMBER_MAP not find name: %{public}s", name.c_str());
-        return TYPE_NULL;
+    bool retFlag = system::SetParameter(CLONE_FLAG, "0");
+    if (!retFlag) {
+        MEDIA_ERR_LOG("Failed to set parameter cloneFlag, retFlag:%{public}d", retFlag);
     }
-
-    switch (it->second) {
-        case MEMBER_TYPE_INT32: {
-            return TYPE_INT32;
-            break;
-        }
-        case MEMBER_TYPE_INT64: {
-            return TYPE_INT64;
-            break;
-        }
-        case MEMBER_TYPE_STRING: {
-            return TYPE_STRING;
-            break;
-        }
-        case MEMBER_TYPE_DOUBLE: {
-            return TYPE_DOUBLE;
-            break;
-        }
-        default: {
-            return TYPE_NULL;
-            break;
-        }
+    if (triggerFullSync) {
+        auto &manager = FileManagement::CloudSync::CloudSyncManager::GetInstance();
+        const int32_t resetRc = manager.ResetCursor();
+        const int32_t syncRc = manager.StartSync(CONST_BUNDLE_NAME);
+        MEDIA_INFO_LOG("[REBUILD] cloud full sync resetRc=%{public}d startRc=%{public}d", resetRc, syncRc);
+        CHECK_AND_PRINT_LOG(resetRc == E_OK && syncRc == E_OK,
+            "[REBUILD] cloud full sync request failed; recovered database remains committed");
     }
-}
-
-std::unordered_map<std::string, ResultSetDataType> MediaLibraryMetaRecovery::QueryRecoveryPhotosTableColumnInfo()
-{
-    MEDIA_DEBUG_LOG("QueryRecoveryPhotosTableColumnInfo");
-    std::unordered_map<std::string, ResultSetDataType> columnInfoMap;
-    std::vector<std::string> columnInfo = MediaLibraryAssetOperations::QueryPhotosTableColumnInfo();
-    if (columnInfo.empty()) {
-        MEDIA_ERR_LOG("GetPhotosTableColumnInfo failed");
-        return columnInfoMap;
-    }
-
-    for (const std::string &name : columnInfo) {
-        if (EXCLUDED_COLUMNS.count(name) > 0) {
-            continue;
-        }
-        ResultSetDataType type = GetDataType(name);
-        columnInfoMap.emplace(name, type);
-        MEDIA_DEBUG_LOG("photos table name: %{public}s, type: %{public}d", name.c_str(), type);
-    }
-
-    return columnInfoMap;
-}
-
-int32_t MediaLibraryMetaRecovery::ResetAllMetaDirty()
-{
-    const std::string RESET_ALL_META_DIRTY_SQL =
-        " UPDATE " + PhotoColumn::PHOTOS_TABLE + " SET " + PhotoColumn::PHOTO_METADATA_FLAGS +
-        " = 0 " + " WHERE " + PhotoColumn::PHOTO_METADATA_FLAGS + " == 2; END;";
-
-    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-    if (rdbStore == nullptr) {
-        return E_HAS_DB_ERROR;
-    }
-
-    int32_t err = rdbStore->ExecuteSql(RESET_ALL_META_DIRTY_SQL);
-    if (err != NativeRdb::E_OK) {
-        MEDIA_ERR_LOG("Fatal error! Failed to exec: %{public}s", RESET_ALL_META_DIRTY_SQL.c_str());
-    }
-    return err;
+    MEDIA_INFO_LOG("End StartCloudSync full=%{public}d", triggerFullSync);
 }
 
 static int32_t QueryInt(const NativeRdb::AbsRdbPredicates &predicates,
@@ -1417,21 +1096,20 @@ void MediaLibraryMetaRecovery::StatisticSave()
         MEDIA_ERR_LOG("get preferences error: %{public}d", errCode);
         return;
     }
-    prefs->PutLong(BACKUP_PHOTO_COUNT, backupSuccCnt_);
-    prefs->PutLong(BACKUP_COST_TIME, backupCostTime_);
-    prefs->PutLong(REBUILT_COUNT, reBuiltCount_);
-    prefs->PutLong(RECOVERY_BACKUP_TOTAL_COUNT, recoveryTotalBackupCnt_);
-    prefs->PutLong(RECOVERY_SUCC_PHOTO_COUNT, recoverySuccCnt_);
-    prefs->PutLong(RECOVERY_COST_TIME, recoveryCostTime_);
+    prefs->PutLong(BACKUP_PHOTO_COUNT, backupSuccCnt_.load());
+    prefs->PutLong(BACKUP_COST_TIME, backupCostTime_.load());
+    prefs->PutLong(REBUILT_COUNT, reBuiltCount_.load());
+    prefs->PutLong(RECOVERY_BACKUP_TOTAL_COUNT, recoveryTotalBackupCnt_.load());
+    prefs->PutLong(RECOVERY_SUCC_PHOTO_COUNT, recoverySuccCnt_.load());
+    prefs->PutLong(RECOVERY_COST_TIME, recoveryCostTime_.load());
     prefs->FlushSync();
 }
 
 void MediaLibraryMetaRecovery::StatisticRestore()
 {
     int32_t errCode;
-    shared_ptr<NativePreferences::Preferences> prefs =
-        NativePreferences::PreferencesHelper::GetPreferences(
-            MediaPathUtils::AdaptPreferencesPathForAllDevice(RECOVERY_CONFIG, true), errCode);
+    shared_ptr<NativePreferences::Preferences> prefs = NativePreferences::PreferencesHelper::GetPreferences(
+        MediaPathUtils::AdaptPreferencesPathForAllDevice(RECOVERY_CONFIG, true), errCode);
     if (!prefs) {
         MEDIA_ERR_LOG("get preferences error: %{public}d", errCode);
         return;
@@ -1447,35 +1125,247 @@ void MediaLibraryMetaRecovery::StatisticRestore()
 void MediaLibraryMetaRecovery::StatisticReset()
 {
     backupSuccCnt_ = 0;
-    reBuiltCount_ = 0;
     backupCostTime_ = 0;
-    recoverySuccCnt_ = 0;
-    recoveryCostTime_ = 0;
-    recoveryTotalBackupCnt_ = 0;
+
+    if (recoveryState_.load() != MediaLibraryMetaRecoveryState::STATE_RECOVERING) {
+        reBuiltCount_ = 0;
+        recoverySuccCnt_ = 0;
+        recoveryCostTime_ = 0;
+        recoveryTotalBackupCnt_ = 0;
+    }
+
     StatisticSave();
 }
 
-void MediaLibraryMetaRecovery::RecoveryStatistic()
+void MediaLibraryMetaRecovery::StatisticReport(bool instant)
 {
     static constexpr char MEDIA_LIBRARY[] = "MEDIALIBRARY";
     int64_t totalPhotoCount = QueryAllPhoto(false);
-    int64_t totalbackupCount = GetTotalBackupFileCount();
+    int64_t totalBackupCount = GetTotalBackupFileCount();
+    int64_t reBuiltCount = (instant == true ? -1 : reBuiltCount_.load());
     int ret = HiSysEventWrite(
         MEDIA_LIBRARY,
         "MEDIALIB_META_RECOVERY_INFO",
         HiviewDFX::HiSysEvent::EventType::STATISTIC,
         "TOTAL_PHOTO_COUNT", totalPhotoCount,
-        "TOTAL_BACKUP_COUNT", totalbackupCount,
-        "BACKUP_PHOTO_COUNT", backupSuccCnt_,
-        "BACKUP_COST_TIME", backupCostTime_,
-        "REBUILT_COUNT", reBuiltCount_,
-        "RECOVERY_BACKUP_TOTAL_COUNT", recoveryTotalBackupCnt_,
-        "RECOVERY_SUCC_PHOTO_COUNT", recoverySuccCnt_,
-        "RECOVERY_COST_TIME", recoveryCostTime_);
+        "TOTAL_BACKUP_COUNT", totalBackupCount,
+        "BACKUP_PHOTO_COUNT", backupSuccCnt_.load(),
+        "BACKUP_COST_TIME", backupCostTime_.load(),
+        "REBUILT_COUNT", reBuiltCount,
+        "RECOVERY_BACKUP_TOTAL_COUNT", recoveryTotalBackupCnt_.load(),
+        "RECOVERY_SUCC_PHOTO_COUNT", recoverySuccCnt_.load(),
+        "RECOVERY_COST_TIME", recoveryCostTime_.load());
     if (ret != 0) {
         MEDIA_ERR_LOG("RecoveryStatistic error:%{public}d", ret);
     }
+    MEDIA_INFO_LOG("instant %{public}d, TOTAL_PHOTO_COUNT %{public}" PRId64 ", TOTAL_BACKUP_COUNT %{public}" PRId64 ","
+        "BACKUP_PHOTO_COUNT %{public}" PRId64 " BACKUP_COST_TIME %{public}" PRId64 ", "
+        "REBUILT_COUNT %{public}" PRId64 ", RECOVERY_BACKUP_TOTAL_COUNT %{public}" PRId64 ","
+        " RECOVERY_SUCC_PHOTO_COUNT %{public}" PRId64 ","
+        "RECOVERY_COST_TIME %{public}" PRId64,
+        instant, totalPhotoCount, totalBackupCount, backupSuccCnt_.load(), backupCostTime_.load(),
+        reBuiltCount, recoveryTotalBackupCnt_.load(), recoverySuccCnt_.load(), recoveryCostTime_.load());
+}
+
+void MediaLibraryMetaRecovery::RecoveryStatistic()
+{
+    StatisticReport();
     StatisticReset();
+}
+
+MediaLibraryMetaRecovery::ForceStateReset::~ForceStateReset()
+{
+    if (armed) {
+        g_forceActive.store(false);
+        state_.store(MediaLibraryMetaRecoveryState::STATE_NONE);
+    }
+}
+
+bool MediaLibraryMetaRecovery::HasPendingForceRebuild() const
+{
+    return HasStoredForceRebuild();
+}
+
+bool MediaLibraryMetaRecovery::IsForceRebuildBlockingTasks() const
+{
+    return g_forceActive.load(std::memory_order_acquire) || forcePending_.load(std::memory_order_acquire);
+}
+
+void MediaLibraryMetaRecovery::SetForceRebuildPending(bool pending)
+{
+    forcePending_.store(pending, std::memory_order_release);
+}
+
+string MediaLibraryMetaRecovery::GetForceRebuildInfo() const
+{
+    lock_guard<mutex> control(g_forceControlMutex);
+    const string directory = GetRecoveryRdbDirectory();
+    if (directory.empty()) {
+        return {};
+    }
+    return ReadStoredForceRebuildInfo((filesystem::path(directory) / FORCE_STATUS_FILE).string());
+}
+
+int32_t MediaLibraryMetaRecovery::ClearForceRebuildInfo()
+{
+    lock_guard<mutex> control(g_forceControlMutex);
+    const string directory = GetRecoveryRdbDirectory();
+    if (directory.empty()) {
+        return REBUILD_ADMISSION_FAILED;
+    }
+    const string path = (filesystem::path(directory) / FORCE_STATUS_FILE).string();
+    if (IsForceRebuilding() || HasRecoveryStatus(path)) {
+        return REBUILD_BUSY;
+    }
+    if (!RemoveCompletedForceRebuild(path)) {
+        return REBUILD_ADMISSION_FAILED;
+    }
+    CacheForceProgress(path, json());
+    MEDIA_INFO_LOG("[REBUILD] clear_info rc=0");
+    return E_OK;
+}
+
+static std::atomic<bool> g_forceResumeRetryPending {false};
+
+MediaLibraryMetaRecovery::ForceAcquireResult MediaLibraryMetaRecovery::AcquireForceRebuildTask()
+{
+    auto state = recoveryState_.load();
+    do {
+        if (state == MediaLibraryMetaRecoveryState::STATE_RECOVERING) {
+            return ForceAcquireResult::ALREADY_RECOVERING;
+        }
+        if (state == MediaLibraryMetaRecoveryState::STATE_BACKING_UP) {
+            return ForceAcquireResult::BUSY_CONFLICT;
+        }
+    } while (!recoveryState_.compare_exchange_weak(state, MediaLibraryMetaRecoveryState::STATE_RECOVERING));
+    auto &restore = MediaLibraryRestore::GetInstance();
+    if (restore.IsRestoring() || restore.IsBackuping() || metaBackupRunning_.load()) {
+        recoveryState_.store(state);
+        return ForceAcquireResult::BUSY_CONFLICT;
+    }
+    return ForceAcquireResult::ACQUIRED;
+}
+
+bool MediaLibraryMetaRecovery::IsForceRebuilding() const
+{
+    return g_forceActive.load();
+}
+
+static void ResetIdleForceFlag(bool hadFormalStatus)
+{
+    if (!hadFormalStatus) {
+        return;
+    }
+    auto &recovery = MediaLibraryMetaRecovery::GetInstance();
+    auto &restore = MediaLibraryRestore::GetInstance();
+    const string path = (filesystem::path(GetRecoveryRdbDirectory()) / FORCE_STATUS_FILE).string();
+    json saved;
+    const bool pendingFormal = ReadForceStatus(path, saved) != ForceStatusRead::MISSING;
+    if (!recovery.IsRecovering() && !restore.IsRestoring() && !restore.IsBackuping() &&
+        !pendingFormal) { ClearOwnedForceFlag(); }
+}
+
+static bool PrepareStoredForceStatus(const string &path, json &progress, bool rebuilt)
+{
+    const auto match = MatchForceDatabase(path, progress, rebuilt);
+    if (match == ForceDatabaseMatch::MATCHED) {
+        return true;
+    }
+    if (match == ForceDatabaseMatch::REPLACED) {
+        (void)CleanInvalidForceStatus(path, progress);
+    }
+    return false;
+}
+
+void MediaLibraryMetaRecovery::ScheduleForceRebuildResumeRetry()
+{
+    bool expected = false;
+    if (!g_forceResumeRetryPending.compare_exchange_strong(expected, true)) {
+        return;
+    }
+    MEDIA_WARN_LOG("[REBUILD] defer resume: restore/backup busy, scheduling bounded retry");
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    const int32_t accountId = ResolveRecoveryAccountId();
+    std::thread([this, accountId]() {
+        const AccountScope account(accountId);
+        RunForceRebuildResumeRetry();
+    }).detach();
+#else
+    std::thread([this]() { RunForceRebuildResumeRetry(); }).detach();
+#endif
+}
+
+void MediaLibraryMetaRecovery::RunForceRebuildResumeRetry()
+{
+    constexpr int32_t MAX_RESUME_RETRY_ATTEMPTS = 150;
+    constexpr int32_t RESUME_RETRY_INTERVAL_MS = 100;
+    for (int32_t attempt = 0; attempt < MAX_RESUME_RETRY_ATTEMPTS; ++attempt) {
+        this_thread::sleep_for(chrono::milliseconds(RESUME_RETRY_INTERVAL_MS));
+        if (IsRecovering() || !HasPendingForceRebuild()) {
+            break;
+        }
+        auto &restore = MediaLibraryRestore::GetInstance();
+        if (recoveryState_.load() == MediaLibraryMetaRecoveryState::STATE_BACKING_UP ||
+            restore.IsRestoring() || restore.IsBackuping() || metaBackupRunning_.load()) {
+            continue;
+        }
+        g_forceResumeRetryPending.store(false);
+        ResumeForceRebuild();
+        return;
+    }
+    g_forceResumeRetryPending.store(false);
+    if (!IsRecovering() && HasPendingForceRebuild()) {
+        MEDIA_ERR_LOG("[REBUILD] resume retry exhausted while pending status remains");
+    }
+}
+
+void MediaLibraryMetaRecovery::ResumeForceRebuild()
+{
+    lock_guard<mutex> control(g_forceControlMutex);
+    if (IsRecovering()) {
+        return;
+    }
+    const string path = (filesystem::path(GetRecoveryRdbDirectory()) / FORCE_STATUS_FILE).string();
+    json progress;
+    const auto readResult = ReadForceStatus(path, progress);
+    if (readResult == ForceStatusRead::MISSING) {
+        PublishForcePendingState(false);
+        return;
+    }
+    if (readResult == ForceStatusRead::READ_ERROR) {
+        return;
+    }
+    if (IsFutureForceStatus(progress)) {
+        PublishForcePendingState(false);
+        MEDIA_WARN_LOG("[REBUILD] skip resume of newer status version");
+        return;
+    }
+    const auto acquire = AcquireForceRebuildTask();
+    if (acquire != ForceAcquireResult::ACQUIRED) {
+        if (acquire == ForceAcquireResult::BUSY_CONFLICT) {
+            PublishForcePendingState(readResult == ForceStatusRead::OK);
+            ScheduleForceRebuildResumeRetry();
+        }
+        return;
+    }
+    ForceStateReset reset(recoveryState_);
+    if (!PrepareStoredForceStatus(path, progress, rdbRebuilt_.load())) {
+        recoveryState_.store(MediaLibraryMetaRecoveryState::STATE_NONE);
+        reset.armed = false;
+        const bool stillExists = HasRecoveryStatus(path);
+        PublishForcePendingState(stillExists);
+        ResetIdleForceFlag(!stillExists);
+        return;
+    }
+    DecodeForceProgress(progress);
+    PublishForcePendingState(true);
+    g_forceActive.store(true);
+    CacheForceProgress(path, ForcePublicProgress(progress));
+    MEDIA_INFO_LOG("[REBUILD] resume task=%{public}s phase=%{public}s",
+        progress["task_id"].get_ref<const string &>().c_str(),
+            progress["phase"].get_ref<const string &>().c_str());
+    StartForceRebuildWorker(std::move(progress), path);
+    reset.armed = false;
 }
 } // namespace Media
 } // namespace OHOS

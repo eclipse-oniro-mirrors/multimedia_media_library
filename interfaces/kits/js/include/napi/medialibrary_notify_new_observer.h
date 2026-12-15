@@ -33,6 +33,9 @@
 
 namespace OHOS {
 namespace Media {
+namespace Notification {
+class RebuildProgressData;
+}
 #define EXPORT __attribute__ ((visibility ("default")))
 
 class ClientObserver {
@@ -66,6 +69,7 @@ struct NewJsOnChangeCallbackWrapper {
     std::map<std::string, std::shared_ptr<AccurateRefresh::AlbumChangeData>> singleAlbumClientChangeInfo_;
     PhotoChangeListenScene ChangeListenScene;
     std::shared_ptr<Notification::DbAvailabilityData> dbAvailabilityInfo_;
+    std::shared_ptr<Notification::RebuildProgressData> rebuildProgressInfo_;
 };
 
 class MediaOnNotifyNewObserver : public DataShare::DataShareObserver  {
@@ -80,6 +84,8 @@ public:
     void static OnJsCallbackEvent(std::unique_ptr<NewJsOnChangeCallbackWrapper> &jsCallback);
     void ProcessObserverBranches(NewJsOnChangeCallbackWrapper& callbackWrapper,
         Notification::NotifyUriType infoUriType);
+    bool ProcessRebuildProgressData(NewJsOnChangeCallbackWrapper &callbackWrapper,
+        std::shared_ptr<MessageParcel> &parcel);
     bool ProcessDbAvailabilityData(NewJsOnChangeCallbackWrapper& callbackWrapper,
         shared_ptr<MessageParcel>& parcel);
     std::shared_ptr<MessageParcel> CreateTempParcelFromChangeInfo(

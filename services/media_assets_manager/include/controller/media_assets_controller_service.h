@@ -28,6 +28,9 @@ namespace OHOS::Media {
 #define EXPORT __attribute__ ((visibility ("default")))
 class EXPORT MediaAssetsControllerService : public IPC::IMediaControllerService {
 public:
+    EXPORT int32_t RebuildDatabase(MessageParcel &data, MessageParcel &reply);
+    EXPORT int32_t GetRebuildInfo(MessageParcel &data, MessageParcel &reply);
+    EXPORT int32_t ClearRebuildInfo(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t RemoveFormInfo(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t RemoveGalleryFormInfo(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t SaveFormInfo(MessageParcel &data, MessageParcel &reply);

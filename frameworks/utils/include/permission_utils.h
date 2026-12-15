@@ -41,6 +41,7 @@ const std::string PERM_READ_CLOUD_IMAGEVIDEO = "ohos.permission.READ_CLOUD_IMAGE
 const std::string PERM_READ_AUDIO = "ohos.permission.READ_AUDIO";
 const std::string PERM_READ_DOCUMENT = "ohos.permission.READ_DOCUMENT";
 const std::string PERM_WRITE_IMAGEVIDEO = "ohos.permission.WRITE_IMAGEVIDEO";
+inline constexpr char PERM_REBUILD_DB[] = "ohos.permission.WRITE_IMAGEVIDEO";
 const std::string CLOUD_WRITE_ALL_PHOTO_PERMISSION = "ohos.permission.WRITE_ALL_PHOTO";
 const std::string PERM_WRITE_AUDIO = "ohos.permission.WRITE_AUDIO";
 const std::string PERM_WRITE_DOCUMENT = "ohos.permission.WRITE_DOCUMENT";

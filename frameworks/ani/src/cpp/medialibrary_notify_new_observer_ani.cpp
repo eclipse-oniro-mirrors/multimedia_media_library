@@ -15,8 +15,11 @@
 
 #define MLOG_TAG "AccurateRefresh::MediaOnNotifyNewObserverAni"
 #include "medialibrary_notify_new_observer_ani.h"
+#include "rebuild/media_rebuild_notify_info.h"
 
 #include "media_file_utils.h"
+#include "media_library_ani.h"
+#include "media_library_rebuild_ani.h"
 #include "media_notification_utils.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_ani_log.h"
@@ -235,6 +238,30 @@ static shared_ptr<MessageParcel> ParseChangeInfoToParcel(
     return parcel;
 }
 
+void MediaOnNotifyNewObserverAni::QueueRebuildProgress(Parcel &parcel)
+{
+    auto progress = NotificationUtils::UnmarshalRebuildProgressData(parcel);
+    if (progress == nullptr) {
+        return;
+    }
+    NewJsOnChangeCallbackWrapperAni wrapper {};
+    {
+        lock_guard<mutex> lock(clientObserverAnisMutex_);
+        const auto it = ClientObserverAnis_.find(Notification::REBUILD_PROGRESS_URI);
+        if (it == ClientObserverAnis_.end() || it->second.empty()) {
+            return;
+        }
+        wrapper.ClientObserverAnis_ = it->second;
+    }
+    wrapper.observerUriType_ = Notification::REBUILD_PROGRESS_URI;
+    wrapper.env_ = env_;
+    wrapper.etsVm_ = vm_;
+    wrapper.rebuildProgressInfo_ = std::move(progress);
+    auto worker = ChangeInfoTaskWorker::GetInstance();
+    worker->AddTaskInfo(std::move(wrapper));
+    worker->StartWorker();
+}
+
 void MediaOnNotifyNewObserverAni::OnChange(
     const DataShare::DataShareObserver::ChangeInfo &changeInfo)
 {
@@ -244,6 +271,10 @@ void MediaOnNotifyNewObserverAni::OnChange(
 
     auto parcel = ParseChangeInfoToParcel(changeInfo);
     CHECK_AND_RETURN_LOG(parcel != nullptr, "Parse changeInfo to parcel failed");
+    if (uriType_ == Notification::REBUILD_PROGRESS_URI) {
+        QueueRebuildProgress(*parcel);
+        return;
+    }
 
     auto tempParcel = CreateTempParcelFromChangeInfoAni(changeInfo);
     CHECK_AND_RETURN_LOG(tempParcel != nullptr, "Create temp parcel failed");
@@ -426,6 +457,7 @@ void MediaOnNotifyNewObserverAni::ReadyForCallbackEvent(const NewJsOnChangeCallb
     jsCallback->observerUriType_ = callbackWrapper.observerUriType_;
     jsCallback->mediaChangeInfo_ = callbackWrapper.mediaChangeInfo_;
     jsCallback->dbAvailabilityInfo_ = callbackWrapper.dbAvailabilityInfo_;
+    jsCallback->rebuildProgressInfo_ = callbackWrapper.rebuildProgressInfo_;
     jsCallback->singleClientObserverAnis_ = callbackWrapper.singleClientObserverAnis_;
     jsCallback->singleAssetClientChangeInfoAni_ = callbackWrapper.singleAssetClientChangeInfoAni_;
     jsCallback->singleAlbumClientChangeInfoAni_ = callbackWrapper.singleAlbumClientChangeInfoAni_;
@@ -523,6 +555,28 @@ static bool ProcessSceneSpecificNotifications(ani_env* env,
     return true;
 }
 
+static void DeliverRebuildProgress(ani_env *env, const NewJsOnChangeCallbackWrapperAni &wrapper)
+{
+    ani_ref argument = MediaRebuildAni::CreateRebuildProgressInfo(env, wrapper.rebuildProgressInfo_->progressJson);
+    if (argument == nullptr) {
+        return;
+    }
+    for (const auto &observer : wrapper.ClientObserverAnis_) {
+        ani_ref callback {};
+        {
+            lock_guard<mutex> lock(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
+            if (observer->ref_ == nullptr || env->GlobalReference_Create(observer->ref_, &callback) != ANI_OK) {
+                continue;
+            }
+        }
+        ani_ref result {};
+        const auto status = env->FunctionalObject_Call(
+            static_cast<ani_fn_object>(callback), ARGS_ONE, &argument, &result);
+        CHECK_AND_PRINT_LOG(status == ANI_OK, "Rebuild progress callback failed");
+        env->GlobalReference_Delete(callback);
+    }
+}
+
 static void OnChangeNotifyDetail(NewJsOnChangeCallbackWrapperAni* wrapper)
 {
     MediaLibraryTracer tracer;
@@ -537,6 +591,10 @@ static void OnChangeNotifyDetail(NewJsOnChangeCallbackWrapperAni* wrapper)
         return;
     }
     do {
+        if (wrapper->rebuildProgressInfo_ != nullptr) {
+            DeliverRebuildProgress(etsEnv, *wrapper);
+            break;
+        }
         if (!ProcessSceneSpecificNotifications(etsEnv, wrapper, mediaChangeInfo)) {
             ANI_ERR_LOG("Failed to process scene specific notifications");
             break;
@@ -605,7 +663,12 @@ void ChangeInfoTaskWorker::GetTaskInfos()
 {
     // taskMap key: 注册给服务端的uriType  value: uriType对应的clientObservers_
     map<Notification::NotifyUriType, NewJsOnChangeCallbackWrapperAni> taskMap;
+    std::vector<NewJsOnChangeCallbackWrapperAni> rebuildProgress;
     for (const auto& taskInfo : taskInfos_) {
+        if (taskInfo.rebuildProgressInfo_ != nullptr) {
+            rebuildProgress.push_back(taskInfo);
+            continue;
+        }
         const auto& clientObservers = taskInfo.ClientObserverAnis_;
         if (clientObservers.empty()) {
             continue;
@@ -629,7 +692,7 @@ void ChangeInfoTaskWorker::GetTaskInfos()
         }
     }
 
-    taskInfos_.clear();
+    taskInfos_ = std::move(rebuildProgress);
     for (const auto& task : taskMap) {
         const NewJsOnChangeCallbackWrapperAni& callbackWrapper = task.second;
         taskInfos_.push_back(callbackWrapper);
@@ -664,12 +727,6 @@ void ChangeInfoTaskWorker::AddTaskInfo(NewJsOnChangeCallbackWrapperAni callbackW
     lastTaskTime_ = currentTime;
     ANI_DEBUG_LOG("taskInfos_ size: %{public}zu, notifyTaskCount_: %{public}d, notifyTaskInfoSize_: %{public}zu",
         taskInfos_.size(), notifyTaskCount_, notifyTaskInfoSize_);
-}
-
-bool ChangeInfoTaskWorker::IsTaskInfosEmpty()
-{
-    lock_guard<mutex> lock(vectorMutex_);
-    return taskInfos_.empty();
 }
 
 bool ChangeInfoTaskWorker::IsRunning()

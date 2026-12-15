@@ -32,6 +32,7 @@ public:
     ~MediaFileChangeProcessor();
 
     void SetFileMonitorProxy(const std::shared_ptr<MediaFileMonitorProxyWrapper>& fileMonitorProxy);
+    bool HasFileMonitorProxy() const;
     int32_t OnFileChanged();
     EXPORT void StartProcessMsgs();
     EXPORT void StopProcessMsgs();
@@ -57,6 +58,7 @@ protected:
 
 private:
     std::shared_ptr<MediaFileMonitorProxyWrapper> fileMonitorProxy_;
+    std::atomic<bool> hasMonitorProxy_{false};
     ThreadPool threadPool_;
     std::atomic<bool> shouldProcessMsg_{true};
 };

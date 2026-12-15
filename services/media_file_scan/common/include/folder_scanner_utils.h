@@ -37,6 +37,7 @@ public:
     // 扫描当前文件夹以及其父文件夹，扫描单独文件夹时使用
     static bool IsSkipDirectory(const std::string &dir, const ScanRuleConfig &ruleConfig);
     // 扫描当前文件夹是否跳过，全局扫描时使用
+    static bool IsDirectoryExcluded(const std::string &currentDir, const ScanRuleConfig &ruleConfig);
     static bool IsSkipCurrentDirectory(const std::string &currentDir, const ScanRuleConfig &ruleConfig);
     static bool IsCurrentOrParentDir(const std::string &dir);
 };

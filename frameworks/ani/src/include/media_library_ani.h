@@ -182,8 +182,7 @@ public:
     static ani_status PhotoAccessHelperInit(ani_env *env);
     static ani_status PhotoViewPickerInit(ani_env *env);
     static ani_status UserFileMgrInit(ani_env *env);
-    static ani_object CreateNewInstance(ani_env *env, ani_class clazz, ani_object context,
-        bool isAsync = false);
+    static ani_object CreateNewInstance(ani_env *env, ani_class clazz, ani_object context, bool isAsync = false);
     static ani_object CreateNewInstanceWithUserId(ani_env *env, ani_class clazz, ani_object context,
         int32_t userId, bool isAsync = false);
 
@@ -192,6 +191,8 @@ public:
     static ani_object GetPhotoAccessHelperWithUserIdInner(ani_env *env, ani_object context, ani_int userId);
     static MediaLibraryAni* Unwrap(ani_env *env, ani_object object);
     static void OnThumbnailGenerated(ani_env *env, ani_object callback, void *context, void *data);
+    static void OnRebuildProgress(ani_env *env, ani_object object, ani_fn_object callback);
+    static void OffRebuildProgress(ani_env *env, ani_object object, ani_fn_object callback);
     int32_t GetUserId();
     void SetUserId(const int32_t &userId);
 
@@ -260,8 +261,7 @@ public:
         ani_string photoUri, ani_string albumUri, ani_object options);
     static ani_object PhotoAccessGetSupportedPhotoFormats(ani_env *env, ani_object object, ani_enum_item photoTypeAni);
     static ani_int StartAssetAnalysis(ani_env *env, ani_object object, ani_enum_item type, ani_object assetUris);
-    static ani_string InvokeAnalysisTool(ani_env *env, ani_object object, ani_object config,
-        ani_fn_object callback);
+    static ani_string InvokeAnalysisTool(ani_env *env, ani_object object, ani_object config, ani_fn_object callback);
     static void CancelAnalysisTool(ani_env *env, ani_object object, ani_object config);
     static void PhotoAccessRemoveFormInfo(ani_env *env, ani_object object, ani_object info);
     static void PhotoAccessRemoveGalleryFormInfo(ani_env *env, ani_object object, ani_object info);

@@ -60,6 +60,7 @@ public:
     
     FolderOperationType PreProcessFolder();
     int32_t InsertAlbumInfo();
+    int32_t InsertAlbumInfo(bool forRecovery);
     int32_t UpdatePhotoAlbum();
     CommonAlbumInfo GetAlbumInfo();
 
@@ -80,7 +81,7 @@ private:
     std::shared_ptr<MediaLibraryRdbStore> GetMediaLibraryRdb();
     std::string ToString(const std::vector<NativeRdb::ValueObject> &bindArgs);
 
-    int32_t InsertAlbum(CommonAlbumInfo &commonAlbumInfo);
+    int32_t InsertAlbum(CommonAlbumInfo &commonAlbumInfo, bool forRecovery);
     int32_t UpdateAlbum(const CommonAlbumInfo &commonAlbumInfo, const NativeRdb::AbsRdbPredicates &predicates);
     int32_t DeleteAlbum(const NativeRdb::AbsRdbPredicates &predicates);
     long long GetTimestampMs();

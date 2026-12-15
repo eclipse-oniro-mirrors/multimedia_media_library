@@ -29,6 +29,7 @@ public:
     int32_t Initialize();
     EXPORT void StartProcessChangeData();
     EXPORT void StopProcessChangeData();
+    EXPORT static void ResumeDeferredFileChanges();
 
 protected:
     MediaFileChangeManager();

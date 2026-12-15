@@ -31,6 +31,9 @@
 
 namespace OHOS {
 namespace Media {
+namespace Notification {
+class RebuildProgressData;
+}
 using namespace Notification;
 #define EXPORT __attribute__ ((visibility ("default")))
 class NotificationUtils {
@@ -39,6 +42,7 @@ public:
         const std::shared_ptr<MediaChangeInfo> &mediaChangeInfo);
     EXPORT static std::shared_ptr<MediaChangeInfo> UnmarshalInMultiMode(Parcel &parcel);
     EXPORT static std::shared_ptr<DbAvailabilityData> UnmarshalDbAvailabilityData(Parcel &parcel);
+    EXPORT static std::shared_ptr<RebuildProgressData> UnmarshalRebuildProgressData(Parcel &parcel);
     EXPORT static int32_t SendDownloadProgressInfoNotification(const sptr<AAFwk::IDataAbilityObserver> &dataObserver,
         const std::shared_ptr<AAFwk::ChangeInfo> &changeInfo);
     EXPORT static std::shared_ptr<AssetManagerNotifyInfo> UnmarshalAssetManagerNotify(Parcel &parcel);
