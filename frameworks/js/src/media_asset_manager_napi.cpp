@@ -1627,7 +1627,6 @@ void MediaAssetManagerNapi::OnHandleRequestImage(napi_env env, MediaAssetManager
             break;
         default: {
             NAPI_ERR_LOG("invalid delivery mode");
-            return;
         }
     }
 }
