@@ -15,7 +15,9 @@ group("test") {
   testonly = true
 
   deps = [
+    "unittest/ai_get_progress_callback_vo_test:unittest",
     "unittest/heif_transcoding_check_utils_test:unittest",
+    "unittest/live_photo_4d_transcode_service_test:unittest",
     "unittest/media_albums_refresh_test:unittest",
     "unittest/media_analysis_extension_test:unittest",
     "unittest/media_analysis_data_manager_dto_test:unittest",
@@ -30,6 +32,9 @@ group("test") {
     # "unittest/media_library_camera_helper_test:unittest",
     # "unittest/media_library_camera_service_test:unittest",
     # "unittest/media_library_manager_test:unittest",
+    "unittest/media_camera_character_request_picture_vo_test:unittest",
+    "unittest/exif_utils_test:unittest",
+    "unittest/media_camera_character_database_adapter_test:unittest",
     "unittest/media_library_share_test:unittest",
     "unittest/media_notification_test:unittest",
     "unittest/media_permission_check_test:unittest",
@@ -85,6 +90,7 @@ group("test") {
     # "unittest/media_lake_load_test:unittest",
     "unittest/media_library_related_system_state_test:unittest",
     # "unittest/madvise_utils_test:unittest",
+    "unittest/live_photo_4d_clip_formula_test:unittest",
     # "unittest/last_visit_time_manager_test:unittest",
     # "unittest/media_analysis_data_service_test:unittest",
     # "unittest/media_library_lcd_aging_test:unittest",
@@ -94,6 +100,8 @@ group("test") {
     "unittest/notification_helper_test:unittest",
     "unittest/medialibrary_album_cover_order_test:unittest",
     "unittest/medialibrary_migrate_live_photo_4d_pair_test:unittest",
+    "unittest/live_photo_4d_transcode_operations_test:unittest",
+    "unittest/live_photo_4d_transcode_codec_test:unittest",
     "unittest/medialibrary_fix_duplicate_unique_id_test:unittest",
     # "unittest/add_share_member_test:unittest",
     # "unittest/delete_member_share_album_test:unittest",
@@ -136,6 +144,7 @@ group("test") {
   #   deps += [
   #     "unittest/media_lake_file_monitor_test:unittest",
   #     "unittest/media_lake_load_test:unittest",
+        "unittest/media_notify_suppress_manager_test:unittest",
   #   ]
   # }
   # if (media_library_file_manager_enable || media_library_lake_enable) {
@@ -182,11 +191,13 @@ group("test") {
       # "unittest/media_library_camera_helper_test:unittest",
       # "unittest/media_library_camera_service_test:unittest",
       # "unittest/media_library_manager_test:unittest",
+      "unittest/media_camera_character_request_picture_vo_test:unittest",
       "unittest/media_library_share_test:unittest",
       "unittest/media_permission_check_test:unittest",
       "unittest/media_permission_test:unittest",
       "unittest/medialibrary_album_source_test:unittest",
       "unittest/medialibrary_app_uri_sensitive_operations_test:unittest",
+      "unittest/live_photo_4d_clip_formula_test:unittest",
       # "unittest/medialibrary_audio_operations_test:unittest",
       # "unittest/medialibrary_cloud_asset_download_test:unittest",
       "unittest/medialibrary_common_utils_test:unittest",

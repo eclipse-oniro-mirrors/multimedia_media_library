@@ -122,6 +122,7 @@ ohos_unittest("medialibrary_backup_test") {
     "./src/base_restore_branch_coverage_test.cpp",
     "./src/base_restore_additional_coverage_test.cpp",
     "./src/medialibrary_backup_test.cpp",
+    "./src/backup_database_helper_test.cpp",
     "./src/pet_album/pet_album_utils_test.cpp",
     "./src/report/gallery_media_count_statistic_test.cpp",
     "./src/report/photos_count_statistic_test.cpp",

@@ -1,0 +1,57 @@
+# Copyright (C) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//build/test.gni")
+import("//foundation/multimedia/media_library/media_library.gni")
+
+group("unittest") {
+  testonly = true
+  deps = [ ":live_photo_4d_transcode_codec_test" ]
+}
+
+ohos_unittest("live_photo_4d_transcode_codec_test") {
+  module_out_path = "media_library/medialibrary-data"
+
+  include_dirs = [
+    "./include",
+    "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/include",
+    "${MEDIALIB_UTILS_PATH}/include",
+    "${MEDIALIB_INTERFACES_PATH}/inner_api/media_library_helper/include",
+  ]
+
+  sources = [
+    # 直接编译被测源文件，避免与 medialibrary_data_extension 动态库中的同名符号重复链接
+    "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/src/live_photo_4d_transcode_codec.cpp",
+    # 通过覆盖 TransCoderFactory::CreateTransCoder 注入 FakeTransCoder
+    "./src/fake_transcoder_factory.cpp",
+    "./src/live_photo_4d_transcode_codec_test.cpp",
+  ]
+
+  external_deps = [
+    "c_utils:utils",
+    "hilog:libhilog",
+    # 提供 meta/format.h（transcoder.h 依赖）
+    "media_foundation:media_foundation",
+    # 提供 transcoder.h 及 TransCoder/AV 相关类型定义
+    "player_framework:media_client",
+  ]
+
+  sanitize = {
+    cfi = true
+    cfi_cross_dso = true
+    debug = false
+  }
+
+  resource_config_file =
+      "${MEDIALIB_INNERKITS_PATH}/test/unittest/resources/ohos_test.xml"
+}
