@@ -80,6 +80,7 @@
 #include "medialibrary_kvstore_manager.h"
 #include "medialibrary_meta_recovery.h"
 #include "medialibrary_object_utils.h"
+#include "medialibrary_asset_operations.h"
 #include "medialibrary_photo_operations.h"
 #include "medialibrary_ptp_operations.h"
 #include "medialibrary_restore.h"
@@ -1693,6 +1694,9 @@ int32_t MediaLibraryDataManager::Insert(MediaLibraryCommand &cmd, const DataShar
         CHECK_AND_PRINT_LOG(SetCmdBundleAndDevice(cmd) == ERR_OK,
             "MediaLibraryDataManager SetCmdBundleAndDevice failed.");
     }
+    if (oprnType == OperationType::CREATE) {
+        MediaLibraryAssetOperations::SanitizeOwnerColumnsForNonTrustedCmd(cmd);
+    }
     // boardcast operation
     if (oprnType == OperationType::SCAN) {
         return MediaScannerManager::GetInstance()->ScanDir(
@@ -2723,6 +2727,15 @@ shared_ptr<NativeRdb::ResultSet> MediaLibraryDataManager::QuerySet(MediaLibraryC
         "illegal query key");
     MEDIA_DEBUG_LOG("CheckWhereClause end");
     tracer.Finish();
+
+    if (!MediaLibraryCommonUtils::IsValidQueryColums(columns)) {
+        errCode = E_INVALID_VALUES;
+        MEDIA_ERR_LOG("illegal query columns input");
+        VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__}, {KEY_ERR_CODE, errCode},
+            {KEY_OPT_TYPE, OptType::QUERY}};
+        PostEventUtils::GetInstance().PostErrorProcess(ErrType::DB_OPT_ERR, map);
+        return nullptr;
+    }
 
     cmd.SetDataSharePred(predicates);
     // CONST_MEDIALIBRARY_TABLE just for RdbPredicates

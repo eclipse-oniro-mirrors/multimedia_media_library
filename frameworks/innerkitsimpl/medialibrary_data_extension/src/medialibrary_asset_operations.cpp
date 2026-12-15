@@ -1080,6 +1080,20 @@ static void HandleDateAdded(const int64_t dateAdded, const MediaType type, Value
     outValues.PutLong(MediaColumn::MEDIA_DATE_TAKEN, dateAdded);
 }
 
+void MediaLibraryAssetOperations::SanitizeOwnerColumnsForNonTrustedCmd(MediaLibraryCommand &cmd)
+{
+    if (PermissionUtils::IsNativeSAApp() || PermissionUtils::IsSystemApp()) {
+        return;
+    }
+    ValuesBucket &bucket = cmd.GetValueBucket();
+    bucket.Delete(CONST_MEDIA_DATA_DB_OWNER_PACKAGE);
+    bucket.Delete(CONST_MEDIA_DATA_DB_OWNER_APPID);
+    bucket.Delete(CONST_MEDIA_DATA_DB_PACKAGE_NAME);
+    cmd.SetApiParam("tokenId", "");
+    MEDIA_INFO_LOG("SanitizeOwnerColumnsForNonTrustedCmd: drop client owner columns and tokenId, boundle:%{public}s",
+        cmd.GetBundleName().c_str());
+}
+
 static void HandleOwnerAlbumId(MediaLibraryCommand &cmd, ValuesBucket &outValues)
 {
     string ownerAlbumId;

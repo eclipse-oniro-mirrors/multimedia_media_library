@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <regex>
+#include <cctype>
 #include <sstream>
 #include <unordered_set>
 #include "medialibrary_errno.h"
@@ -364,6 +365,22 @@ bool MediaLibraryCommonUtils::CheckIllegalCharacter(const std::string &strCondit
         strCondition.find("--") != std::string::npos ||
         strCondition.find("/*") != std::string::npos) {
         return false;
+    }
+    return true;
+}
+
+bool MediaLibraryCommonUtils::IsValidQueryColums(const std::vector<std::string> &columns)
+{
+    for (const auto &column : columns) {
+        if (column.empty()) {
+            continue;
+        }
+        for (const char &c : column) {
+            bool isValid = (std::isalnum(static_cast<unsigned char>(c)) != 0) || c == '_' || c == '.' || c == '$';
+            if (!isValid) {
+                return false;
+            }
+        }
     }
     return true;
 }
