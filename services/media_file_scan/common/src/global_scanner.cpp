@@ -253,6 +253,7 @@ void GlobalScanner::InterruptScanner()
 
 int32_t GlobalScanner::CheckToDeleteAssets(FolderScanner &folderScanner)
 {
+    CHECK_AND_RETURN_RET(scannerStatus_ == ScannerStatus::CHECK_SCAN, 0);
     if (!folderScanner.IsScanFolderFile() || folderScanner.GetAlbumId() <= 0) {
         MEDIA_INFO_LOG("folder no change");
         return 0;

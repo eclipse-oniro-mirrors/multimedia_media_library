@@ -706,6 +706,7 @@ export class UpdatablePickerConfigs {
   public backgroundOpacity?: double;
   public photoBrowserMargin?: Margin;
   public gridMargin?: Margin;
+  public sortType?: photoAccessHelper.SortType;
 }
 
 export enum DataType {
@@ -1638,6 +1639,7 @@ export struct PhotoPickerComponent {
             'appAlbumFilters': this.parseAppAlbumFilters(this.pickerOptions?.appAlbumFilters),
             'backgroundOpacity': this.pickerOptions?.backgroundOpacity,
             'contextRecoveryInfo': this.pickerOptions?.contextRecoveryInfo,
+            'sortType': this.pickerOptions?.sortType,
             'isOnItemClickedNotifySet': this.onItemClickedNotify ? true : false,
             'isOnScrollStopAtStartSet': this.onScrollStopAtStart ? true : false,
             'isOnScrollStopAtEndSet': this.onScrollStopAtEnd ? true : false,

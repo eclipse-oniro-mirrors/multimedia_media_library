@@ -298,7 +298,15 @@ bool MediaAniNativeImpl::HandleSpecialPredicate(std::shared_ptr<MediaLibraryAsyn
         if (item.operation == DataShare::OR) {
             operationHasOr = true;
         }
-        if (item.singleParams.empty()) {
+        if (item.singleParams.size() < 2) { // 2 min size: field and value
+            bool isSingleParamOperation = item.operation == DataShare::ORDER_BY_ASC ||
+                item.operation == DataShare::ORDER_BY_DESC || item.operation == DataShare::IS_NULL ||
+                item.operation == DataShare::IS_NOT_NULL || item.operation == DataShare::INDEXED_BY;
+            if (!item.singleParams.empty() && !isSingleParamOperation) {
+                ANI_ERR_LOG("Invalid predicate params size: %{public}zu, operation: %{public}d",
+                    item.singleParams.size(), static_cast<int32_t>(item.operation));
+                return false;
+            }
             operations.push_back(item);
             continue;
         }

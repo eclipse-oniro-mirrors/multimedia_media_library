@@ -144,6 +144,7 @@ static const set<OperationObject> PHOTO_ACCESS_HELPER_OBJECTS = {
     OperationObject::VISION_WATERMARK,
     OperationObject::TAB_PHOTOS_EXT_OPERATE,
     OperationObject::VISION_CAPTION,
+    OperationObject::VISION_PHOTO_BEHAVIOR,
     OperationObject::TAB_COVER_RECORD,
 };
 constexpr int64_t MAX_EXECUTE_TIME = 200;
@@ -345,6 +346,9 @@ void MediaDataShareExtAbility::OnStart(const AAFwk::Want &want)
     MediaShareAssetsService::GetInstance().RestartRemoveShareAlbumAndAsset();
     dataManager->RestoreInvalidHDCCloudDataPos();
     PhotoAlbumUploadStatusOperation::JudgeUploadAlbumEnable();
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+    dataManager->RepairHidePending();
+#endif
     // New startup logic should be added BEFORE this line to ensure START_SUCCESS captures the full startup time
     DfxReporter::ReportStartResult(DfxType::START_SUCCESS, 0, startTime);
 }
@@ -846,7 +850,13 @@ int MediaDataShareExtAbility::CheckPermissionForOpenFile(const Uri &uri,
     MediaLibraryCommand &command, string &unifyMode)
 {
     auto object = command.GetOprnObject();
-    CHECK_AND_RETURN_RET(object != OperationObject::FILESYSTEM_DEBUG_DB, static_cast<int>(E_SUCCESS));
+    if (object == OperationObject::FILESYSTEM_DEBUG_DB) {
+        CHECK_AND_RETURN_RET_LOG(PermissionUtils::IsSystemApp(), -E_CHECK_SYSTEMAPP_FAIL,
+            "DebugDb should only be opened by system app");
+        CHECK_AND_RETURN_RET_LOG(PermissionUtils::IsBetaVersion(), E_BETA_VERSION_FAIL,
+            "DebugDb should only be opened in beta version");
+        return static_cast<int>(E_SUCCESS);
+    }
     PermParam permParam = {
         .isWrite = false,
         .isOpenFile = true,

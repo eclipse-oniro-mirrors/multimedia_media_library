@@ -24,9 +24,9 @@ public:
     void Execute(std::atomic<bool> &isInterrupted) override;
 
 private:
+    int32_t RunRepairPhoto(ScenarioContext &context);
     int32_t RunForward(ScenarioContext &context);
     int32_t RunBackward(ScenarioContext &context);
-
     void SaveFinishedStatus();
 };
 } // namespace OHOS::Media

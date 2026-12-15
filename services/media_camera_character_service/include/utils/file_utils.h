@@ -17,6 +17,7 @@
 #define FRAMEWORKS_SERVICES_MEDIA_MULTI_STAGES_CAPTURE_INCLUDE_FILE_UTILS_H
 
 #include <string>
+#include "media_change_effect.h"
 #include "picture.h"
 
 namespace OHOS {
@@ -42,9 +43,9 @@ public:
 
     // picture处理
     static void SavePictureWithFilters(std::shared_ptr<Media::Picture> &inPicture, const std::string &outputPath,
-        std::string& editdata, const std::string& sourcePath);
+        EditdataOperation &operation, const std::string& sourcePath);
     static void SavePhotoWithFilters(const std::string &inputPath, const std::string &outputPath,
-        const std::string &editdata, const std::string &photoStatus = "");
+        EditdataOperation &operation, const std::string &photoStatus = "");
 };
 } // namespace Media
 } // namespace OHOS

@@ -76,6 +76,9 @@
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
 #include "lake_file_operations.h"
 #include "file_scan_utils.h"
+#include "task_coordinator.h"
+#include "operation_persistence.h"
+#include "consistency_check_manager.h"
 #else
 #include "scanner_utils.h"
 #endif
@@ -2375,6 +2378,11 @@ static void HideNonMediaPhotos(int32_t hiddenState, const std::vector<std::strin
     AccurateRefresh::AssetAccurateRefresh &assetRefresh, int32_t &changedRows)
 {
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
+    CHECK_AND_RETURN(!fileIds.empty());
+    Task::TaskGuard guard(Task::TaskType::LAKE_HIDE);
+    ConsistencyCheckManager::GetInstance().Interrupt();
+    constexpr const char *HIDE_SCENE = "hide";
+    OperationPersistence::Save(HIDE_SCENE, fileIds);
     if (hiddenState == 0) {
         int32_t lakeRows = LakeFileOperations::MoveAssetsToLake(assetRefresh, fileIds,
             HiddenStateInfo{HiddenState::NOT_HIDDEN});
@@ -2391,6 +2399,7 @@ static void HideNonMediaPhotos(int32_t hiddenState, const std::vector<std::strin
             FileManagerAssetOperations::MoveAssetsFromFileManager(assetRefresh, fileIds, true);
         CHECK_AND_PRINT_LOG(ret == E_OK, "hide photo inner file manager error");
     }
+    OperationPersistence::Remove(HIDE_SCENE, fileIds);
 #endif
 }
 
@@ -2477,7 +2486,7 @@ static int32_t HidePhotos(MediaLibraryCommand &cmd)
     mediaPredicates.And()->NotIn(MediaColumn::MEDIA_ID, nonMediafileIds);
     int32_t changedRows = assetRefresh.UpdateWithDateTime(values, mediaPredicates);
     CHECK_AND_RETURN_RET(changedRows >= 0, changedRows);
-    HideNonMediaPhotos(hiddenState, fileIds, assetRefresh, changedRows);
+    HideNonMediaPhotos(hiddenState, nonMediafileIds, assetRefresh, changedRows);
     assetRefresh.RefreshAlbum(NotifyAlbumType::SYS_ALBUM);
     MediaAnalysisHelper::StartMediaAnalysisServiceAsync(
         static_cast<int32_t>(MediaAnalysisProxy::ActivateServiceType::START_UPDATE_INDEX), notifyUris);
@@ -4695,7 +4704,9 @@ int32_t MediaLibraryPhotoOperations::RevertFiltersWithEditDataLivePhoto(const st
     string tempImagePath = cacheDir + "/image_livephoto." + MediaFileUtils::GetExtensionFromPath(path);
     string tempVideoPath = cacheDir + "/video_livephoto.mp4";
     
-    int32_t ret = AddFiltersToPhoto(sourcePath, tempImagePath, editData, "", true);
+    EditdataOperation operation {editData,
+        MediaEditUtils::IsCameraEditDataPath(MediaEditUtils::GetEditDataCameraPath(path))};
+    int32_t ret = AddFiltersToPhoto(sourcePath, tempImagePath, operation, "", true);
     if (ret != E_OK) {
         MediaFileUtils::DeleteFile(tempImagePath);
         CHECK_AND_RETURN_RET_LOG(
@@ -4752,7 +4763,8 @@ int32_t MediaLibraryPhotoOperations::RevertFiltersWithEditData(const std::shared
     if (!storagePath.empty() && MediaPureFileUtils::IsFileExists(storagePath)) {
         tagPath = storagePath;
     }
-    if (MediaLibraryPhotoOperations::AddFiltersToPhoto(sourcePath, tagPath, editData, "", true) != E_OK) {
+    EditdataOperation operation {editData, MediaEditUtils::IsCameraEditDataPath(editDataCameraPath)};
+    if (MediaLibraryPhotoOperations::AddFiltersToPhoto(sourcePath, tagPath, operation, "", true) != E_OK) {
         CHECK_AND_RETURN_RET_LOG(
             MediaLibraryPhotoOperations::DoRevertAfterAddFiltersFailed(fileAsset, path, sourcePath) == E_OK,
             E_HAS_FS_ERROR, "Failed to do revertAfterAddFiltersFailed");
@@ -4883,7 +4895,8 @@ int32_t MediaLibraryPhotoOperations::RevertLivePhotoAsset(const string &realPath
         CHECK_AND_RETURN_RET_LOG(ReadEditdataFromFile(editDataCameraPath, editData) == E_OK, E_HAS_FS_ERROR,
             "Failed to read editdata, path=%{public}s", editDataCameraPath.c_str());
 
-        ret = AddFiltersToPhoto(sourceImagePath, tempImagePath, editData, "", true);
+        EditdataOperation operation {editData, MediaEditUtils::IsCameraEditDataPath(editDataCameraPath)};
+        ret = AddFiltersToPhoto(sourceImagePath, tempImagePath, operation, "", true);
         if (ret != E_OK) {
             MediaFileUtils::DeleteFile(tempImagePath);
             CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_FAIL, "Failed to add filters to photo");
@@ -4971,7 +4984,8 @@ int32_t MediaLibraryPhotoOperations::RevertToOriginalEffectMode(
             string editData;
             CHECK_AND_RETURN_RET_LOG(ReadEditdataFromFile(editDataCameraPath, editData) == E_OK, E_HAS_FS_ERROR,
                 "Failed to read editdata, path=%{public}s", editDataCameraPath.c_str());
-            CHECK_AND_RETURN_RET_LOG(AddFiltersToPhoto(sourceImagePath, imagePath, editData, "", true) == E_OK,
+            EditdataOperation operation {editData, MediaEditUtils::IsCameraEditDataPath(editDataCameraPath)};
+            CHECK_AND_RETURN_RET_LOG(AddFiltersToPhoto(sourceImagePath, imagePath, operation, "", true) == E_OK,
                 E_FAIL, "Failed to add filters to photo");
         }
     }
@@ -5679,7 +5693,8 @@ int32_t MediaLibraryPhotoOperations::SavePicture(const int32_t &fileType, const 
     bool isHighQualityPicture = false;
     if (existEditData && GetPicture(fileId, picture, false, photoId, isHighQualityPicture) == E_OK &&
         GetTakeEffect(picture, photoId) == E_OK) {
-        int32_t ret = MediaChangeEffect::TakeEffectForPicture(picture, editData);
+        EditdataOperation operation {editData, MediaEditUtils::IsCameraEditDataPath(editDataCameraPath)};
+        int32_t ret = MediaChangeEffect::TakeEffectForPicture(picture, operation);
         MultiStagesCaptureDfxSaveCameraPhoto::GetInstance().AddSaveTime(photoId, AddSaveTimeStat::TAKE_EFFECT);
         FileUtils::DealPicture(photoExtInfo.format, assetPath, picture, isHighQualityPicture);
         MultiStagesCaptureDfxSaveCameraPhoto::GetInstance().AddSaveTime(photoId, AddSaveTimeStat::SAVE_EFFECT);
@@ -5738,7 +5753,9 @@ int32_t MediaLibraryPhotoOperations::AddFiltersExecute(MediaLibraryCommand& cmd,
     string editData;
     SaveEditDataCamera(cmd, assetPath, editData);
     // 生成水印
-    int32_t ret = AddFiltersToPhoto(sourcePath, assetPath, editData);
+    EditdataOperation operation {editData,
+        MediaEditUtils::IsCameraEditDataPath(MediaEditUtils::GetEditDataCameraPath(assetPath))};
+    int32_t ret = AddFiltersToPhoto(sourcePath, assetPath, operation, "", false);
     if (ret == E_OK) {
         MediaLibraryObjectUtils::ScanFileAsync(assetPath, to_string(fileAsset->GetId()), MediaLibraryApi::API_10);
     }
@@ -5771,7 +5788,9 @@ int32_t MediaLibraryPhotoOperations::SaveCameraPhotoWithFilters(MediaLibraryComm
     string editData;
     SaveEditDataCamera(cmd, assetPath, editData);
     // 生成水印
-    FileUtils::SavePhotoWithFilters(sourcePath, assetPath, editData);
+    EditdataOperation operation {editData,
+        MediaEditUtils::IsCameraEditDataPath(MediaEditUtils::GetEditDataCameraPath(assetPath))};
+    FileUtils::SavePhotoWithFilters(sourcePath, assetPath, operation, "");
     return E_OK;
 }
 
@@ -5913,7 +5932,8 @@ int32_t MediaLibraryPhotoOperations::AddFiltersForSourcePicture(std::shared_ptr<
     string editData;
     MediaFileUtils::ReadStrFromFile(editDataCameraSourcePath, editData);
     ParseCloudEnhancementEditData(editData);
-    int32_t ret = AddFiltersToPicture(picture, assetPath, editData);
+    EditdataOperation operation {editData, MediaEditUtils::IsCameraEditDataPath(editDataCameraSourcePath)};
+    int32_t ret = AddFiltersToPicture(picture, assetPath, operation);
     if (ret != E_OK) {
         return ret;
     }
@@ -5933,7 +5953,8 @@ int32_t MediaLibraryPhotoOperations::AddFiltersForCloudEnhancementPhoto(int32_t 
     string editData;
     MediaFileUtils::ReadStrFromFile(editDataCameraSourcePath, editData);
     ParseCloudEnhancementEditData(editData);
-    return AddFiltersToPhoto(sourcePath, assetPath, editData);
+    EditdataOperation operation {editData, MediaEditUtils::IsCameraEditDataPath(editDataCameraSourcePath)};
+    return AddFiltersToPhoto(sourcePath, assetPath, operation, "", false);
 }
 
 static int32_t UpdateEditData(const int32_t &fileId, const int32_t existEditData)
@@ -6498,7 +6519,8 @@ int32_t MediaLibraryPhotoOperations::ProcessMultistagesPhoto(const std::shared_p
     string editDataSourcePath = MediaEditUtils::GetEditDataSourcePath(path);
     string editDataCameraPath = MediaEditUtils::GetEditDataCameraPath(path);
 
-    bool isEdited = fileAsset->GetPhotoEditTime() > 0;
+    // 图片编辑过或动态照片切换过效果模式, 只替换低质量裸图, 避免覆盖效果模式产物
+    bool isEdited = fileAsset->GetPhotoEditTime() > 0 || fileAsset->GetMovingPhotoEffectMode() != 0;
     if (isEdited) {
         // 图片编辑过了只替换低质量裸图
         return FileUtils::SaveImage(editDataSourcePath, (void*)addr, bytes);
@@ -6518,7 +6540,8 @@ int32_t MediaLibraryPhotoOperations::ProcessMultistagesPhoto(const std::shared_p
             CHECK_AND_RETURN_RET_LOG(ReadEditdataFromFile(editDataCameraPath, editData) == E_OK, E_HAS_FS_ERROR,
                 "Failed to read editdata, path=%{public}s", editDataCameraPath.c_str());
             const string HIGH_QUALITY_PHOTO_STATUS = "high";
-            FileUtils::SavePhotoWithFilters(editDataSourcePath, path, editData, HIGH_QUALITY_PHOTO_STATUS);
+            EditdataOperation operation {editData, MediaEditUtils::IsCameraEditDataPath(editDataCameraPath)};
+            FileUtils::SavePhotoWithFilters(editDataSourcePath, path, operation, HIGH_QUALITY_PHOTO_STATUS);
             MediaLibraryObjectUtils::ScanFileAsync(path, to_string(fileAsset->GetId()), MediaLibraryApi::API_10);
             return E_OK;
         }
@@ -6542,7 +6565,8 @@ int32_t MediaLibraryPhotoOperations::ProcessMultistagesPhotoForPicture(const std
     std::string editDataSourcePath = MediaEditUtils::GetEditDataSourcePath(path);
     std::string editDataCameraPath = MediaEditUtils::GetEditDataCameraPath(path);
 
-    bool isEdited = fileAsset->GetPhotoEditTime() > 0;
+    // 图片编辑过或动态照片切换过效果模式, 只替换低质量裸图, 避免覆盖效果模式产物
+    bool isEdited = fileAsset->GetPhotoEditTime() > 0 || fileAsset->GetMovingPhotoEffectMode() != 0;
     if (isEdited) {
         // 图片编辑过了只替换低质量裸图
         resultPicture = nullptr;
@@ -6567,7 +6591,8 @@ int32_t MediaLibraryPhotoOperations::ProcessMultistagesPhotoForPicture(const std
             CHECK_AND_RETURN_RET_LOG(ReadEditdataFromFile(editDataCameraPath, editData) == E_OK, E_HAS_FS_ERROR,
                 "Failed to read editdata, path=%{public}s", editDataCameraPath.c_str());
             // (3) 添加水印+落盘
-            FileUtils::SavePictureWithFilters(picture, path, editData, editDataSourcePath);
+            EditdataOperation operation {editData, true};
+            FileUtils::SavePictureWithFilters(picture, path, operation, editDataSourcePath);
             resultPicture = picture;
             isTakeEffect = true;
             CHECK_AND_PRINT_LOG(EnableYuvAndNotify(fileAsset, picture, isEdited, isTakeEffect,
@@ -6594,19 +6619,19 @@ int32_t MediaLibraryPhotoOperations::EnableYuvAndNotify(
 }
 
 static int32_t AddFiltersToPhotoByTakeEffect(const std::string &inputPath, const std::string &tempOutputPath,
-    std::string &info, const std::string &outputPath, bool isRevert)
+    EditdataOperation &operation, const std::string &outputPath, bool isRevert)
 {
     int32_t ret = E_OK;
     string mimeType = MimeTypeUtils::GetMimeTypeFromExtension(MediaFileUtils::GetExtensionFromPath(outputPath));
     int32_t quality = mimeType == MIME_TYPE_HEIF ? PACKOPTION_QUALITY_HEIF : PACKOPTION_QUALITY;
     if (isRevert) {
-        ret = MediaChangeEffect::TakeEffectRevert(inputPath, tempOutputPath, info, quality);
+        ret = MediaChangeEffect::TakeEffectRevert(inputPath, tempOutputPath, operation, quality);
         // c2pa signature
         if (ret == E_OK) {
             C2paUtils::SignForRevert(inputPath, tempOutputPath);
         }
     } else {
-        ret = MediaChangeEffect::TakeEffect(inputPath, tempOutputPath, info, quality);
+        ret = MediaChangeEffect::TakeEffect(inputPath, tempOutputPath, operation, quality);
     }
     return ret;
 }
@@ -6629,18 +6654,18 @@ int32_t MediaLibraryPhotoOperations::ApplyCameraEditDataToFile(const std::string
         MediaPathUtils::DesensitizePath(editDataCameraPath).c_str());
     MEDIA_INFO_LOG("ApplyCameraEditDataToFile apply camera editdata, assetPath: %{public}s, filePath: %{public}s",
         MediaPathUtils::DesensitizePath(assetPath).c_str(), MediaPathUtils::DesensitizePath(filePath).c_str());
-    return AddFiltersToPhoto(filePath, filePath, editData);
+    EditdataOperation operation {editData, true};
+    return AddFiltersToPhoto(filePath, filePath, operation);
 }
 
 int32_t MediaLibraryPhotoOperations::AddFiltersToPhoto(const std::string &inputPath,
-    const std::string &outputPath, const std::string &editdata, const std::string &photoStatus, bool isRevert)
+    const std::string &outputPath, EditdataOperation &operation, const std::string &photoStatus, bool isRevert)
 {
     MediaLibraryTracer tracer;
     tracer.Start("MediaLibraryPhotoOperations::AddFiltersToPhoto");
     HILOG_COMM_INFO("%{public}s:{%{public}s:%{public}d} "
         "MultistagesCapture inputPath: %{public}s, outputPath: %{public}s", MLOG_TAG, __FUNCTION__, __LINE__,
         MediaPathUtils::DesensitizePath(inputPath).c_str(), MediaPathUtils::DesensitizePath(outputPath).c_str());
-    std::string info = editdata;
     size_t lastSlash = outputPath.rfind('/');
     CHECK_AND_RETURN_RET_LOG(lastSlash != string::npos && outputPath.size() > (lastSlash + 1), E_INVALID_VALUES,
         "Failed to check outputPath: %{public}s", outputPath.c_str());
@@ -6650,7 +6675,7 @@ int32_t MediaLibraryPhotoOperations::AddFiltersToPhoto(const std::string &inputP
     CHECK_AND_RETURN_RET_LOG(ret == E_SUCCESS || ret == E_FILE_EXIST, E_HAS_FS_ERROR,
         "Failed to create temp filters file %{private}s", tempOutputPath.c_str());
     tracer.Start("MediaChangeEffect::TakeEffect");
-    ret = AddFiltersToPhotoByTakeEffect(inputPath, tempOutputPath, info, outputPath, isRevert);
+    ret = AddFiltersToPhotoByTakeEffect(inputPath, tempOutputPath, operation, outputPath, isRevert);
     tracer.Finish();
     if (ret != E_OK) {
         HILOG_COMM_ERROR("%{public}s:{%{public}s:%{public}d} MultistagesCapture, TakeEffect error. ret = %{public}d",
@@ -6680,16 +6705,16 @@ int32_t MediaLibraryPhotoOperations::AddFiltersToPhoto(const std::string &inputP
 }
 
 int32_t MediaLibraryPhotoOperations::AddFiltersToPicture(std::shared_ptr<Media::Picture> &inPicture,
-    const std::string &outputPath, string &editdata)
+    const std::string &outputPath, EditdataOperation &operation)
 {
     (inPicture != nullptr, E_ERR, "AddFiltersToPicture: picture is null");
     HILOG_COMM_INFO("%{public}s:{%{public}s:%{public}d} "
         "AddFiltersToPicture outputPath: %{public}s, editdata: %{public}s",
-        MLOG_TAG, __FUNCTION__, __LINE__, outputPath.c_str(), editdata.c_str());
+        MLOG_TAG, __FUNCTION__, __LINE__, outputPath.c_str(), operation.editdata.c_str());
     size_t lastSlash = outputPath.rfind('/');
     CHECK_AND_RETURN_RET_LOG(lastSlash != string::npos && outputPath.size() > (lastSlash + 1), E_INVALID_VALUES,
         "Failed to check outputPath: %{public}s", outputPath.c_str());
-    int32_t ret = MediaChangeEffect::TakeEffectCloudEnhanceForPicture(inPicture, editdata);
+    int32_t ret = MediaChangeEffect::TakeEffectCloudEnhanceForPicture(inPicture, operation);
     return E_OK;
 }
 
@@ -8083,7 +8108,7 @@ int32_t MediaLibraryPhotoOperations::GetFileIdByPathFromDB(std::string &path, in
 }
 
 int32_t MediaLibraryPhotoOperations::AddFiltersToExistPhoto(const std::string &inputPath,
-    const std::string &outputPath, const std::string &editdata, const std::string &photoStatus)
+    const std::string &outputPath, EditdataOperation &operation, const std::string &photoStatus)
 {
     MediaLibraryTracer tracer;
     tracer.Start("MediaLibraryPhotoOperations::AddFiltersToExistPhoto");
@@ -8091,7 +8116,6 @@ int32_t MediaLibraryPhotoOperations::AddFiltersToExistPhoto(const std::string &i
         "AddFiltersToExistPhoto InputPath: %{public}s, OutputPath: %{public}s",
         MLOG_TAG, __FUNCTION__, __LINE__,
         MediaPathUtils::DesensitizePath(inputPath).c_str(), MediaPathUtils::DesensitizePath(outputPath).c_str());
-    std::string info = editdata;
     size_t lastSlash = outputPath.rfind('/');
     CHECK_AND_RETURN_RET_LOG(lastSlash != string::npos && outputPath.size() > (lastSlash + 1), E_INVALID_VALUES,
         "Failed to check outputPath: %{public}s", outputPath.c_str());
@@ -8102,7 +8126,7 @@ int32_t MediaLibraryPhotoOperations::AddFiltersToExistPhoto(const std::string &i
         "Failed To Create Temp Filters File %{private}s", tempOutputPath.c_str());
     tracer.Start("MediaChangeEffect::TakeEffect");
     string mimeType = MimeTypeUtils::GetMimeTypeFromExtension(MediaFileUtils::GetExtensionFromPath(outputPath));
-    ret = MediaChangeEffect::TakeEffect(inputPath, tempOutputPath, info, PACKOPTION_FULL_QUALITY);
+    ret = MediaChangeEffect::TakeEffect(inputPath, tempOutputPath, operation, PACKOPTION_FULL_QUALITY);
     tracer.Finish();
     size_t size = 0;
     if (ret != E_OK || (MediaFileUtils::GetFileSize(tempOutputPath, size) && size == 0)) {
@@ -8157,8 +8181,9 @@ int32_t MediaLibraryPhotoOperations::ApplyEditEffectToFile(int32_t curBucketNum,
             "Failed To Read editdata, Path:%{public}s", editDataFile.c_str());
         MEDIA_DEBUG_LOG("ApplyEditEffectToFile EDITDATA: %{public}s", editData.c_str());
         const string RESTORE_STATUS = "restore";
+        EditdataOperation operation {editData, MediaEditUtils::IsCameraEditDataPath(editDataFile)};
         CHECK_AND_RETURN_RET_LOG(
-            AddFiltersToExistPhoto(editOriginFile, effectFolderFile, editData, RESTORE_STATUS) == E_OK,
+            AddFiltersToExistPhoto(editOriginFile, effectFolderFile, operation, RESTORE_STATUS) == E_OK,
             E_FAIL, "Failed To Add Filters To Photo");
     } else if (MediaPureFileUtils::IsFileExists(editCameraDataFile)) {
         string editCameraData;
@@ -8166,8 +8191,9 @@ int32_t MediaLibraryPhotoOperations::ApplyEditEffectToFile(int32_t curBucketNum,
             "Failed To Read editCameraData, Path:%{public}s", editCameraDataFile.c_str());
         MEDIA_DEBUG_LOG("ApplyEditEffectToFile EDITDATACAMERA: %{public}s", editCameraData.c_str());
         const string RESTORE_STATUS = "restore";
+        EditdataOperation operation {editCameraData, MediaEditUtils::IsCameraEditDataPath(editCameraDataFile)};
         CHECK_AND_RETURN_RET_LOG(
-            AddFiltersToExistPhoto(editOriginFile, effectFolderFile, editCameraData, RESTORE_STATUS) == E_OK,
+            AddFiltersToExistPhoto(editOriginFile, effectFolderFile, operation, RESTORE_STATUS) == E_OK,
             E_FAIL, "Failed To Add Filters editCameraData To Photo");
     }
 

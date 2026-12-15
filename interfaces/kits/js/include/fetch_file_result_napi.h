@@ -90,7 +90,13 @@ public:
 
 private:
     EXPORT static void FetchFileResultNapiDestructor(napi_env env, void *nativeObject, void *finalize_hint);
-    EXPORT static void GetFetchResult(unique_ptr<FetchFileResultNapi> &obj);
+    EXPORT static bool GetFetchResult(unique_ptr<FetchFileResultNapi> &obj);
+    static bool SetFileFetchResult(unique_ptr<FetchFileResultNapi> &obj);
+    static bool SetAlbumFetchResult(unique_ptr<FetchFileResultNapi> &obj);
+    static bool SetPhotoAlbumFetchResult(unique_ptr<FetchFileResultNapi> &obj);
+    static bool SetSmartAlbumFetchResult(unique_ptr<FetchFileResultNapi> &obj);
+    static bool SetCustomRecordFetchResult(unique_ptr<FetchFileResultNapi> &obj);
+    static bool SetAlbumOrderFetchResult(unique_ptr<FetchFileResultNapi> &obj);
     EXPORT static napi_value FetchFileResultNapiConstructor(napi_env env, napi_callback_info info);
 
     EXPORT static napi_value JSGetCount(napi_env env, napi_callback_info info);

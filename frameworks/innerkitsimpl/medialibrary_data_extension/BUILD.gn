@@ -1340,11 +1340,13 @@ ohos_shared_library("medialibrary_data_extension") {
 
   if (media_library_lake_enable) {
     media_lake_scanner_source = [
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_check_decision.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_check_scenario.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_file_operations.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_file_parser.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_file_scanner.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_folder_parser.cpp",
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_repair_executor.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_scan_policy.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/media_lake_check.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/media_lake_check_manager.cpp",
@@ -1394,6 +1396,8 @@ ohos_shared_library("medialibrary_data_extension") {
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/file_manager_scan_rule_config.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/lake_scan_rule_config.cpp",
       "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/dir_scan_anomaly_helper.cpp",
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/operation_persistence.cpp",
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/task_coordinator.cpp",
     ]
 
     media_file_manager_scan_source = [

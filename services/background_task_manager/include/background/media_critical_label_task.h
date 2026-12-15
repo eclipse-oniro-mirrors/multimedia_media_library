@@ -19,6 +19,7 @@
 #include <vector>
 #include <thread>
 #include <mutex>
+#include <unordered_set>
 #include "i_media_background_task.h"
 #include "medialibrary_unistore_manager.h"
 #include "medialibrary_async_worker.h"
@@ -55,10 +56,14 @@ public:
 
 private:
     static std::mutex mtx;
+    static std::mutex logMtx;
+    static std::unordered_set<int32_t> lastSkippedIds;
 private:
     static PhotoBatchInfo QueryPhotosBatch(std::shared_ptr<MediaLibraryRdbStore> &rdbStore,
         int32_t limit);
     static void SendToAnlyze(AsyncTaskData *data);
+    static void LogBatchResult(const std::vector<int32_t> &addedIds,
+        const std::vector<int32_t> &skippedIds, size_t queriedCount);
     static std::string ConstructPhotoUri(const std::string &fileAssetData, const std::string &displayName,
         int32_t fileId);
 };

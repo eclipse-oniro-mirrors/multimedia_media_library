@@ -336,11 +336,11 @@ static bool HandleAddFiltersError(const std::string& targetPath, const std::stri
 }
 
 void FileUtils::SavePictureWithFilters(std::shared_ptr<Media::Picture> &inPicture, const std::string &outputPath,
-    std::string& editdata, const std::string& sourcePath)
+    EditdataOperation &operation, const std::string& sourcePath)
 {
     MediaLibraryTracer tracer;
     tracer.Start("FileUtils::SavePictureWithFilters");
-    MEDIA_INFO_LOG("path: %{public}s, editdata: %{public}s", outputPath.c_str(), editdata.c_str());
+    MEDIA_INFO_LOG("path: %{public}s, editdata: %{public}s", outputPath.c_str(), operation.editdata.c_str());
 
     if (inPicture == nullptr) {
         MEDIA_ERR_LOG("inPicture is null, using the original image instead.");
@@ -353,7 +353,7 @@ void FileUtils::SavePictureWithFilters(std::shared_ptr<Media::Picture> &inPictur
         "Failed to check outputPath: %{public}s", outputPath.c_str());
 
     // 添加水印
-    int32_t ret = MediaChangeEffect::TakeEffectForPicture(inPicture, editdata);
+    int32_t ret = MediaChangeEffect::TakeEffectForPicture(inPicture, operation);
     if (ret != E_OK) {
         // 若添加水印失败, 则用裸图代替
         MEDIA_ERR_LOG("Failed to TakeEffectForPicture, using the original image instead.");
@@ -363,7 +363,7 @@ void FileUtils::SavePictureWithFilters(std::shared_ptr<Media::Picture> &inPictur
 }
 
 void FileUtils::SavePhotoWithFilters(const std::string &inputPath, const std::string &outputPath,
-    const std::string &editdata, const std::string &photoStatus)
+    EditdataOperation &operation, const std::string &photoStatus)
 {
     MediaLibraryTracer tracer;
     tracer.Start("FileUtils::SavePhotoWithFilters");
@@ -371,7 +371,6 @@ void FileUtils::SavePhotoWithFilters(const std::string &inputPath, const std::st
         MediaPathUtils::DesensitizePath(inputPath).c_str(), MediaPathUtils::DesensitizePath(outputPath).c_str());
 
     // 1.校验入参
-    std::string info = editdata;
     size_t lastSlash = outputPath.rfind('/');
     CHECK_AND_RETURN_LOG(lastSlash != string::npos && outputPath.size() > (lastSlash + 1),
         "Failed to check outputPath: %{public}s", outputPath.c_str());
@@ -391,7 +390,7 @@ void FileUtils::SavePhotoWithFilters(const std::string &inputPath, const std::st
     tracer.Start("MediaChangeEffect::TakeEffect");
     string mimeType = MimeTypeUtils::GetMimeTypeFromExtension(MediaFileUtils::GetExtensionFromPath(outputPath));
     int32_t quality = mimeType == MIME_TYPE_HEIF ? PACKOPTION_QUALITY_HEIF : PACKOPTION_QUALITY;
-    ret = MediaChangeEffect::TakeEffect(inputPath, tempOutputPath, info, quality);
+    ret = MediaChangeEffect::TakeEffect(inputPath, tempOutputPath, operation, quality);
     tracer.Finish();
     if (ret != E_OK) {
         // 若失败, 则用裸图代替

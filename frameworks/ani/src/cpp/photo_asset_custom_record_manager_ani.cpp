@@ -125,7 +125,8 @@ static ani_status ParseArgsCustomRecords(ani_env *env, ani_object aniObject, ani
     unique_ptr<CustomRecordAsyncAniContext> &context)
 {
     std::vector<ani_object> aniValues;
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetObjectArray(env, customRecords, aniValues),
+    CHECK_STATUS_RET(MediaLibraryAniUtils::GetObjectArray(env, customRecords, aniValues,
+        OPERATION_MAX_FILE_IDS_LEN),
         "GetObjectArray fail");
     if (aniValues.empty()) {
         ANI_INFO_LOG("photoCreationConfigs is empty");
@@ -135,7 +136,9 @@ static ani_status ParseArgsCustomRecords(ani_env *env, ani_object aniObject, ani
     CHECK_STATUS_RET(env->Object_GetPropertyByName_Int(customRecords, "length", &length),
         "Call method <get>length failed.");
     std::vector<PhotoAssetCustomRecord> aniCustomRecords;
-    for (uint32_t i = 0; i < static_cast<uint32_t>(length); i++) {
+    CHECK_COND_WITH_RET_MESSAGE(env, length >= 0 && static_cast<size_t>(length) == aniValues.size(), ANI_INVALID_ARGS,
+        "customRecords length is invalid");
+    for (size_t i = 0; i < aniValues.size(); i++) {
         PhotoAssetCustomRecord customRecord;
         DataShare::DataShareValuesBucket valueBucket;
         ani_int fileIdTmp;
@@ -261,7 +264,7 @@ static ani_status ParserArgsCustomRecordsFileIds(ani_env *env, ani_object ids,
     CHECK_COND_WITH_RET_MESSAGE(env, context != nullptr, ANI_ERROR, "context is nullptr");
 
     std::vector<int32_t> intarray = {};
-    auto order = MediaLibraryAniUtils::GetInt32Array(env, ids, intarray);
+    auto order = MediaLibraryAniUtils::GetInt32Array(env, ids, intarray, OPERATION_MAX_FILE_IDS_LEN);
     CHECK_COND_WITH_RET_MESSAGE(env, order == ANI_OK, ANI_INVALID_ARGS, "Failed to parse order fileIds");
     if (intarray.empty() || intarray.size() > OPERATION_MAX_FILE_IDS_LEN) {
         ANI_ERR_LOG("the size of fileIds is invalid");

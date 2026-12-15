@@ -158,6 +158,9 @@ public:
     EXPORT void ReSetThreadQos(int32_t tid, int32_t defaultPrio);
 
     EXPORT void HandleSpecialOpen(Uri &uri);
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+    EXPORT int32_t RepairHidePending();
+#endif
 
 #ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
     using GetInstanceNewFunc = WatchSystemService::CloudAuditImpl *(*)(void);

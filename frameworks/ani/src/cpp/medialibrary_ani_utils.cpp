@@ -59,6 +59,9 @@ namespace OHOS {
 namespace Media {
 static constexpr int32_t FIELD_IDX = 0;
 static constexpr int32_t VALUE_IDX = 1;
+static constexpr size_t MIN_PREDICATE_PARAM_SIZE = 2;
+static constexpr size_t BATCH_DELETE_MAX_NUMBER = 500;
+static constexpr int32_t MAX_ASSET_ID_COUNT = 500;
 static constexpr int PARSE_ERROR = -1;
 static const string EMPTY_STRING = "";
 using json = nlohmann::json;
@@ -370,7 +373,7 @@ ani_status MediaLibraryAniUtils::GetParamStringWithLength(ani_env *env, ani_stri
     CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
     ani_size srcSize = 0;
     CHECK_STATUS_RET(env->String_GetUTF8Size(arg, &srcSize), "String_GetUTF8Size failed");
-    if (static_cast<int32_t>(srcSize) > maxLen) {
+    if (maxLen < 0 || srcSize > static_cast<ani_size>(maxLen)) {
         ANI_ERR_LOG("Invalid string length: %{public}zu, maxLen: %{public}d", srcSize, maxLen);
         return ANI_INVALID_ARGS;
     }
@@ -513,7 +516,8 @@ ani_status MediaLibraryAniUtils::GetUint32Array(ani_env *env, ani_object arg, st
     return ANI_OK;
 }
 
-ani_status MediaLibraryAniUtils::GetInt32Array(ani_env *env, ani_object arg, std::vector<int32_t> &array)
+ani_status MediaLibraryAniUtils::GetInt32Array(ani_env *env, ani_object arg, std::vector<int32_t> &array,
+    size_t maxCount)
 {
     CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
     CHECK_COND_RET(IsUndefined(env, arg) != ANI_TRUE, ANI_ERROR, "invalid property.");
@@ -522,6 +526,9 @@ ani_status MediaLibraryAniUtils::GetInt32Array(ani_env *env, ani_object arg, std
     ani_int length;
     CHECK_STATUS_RET(env->Object_GetPropertyByName_Int(arg, "length", &length),
         "Call method <get>length failed.");
+    CHECK_COND_RET(length >= 0 && (maxCount == 0 || static_cast<size_t>(length) <= maxCount), ANI_INVALID_ARGS,
+        "array length exceeds limit");
+    array.reserve(static_cast<size_t>(length));
 
     for (int i = 0; i < length; i++) {
         ani_ref ref;
@@ -572,7 +579,8 @@ ani_status MediaLibraryAniUtils::ToAniNumberArray(ani_env *env, const std::vecto
     return ANI_OK;
 }
 
-ani_status MediaLibraryAniUtils::GetStringArray(ani_env *env, ani_object arg, std::vector<std::string> &array)
+ani_status MediaLibraryAniUtils::GetStringArray(ani_env *env, ani_object arg, std::vector<std::string> &array,
+    size_t maxCount)
 {
     CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
     CHECK_COND_RET(IsUndefined(env, arg) != ANI_TRUE, ANI_ERROR, "invalid property.");
@@ -581,6 +589,9 @@ ani_status MediaLibraryAniUtils::GetStringArray(ani_env *env, ani_object arg, st
     ani_int length;
     CHECK_STATUS_RET(env->Object_GetPropertyByName_Int(arg, "length", &length),
         "Call method <get>length failed.");
+    CHECK_COND_RET(length >= 0 && (maxCount == 0 || static_cast<size_t>(length) <= maxCount), ANI_INVALID_ARGS,
+        "array length exceeds limit");
+    array.reserve(static_cast<size_t>(length));
 
     for (int i = 0; i < length; i++) {
         ani_ref value {};
@@ -613,7 +624,8 @@ ani_status MediaLibraryAniUtils::ToAniStringArray(ani_env *env, const std::vecto
     return ANI_OK;
 }
 
-ani_status MediaLibraryAniUtils::GetObjectArray(ani_env *env, ani_object arg, std::vector<ani_object> &array)
+ani_status MediaLibraryAniUtils::GetObjectArray(ani_env *env, ani_object arg, std::vector<ani_object> &array,
+    size_t maxCount)
 {
     CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
     CHECK_COND_RET(IsUndefined(env, arg) != ANI_TRUE, ANI_ERROR, "invalid property.");
@@ -622,6 +634,9 @@ ani_status MediaLibraryAniUtils::GetObjectArray(ani_env *env, ani_object arg, st
     ani_int length;
     CHECK_STATUS_RET(env->Object_GetPropertyByName_Int(arg, "length", &length),
         "Call method <get>length failed.");
+    CHECK_COND_RET(length >= 0 && (maxCount == 0 || static_cast<size_t>(length) <= maxCount), ANI_INVALID_ARGS,
+        "array length exceeds limit");
+    array.reserve(static_cast<size_t>(length));
 
     for (ani_int i = 0; i < length; i++) {
         ani_ref value {};
@@ -691,10 +706,15 @@ ani_status MediaLibraryAniUtils::GetAniValueArray(ani_env *env, ani_object arg, 
     CHECK_COND_RET(MediaLibraryAniUtils::IsUndefined(env, arg) != ANI_TRUE, ANI_ERROR, "invalid property.");
     CHECK_COND_RET(MediaLibraryAniUtils::IsArray(env, arg) == ANI_TRUE, ANI_ERROR, "invalid parameter.");
 
-    ani_int length;
+    ani_int length = 0;
     CHECK_STATUS_RET(env->Object_GetPropertyByName_Int(arg, "length", &length),
         "Call method <get>length failed.");
+    if (length < 0 || static_cast<size_t>(length) > BATCH_DELETE_MAX_NUMBER) {
+        ANI_ERR_LOG("Invalid array length: %{public}d", length);
+        return ANI_INVALID_ARGS;
+    }
 
+    array.reserve(static_cast<size_t>(length));
     for (ani_int i = 0; i < length; i++) {
         ani_ref asset {};
         CHECK_STATUS_RET(env->Object_CallMethodByName_Ref(arg, "$_get", "i:Y", &asset, i),
@@ -747,11 +767,11 @@ ani_status MediaLibraryAniUtils::GetProperty(ani_env *env, ani_object arg, const
 }
 
 ani_status MediaLibraryAniUtils::GetArrayProperty(ani_env *env, ani_object arg, const std::string &propName,
-    std::vector<std::string> &array)
+    std::vector<std::string> &array, size_t maxCount)
 {
     ani_object property;
     CHECK_STATUS_RET(GetProperty(env, arg, propName, property), "GetProperty failed.");
-    CHECK_STATUS_RET(GetStringArray(env, property, array), "GetStringArray failed.");
+    CHECK_STATUS_RET(GetStringArray(env, property, array, maxCount), "GetStringArray failed.");
     return ANI_OK;
 }
 
@@ -1000,7 +1020,7 @@ ani_status MediaLibraryAniUtils::ToFileAssetAniArray(ani_env *env, std::vector<s
         photoAccessAniMethod), "Init photoAccessAniMethod failed");
 
     for (size_t i = 0; i < array.size(); ++i) {
-        FileAssetAni* fileAssetAni = FileAssetAni::CreateFileAsset(env, array[i]);
+        std::unique_ptr<FileAssetAni> fileAssetAni(FileAssetAni::CreateFileAsset(env, array[i]));
         if (fileAssetAni == nullptr || fileAssetAni->GetFileAssetInstance() == nullptr) {
             ANI_ERR_LOG("CreateFileAsset failed");
             return ANI_ERROR;
@@ -1008,11 +1028,12 @@ ani_status MediaLibraryAniUtils::ToFileAssetAniArray(ani_env *env, std::vector<s
         ani_object value = nullptr;
         if (fileAssetAni->GetFileAssetInstance()->GetResultNapiType() ==
             ResultNapiType::TYPE_PHOTOACCESS_HELPER) {
-            value = FileAssetAni::Wrap(env, fileAssetAni, photoAccessAniMethod);
+            value = FileAssetAni::Wrap(env, fileAssetAni.get(), photoAccessAniMethod);
         }
         CHECK_COND_RET(value != nullptr, ANI_ERROR, "CreatePhotoAsset failed");
         CHECK_STATUS_RET(env->Object_CallMethod_Void(aniArray, arrayOperator.setMethod, (ani_int)i, value),
             "Call method $_set failed.");
+        (void)fileAssetAni.release();
     }
     return ANI_OK;
 }
@@ -1241,6 +1262,9 @@ ani_status MediaLibraryAniUtils::GetPredicate(ani_env *env, const ani_object fet
 static bool HandleSpecialDateTypePredicate(const OperationItem &item,
     vector<OperationItem> &operations, const FetchOptionType &fetchOptType)
 {
+    if (item.singleParams.size() < MIN_PREDICATE_PARAM_SIZE) {
+        return false;
+    }
     vector<string> dateTypes = { CONST_MEDIA_DATA_DB_DATE_ADDED, CONST_MEDIA_DATA_DB_DATE_TRASHED,
         CONST_MEDIA_DATA_DB_DATE_MODIFIED, CONST_MEDIA_DATA_DB_DATE_TAKEN};
     string dateType = item.GetSingle(FIELD_IDX);
@@ -1869,11 +1893,13 @@ bool MediaLibraryAniUtils::HandleSpecialField(AniContext& context, const Operati
     vector<OperationItem>& operations, FetchOptionType fetchOptType)
 {
     const string& field = static_cast<string>(item.GetSingle(FIELD_IDX));
-    const string& value = static_cast<string>(item.GetSingle(VALUE_IDX));
-    if (field == DEVICE_DB_NETWORK_ID) {
-        return HandleNetworkIdField(context, item, value);
-    }
-    if (field == CONST_MEDIA_DATA_DB_URI) {
+    if (field == DEVICE_DB_NETWORK_ID || field == CONST_MEDIA_DATA_DB_URI) {
+        CHECK_COND_RET(item.singleParams.size() >= MIN_PREDICATE_PARAM_SIZE, false,
+            "predicates not support %{public}d", item.operation);
+        const string& value = static_cast<string>(item.GetSingle(VALUE_IDX));
+        if (field == DEVICE_DB_NETWORK_ID) {
+            return HandleNetworkIdField(context, item, value);
+        }
         return HandleUriField(context, item, value, operations, fetchOptType);
     }
     if (field == PENDING_STATUS || LOCATION_PARAM_MAP.count(field)) {
@@ -1937,7 +1963,8 @@ bool MediaLibraryAniUtils::GetLocationPredicate(AniContext &context, DataSharePr
             continue;
         }
         if (LOCATION_PARAM_MAP.find(static_cast<string>(item.GetSingle(FIELD_IDX))) != LOCATION_PARAM_MAP.end()) {
-            if (item.operation != DataShare::EQUAL_TO) {
+            if (item.operation != DataShare::EQUAL_TO ||
+                item.singleParams.size() < MIN_PREDICATE_PARAM_SIZE) {
                 ANI_ERR_LOG("location predicates not support %{public}d", item.operation);
                 return false;
             }
@@ -2146,8 +2173,14 @@ ani_status MediaLibraryAniUtils::ParseAssetIdArray(ani_env *env, ani_object phot
         AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID, "Failed to check array length");
         return ANI_INVALID_ARGS;
     }
+    if (length > MAX_ASSET_ID_COUNT) {
+        ANI_ERR_LOG("Array length exceeds max count: %{public}d", length);
+        AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID, "Array length exceeds max count");
+        return ANI_INVALID_ARGS;
+    }
 
     idArray.clear();
+    idArray.reserve(static_cast<size_t>(length));
     for (ani_int i = 0; i < length; i++) {
         ani_ref asset {};
         CHECK_STATUS_RET(env->Object_CallMethodByName_Ref(photoAssets, "$_get", "i:Y", &asset, i),
@@ -2785,7 +2818,6 @@ ani_status MediaLibraryAniUtils::VariantMapToAniMap(ani_env *env, const VarMap &
             CHECK_STATUS_RET(env->Object_CallMethod_Ref(aniMap, setMethod, &setResult, aniKey, aniValue),
                 "Call method set fail");
         } else if (std::holds_alternative<std::string>(value)) {
-            ANI_DEBUG_LOG("string value: %{public}s", std::get<std::string>(value).c_str());
             ani_string aniValue {};
             CHECK_STATUS_RET(ToAniString(env, std::get<std::string>(value), aniValue), "ToAniString fail");
             CHECK_STATUS_RET(env->Object_CallMethod_Ref(aniMap, setMethod, &setResult, aniKey, aniValue),
@@ -2819,17 +2851,20 @@ ani_status MediaLibraryAniUtils::ToAniVariantArray(ani_env *env, const std::vect
 string MediaLibraryAniUtils::GetUserIdFromUri(const string &uri)
 {
     string userId = "-1";
-    string str = uri;
-    size_t pos = str.find(MULTI_USER_URI_FLAG);
-    if (pos != string::npos) {
-        pos += MULTI_USER_URI_FLAG.length();
-        size_t end = str.find_first_of("&?", pos);
-        if (end == string::npos) {
-            end = str.length();
-        }
-        userId = str.substr(pos, end - pos);
+    size_t queryPos = uri.find('?');
+    if (queryPos == string::npos) {
+        return userId;
     }
-    return userId;
+    size_t pos = uri.find(MULTI_USER_URI_FLAG, queryPos + 1);
+    while (pos != string::npos && uri[pos - 1] != '?' && uri[pos - 1] != '&') {
+        pos = uri.find(MULTI_USER_URI_FLAG, pos + MULTI_USER_URI_FLAG.length());
+    }
+    if (pos == string::npos || uri.find('#', queryPos) < pos) {
+        return userId;
+    }
+    pos += MULTI_USER_URI_FLAG.length();
+    size_t end = uri.find_first_of("&#", pos);
+    return uri.substr(pos, end - pos);
 }
 
 bool MediaLibraryAniUtils::HasSharedAlbumAsset(const std::vector<std::string>& fileIds)

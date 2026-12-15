@@ -6054,6 +6054,10 @@ static napi_status ParseGrantMediaUris(napi_env env, napi_value arg, vector<stri
 static napi_status ParseCheckPhotoUrisReadPermissionArgs(napi_env env, MediaLibraryAsyncContext *context)
 {
     CHECK_AND_RETURN_RET_WARN_LOG(context, napi_invalid_arg, "Async context is null");
+    uint32_t uriCount = 0;
+    CHECK_STATUS_RET(napi_get_array_length(env, context->argv[ARGS_ZERO], &uriCount), "Failed to get uri count");
+    CHECK_COND_RET(uriCount > 0 && uriCount <= MAX_CHECK_PHOTO_PERMISSION_URI_COUNT, napi_invalid_arg,
+        "The size of uris is invalid, size: %{public}u", uriCount);
     CHECK_STATUS_RET(MediaLibraryNapiUtils::GetStringArray(env, context->argv[ARGS_ZERO], context->uris),
         "Failed to get uris");
     CHECK_COND_RET(!context->uris.empty() && context->uris.size() <= MAX_CHECK_PHOTO_PERMISSION_URI_COUNT,
@@ -16857,6 +16861,8 @@ static bool IsSupportedCompatibleMimeType(const std::string &mimeType)
 static napi_value NormalizeSupportedMimeTypes(napi_env env, const std::vector<std::string> &supportedMimeTypes,
     std::vector<std::string> &normalizedMimeTypes)
 {
+    CHECK_ARGS_WITH_MEG(env, supportedMimeTypes.size() <= MAX_SUPPORTED_COMPATIBLE_MIME_TYPES,
+        JS_E_PARAM_INVALID, "The supportedMimeTypes array size exceeds the limit");
     std::map<std::string, bool> mimeTypeMap;
     for (const auto &mimeType : supportedMimeTypes) {
         CHECK_ARGS_WITH_MEG(env, IsSupportedCompatibleMimeType(mimeType), JS_E_PARAM_INVALID,
@@ -16918,6 +16924,8 @@ static napi_value ParseSupportedMimeTypesFromConfig(napi_env env, napi_value con
         CHECK_ARGS(env, napi_get_boolean(env, true, &result), JS_INNER_FAIL);
         return result;
     }
+    CHECK_ARGS_WITH_MEG(env, len <= MAX_SUPPORTED_COMPATIBLE_MIME_TYPES, JS_E_PARAM_INVALID,
+        "The supportedMimeTypes array size exceeds the limit");
     CHECK_ARGS_WITH_ERRMSG(env, MediaLibraryNapiUtils::GetStringArray(env, supportedMimeTypesValue, supportedMimeTypes),
         JS_E_PARAM_INVALID, "The supportedMimeTypes attribute must be an array of strings");
     std::vector<std::string> normalizedMimeTypes;

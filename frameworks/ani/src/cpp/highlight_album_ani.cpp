@@ -519,6 +519,9 @@ static ani_object GetOrderPositionComplete(ani_env *env, std::unique_ptr<Highlig
     ani_object errorObj {};
     auto cond = context->orderPositionArray.size() == context->assetIdArray.size();
     if (context->error != ERR_DEFAULT || !cond) {
+        if (context->error == ERR_DEFAULT) {
+            context->SaveError(JS_INNER_FAIL);
+        }
         ANI_ERR_LOG("GetOrderPosition failed, error code: %{public}d, orderPositionArray size: %{public}zu",
             context->error, context->orderPositionArray.size());
         context->HandleError(env, errorObj);
@@ -658,7 +661,9 @@ ani_status HighlightAlbumAni::SetSubTitle(ani_env *env, ani_object object, ani_o
     context->objectInfo = Unwrap(env, object);
     CHECK_COND_WITH_RET_MESSAGE(env, context->objectInfo != nullptr, ANI_INVALID_ARGS, "objectInfo is null");
 
-    auto ret = MediaLibraryAniUtils::GetString(env, subTitle, context->subtitle);
+    constexpr int32_t MAX_HIGHLIGHT_SUBTITLE_LENGTH = 255;
+    auto ret = MediaLibraryAniUtils::GetParamStringWithLength(env, static_cast<ani_string>(subTitle),
+        MAX_HIGHLIGHT_SUBTITLE_LENGTH, context->subtitle);
     CHECK_COND_WITH_RET_MESSAGE(env, ret == ANI_OK, ANI_INVALID_ARGS, "parse param subtile failed");
 
     CHECK_COND_WITH_RET_MESSAGE(env, MediaFileUtils::CheckHighlightSubtitle(context->subtitle) == E_OK,

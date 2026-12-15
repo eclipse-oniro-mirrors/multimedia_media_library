@@ -27,6 +27,7 @@
 #include "file_asset.h"
 #include "medialibrary_asset_operations.h"
 #include "medialibrary_command.h"
+#include "media_change_effect.h"
 #include "picture.h"
 #include "rdb_predicates.h"
 #include "asset_accurate_refresh.h"
@@ -147,7 +148,7 @@ public:
     EXPORT static int32_t Save(bool isEdited, const std::string &path,
         const uint8_t *addr, const long bytes, int32_t fileId);
     EXPORT static int32_t AddFiltersToPicture(std::shared_ptr<Media::Picture>& inPicture,
-        const std::string &outputPath, std::string &editdata);
+        const std::string &outputPath, EditdataOperation &operation);
     EXPORT static int32_t ApplyCameraEditDataToFile(const std::string &assetPath, const std::string &filePath);
     EXPORT static int32_t SavePicture(const int32_t &fileType, const int32_t &fileId, const int32_t getPicRet,
         PhotoExtInfo &photoExtInfo, std::shared_ptr<Media::Picture> &resultPicture);
@@ -291,9 +292,9 @@ private:
     static int32_t BatchSetUserComment(MediaLibraryCommand &cmd);
     static int32_t BatchSetRecentShow(MediaLibraryCommand &cmd);
     static int32_t AddFiltersToPhoto(const std::string &inputPath, const std::string &outputPath,
-        const std::string &editdata, const std::string &photoStatus = "", bool isRevert = false);
+        EditdataOperation &operation, const std::string &photoStatus = "", bool isRevert = false);
     static int32_t AddFiltersToExistPhoto(const std::string &inputPath, const std::string &outputPath,
-        const std::string &editdata, const std::string &photoStatus = "");
+        EditdataOperation &operation, const std::string &photoStatus = "");
     static int32_t RevertToOriginalEffectMode(MediaLibraryCommand &cmd, const std::shared_ptr<FileAsset> &fileAsset,
         bool &isNeedScan);
     static bool IsNeedRevertEffectMode(MediaLibraryCommand& cmd, const std::shared_ptr<FileAsset>& fileAsset,

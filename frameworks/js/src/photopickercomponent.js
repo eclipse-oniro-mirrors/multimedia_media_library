@@ -603,6 +603,7 @@ export class PhotoPickerComponent extends ViewPU {
             let N;
             let state;
             let recovery;
+            let sortType;
             SecurityUIExtensionComponent.create({
                 parameters: {
                     errorRevokeIndex: this.revokeIndex,
@@ -669,6 +670,7 @@ export class PhotoPickerComponent extends ViewPU {
                     textColor: null === (n = this.pickerOptions) || void 0 === n ? void 0 : n.textColor,
                     isShareAlbumSupported: null === (n = this.pickerOptions) || void 0 === n ? void 0 : n.isShareAlbumSupported,
                     isDateGroupView: null === (n = this.pickerOptions) || void 0 === n ? void 0 : n.isDateGroupView,
+                    sortType: null === (sortType = this.pickerOptions) || void 0 === sortType ? void 0 : sortType.sortType,
                 }
             }
             , {

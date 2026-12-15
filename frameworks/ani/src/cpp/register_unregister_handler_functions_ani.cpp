@@ -404,6 +404,7 @@ int32_t RegisterUnregisterHandlerFunctionsAni::HandleSingleIdScenario(Unregister
     ctx.assetObj = assetObj;
     ctx.offCallback = offCallback;
     ctx.argc = static_cast<int32_t>(argCount);
+    ctx.cbOffRef = nullptr;
 
     singleContext.argCount = static_cast<size_t>(ctx.argc);
     if (ctx.argc > ARGS_ZERO) {
@@ -413,7 +414,11 @@ int32_t RegisterUnregisterHandlerFunctionsAni::HandleSingleIdScenario(Unregister
     }
     singleContext.singleId = ctx.singleId;
     singleContext.env = env;
-    return UnregisterSingleObserverExecute(singleContext);
+    int32_t ret = UnregisterSingleObserverExecute(singleContext);
+    if (ctx.cbOffRef != nullptr) {
+        env->GlobalReference_Delete(ctx.cbOffRef);
+    }
+    return ret;
 }
 } // namespace Media
 } // namespace OHOS

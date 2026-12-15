@@ -35,12 +35,11 @@ static constexpr int32_t WAIT_FOR_DETACH_TIME = 100;
 
 shared_ptr<MediaLibraryPeriodWorker> MediaLibraryPeriodWorker::GetInstance()
 {
+    lock_guard<mutex> lockGuard(instanceMtx_);
     if (periodWorkerInstance_ == nullptr) {
-        lock_guard<mutex> lockGuard(instanceMtx_);
-        if (periodWorkerInstance_ == nullptr) {
-            periodWorkerInstance_ = shared_ptr<MediaLibraryPeriodWorker>(new MediaLibraryPeriodWorker());
-            periodWorkerInstance_->Init();
-        }
+        auto worker = make_shared<MediaLibraryPeriodWorker>();
+        worker->Init();
+        periodWorkerInstance_ = worker;
     }
     return periodWorkerInstance_;
 }
@@ -49,10 +48,8 @@ MediaLibraryPeriodWorker::MediaLibraryPeriodWorker() {}
 
 MediaLibraryPeriodWorker::~MediaLibraryPeriodWorker()
 {
-    lock_guard<mutex> lockGuard(instanceMtx_);
     stop_.store(true);
     this_thread::sleep_for(chrono::milliseconds(WAIT_FOR_DETACH_TIME));
-    periodWorkerInstance_ = nullptr;
 }
 
 void MediaLibraryPeriodWorker::Init()
@@ -60,6 +57,7 @@ void MediaLibraryPeriodWorker::Init()
     auto notifyTask = make_shared<MedialibraryPeriodTask>(PeriodTaskType::COMMON_NOTIFY, NOTIFY_TIME, "notify worker");
     auto cloudAnalysisAlbumTask = make_shared<MedialibraryPeriodTask>(PeriodTaskType::CLOUD_ANALYSIS_ALBUM,
         UPDATE_ANALYSIS_TIME, "analysis worker");
+    lock_guard<mutex> lockGuard(mtx_);
     tasks_[PeriodTaskType::COMMON_NOTIFY] = notifyTask;
     tasks_[PeriodTaskType::CLOUD_ANALYSIS_ALBUM] = cloudAnalysisAlbumTask;
 }
@@ -69,7 +67,8 @@ bool MediaLibraryPeriodWorker::StartTask(PeriodTaskType periodTaskType, PeriodEx
 {
     lock_guard<mutex> lockGuard(mtx_);
     auto task = tasks_.find(periodTaskType);
-    if (task == tasks_.end() || !task->second) {
+    if (task == tasks_.end() || !task->second || periodExecute == nullptr ||
+        task->second->isThreadRunning_.load()) {
         return false;
     }
     task->second->isThreadRunning_.store(true);
@@ -113,11 +112,22 @@ void MediaLibraryPeriodWorker::HandleTask(PeriodTaskType periodTaskType)
         task = iterator->second;
     }
     string name = task->threadName_;
+    PeriodExecute executor = nullptr;
+    PeriodTaskData *data = nullptr;
+    {
+        lock_guard<mutex> lockGuard(mtx_);
+        executor = task->executor_;
+        data = task->data_;
+    }
+    if (executor == nullptr) {
+        task->isThreadRunning_.store(false);
+        return;
+    }
     pthread_setname_np(pthread_self(), name.c_str());
     MEDIA_INFO_LOG("start %{public}s", name.c_str());
     stop_.store(false);
     while (!stop_.load() && task->isThreadRunning_.load()) {
-        task->executor_(task->data_);
+        executor(data);
         if (task->isStop_.load()) {
             task->isThreadRunning_.store(false);
             break;

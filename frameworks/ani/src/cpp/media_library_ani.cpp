@@ -18,6 +18,8 @@
 #include <iostream>
 #include <string>
 #include <array>
+#include <cmath>
+#include <limits>
 #include <mutex>
 #include <thread>
 #include <unistd.h>
@@ -145,6 +147,8 @@ static const std::unordered_set<std::string> BETACLUB_FAULT_TREE_CODES = {
 };
 const std::string SUPPORTED_COMPATIBLE_HEIC_MIME_TYPE = "image/heic";
 const std::string SUPPORTED_COMPATIBLE_JPEG_MIME_TYPE = "image/jpeg";
+// Resource bound for raw entries, independent of the deduplicated MIME-type limit.
+constexpr size_t MAX_SUPPORTED_MIME_TYPE_ITEMS = 1024;
 constexpr size_t MAX_SUPPORTED_COMPATIBLE_MIME_TYPES = 2;
 constexpr int32_t SHARED_ASSET_FLAG = 1;
 
@@ -153,6 +157,7 @@ const int32_t THIRD_ENUM = 3;
 const int32_t FORMID_MAX_LEN = 19;
 const int64_t MAX_INT64 = 9223372036854775807;
 const int32_t MAX_QUERY_LIMIT = 15;
+const size_t MAX_GRANT_URI_COUNT = 1000;
 constexpr int32_t DEFAULT_ALBUM_COUNT = 1;
 const int32_t MAX_LEN_LIMIT = 9999;
 const int32_t MAX_QUERY_ALBUM_LIMIT = 500;
@@ -460,6 +465,7 @@ static void SetUserIdFromObjectInfo(unique_ptr<MediaLibraryAsyncContext> &asyncC
 std::shared_ptr<NativeRdb::ResultSet> ChangeListenerAni::GetSharedResultSetFromIds(std::vector<string>& Ids,
     bool isPhoto)
 {
+    CHECK_COND_RET(!Ids.empty() && Ids.size() <= MAX_QUERY_LIMIT, nullptr, "invalid ids size");
     string queryString = isPhoto ? CONST_PAH_QUERY_PHOTO : CONST_PAH_QUERY_PHOTO_ALBUM;
     MediaLibraryAniUtils::UriAppendKeyValue(queryString, API_VERSION, to_string(MEDIA_API_VERSION_V10));
     Uri queryUri(queryString);
@@ -476,6 +482,10 @@ std::shared_ptr<NativeRdb::ResultSet> ChangeListenerAni::GetSharedResultSetFromI
 void ChangeListenerAni::GetIdsFromUris(std::list<Uri>& listValue, std::vector<std::string>& ids, bool isPhoto)
 {
     for (auto& uri : listValue) {
+        if (ids.size() >= MAX_QUERY_LIMIT) {
+            ANI_WARN_LOG("uri count exceeds query limit");
+            break;
+        }
         string assetId = isPhoto ? MediaLibraryAniUtils::GetFileIdFromUriString(uri.ToString()) :
             MediaLibraryAniUtils::GetAlbumIdFromUriString(uri.ToString());
         if (assetId.empty()) {
@@ -523,6 +533,7 @@ void ChangeListenerAni::HandleMessageData(UvChangeMsg *msg, ChangeListenerAni::J
         }
     } else {
         free(msg->data_);
+        msg->data_ = nullptr;
     }
 }
 
@@ -544,6 +555,34 @@ void ChangeListenerAni::GetResultSetFromMsg(UvChangeMsg *msg, ChangeListenerAni:
     wrapper->uriSize_ = ids.size();
     wrapper->sharedAssets_ = sharedAssets;
     HandleMessageData(msg, wrapper);
+}
+
+MediaOnNotifyObserver::MediaOnNotifyObserver(const ChangeListenerAni &listObj, std::string uri, ani_ref ref,
+    ani_env *env) : listObj_(listObj), env_(env)
+{
+    uri_ = uri;
+    ref_ = ref;
+    if (env_ == nullptr || env_->GetVM(&vm_) != ANI_OK) {
+        vm_ = nullptr;
+    }
+}
+
+MediaOnNotifyObserver::~MediaOnNotifyObserver()
+{
+    if (vm_ != nullptr && ref_ != nullptr) {
+        ani_env *cleanupEnv = nullptr;
+        bool attached = false;
+        if (vm_->GetEnv(ANI_VERSION_1, &cleanupEnv) != ANI_OK || cleanupEnv == nullptr) {
+            attached = vm_->AttachCurrentThread(nullptr, ANI_VERSION_1, &cleanupEnv) == ANI_OK;
+        }
+        if (cleanupEnv != nullptr) {
+            cleanupEnv->GlobalReference_Delete(ref_);
+            if (attached) {
+                vm_->DetachCurrentThread();
+            }
+        }
+        ref_ = nullptr;
+    }
 }
 
 void ChangeListenerAni::OnChange(MediaChangeListener &listener, const ani_ref cbRef)
@@ -735,7 +774,8 @@ void ChangeListenerAni::ExecuteThreadWork(ani_vm *etsVm, ChangeListenerAni::JsOn
         }
     } while (0);
 
-    delete wrapper->msg_->data_;
+    free(wrapper->msg_->data_);
+    wrapper->msg_->data_ = nullptr;
     delete wrapper->msg_;
     delete wrapper;
 }
@@ -1069,9 +1109,15 @@ static void PhotoAccessRemoveGalleryFormInfoExec(ani_env *env, unique_ptr<MediaL
     RemoveGalleryFormInfoExec(env, context, ResultNapiType::TYPE_PHOTOACCESS_HELPER);
 }
 
+static ani_status CheckFormId(string &formId);
+
 static ani_status ParseArgsRemoveGalleryFormInfo(ani_env *env, ani_object info,
                                                  unique_ptr<MediaLibraryAsyncContext> &context)
 {
+    if (!MediaLibraryAniUtils::IsSystemApp()) {
+        AniError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system apps");
+        return ANI_ERROR;
+    }
     CHECK_COND_RET(context != nullptr, ANI_ERROR, "context is nullptr");
     std::string propertyValue = "";
     ani_status ret = MediaLibraryAniUtils::GetProperty(env, info, "formId", propertyValue);
@@ -1081,6 +1127,7 @@ static ani_status ParseArgsRemoveGalleryFormInfo(ani_env *env, ani_object info,
     }
     CHECK_STATUS_RET(ret, "GetProperty formId fail");
     context->formId = propertyValue;
+    CHECK_STATUS_RET(CheckFormId(context->formId), "CheckFormId fail");
 
     const std::string assetUrisKey = "assetUris";
     std::vector<std::string> urisValue {};
@@ -1940,7 +1987,12 @@ static int32_t ParseUserIdFormCbInfo(ani_env *env, ani_object userIdObject)
         ANI_DEBUG_LOG("userId is undefined");
         return userId;
     }
-    userId = static_cast<int>(result);
+    if (!std::isfinite(result) || result < std::numeric_limits<int32_t>::min() ||
+        result > std::numeric_limits<int32_t>::max()) {
+        ANI_DEBUG_LOG("userId is out of range");
+        return userId;
+    }
+    userId = static_cast<int32_t>(result);
     return userId;
 }
 
@@ -2363,7 +2415,7 @@ static std::shared_ptr<DataShareResultSet> CallPahGetAlbums(unique_ptr<MediaLibr
 {
     CHECK_COND_RET(context, nullptr, "context is nullptr");
     if (context->businessCode != 0) {
-        QueryAlbumsReqBody reqBody;
+        QueryAlbumsReqBody reqBody {};
         QueryAlbumsRespBody rspBody;
         reqBody.albumType = context->photoAlbumType;
         reqBody.albumSubType = context->photoAlbumSubType;
@@ -4588,7 +4640,7 @@ void MediaLibraryAni::RegisterNotifyChange(ani_env *env, const std::string &uri,
     ChangeListenerAni &listObj)
 {
     Uri notifyUri(uri);
-    shared_ptr<MediaOnNotifyObserver> observer = make_shared<MediaOnNotifyObserver>(listObj, uri, ref);
+    shared_ptr<MediaOnNotifyObserver> observer = make_shared<MediaOnNotifyObserver>(listObj, uri, ref, env);
     CHECK_NULL_PTR_RETURN_VOID(observer, "observer is nullptr");
     UserFileClient::RegisterObserverExt(notifyUri,
         static_cast<shared_ptr<DataShare::DataShareObserver>>(observer), isDerived);
@@ -4931,7 +4983,8 @@ static ani_status ParseArgsSaveGalleryFormInfo(ani_env *env, ani_object info,
     CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, info, formId, formIdValue),
         "GetProperty %{public}s fail", formId.c_str());
     std::vector<std::string> urisValue {};
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetArrayProperty(env, info, assetUrisKey, urisValue),
+    CHECK_STATUS_RET(MediaLibraryAniUtils::GetArrayProperty(env, info, assetUrisKey, urisValue,
+        MAX_CREATE_ASSET_LIMIT),
         "GetArrayProperty %{public}s fail", assetUrisKey.c_str());
     std::size_t arrayLength = urisValue.size();
     if (arrayLength == 0) {
@@ -4942,7 +4995,6 @@ static ani_status ParseArgsSaveGalleryFormInfo(ani_env *env, ani_object info,
         if (uriValue.empty()) {
             return ANI_INVALID_ARGS;
         }
-        context->valuesBucketArray.emplace_back();
         OHOS::DataShare::DataShareValuesBucket bucket;
         bucket.Put(TabFaCardPhotosColumn::FACARD_PHOTOS_FORM_ID, formIdValue);
         bucket.Put(TabFaCardPhotosColumn::FACARD_PHOTOS_ASSET_URI, uriValue);
@@ -5320,7 +5372,7 @@ static void PhotoAccessAgentCreateAssetsExecute(ani_env *env, unique_ptr<MediaLi
                 index = OHOS_INVALID_PARAM_CODE;
             }
             context->uriArray.push_back(to_string(index));
-            ANI_ERR_LOG("InsertExt fail, index: %{public}d title: %{public}s.", index, title.c_str());
+            ANI_ERR_LOG("InsertExt fail, index: %{public}d.", index);
         } else {
             context->uriArray.push_back(move(outUri));
         }
@@ -5551,6 +5603,8 @@ static ani_status ParseArgsGrantPhotoUriPermission(ani_env *env, unique_ptr<Medi
 static ani_status ParseUriTypes(std::vector<std::string> &uris, unique_ptr<MediaLibraryAsyncContext> &context)
 {
     CHECK_COND_RET(context != nullptr, ANI_ERROR, "context is nullptr");
+    CHECK_COND_RET(!uris.empty() && uris.size() <= MAX_GRANT_URI_COUNT, ANI_INVALID_ARGS,
+        "invalid uri count");
     // used for deduplication
     std::set<int32_t> fileIdSet;
     for (const auto &uri : uris) {
@@ -5607,7 +5661,8 @@ static ani_status ParseArgsGrantPhotoUrisPermission(ani_env *env, unique_ptr<Med
 
     // parse uris
     vector<string> uris;
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetArrayProperty(env, param, "uriList", uris), "Invalid uris");
+    CHECK_STATUS_RET(MediaLibraryAniUtils::GetArrayProperty(env, param, "uriList", uris, MAX_GRANT_URI_COUNT),
+        "Invalid uris");
     CHECK_STATUS_RET(ParseUriTypes(uris, context), "ParseUriTypes failed");
     return ANI_OK;
 }
@@ -6191,6 +6246,21 @@ static std::string GetTotalCount()
     return to_string(totalCount);
 }
 
+static std::string GetFaceAnalysisProgressFallback(const std::string &curTotalCount, int32_t errCode,
+    const std::shared_ptr<DataShare::DataShareResultSet> &ret)
+{
+    ret->Close();
+    nlohmann::json jsonObj;
+    jsonObj["cvFinishedCount"] = 0;
+    jsonObj["geoFinishedCount"] = 0;
+    jsonObj["searchFinishedCount"] = 0;
+    jsonObj["totalCount"] = curTotalCount;
+    string retJson = jsonObj.dump();
+    ANI_ERR_LOG("GetFaceAnalysisProgress failed, errCode is %{public}d, json is %{public}s", errCode,
+        retJson.c_str());
+    return retJson;
+}
+
 static std::string GetFaceAnalysisProgress()
 {
     string curTotalCount = GetTotalCount();
@@ -6204,16 +6274,7 @@ static std::string GetFaceAnalysisProgress()
     shared_ptr<DataShare::DataShareResultSet> ret = rspBody.resultSet;
     CHECK_COND_RET(ret != nullptr, "", "ret is nullptr");
     if (ret->GoToNextRow() != NativeRdb::E_OK) {
-        ret->Close();
-        nlohmann::json jsonObj;
-        jsonObj["cvFinishedCount"] = 0;
-        jsonObj["geoFinishedCount"] = 0;
-        jsonObj["searchFinishedCount"] = 0;
-        jsonObj["totalCount"] = curTotalCount;
-        string retJson = jsonObj.dump();
-        ANI_ERR_LOG("GetFaceAnalysisProgress failed, errCode is %{public}d, json is %{public}s", errCode,
-            retJson.c_str());
-        return retJson;
+        return GetFaceAnalysisProgressFallback(curTotalCount, errCode, ret);
     }
     string retJson = MediaLibraryAniUtils::GetStringValueByColumn(ret, HIGHLIGHT_ANALYSIS_PROGRESS);
     if (retJson == "" || !nlohmann::json::accept(retJson)) {
@@ -6222,12 +6283,18 @@ static std::string GetFaceAnalysisProgress()
         return "";
     }
     nlohmann::json curJsonObj = nlohmann::json::parse(retJson);
-    if (!curJsonObj.contains("totalCount")) {
+    if (!curJsonObj.contains("totalCount") || !curJsonObj["totalCount"].is_number_integer()) {
         ret->Close();
-        ANI_ERR_LOG("curJsonObj does not contain totalCount");
+        ANI_ERR_LOG("curJsonObj totalCount is invalid");
         return "";
     }
-    int preTotalCount = curJsonObj["totalCount"];
+    int64_t totalCount = curJsonObj["totalCount"].get<int64_t>();
+    if (totalCount < std::numeric_limits<int32_t>::min() || totalCount > std::numeric_limits<int32_t>::max()) {
+        ret->Close();
+        ANI_ERR_LOG("curJsonObj totalCount is out of range");
+        return "";
+    }
+    int32_t preTotalCount = static_cast<int32_t>(totalCount);
     if (to_string(preTotalCount) != curTotalCount) {
         ANI_ERR_LOG("preTotalCount != curTotalCount, curTotalCount is %{public}s, preTotalCount is %{public}d",
             curTotalCount.c_str(), preTotalCount);
@@ -7502,6 +7569,12 @@ int32_t MediaLibraryAni::RemoveClientObserver(ani_env *env, ani_ref ref,
     }
     if (ref == nullptr) {
         ANI_ERR_LOG("remove all client observers of uriType");
+        for (const auto &observer : ClientObservers[uriType]) {
+            if (observer != nullptr && observer->ref_ != nullptr) {
+                env->GlobalReference_Delete(observer->ref_);
+                observer->ref_ = nullptr;
+            }
+        }
         ClientObservers.erase(uriType);
         return E_OK;
     }
@@ -7514,6 +7587,8 @@ int32_t MediaLibraryAni::RemoveClientObserver(ani_env *env, ani_ref ref,
             continue;
         }
 
+        env->GlobalReference_Delete(onCallback);
+        iter->get()->ref_ = nullptr;
         ClientObservers[uriType].erase(iter);
         if (ClientObservers[uriType].empty()) {
             ClientObservers.erase(uriType);
@@ -7703,7 +7778,8 @@ static ani_status ParseSupportedMimeTypesFromConfig(ani_env *env, ani_object con
         return ANI_OK;
     }
 
-    ret = MediaLibraryAniUtils::GetStringArray(env, propertyValue, supportedMimeTypes);
+    ret = MediaLibraryAniUtils::GetStringArray(env, propertyValue, supportedMimeTypes,
+        MAX_SUPPORTED_MIME_TYPE_ITEMS);
     CHECK_STATUS_RET(ret, "GetStringArray supportedMimeTypes fail");
     vector<string> normalizedMimeTypes;
     CHECK_COND_RET(NormalizeSupportedMimeTypes(env, supportedMimeTypes, normalizedMimeTypes) == ANI_OK,
@@ -8491,14 +8567,12 @@ static ani_int GetAlbumIdByLpathComplete(ani_env *env,
         if (MediaLibraryAniUtils::ToAniInt(env,
             asyncContext->photoAlbumData->GetAlbumId(), retVal) != ANI_OK) {
             ANI_ERR_LOG("ToAniInt failed");
-            (void)asyncContext.release();
             return retVal;
         }
     } else {
         ani_object error = {};
         asyncContext->HandleError(env, error);
     }
-    (void)asyncContext.release();
     return retVal;
 }
 

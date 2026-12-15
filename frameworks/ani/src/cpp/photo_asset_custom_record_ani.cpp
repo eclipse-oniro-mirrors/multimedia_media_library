@@ -190,11 +190,14 @@ ani_object PhotoAssetCustomRecordAni::PhotoAssetCustomRecordAniConstructor(
     CHECK_COND_RET(GetPhotoAssetCustomRecordAttributes(env, obj, attrs) == ANI_OK,
         nullptr, "GetPhotoAssetCustomRecordAttributes fail");
     ani_object albumHandle { nullptr };
+    auto nativeObject = obj.get();
     CHECK_COND_RET(env->Object_New(opt.cls, opt.ctor, &albumHandle,
-        reinterpret_cast<ani_long>(obj.get())) == ANI_OK, nullptr, "New PhotoAssetCustomRecordHandle fail");
-    (void)obj.release();
-    CHECK_COND_RET(BindAniPhotoAssetCustomRecordAttributes(env, opt, albumHandle, attrs) == ANI_OK,
-        nullptr, "PhotoAssetCustomRecord BindAniAttributes fail");
+        reinterpret_cast<ani_long>(nativeObject)) == ANI_OK, nullptr, "New PhotoAssetCustomRecordHandle fail");
+    obj.release();
+    if (BindAniPhotoAssetCustomRecordAttributes(env, opt, albumHandle, attrs) != ANI_OK) {
+        delete nativeObject;
+        return nullptr;
+    }
     return albumHandle;
 }
 
@@ -203,7 +206,8 @@ PhotoAssetCustomRecordAni* PhotoAssetCustomRecordAni::UnwrapPhotoAssetCustomReco
 {
     CHECK_COND_RET(env != nullptr, nullptr, "env is nullptr");
     ani_long photoAssetCustomRecord;
-    if (ANI_OK != env->Object_GetFieldByName_Long(object, "nativePhotoAssetCustomRecord", &photoAssetCustomRecord)) {
+    if (ANI_OK != env->Object_GetFieldByName_Long(object, "nativePhotoAssetCustomRecord", &photoAssetCustomRecord) ||
+        photoAssetCustomRecord == 0) {
         AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
         return nullptr;
     }

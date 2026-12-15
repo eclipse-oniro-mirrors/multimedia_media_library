@@ -176,8 +176,8 @@ private:
 
     void WatcherLoop()
     {
+        std::unique_lock<std::mutex> lock(mutex_);
         while (watcherState_ != WatcherState::SHUTDOWN) {
-            std::unique_lock<std::mutex> lock(mutex_);
             cv_.wait(lock, [this] {
                 return watcherState_ == WatcherState::SHUTDOWN || !records_.empty();
             });
@@ -280,7 +280,8 @@ ani_status AnalysisToolAniCallbackHolder::Create(ani_env *env, ani_fn_object cal
     return ANI_OK;
 }
 
-PrepareNotifyStatus AnalysisToolAniCallbackHolder::PrepareNotifyResult(const char *source, uint64_t &registryId)
+PrepareNotifyStatus AnalysisToolAniCallbackHolder::PrepareNotifyResult(const char *source, uint64_t &registryId,
+    ani_vm *&vm, ani_ref &callbackRef)
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -289,22 +290,25 @@ PrepareNotifyStatus AnalysisToolAniCallbackHolder::PrepareNotifyResult(const cha
         }
         resultReceived_ = true;
         registryId = registryId_.load();
-    }
-
-    if (aniVm_ == nullptr || callbackRef_ == nullptr) {
-        ANI_ERR_LOG("Analysis tool ani callback vm or callbackRef is null, source: %{public}s,"
-            " registryId: %{public}" PRIu64, source, registryId);
-        return PrepareNotifyStatus::ERROR;
+        if (aniVm_ == nullptr || callbackRef_ == nullptr) {
+            ANI_ERR_LOG("Analysis tool ani callback vm or callbackRef is null, source: %{public}s,"
+                " registryId: %{public}" PRIu64, source, registryId);
+            return PrepareNotifyStatus::ERROR;
+        }
+        vm = aniVm_;
+        callbackRef = callbackRef_;
+        ++inFlightCallbacks_;
     }
     return PrepareNotifyStatus::SHOULD_NOTIFY;
 }
 
-void AnalysisToolAniCallbackHolder::CallAniCallback(int32_t code, const std::string &result)
+void AnalysisToolAniCallbackHolder::CallAniCallback(ani_vm *vm, ani_ref callbackRef, int32_t code,
+    const std::string &result)
 {
     ani_env *env = nullptr;
     ani_option interopEnabled {"--interop=disable", nullptr};
     ani_options aniArgs {1, &interopEnabled};
-    AniThreadGuard guard(aniVm_, &aniArgs, &env);
+    AniThreadGuard guard(vm, &aniArgs, &env);
     if (!guard.IsAttached()) {
         ANI_ERR_LOG("AttachCurrentThread fail for analysis tool callback");
         return;
@@ -328,7 +332,7 @@ void AnalysisToolAniCallbackHolder::CallAniCallback(int32_t code, const std::str
         }
     }
 
-    ani_fn_object aniCallback = static_cast<ani_fn_object>(callbackRef_);
+    ani_fn_object aniCallback = static_cast<ani_fn_object>(callbackRef);
     if (aniCallback == nullptr) {
         ANI_ERR_LOG("CallAniCallback null callbackRef");
         return;
@@ -349,7 +353,9 @@ int32_t AnalysisToolAniCallbackHolder::NotifyToolResult(int32_t code, const std:
 {
     ANI_ERR_LOG("code: %{public}d, result: %{public}s", code, result.c_str());
     uint64_t registryId = 0;
-    PrepareNotifyStatus prepareRet = PrepareNotifyResult(source, registryId);
+    ani_vm *vm = nullptr;
+    ani_ref callbackRef = nullptr;
+    PrepareNotifyStatus prepareRet = PrepareNotifyResult(source, registryId, vm, callbackRef);
     if (prepareRet == PrepareNotifyStatus::ALREADY_COMPLETED) {
         return E_OK;
     }
@@ -359,7 +365,15 @@ int32_t AnalysisToolAniCallbackHolder::NotifyToolResult(int32_t code, const std:
         return MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR;
     }
 
-    CallAniCallback(code, result);
+    CallAniCallback(vm, callbackRef, code, result);
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (inFlightCallbacks_ > 0) {
+            --inFlightCallbacks_;
+        }
+    }
+    releaseCv_.notify_all();
 
     Release();
     CleanupRegistry();
@@ -410,11 +424,12 @@ void AnalysisToolAniCallbackHolder::Release()
     ani_ref callbackRef = nullptr;
     ani_vm *vm = nullptr;
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_);
         if (released_) {
             return;
         }
         released_ = true;
+        releaseCv_.wait(lock, [this] { return inFlightCallbacks_ == 0; });
         saRemote = saRemote_;
         saDeathRecipient = saDeathRecipient_;
         callbackRef = callbackRef_;

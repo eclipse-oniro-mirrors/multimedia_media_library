@@ -84,6 +84,16 @@ string MediaEditUtils::GetEditDataCameraPath(const string& photoPath, int32_t us
     return parentPath + "/editdata_camera";
 }
 
+bool MediaEditUtils::IsCameraEditDataPath(const std::string& editDataPath)
+{
+    // 仅判断路径是否为 editdata_camera 文件。
+    const std::string cameraEditDataFileName = "editdata_camera";
+    bool isCameraEditDataPath = MediaPathUtils::GetFileName(editDataPath) == cameraEditDataFileName;
+    MEDIA_DEBUG_LOG("IsCameraEditDataPath: %{public}d, path: %{private}s",
+        isCameraEditDataPath, editDataPath.c_str());
+    return isCameraEditDataPath;
+}
+
 std::string MediaEditUtils::GetTransCodePath(const std::string &photoPath, int32_t userId)
 {
     std::string parentPath = GetEditDataDirForCloud(photoPath, userId);

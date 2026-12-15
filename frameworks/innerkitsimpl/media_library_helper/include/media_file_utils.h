@@ -277,6 +277,7 @@ public:
     static int32_t CloneToAlbumCancel(const std::string &requestId);
     static bool CheckCancelCopy(const std::string &requestId);
     EXPORT static bool GetFileStat(const std::string &path, FileStatInfo &out);
+    EXPORT static int32_t DeleteFileSafe(const std::string &path);
 
 private:
     static int32_t RemoveDirectory(const std::string &path);
