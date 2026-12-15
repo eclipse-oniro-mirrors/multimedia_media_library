@@ -17175,18 +17175,18 @@ static napi_value ParseArgsGetLivePhoto4dCapability(napi_env env, napi_callback_
 
     constexpr size_t minArgs = ARGS_ONE;
     constexpr size_t maxArgs = ARGS_ONE;
-    CHECK_ARGS(env, MediaLibraryNapiUtils::AsyncContextSetObjectInfo(env, info, context, minArgs, maxArgs),
-        JS_E_PARAM_INVALID);
+    CHECK_ARGS_WITH_INT(env,
+        MediaLibraryNapiUtils::AsyncContextSetObjectInfo(env, info, context, minArgs, maxArgs), JS_E_PARAM_INVALID);
 
     string bundleName;
-    CHECK_ARGS(env, MediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[ARGS_ZERO], bundleName),
-            JS_E_PARAM_INVALID);
-    CHECK_COND(env, !bundleName.empty(), JS_E_PARAM_INVALID);
+    CHECK_ARGS_WITH_INT(env,
+        MediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[ARGS_ZERO], bundleName), JS_E_PARAM_INVALID);
+    CHECK_COND_WITH_INT_CODE(env, !bundleName.empty(), JS_E_PARAM_INVALID);
 
     context->bundleName = bundleName;
 
     napi_value result = nullptr;
-    CHECK_ARGS(env, napi_get_boolean(env, true, &result), JS_INNER_FAIL);
+    CHECK_ARGS_WITH_INT(env, napi_get_boolean(env, true, &result), JS_INNER_FAIL);
     return result;
 }
 
@@ -17240,7 +17240,8 @@ static void JSGetLivePhoto4dCapabilityCompleteCallback(napi_env env, napi_status
         jsContext->data = capabilityObj;
     } else {
         napi_get_undefined(env, &jsContext->data);
-        context->HandleError(env, jsContext->error);
+        // 新增接口统一抛数字类型错误码
+        context->HandleError(env, jsContext->error, true);
     }
 
     if (context->work != nullptr) {

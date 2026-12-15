@@ -306,6 +306,9 @@ const std::set<std::string> PhotoColumn::PHOTO_COLUMNS = {
     PhotoColumn::C2PA_CONFIG_INFO, PhotoColumn::PHOTO_ACCOUNT_ID, PhotoColumn::MUSIC_MASTER_MODE,
     PhotoColumn::LOCAL_ENHANCEMENT_ABILITY,
     PhotoColumn::LOCAL_ENHANCEMENT_STATUS,
+    PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME, PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE,
+    PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE, PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION,
+    PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE,
 };
 
 bool PhotoColumn::IsPhotoColumn(const std::string &columnName)
