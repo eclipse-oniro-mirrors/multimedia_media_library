@@ -17,6 +17,7 @@
 
 #include "media_lake_check.h"
 
+#include <algorithm>
 #include <sys/stat.h>
 #include <unordered_set>
 
@@ -38,8 +39,12 @@
 #include "medialibrary_rdbstore.h"
 #include "medialibrary_type_const.h"
 #include "medialibrary_unistore_manager.h"
+#include "consistency_check_manager.h"
+#include "medialibrary_rdb_helper.h"
 #include "operation_persistence.h"
 #include "photo_album_column.h"
+#include "recovery_scope.h"
+#include "task_coordinator.h"
 #include "result_set_utils.h"
 #include "userfile_manager_types.h"
 
@@ -437,17 +442,33 @@ std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileI
     return records;
 }
 
-void ResetLakeHideReservedPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore)
+void ResetLakeHideReservedPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
+    const std::vector<std::string> &fileIds)
 {
     CHECK_AND_RETURN_LOG(rdbStore != nullptr, "rdbStore is nullptr");
-    NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
-    predicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, static_cast<int32_t>(TIME_PENDING_HIDE_RESERVED));
+    CHECK_AND_RETURN_LOG(!fileIds.empty(), "fileIds is empty");
     NativeRdb::ValuesBucket values;
     values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
     values.PutLong(PhotoColumn::PHOTO_CHANGE_TIME, MediaFileUtils::UTCTimeMilliSeconds());
-    int32_t changedRows = 0;
-    int32_t ret = rdbStore->Update(changedRows, values, predicates);
-    MEDIA_INFO_LOG("ResetLakeHideReservedPhotos, ret: %{public}d, changedRows: %{public}d", ret, changedRows);
+    constexpr size_t CHUNK_SIZE = 1000;
+    int32_t totalChanged = 0;
+    for (size_t begin = 0; begin < fileIds.size(); begin += CHUNK_SIZE) {
+        size_t end = std::min(begin + CHUNK_SIZE, fileIds.size());
+        std::vector<std::string> chunk(fileIds.begin() + begin, fileIds.begin() + end);
+        NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+        predicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, static_cast<int32_t>(TIME_PENDING_HIDE_RESERVED));
+        predicates.In(MediaColumn::MEDIA_ID, chunk);
+        int32_t changedRows = 0;
+        int32_t ret = MediaLibraryRdbHelper::ExecSqlWithRetry([&]() {
+            return rdbStore->Update(changedRows, values, predicates);
+        });
+        totalChanged += changedRows;
+        MEDIA_INFO_LOG("ResetLakeHideReservedPhotos chunk: begin=%{public}zu, count=%{public}zu, ret=%{public}d, "
+            "changedRows=%{public}d", begin, chunk.size(), ret, changedRows);
+        CHECK_AND_RETURN(ret == NativeRdb::E_OK);
+    }
+    MEDIA_INFO_LOG("ResetLakeHideReservedPhotos done: totalChanged=%{public}d, totalFileIds=%{public}zu",
+        totalChanged, fileIds.size());
 }
 
 std::vector<std::string> BuildUrisFromRecords(const std::vector<ConsistencyCheck::PhotoRecord> &records)
@@ -462,34 +483,37 @@ std::vector<std::string> BuildUrisFromRecords(const std::vector<ConsistencyCheck
 }
 
 // Re-query persisted fileIds to filter to current Lake assets and build URIs.
+// Chunks the IN-clause at 1000 to stay within SQLite's bind-parameter limit.
 static std::vector<std::string> QueryLakeAssetUris(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
     const std::vector<std::string> &fileIds)
 {
     std::vector<std::string> uris;
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, uris, "rdbStore is nullptr");
     CHECK_AND_RETURN_RET_LOG(!fileIds.empty(), uris, "fileIds is empty");
-    std::string placeholders;
-    for (size_t i = 0; i < fileIds.size(); i++) {
-        placeholders += (i == 0) ? "?" : ", ?";
+    constexpr size_t CHUNK_SIZE = 1000;
+    for (size_t begin = 0; begin < fileIds.size(); begin += CHUNK_SIZE) {
+        size_t end = std::min(begin + CHUNK_SIZE, fileIds.size());
+        std::string placeholders;
+        std::vector<NativeRdb::ValueObject> args;
+        for (size_t i = begin; i < end; i++) {
+            placeholders += (i == begin) ? "?" : ", ?";
+            args.push_back(fileIds[i]);
+        }
+        args.push_back(static_cast<int32_t>(FileSourceType::MEDIA));
+        args.push_back(static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE));
+        std::string sql = "SELECT file_id, display_name, data FROM Photos WHERE file_id IN (" + placeholders +
+            ") AND storage_path IS NOT NULL AND storage_path <> '' AND file_source_type IN (?, ?)";
+        auto resultSet = rdbStore->QuerySql(sql, args);
+        CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, uris, "QuerySql failed");
+        while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
+            int32_t fileId = GetInt32Val(MediaColumn::MEDIA_ID, resultSet);
+            std::string displayName = GetStringVal(MediaColumn::MEDIA_NAME, resultSet);
+            std::string path = GetStringVal(MediaColumn::MEDIA_FILE_PATH, resultSet);
+            uris.push_back(MediaFileUtils::GetUriByExtrConditions(PhotoColumn::PHOTO_URI_PREFIX,
+                std::to_string(fileId), MediaFileUtils::GetExtraUri(displayName, path)));
+        }
+        resultSet->Close();
     }
-    std::string sql = "SELECT file_id, display_name, data FROM Photos WHERE file_id IN (" + placeholders +
-        ") AND storage_path IS NOT NULL AND storage_path <> '' AND file_source_type IN (?, ?)";
-    std::vector<NativeRdb::ValueObject> args;
-    for (const auto &id : fileIds) {
-        args.push_back(id);
-    }
-    args.push_back(static_cast<int32_t>(FileSourceType::MEDIA));
-    args.push_back(static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE));
-    auto resultSet = rdbStore->QuerySql(sql, args);
-    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, uris, "QuerySql failed");
-    while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
-        int32_t fileId = GetInt32Val(MediaColumn::MEDIA_ID, resultSet);
-        std::string displayName = GetStringVal(MediaColumn::MEDIA_NAME, resultSet);
-        std::string path = GetStringVal(MediaColumn::MEDIA_FILE_PATH, resultSet);
-        uris.push_back(MediaFileUtils::GetUriByExtrConditions(PhotoColumn::PHOTO_URI_PREFIX,
-            std::to_string(fileId), MediaFileUtils::GetExtraUri(displayName, path)));
-    }
-    resultSet->Close();
     MEDIA_INFO_LOG("QueryLakeAssetUris: input=%{public}zu, output=%{public}zu", fileIds.size(), uris.size());
     return uris;
 }
@@ -498,34 +522,48 @@ void RepairHidePendingPhotos()
 {
     auto rawStore = MediaLibraryRdbStore::GetRawChecked();
     CHECK_AND_RETURN_LOG(rawStore != nullptr, "rawStore is nullptr");
+    constexpr const char *HIDE_SCENE = "hide";
 
     int64_t start = MediaFileUtils::UTCTimeMilliSeconds();
-    constexpr const char *HIDE_SCENE = "hide";
-    auto persistedFileIds = OperationPersistence::Load(HIDE_SCENE);
-    CHECK_AND_RETURN(!persistedFileIds.empty());
-    ResetLakeHideReservedPhotos(rawStore);
+    Task::TaskGuard guard(Task::TaskType::LAKE_STARTUP_REPAIR);
+    ConsistencyCheckManager::GetInstance().Interrupt();
+    RecoveryScope scope(HIDE_SCENE, Task::TaskType::LAKE_HIDE);
+    auto recoveredTaskIds = scope.GetRecoveredTaskIds();
+    CHECK_AND_RETURN_LOG(!recoveredTaskIds.empty(), "no recovered tasks, skip");
+    auto recoveredFileIds = scope.GetRecoveredFileIds();
+    int64_t afterScope = MediaFileUtils::UTCTimeMilliSeconds();
 
-    int64_t startProcessing = MediaFileUtils::UTCTimeMilliSeconds();
+    ResetLakeHideReservedPhotos(rawStore, recoveredFileIds);
+    int64_t afterReserved = MediaFileUtils::UTCTimeMilliSeconds();
+
     LakeRepairExecutor executor;
     constexpr int32_t BATCH_SIZE = 1000;
     int32_t lastFileId = 0;
+    size_t queriedCount = 0;
     std::vector<ConsistencyCheck::PhotoRecord> records;
     do {
-        records = GetLakePhotoRecords(lastFileId, BATCH_SIZE, {static_cast<int64_t>(TIME_PENDING_HIDE_PROCESSING)});
-        executor.RepairBatch(rawStore, records, true);
+        records = GetLakePhotoRecords(lastFileId, BATCH_SIZE,
+            {static_cast<int64_t>(TIME_PENDING_HIDE_PROCESSING)});
+        queriedCount = records.size();
         lastFileId = !records.empty() ? records.back().fileId : lastFileId;
-    } while (records.size() == BATCH_SIZE);
+        auto activeFileIds = scope.GetActiveFileIds();
+        records.erase(std::remove_if(records.begin(), records.end(),
+            [&activeFileIds](const auto &r) { return activeFileIds.count(r.fileId) > 0; }), records.end());
+        executor.RepairBatch(rawStore, records, true);
+    } while (queriedCount == static_cast<size_t>(BATCH_SIZE));
+    int64_t afterProcessing = MediaFileUtils::UTCTimeMilliSeconds();
 
-    int64_t startUpdate = MediaFileUtils::UTCTimeMilliSeconds();
-    auto lakeUris = QueryLakeAssetUris(rawStore, persistedFileIds);
+    auto lakeUris = QueryLakeAssetUris(rawStore, recoveredFileIds);
     if (!lakeUris.empty()) {
         auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
         MediaLibraryRdbUtils::UpdateAllAlbums(uniStore, lakeUris);
     }
-    OperationPersistence::Clear(HIDE_SCENE);
+    scope.CleanupRecovered();
     int64_t end = MediaFileUtils::UTCTimeMilliSeconds();
-    MEDIA_INFO_LOG("repair done: totalTimeInMs=%{public}" PRId64 ", details=[%{public}" PRId64 ",%{public}" PRId64 ","
-        "%{public}" PRId64 "]", end - start, startProcessing - start, startUpdate - startProcessing, end - startUpdate);
+    MEDIA_INFO_LOG("RepairHidePendingPhotos done: total=%{public}" PRId64 "ms, scope=%{public}" PRId64
+        ", reserved=%{public}" PRId64 ", processing=%{public}" PRId64 ", update=%{public}" PRId64,
+        end - start, afterScope - start, afterReserved - afterScope, afterProcessing - afterReserved,
+        end - afterProcessing);
 }
 
 void RepairLakePhotosForClone(std::shared_ptr<NativeRdb::RdbStore> rawStore, bool needAlbumRefresh)

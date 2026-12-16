@@ -30,6 +30,7 @@
 #include "medialibrary_db_const.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_notify.h"
+#include "medialibrary_rdb_helper.h"
 #include "medialibrary_type_const.h"
 #include "moving_photo_file_utils.h"
 #include "photo_album_column.h"
@@ -108,7 +109,9 @@ static int32_t BatchUpdateGroup(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
     NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
     predicates.In(MediaColumn::MEDIA_ID, fileIdStrs);
     changedRows = 0;
-    int32_t ret = rdbStore->Update(changedRows, values, predicates);
+    int32_t ret = MediaLibraryRdbHelper::ExecSqlWithRetry([&]() {
+        return rdbStore->Update(changedRows, values, predicates);
+    });
     MEDIA_INFO_LOG("BatchUpdateGroup: count=%{public}zu, changedRows=%{public}d, ret=%{public}d",
         fileIds.size(), changedRows, ret);
     return ret;

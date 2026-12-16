@@ -19,7 +19,9 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace OHOS::Media::Task {
 
@@ -27,9 +29,11 @@ enum class TaskType {
     CONSISTENCY_CHECK,
     LAKE_HIDE,
     CLONE,
+    LAKE_STARTUP_REPAIR,
 };
 
-using TaskId = uint64_t;
+// UUID string identifying a task across process restarts.
+using TaskId = std::string;
 
 struct TaskInfo {
     TaskType type;
@@ -43,6 +47,7 @@ public:
     void FinishTask(TaskId taskId);
     bool CanStartTask(TaskType type);
     bool TryStartTask(TaskType type, TaskId& taskId);
+    std::vector<TaskId> GetActiveTaskIds(TaskType type);
 
 private:
     TaskCoordinator() = default;
@@ -55,7 +60,6 @@ private:
 
     std::mutex mutex_;
     std::unordered_map<TaskId, TaskInfo> tasks_;
-    TaskId nextTaskId_ = 0;
 };
 
 class TaskGuard {
@@ -67,9 +71,10 @@ public:
     TaskGuard(TaskGuard&&) = delete;
     TaskGuard& operator=(TaskGuard&&) = delete;
 
+    TaskId GetTaskId() const;
+
 private:
     TaskId taskId_;
 };
 } // namespace OHOS::Media::Task
-
 #endif // TASK_COORDINATOR_H

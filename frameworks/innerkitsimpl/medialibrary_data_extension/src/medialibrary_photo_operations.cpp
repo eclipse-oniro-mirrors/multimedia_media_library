@@ -2382,7 +2382,8 @@ static void HideNonMediaPhotos(int32_t hiddenState, const std::vector<std::strin
     Task::TaskGuard guard(Task::TaskType::LAKE_HIDE);
     ConsistencyCheckManager::GetInstance().Interrupt();
     constexpr const char *HIDE_SCENE = "hide";
-    OperationPersistence::Save(HIDE_SCENE, fileIds);
+    Task::TaskId taskId = guard.GetTaskId();
+    OperationPersistence::Save(HIDE_SCENE, taskId, fileIds);
     if (hiddenState == 0) {
         int32_t lakeRows = LakeFileOperations::MoveAssetsToLake(assetRefresh, fileIds,
             HiddenStateInfo{HiddenState::NOT_HIDDEN});
@@ -2399,7 +2400,7 @@ static void HideNonMediaPhotos(int32_t hiddenState, const std::vector<std::strin
             FileManagerAssetOperations::MoveAssetsFromFileManager(assetRefresh, fileIds, true);
         CHECK_AND_PRINT_LOG(ret == E_OK, "hide photo inner file manager error");
     }
-    OperationPersistence::Remove(HIDE_SCENE, fileIds);
+    OperationPersistence::Remove(HIDE_SCENE, taskId);
 #endif
 }
 

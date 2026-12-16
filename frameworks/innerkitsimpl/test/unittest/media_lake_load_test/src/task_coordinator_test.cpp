@@ -49,6 +49,7 @@ HWTEST_F(TaskCoordinatorTest, CanStartTask_SelfConflict_False_001, TestSize.Leve
 {
     auto& tc = Task::TaskCoordinator::GetInstance();
     auto id = tc.StartTask(Task::TaskType::CONSISTENCY_CHECK);
+    EXPECT_FALSE(id.empty());
     EXPECT_FALSE(tc.CanStartTask(Task::TaskType::CONSISTENCY_CHECK));
     tc.FinishTask(id);
 }
@@ -62,8 +63,37 @@ HWTEST_F(TaskCoordinatorTest, CanStartTask_CrossConflict_False_001, TestSize.Lev
 {
     auto& tc = Task::TaskCoordinator::GetInstance();
     auto id = tc.StartTask(Task::TaskType::LAKE_HIDE);
+    EXPECT_FALSE(id.empty());
     EXPECT_FALSE(tc.CanStartTask(Task::TaskType::CONSISTENCY_CHECK));
     tc.FinishTask(id);
+}
+
+/**
+ * @tc.name: CanStartTask_StartupRepairBlocksConsistencyCheck_001
+ * @tc.desc: LAKE_STARTUP_REPAIR blocks CONSISTENCY_CHECK (cross-type conflict)
+ * @tc.type: FUNC
+ */
+HWTEST_F(TaskCoordinatorTest, CanStartTask_StartupRepairBlocksConsistencyCheck_001, TestSize.Level1)
+{
+    auto& tc = Task::TaskCoordinator::GetInstance();
+    auto id = tc.StartTask(Task::TaskType::LAKE_STARTUP_REPAIR);
+    EXPECT_FALSE(id.empty());
+    EXPECT_FALSE(tc.CanStartTask(Task::TaskType::CONSISTENCY_CHECK));
+    tc.FinishTask(id);
+}
+
+/**
+ * @tc.name: CanStartTask_LakeHideNotBlockedByStartupRepair_001
+ * @tc.desc: LAKE_HIDE is not blocked by LAKE_STARTUP_REPAIR (hide runs concurrently with repair)
+ * @tc.type: FUNC
+ */
+HWTEST_F(TaskCoordinatorTest, CanStartTask_LakeHideNotBlockedByStartupRepair_001, TestSize.Level1)
+{
+    auto& tc = Task::TaskCoordinator::GetInstance();
+    auto repairId = tc.StartTask(Task::TaskType::LAKE_STARTUP_REPAIR);
+    // LAKE_HIDE is not a key of TASK_CONFLICTS -> always allowed
+    EXPECT_TRUE(tc.CanStartTask(Task::TaskType::LAKE_HIDE));
+    tc.FinishTask(repairId);
 }
 
 /**
@@ -83,30 +113,30 @@ HWTEST_F(TaskCoordinatorTest, CanStartTask_AfterFinish_True_001, TestSize.Level1
 
 /**
  * @tc.name: TryStartTask_Success_001
- * @tc.desc: TryStartTask succeeds when no conflict, returns non-zero taskId
+ * @tc.desc: TryStartTask succeeds when no conflict, returns non-empty taskId
  * @tc.type: FUNC
  */
 HWTEST_F(TaskCoordinatorTest, TryStartTask_Success_001, TestSize.Level1)
 {
     auto& tc = Task::TaskCoordinator::GetInstance();
-    Task::TaskId taskId = 0;
+    Task::TaskId taskId;
     EXPECT_TRUE(tc.TryStartTask(Task::TaskType::CONSISTENCY_CHECK, taskId));
-    EXPECT_NE(taskId, 0);
+    EXPECT_FALSE(taskId.empty());
     tc.FinishTask(taskId);
 }
 
 /**
  * @tc.name: TryStartTask_BlockedByConflict_001
- * @tc.desc: TryStartTask fails when conflict exists, returns taskId=0
+ * @tc.desc: TryStartTask fails when conflict exists, returns empty taskId
  * @tc.type: FUNC
  */
 HWTEST_F(TaskCoordinatorTest, TryStartTask_BlockedByConflict_001, TestSize.Level1)
 {
     auto& tc = Task::TaskCoordinator::GetInstance();
     auto id = tc.StartTask(Task::TaskType::LAKE_HIDE);
-    Task::TaskId taskId = 999;
+    Task::TaskId taskId = "dummy";
     EXPECT_FALSE(tc.TryStartTask(Task::TaskType::CONSISTENCY_CHECK, taskId));
-    EXPECT_EQ(taskId, 0);
+    EXPECT_TRUE(taskId.empty());
     tc.FinishTask(id);
 }
 
@@ -114,15 +144,38 @@ HWTEST_F(TaskCoordinatorTest, TryStartTask_BlockedByConflict_001, TestSize.Level
 
 /**
  * @tc.name: FinishTask_Idempotent_001
- * @tc.desc: FinishTask with id=0 or unknown id is a no-op
+ * @tc.desc: FinishTask with empty or unknown taskId is a no-op
  * @tc.type: FUNC
  */
 HWTEST_F(TaskCoordinatorTest, FinishTask_Idempotent_001, TestSize.Level1)
 {
     auto& tc = Task::TaskCoordinator::GetInstance();
-    tc.FinishTask(0);
-    tc.FinishTask(99999);
+    tc.FinishTask("");
+    tc.FinishTask("unknown-task-id");
     EXPECT_TRUE(tc.CanStartTask(Task::TaskType::CONSISTENCY_CHECK));
+}
+
+// GetActiveTaskIds
+
+/**
+ * @tc.name: GetActiveTaskIds_ReturnsOnlyMatchingType_001
+ * @tc.desc: GetActiveTaskIds returns only tasks of the requested type
+ * @tc.type: FUNC
+ */
+HWTEST_F(TaskCoordinatorTest, GetActiveTaskIds_ReturnsOnlyMatchingType_001, TestSize.Level1)
+{
+    auto& tc = Task::TaskCoordinator::GetInstance();
+    auto hideId = tc.StartTask(Task::TaskType::LAKE_HIDE);
+    auto repairId = tc.StartTask(Task::TaskType::LAKE_STARTUP_REPAIR);
+    auto hideIds = tc.GetActiveTaskIds(Task::TaskType::LAKE_HIDE);
+    EXPECT_EQ(hideIds.size(), 1u);
+    EXPECT_EQ(hideIds[0], hideId);
+    auto repairIds = tc.GetActiveTaskIds(Task::TaskType::LAKE_STARTUP_REPAIR);
+    EXPECT_EQ(repairIds.size(), 1u);
+    EXPECT_EQ(repairIds[0], repairId);
+    EXPECT_EQ(tc.GetActiveTaskIds(Task::TaskType::CONSISTENCY_CHECK).size(), 0u);
+    tc.FinishTask(hideId);
+    tc.FinishTask(repairId);
 }
 
 // TaskGuard
@@ -145,7 +198,7 @@ HWTEST_F(TaskCoordinatorTest, TaskGuard_Raii_001, TestSize.Level1)
 
 /**
  * @tc.name: TaskGuard_Multiple_001
- * @tc.desc: Multiple TaskGuards: all release → CanStartTask true
+ * @tc.desc: Multiple TaskGuards: all release -> CanStartTask true
  * @tc.type: FUNC
  */
 HWTEST_F(TaskCoordinatorTest, TaskGuard_Multiple_001, TestSize.Level1)
@@ -162,6 +215,35 @@ HWTEST_F(TaskCoordinatorTest, TaskGuard_Multiple_001, TestSize.Level1)
     EXPECT_TRUE(tc.CanStartTask(Task::TaskType::CONSISTENCY_CHECK));
 }
 
+/**
+ * @tc.name: TaskGuard_GetTaskId_001
+ * @tc.desc: TaskGuard::GetTaskId returns a non-empty id registered as active
+ * @tc.type: FUNC
+ */
+HWTEST_F(TaskCoordinatorTest, TaskGuard_GetTaskId_001, TestSize.Level1)
+{
+    auto& tc = Task::TaskCoordinator::GetInstance();
+    Task::TaskId guardTaskId;
+    {
+        Task::TaskGuard guard(Task::TaskType::LAKE_HIDE);
+        guardTaskId = guard.GetTaskId();
+        EXPECT_FALSE(guardTaskId.empty());
+        auto active = tc.GetActiveTaskIds(Task::TaskType::LAKE_HIDE);
+        bool found = false;
+        for (const auto& id : active) {
+            if (id == guardTaskId) { found = true; break; }
+        }
+        EXPECT_TRUE(found);
+    }
+    // After scope exit, the guard's taskId is no longer active
+    auto active = tc.GetActiveTaskIds(Task::TaskType::LAKE_HIDE);
+    bool stillFound = false;
+    for (const auto& id : active) {
+        if (id == guardTaskId) { stillFound = true; break; }
+    }
+    EXPECT_FALSE(stillFound);
+}
+
 // Non-conflict type (not a key of TASK_CONFLICTS)
 
 /**
@@ -173,10 +255,11 @@ HWTEST_F(TaskCoordinatorTest, CanStartTask_NonConflictType_True_001, TestSize.Le
 {
     auto& tc = Task::TaskCoordinator::GetInstance();
     auto id = tc.StartTask(Task::TaskType::CONSISTENCY_CHECK);
-    EXPECT_NE(id, 0);
-    // LAKE_HIDE/CLONE are not keys of TASK_CONFLICTS
+    EXPECT_FALSE(id.empty());
+    // LAKE_HIDE/CLONE/LAKE_STARTUP_REPAIR are not keys of TASK_CONFLICTS
     EXPECT_TRUE(tc.CanStartTask(Task::TaskType::LAKE_HIDE));
     EXPECT_TRUE(tc.CanStartTask(Task::TaskType::CLONE));
+    EXPECT_TRUE(tc.CanStartTask(Task::TaskType::LAKE_STARTUP_REPAIR));
     tc.FinishTask(id);
 }
 
@@ -192,8 +275,8 @@ HWTEST_F(TaskCoordinatorTest, CanStartTask_ExpiredLakeHideTaskCleared_001, TestS
     constexpr int64_t EXPIRED_TIMEOUT = 120 * 60 * 60 * 1000;
     auto& tc = Task::TaskCoordinator::GetInstance();
     auto id = tc.StartTask(Task::TaskType::LAKE_HIDE);
-    EXPECT_NE(id, 0);
-    // Backdate start time beyond the 2h timeout (private member, -fno-access-control)
+    EXPECT_FALSE(id.empty());
+    // Backdate start time beyond the 72h timeout (private member, -fno-access-control)
     tc.tasks_[id].startTime -= EXPIRED_TIMEOUT;
     // Expired task is cleared, CONSISTENCY_CHECK is allowed and stays allowed
     EXPECT_TRUE(tc.CanStartTask(Task::TaskType::CONSISTENCY_CHECK));

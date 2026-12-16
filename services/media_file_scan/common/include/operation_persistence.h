@@ -17,27 +17,29 @@
 
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace OHOS::Media {
 /*
- * Generic persistence for batch operation file IDs.
- * Persists to NativePreferences, keyed by scene string.
- * One Preferences file shared across all scenes; scene is the key.
- * Usage: Save at operation start, Clear on full success.
- *        Load at startup to recover interrupted operations.
+ * Persists batch operation file IDs to NativePreferences, keyed by task.
+ * Stores {taskId: [fileIds]} as JSON under the scene key. One Preferences
+ * file is shared across all scenes.
  */
 class OperationPersistence {
 public:
-    static int32_t Save(const std::string &scene, const std::vector<std::string> &fileIds);
-    static int32_t Remove(const std::string &scene, const std::vector<std::string> &fileIds);
-    static std::vector<std::string> Load(const std::string &scene);
+    using TaskFileIdsMap = std::unordered_map<std::string, std::vector<std::string>>;
+
+    static int32_t Save(const std::string &scene, const std::string &taskId,
+        const std::vector<std::string> &fileIds);
+    static int32_t Remove(const std::string &scene, const std::string &taskId);
+    static TaskFileIdsMap LoadAll(const std::string &scene);
     static int32_t Clear(const std::string &scene);
 
 private:
     OperationPersistence() = default;
-    static std::string Serialize(const std::vector<std::string> &fileIds);
-    static std::vector<std::string> Deserialize(const std::string &str);
+    static std::string Serialize(const TaskFileIdsMap &map);
+    static TaskFileIdsMap Deserialize(const std::string &str);
     static std::mutex mutex_;
 };
 } // namespace OHOS::Media

@@ -15,6 +15,7 @@
 #include "task_coordinator.h"
 
 #include <cinttypes>
+#include <uuid.h>
 
 #include "media_log.h"
 #include "media_time_utils.h"
@@ -26,13 +27,25 @@ const std::map<TaskType, std::set<TaskType>> TASK_CONFLICTS = {
         TaskType::CONSISTENCY_CHECK,
         TaskType::LAKE_HIDE,
         TaskType::CLONE,
+        TaskType::LAKE_STARTUP_REPAIR,
     }},
 };
 
 const std::map<TaskType, int64_t> TASK_TIMEOUTS = {
     {TaskType::LAKE_HIDE, 72 * 60 * 60 * 1000},
 };
+
+static constexpr int32_t UUID_STR_LEN = 37;
+
+TaskId GenerateTaskId()
+{
+    uuid_t uuid;
+    uuid_generate(uuid);
+    char str[UUID_STR_LEN] = {0};
+    uuid_unparse(uuid, str);
+    return std::string(str);
 }
+} // namespace
 
 TaskCoordinator& TaskCoordinator::GetInstance()
 {
@@ -48,20 +61,20 @@ TaskId TaskCoordinator::StartTask(TaskType type)
 
 TaskId TaskCoordinator::StartTaskLocked(TaskType type)
 {
-    TaskId taskId = ++nextTaskId_;
+    TaskId taskId = GenerateTaskId();
     tasks_.emplace(taskId, TaskInfo {type, MediaTimeUtils::UTCTimeMilliSeconds()});
-    MEDIA_INFO_LOG("StartTask type: %{public}d, taskId: %{public}" PRIu64, static_cast<int32_t>(type), taskId);
+    MEDIA_INFO_LOG("StartTask type: %{public}d, taskId: %{public}s", static_cast<int32_t>(type), taskId.c_str());
     return taskId;
 }
 
 void TaskCoordinator::FinishTask(TaskId taskId)
 {
-    if (taskId == 0) {
+    if (taskId.empty()) {
         return;
     }
     std::lock_guard<std::mutex> lock(mutex_);
     tasks_.erase(taskId);
-    MEDIA_INFO_LOG("FinishTask taskId: %{public}" PRIu64, taskId);
+    MEDIA_INFO_LOG("FinishTask taskId: %{public}s", taskId.c_str());
 }
 
 bool TaskCoordinator::CanStartTask(TaskType type)
@@ -80,7 +93,7 @@ bool TaskCoordinator::CanStartTaskLocked(TaskType type)
     for (const auto& [taskId, info] : tasks_) {
         if (it->second.count(info.type) > 0) {
             MEDIA_DEBUG_LOG("CanStartTask blocked, type: %{public}d, blocking type: %{public}d, taskId: "
-                "%{public}" PRIu64, static_cast<int32_t>(type), static_cast<int32_t>(info.type), taskId);
+                "%{public}s", static_cast<int32_t>(type), static_cast<int32_t>(info.type), taskId.c_str());
             return false;
         }
     }
@@ -92,11 +105,23 @@ bool TaskCoordinator::TryStartTask(TaskType type, TaskId& taskId)
     std::lock_guard<std::mutex> lock(mutex_);
     ClearExpiredTasksLocked();
     if (!CanStartTaskLocked(type)) {
-        taskId = 0;
+        taskId.clear();
         return false;
     }
     taskId = StartTaskLocked(type);
     return true;
+}
+
+std::vector<TaskId> TaskCoordinator::GetActiveTaskIds(TaskType type)
+{
+    std::vector<TaskId> result;
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& [taskId, info] : tasks_) {
+        if (info.type == type) {
+            result.push_back(taskId);
+        }
+    }
+    return result;
 }
 
 void TaskCoordinator::ClearExpiredTasksLocked()
@@ -106,9 +131,9 @@ void TaskCoordinator::ClearExpiredTasksLocked()
         const auto& info = it->second;
         auto config = TASK_TIMEOUTS.find(info.type);
         if (config != TASK_TIMEOUTS.end() && now - info.startTime >= config->second) {
-            MEDIA_WARN_LOG("ClearExpiredTasks taskId: %{public}" PRIu64 ", type: %{public}d, duration: "
+            MEDIA_WARN_LOG("ClearExpiredTasks taskId: %{public}s, type: %{public}d, duration: "
                 "%{public}" PRId64 ", threshold: %{public}" PRId64,
-                it->first, static_cast<int32_t>(info.type), now - info.startTime, config->second);
+                it->first.c_str(), static_cast<int32_t>(info.type), now - info.startTime, config->second);
             it = tasks_.erase(it);
         } else {
             ++it;
@@ -124,5 +149,10 @@ TaskGuard::TaskGuard(TaskType type)
 TaskGuard::~TaskGuard()
 {
     TaskCoordinator::GetInstance().FinishTask(taskId_);
+}
+
+TaskId TaskGuard::GetTaskId() const
+{
+    return taskId_;
 }
 } // namespace OHOS::Media::Task

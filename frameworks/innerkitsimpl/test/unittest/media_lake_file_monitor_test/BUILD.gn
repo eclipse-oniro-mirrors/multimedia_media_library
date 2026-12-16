@@ -32,6 +32,8 @@ ohos_unittest("media_lake_file_monitor_test") {
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/include",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/file_manager/include",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/include",
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/include/rdbstore",
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/include/utils",
   ]
 
   cflags = [ "-fno-access-control" ]
@@ -74,6 +76,7 @@ ohos_unittest("media_lake_file_monitor_test") {
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/lake_scan_rule_config.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/dir_scan_anomaly_helper.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/operation_persistence.cpp",
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/src/recovery_scope.cpp",
   ]
   media_file_monitor_source = [
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_monitor/common/src/file_monitor_wrapper.cpp",
