@@ -1080,6 +1080,20 @@ static void HandleDateAdded(const int64_t dateAdded, const MediaType type, Value
     outValues.PutLong(MediaColumn::MEDIA_DATE_TAKEN, dateAdded);
 }
 
+void MediaLibraryAssetOperations::SanitizeOwnerColumnsForNonTrustedCmd(MediaLibraryCommand &cmd)
+{
+    if (PermissionUtils::IsNativeSAApp() || PermissionUtils::IsSystemApp()) {
+        return;
+    }
+    ValuesBucket &bucket = cmd.GetValueBucket();
+    bucket.Delete(CONST_MEDIA_DATA_DB_OWNER_PACKAGE);
+    bucket.Delete(CONST_MEDIA_DATA_DB_OWNER_APPID);
+    bucket.Delete(CONST_MEDIA_DATA_DB_PACKAGE_NAME);
+    cmd.SetApiParam("tokenId", "");
+    MEDIA_INFO_LOG("SanitizeOwnerColumnsForNonTrustedCmd: drop client owner columns and tokenId, boundle:%{public}s",
+        cmd.GetBundleName().c_str());
+}
+
 static void HandleOwnerAlbumId(MediaLibraryCommand &cmd, ValuesBucket &outValues)
 {
     string ownerAlbumId;
@@ -3948,6 +3962,7 @@ static void GetFileAssetsForPermanentDeletion(AbsRdbPredicates &predicates,
         PhotoColumn::PHOTO_EDIT_TIME, PhotoColumn::PHOTO_OWNER_ALBUM_ID, PhotoColumn::PHOTO_EXIST_COMPATIBLE_DUPLICATE,
         PhotoColumn::PHOTO_FILE_SOURCE_TYPE, PhotoColumn::PHOTO_STORAGE_PATH,
         PhotoColumn::PHOTO_ID, PhotoColumn::PHOTO_QUALITY, PhotoColumn::STAGE_VIDEO_TASK_STATUS,
+        PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE,
     };
     auto resultSet = MediaLibraryRdbStore::QueryWithFilter(predicates, columns);
     CHECK_AND_RETURN_LOG(resultSet != nullptr, "resultSet is nullptr");

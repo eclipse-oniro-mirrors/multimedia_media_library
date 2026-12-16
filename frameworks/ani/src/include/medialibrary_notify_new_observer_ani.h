@@ -47,6 +47,7 @@ public:
     ~MediaOnNotifyNewObserverAni() = default;
 
     void OnChange(const ChangeInfo &changeInfo) override;
+    void QueueRebuildProgress(Parcel &parcel);
     bool BuildCallbackWrapper(NewJsOnChangeCallbackWrapperAni &callbackWrapper,
         std::shared_ptr<MessageParcel> parcel);
     void static ReadyForCallbackEvent(const NewJsOnChangeCallbackWrapperAni &callbackWrapper);
@@ -80,7 +81,6 @@ private:
     void HandleNotifyTask();
     void HandleTimeoutNotifyTask();
     void WaitForTask();
-    bool IsTaskInfosEmpty();
     void GetTaskInfos();
 
 private:

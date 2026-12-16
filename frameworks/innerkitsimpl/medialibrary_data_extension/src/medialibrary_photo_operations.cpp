@@ -3776,6 +3776,7 @@ const static vector<string> EDITED_COLUMN_VECTOR = {
     PhotoColumn::PHOTO_STORAGE_PATH,
     PhotoColumn::LOCAL_ENHANCEMENT_ABILITY,
     PhotoColumn::LOCAL_ENHANCEMENT_STATUS,
+    PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE,
 };
 
 static int32_t CheckFileAssetStatus(const shared_ptr<FileAsset>& fileAsset, bool checkMovingPhoto = false)

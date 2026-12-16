@@ -16,6 +16,7 @@
 import { AsyncCallback, Callback, BusinessError } from '@ohos.base';
 import image from '@ohos.multimedia.image';
 import dataSharePredicates from '@ohos.data.dataSharePredicates';
+import relationalStore from '@ohos.data.relationalStore';
 import AppContext from '@ohos.app.ability.application';
 import Context from 'application.Context';
 import { CustomColors } from '@ohos.arkui.theme';
@@ -77,6 +78,30 @@ function businessError<T = void>(c: int, d?: string): BusinessError<T> {
   err.code = c;
   err.message = d ? d : "";
   return err;
+}
+
+const REBUILD_OPERATION_FAILED: int = 23800310;
+const QUERY_OPERATION_FAILED: int = 23800301;
+
+function runDatabaseOperation<T>(operation: () => T, errorCode: int): Promise<T> {
+  return new Promise<T>((resolve: (value: T) => void, reject: (error: BusinessError<T>) => void): void => {
+    const work = (): T | MediaLibraryAniError => {
+      try {
+        return operation();
+      } catch (e) {
+        return e as MediaLibraryAniError;
+      }
+    };
+    taskpool.execute(work).then((result: Any): void => {
+      if (result instanceof MediaLibraryAniError) {
+        reject(businessError<T>(result.code as int, result.message));
+      } else {
+        resolve(result as T);
+      }
+    }, (error: Error): void => {
+      reject(businessError<T>(errorCode, error.message));
+    });
+  });
 }
 
 function isNullish(d: Any): boolean {
@@ -143,11 +168,66 @@ export namespace photoAccessHelper {
   native function getPhotoAccessHelperWithUserIdInner(context: Context, userId: int): PhotoAccessHelper | null;
 
   export function getPhotoAccessHelper(context: Context): PhotoAccessHelper | null {
+    g_PickerContext = context;
     return getPhotoAccessHelperInner(context);
   }
 
   export function getPhotoAccessHelper(context: Context, userId: int): PhotoAccessHelper | null {
+    g_PickerContext = context;
     return getPhotoAccessHelperWithUserIdInner(context, userId);
+  }
+
+  export enum RebuildState {
+    IDLE = 0,
+    REBUILDING = 1,
+    CHECKING = 2,
+    IMPORTING = 3,
+    COMPLETED = 4,
+    FAILED = 5
+  }
+
+  export interface RebuildOptions {}
+
+  export interface RebuildInfo {
+    metaSkippedCount: int;
+    recoveredFromScanCount: int;
+    fieldMismatchCount: int;
+    consistentCount: int;
+  }
+
+  export interface RebuildProgressInfo {
+    state: RebuildState;
+    processedCount: int;
+    errorCode: int;
+    rebuildInfo?: RebuildInfo;
+  }
+
+  class RebuildInfoHandle implements RebuildInfo {
+    metaSkippedCount: int;
+    recoveredFromScanCount: int;
+    fieldMismatchCount: int;
+    consistentCount: int;
+
+    constructor(metaSkipped: int, recovered: int, mismatch: int, consistent: int) {
+      this.metaSkippedCount = metaSkipped;
+      this.recoveredFromScanCount = recovered;
+      this.fieldMismatchCount = mismatch;
+      this.consistentCount = consistent;
+    }
+  }
+
+  class RebuildProgressInfoHandle implements RebuildProgressInfo {
+    state: RebuildState;
+    processedCount: int;
+    errorCode: int;
+    rebuildInfo?: RebuildInfo;
+
+    constructor(state: RebuildState, processedCount: int, errorCode: int, rebuildInfo: RebuildInfo | undefined) {
+      this.state = state;
+      this.processedCount = processedCount;
+      this.errorCode = errorCode;
+      this.rebuildInfo = rebuildInfo;
+    }
   }
 
   export enum PhotoType {
@@ -3003,6 +3083,12 @@ export class ContextRecoveryInfo {
     removeGalleryFormInfo(info: GalleryFormInfo): Promise<void>;
     getSupportedPhotoFormats(photoType: PhotoType): Promise<Array<string>>;
     startAssetAnalysis(type: AnalysisType, assetUris?: Array<string>): Promise<int>;
+    rebuild(options?: RebuildOptions): Promise<void>;
+    getRebuildInfo(): Promise<RebuildProgressInfo>;
+    clearRebuildInfo(): Promise<void>;
+    onRebuildProgress(callback: Callback<RebuildProgressInfo>): void;
+    offRebuildProgress(callback?: Callback<RebuildProgressInfo>): void;
+    queryExt(sql: string): Promise<relationalStore.ResultSet>;
     invokeAnalysisTool(config: ToolInvokeConfig, callback: Callback<AnalysisToolResult>): Promise<string>;
     cancelAnalysisTool(config: ToolCancelConfig): Promise<void>;
     createAssetsForAppWithAlbum(source: PhotoCreationSource, albumUri: string, isAuthorized: boolean,
@@ -3044,6 +3130,7 @@ export class ContextRecoveryInfo {
     getLivePhoto4dCapability(bundleName: string): Promise<LivePhoto4dCapability>;
     createAssetWithShortTermPermission(phCreationConfig: PhotoCreationConfig): Promise<string>;
     createAssetWithShortTermPermissionEx(creationSetting: CreationSetting): Promise<string>;
+    getPhotoPickerComponentDefaultAlbumName(): Promise<string>;
     showAssetsCreationDialog(srcFileUris: Array<string>,
       photoCreationConfigs: Array<PhotoCreationConfig>): Promise<Array<string>>;
     showAssetsCreationDialogEx(srcFileUris: Array<string>,
@@ -3092,6 +3179,173 @@ export class ContextRecoveryInfo {
   interface GrantPhotoUrisPermissionParam {
     tokenId: long;
     uriList: Array<string>;
+  }
+
+  class QueryExtResultSetHandle implements relationalStore.ResultSet {
+    private static registry: FinalizationRegistry<long> = new FinalizationRegistry<long>(
+      (handle: long): void => QueryExtResultSetHandle.release(handle)
+    );
+    private readonly nativeHandle: long;
+
+    constructor(handle: long) {
+      this.nativeHandle = handle;
+      QueryExtResultSetHandle.registry.register(this, handle);
+    }
+
+    static create(handle: long): QueryExtResultSetHandle {
+      try {
+        return new QueryExtResultSetHandle(handle);
+      } catch (e) {
+        QueryExtResultSetHandle.release(handle);
+        throw e;
+      }
+    }
+
+    get columnCount(): int { return this.readColumnCount(); }
+    set columnCount(_value: int) { this.rejectPropertyWrite(); }
+    get rowCount(): int { return this.readRowCount(); }
+    set rowCount(_value: int) { this.rejectPropertyWrite(); }
+    get rowIndex(): int { return this.readRowIndex(); }
+    set rowIndex(_value: int) { this.rejectPropertyWrite(); }
+    get isAtFirstRow(): boolean { return this.atFirstRow(); }
+    set isAtFirstRow(_value: boolean) { this.rejectPropertyWrite(); }
+    get isAtLastRow(): boolean { return this.atLastRow(); }
+    set isAtLastRow(_value: boolean) { this.rejectPropertyWrite(); }
+    get isEnded(): boolean { return this.ended(); }
+    set isEnded(_value: boolean) { this.rejectPropertyWrite(); }
+    get isStarted(): boolean { return this.started(); }
+    set isStarted(_value: boolean) { this.rejectPropertyWrite(); }
+    get isClosed(): boolean { return this.closed(); }
+    set isClosed(_value: boolean) { this.rejectPropertyWrite(); }
+    get columnNames(): Array<string> { return this.getColumnNames(); }
+    set columnNames(_value: Array<string>) { this.rejectPropertyWrite(); }
+
+    private rejectPropertyWrite(): void {
+      throw businessError(401, "Result set properties are read-only");
+    }
+
+    native getProxy(): long;
+    native getColumnNames(): Array<string>;
+    native getColumnIndex(columnName: string): int;
+    native getColumnName(columnIndex: int): string;
+
+    getColumnTypeSync(column: int | string): relationalStore.ColumnType {
+      if (typeof column === 'string') {
+        if ((column as string).length === 0) { throw businessError(401, "Column name must not be empty"); }
+        return this.readColumnType(this.getColumnIndex(column as string));
+      }
+      return this.readColumnType(column as int);
+    }
+
+    async getColumnType(column: int | string): Promise<relationalStore.ColumnType> {
+      return this.getColumnTypeSync(column);
+    }
+
+    native goTo(offset: int): boolean;
+    native goToRow(position: int): boolean;
+    native goToFirstRow(): boolean;
+    native goToLastRow(): boolean;
+    native goToNextRow(): boolean;
+    native goToPreviousRow(): boolean;
+    native getBlob(columnIndex: int): Uint8Array;
+    native getString(columnIndex: int): string;
+    native getLong(columnIndex: int): long;
+    native getDouble(columnIndex: int): double;
+    native getAsset(columnIndex: int): relationalStore.Asset;
+    native getAssets(columnIndex: int): relationalStore.Assets;
+    native getValue(columnIndex: int): relationalStore.ValueType;
+    native getFloat32Array(columnIndex: int): Float32Array;
+    native getCurrentRowData(): Array<relationalStore.ValueType>;
+    native isColumnNull(columnIndex: int): boolean;
+    native close(): void;
+
+    private rowFromValues(columns: Array<string>, values: Array<relationalStore.ValueType>):
+      relationalStore.ValuesBucket {
+      const row = new Record<string, relationalStore.ValueType>();
+      for (let index: int = 0; index < columns.length; index++) {
+        row[columns[index]] = values[index];
+      }
+      return row;
+    }
+
+    getRow(): relationalStore.ValuesBucket {
+      return this.rowFromValues(this.columnNames, this.getCurrentRowData());
+    }
+
+    getRowsSync(maxCount: int, position?: int): Array<relationalStore.ValuesBucket> {
+      const rowPosition: int = position === undefined ? -1 : position as int;
+      if (maxCount < 0 || (position !== undefined && rowPosition < 0)) {
+        throw businessError(401, "Invalid row count or position");
+      }
+      const columns = this.columnNames;
+      const rows = this.readRows(maxCount, rowPosition);
+      return rows.map((values: Array<relationalStore.ValueType>): relationalStore.ValuesBucket =>
+        this.rowFromValues(columns, values)
+      );
+    }
+
+    async getRows(maxCount: int, position?: int): Promise<Array<relationalStore.ValuesBucket>> {
+      return this.getRowsSync(maxCount, position);
+    }
+
+    getRowsDataSync(maxCount: int, position?: int): Array<Array<relationalStore.ValueType>> {
+      const rowPosition: int = position === undefined ? -1 : position as int;
+      if (maxCount <= 0 || (position !== undefined && rowPosition < 0)) {
+        throw businessError(401, "Invalid row count or position");
+      }
+      return this.readRows(maxCount, rowPosition);
+    }
+
+    async getRowsData(maxCount: int, position?: int): Promise<Array<Array<relationalStore.ValueType>>> {
+      return this.getRowsDataSync(maxCount, position);
+    }
+
+    private static native release(handle: long): void;
+    private native readColumnCount(): int;
+    private native readRowCount(): int;
+    private native readRowIndex(): int;
+    private native atFirstRow(): boolean;
+    private native atLastRow(): boolean;
+    private native ended(): boolean;
+    private native started(): boolean;
+    private native closed(): boolean;
+    private native readColumnType(column: int): relationalStore.ColumnType;
+    private native readRows(maxCount: int, position: int): Array<Array<relationalStore.ValueType>>;
+
+    private static blobFromBuffer(data: ArrayBuffer): Uint8Array { return new Uint8Array(data); }
+    private static vectorFromBuffer(data: ArrayBuffer): Float32Array { return new Float32Array(data); }
+
+    private static bigIntFromBuffer(data: ArrayBuffer, negative: boolean): BigInt {
+      const bytes = new Uint8Array(data);
+      let value: BigInt = 0n;
+      for (let index: int = bytes.length - 1; index >= 0; index--) {
+        value = (value << 8n) | BigInt(bytes[index].toLong());
+      }
+      return negative ? -value : value;
+    }
+  }
+
+  class QueryExtAsset implements relationalStore.Asset {
+    name: string;
+    uri: string;
+    path: string;
+    createTime: string;
+    modifyTime: string;
+    size: string;
+    status: relationalStore.AssetStatus | undefined;
+    extension: string | undefined;
+
+    constructor(name: string, uri: string, path: string, createTime: string, modifyTime: string, size: string,
+      status: relationalStore.AssetStatus | undefined, extension: string) {
+      this.name = name;
+      this.uri = uri;
+      this.path = path;
+      this.createTime = createTime;
+      this.modifyTime = modifyTime;
+      this.size = size;
+      this.status = status;
+      this.extension = extension;
+    }
   }
 
   class PhotoAccessHelperHandle implements PhotoAccessHelper {
@@ -4210,6 +4464,32 @@ export class ContextRecoveryInfo {
       });
     }
 
+    rebuild(options?: RebuildOptions): Promise<void> {
+      return runDatabaseOperation<void>(() => { this.rebuildInner(); }, REBUILD_OPERATION_FAILED);
+    }
+
+    getRebuildInfo(): Promise<RebuildProgressInfo> {
+      return runDatabaseOperation<RebuildProgressInfo>(() => this.getRebuildInfoInner(), REBUILD_OPERATION_FAILED);
+    }
+
+    clearRebuildInfo(): Promise<void> {
+      return runDatabaseOperation<void>(() => { this.clearRebuildInfoInner(); }, REBUILD_OPERATION_FAILED);
+    }
+
+    queryExt(sql: string): Promise<relationalStore.ResultSet> {
+      return runDatabaseOperation<long>(() => this.queryExtInner(sql), QUERY_OPERATION_FAILED)
+        .then((handle: long): relationalStore.ResultSet => {
+          if (handle === 0) {
+            throw businessError(QUERY_OPERATION_FAILED, "Create query result failed");
+          }
+          try {
+            return QueryExtResultSetHandle.create(handle);
+          } catch (e) {
+            throw businessError(QUERY_OPERATION_FAILED, "Create query result failed");
+          }
+        });
+    }
+
     invokeAnalysisTool(config: ToolInvokeConfig, callback: Callback<AnalysisToolResult>): Promise<string> {
       return new Promise<string>((resolve: (v: string) => void, reject: RejectString) => {
         let cb = (): string | MediaLibraryAniError => {
@@ -4302,10 +4582,36 @@ export class ContextRecoveryInfo {
 
     async getPickerAppInfo(): Promise<AppInfo | null> {
       let bundleInfo: bundleManager.BundleInfo | undefined = getBundleInfo();
-      if ((bundleInfo === undefined) || (bundleInfo === null) ||
-          (g_PickerContext === undefined) || (g_PickerContext === null) ||
-          (bundleInfo.appInfo === undefined) || (bundleInfo.hapModulesInfo === null) ||
-          (bundleInfo.hapModulesInfo === undefined) || (bundleInfo.hapModulesInfo === undefined)) {
+       if (bundleInfo === undefined) {
+        console.error('photoAccessHelper getPickerAppInfo guard: bundleInfo undefined.');
+        return null;
+      }
+      if (bundleInfo === null) {
+        console.error('photoAccessHelper getPickerAppInfo guard: bundleInfo null.');
+        return null;
+      }
+      if (g_PickerContext === undefined) {
+        console.error('photoAccessHelper getPickerAppInfo guard: g_PickerContext undefined.');
+        return null;
+      }
+      if (g_PickerContext === null) {
+        console.error('photoAccessHelper getPickerAppInfo guard: g_PickerContext null.');
+        return null;
+      }
+      if (bundleInfo.appInfo === undefined) {
+        console.error('photoAccessHelper getPickerAppInfo guard: bundleInfo.appInfo undefined.');
+        return null;
+      }
+      if (bundleInfo.appInfo === null) {
+        console.error('photoAccessHelper getPickerAppInfo guard: bundleInfo.appInfo null.');
+        return null;
+      }
+      if (bundleInfo.hapModulesInfo === undefined) {
+        console.error('photoAccessHelper getPickerAppInfo guard: bundleInfo.hapModulesInfo undefined.');
+        return null;
+      }
+      if (bundleInfo.hapModulesInfo === null) {
+        console.error('photoAccessHelper getPickerAppInfo guard: bundleInfo.hapModulesInfo null.');
         return null;
       }
       let bundleName = bundleInfo!.name;
@@ -4346,6 +4652,14 @@ export class ContextRecoveryInfo {
     }
 
     showAssetsCreationDialogResult(result: string, reject: RejectString, resolve: (v: string) => void): void {
+      const errSentinelPrefix: string = '__MEDIA_LIBRARY_ERROR__:';
+      if (result !== undefined && typeof result === 'string' && result.startsWith(errSentinelPrefix)) {
+        let codeStr: string = result.substring(errSentinelPrefix.length);
+        let errCode: int = Int.parseInt(codeStr, 10);
+        console.error('photoAccessHelper createAssetWithShortTermPermission failed, errCode: ' + codeStr + '.');
+        reject(businessError<string>(errCode, "medialibrary inner fail"));
+        return;
+      }
       if (result === undefined) {
         result = "";
       }
@@ -4354,6 +4668,15 @@ export class ContextRecoveryInfo {
 
     showAssetsCreationDialogArrayResult(result: Array<string>, reject: RejectString,
       resolve: (v: Array<string>) => void): void {
+      const errSentinelPrefix: string = '__MEDIA_LIBRARY_ERROR__:';
+      if (result !== undefined && result.length > 0 &&
+        typeof result[0] === 'string' && result[0].startsWith(errSentinelPrefix)) {
+        let codeStr: string = result[0].substring(errSentinelPrefix.length);
+        let errCode: int = Int.parseInt(codeStr, 10);
+        console.error('photoAccessHelper showAssetsCreationDialog failed, errCode: ' + codeStr + '.');
+        reject(businessError<string>(errCode, "medialibrary inner fail"));
+        return;
+      }
       if (result === undefined) {
         result = [];
       }
@@ -4400,7 +4723,13 @@ export class ContextRecoveryInfo {
     }
     return this.createAssetWithShortTermPermissionExecute(phCreationConfig);
   }
-
+  getPhotoPickerComponentDefaultAlbumName(): Promise<string> {
+    return new Promise<string>((resolve: (v: string) => void, reject: RejectString) => {
+      this.getPhotoPickerComponentDefaultAlbumNameInner(g_PickerContext!, (retVal: string) => {
+        this.showAssetsCreationDialogResult(retVal, reject, resolve);
+      });
+    });
+  }
   // Mirrors dynamic: createAssetWithShortTermPermissionEx is an alias of createAssetWithShortTermPermission.
   createAssetWithShortTermPermissionEx(creationSetting: CreationSetting): Promise<string> {
     let config: PhotoCreationConfig = {
@@ -5356,6 +5685,12 @@ export class ContextRecoveryInfo {
     native updateGalleryFormInfoInner(info: GalleryFormInfo): void;
     native getSupportedPhotoFormatsInner(photoType: PhotoType): Array<string>;
     native startAssetAnalysisInner(type: AnalysisType, assetUris?: Array<string>): int;
+    native rebuildInner(): void;
+    native getRebuildInfoInner(): RebuildProgressInfo;
+    native clearRebuildInfoInner(): void;
+    native onRebuildProgress(callback: Callback<RebuildProgressInfo>): void;
+    native offRebuildProgress(callback?: Callback<RebuildProgressInfo>): void;
+    native queryExtInner(sql: string): long;
     native invokeAnalysisToolInner(config: ToolInvokeConfig, callback: Callback<AnalysisToolResult>): string;
     native cancelAnalysisToolInner(config: ToolCancelConfig): void;
     native acquireDebugDatabaseInner(betaIssueId: string, betaScenario: string): Map<string, string>;
@@ -5397,6 +5732,8 @@ export class ContextRecoveryInfo {
     native createAssetsHasPermissionInner(): Array<string>;
     native createAssetWithShortTermPermissionInner(context: Context, phCreationConfig: PhotoCreationConfig,
       appInfo: AppInfo, result: (retVal: string) => void): string;
+    native getPhotoPickerComponentDefaultAlbumNameInner(context: Context,
+      result: (retVal: string) => void): string;
     native showAssetsCreationDialogInner(context: Context, srcFileUris: Array<string>,
       photoCreationConfigs: Array<PhotoCreationConfig>, appInfo: AppInfo, isImageFullyDisplayed: boolean,
       result: (retVal: Array<string>) => void): Array<string>;
@@ -5521,7 +5858,6 @@ export class ContextRecoveryInfo {
     SELECT_MODE = 1,
     BROWSER_AND_SELECT_MODE = 2
   }
-
   export enum PickerColorMode {
     AUTO = 0,
     LIGHT = 1,
@@ -7498,7 +7834,7 @@ export class ContextRecoveryInfo {
     private native cancelDownloadCloudMediaInner(): void;
     private native retainCloudMediaAssetInner(retainType: CloudMediaRetainType): void;
     private native getCloudMediaAssetStatusInner(): CloudMediaAssetStatus;
-  }
+}
 
   export enum RankingMethod {
     RANDOM_VOTE

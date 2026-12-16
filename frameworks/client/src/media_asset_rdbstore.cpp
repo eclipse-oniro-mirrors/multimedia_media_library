@@ -14,7 +14,7 @@
  */
 
 #include "media_asset_rdbstore.h"
-#include <cerrno>
+#include "media_visitor_rebuild_client.h"
 
 #include "iservice_registry.h"
 #include <fstream>
@@ -32,10 +32,16 @@
 #include "media_string_utils.h"
 #include "medialibrary_errno.h"
 #include "media_column.h"
+#include "media_library_error_code.h"
+#include "medialibrary_client_errno.h"
 #include "ipc_skeleton.h"
 #include "permission_utils.h"
 
 #include <cerrno>
+#include <chrono>
+#include <ctime>
+#include <optional>
+#include <utility>
 #include <sys/stat.h>
 
 using namespace std;
@@ -48,6 +54,12 @@ namespace OHOS {
 namespace Media {
 
 const std::string MEDIA_LIBRARY_STARTUP_PARAM_PREFIX = "multimedia.medialibrary.startup.";
+constexpr int32_t MEDIA_LIBRARY_DATABASE_CORRUPTED_ERROR = 23800303;
+constexpr int32_t MEDIA_LIBRARY_DATABASE_BUSY_ERROR = 23800304;
+constexpr std::chrono::seconds REBUILD_MARKER_CHECK_INTERVAL {1};
+constexpr std::chrono::hours REBUILD_MARKER_TTL {48};
+constexpr char REBUILD_STATUS_FILE_NAME[] = "media_rebuild_status.json";
+constexpr char RDB_RESTORING_MARKER_NAME[] = "media_library.db-restoring";
 constexpr uint32_t BASE_USER_RANGE = 200000;
 const int32_t ARG_COUNT = 2;
 const int32_t MAP_CODE_PARAM = 3;
@@ -59,11 +71,6 @@ static const std::string CONST_MEDIA_SECURE_ALBUM = "const.media.secure_album";
 // Inline implementations to avoid dependency on media_library_helper symbols
 static const std::string KVSTORE_FILE_ID_TEMPLATE = "0000000000";
 static const std::string KVSTORE_DATE_KEY_TEMPLATE = "0000000000000";
-
-#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
-const std::string FOREGROUND_ACCOUNT_ID_XML = std::string(CONST_MEDIA_DB_DIR) +
-    "/rdb/medialibrary_foreground_account_id.xml";
-#endif
 
 static int32_t UriValidCheck(Uri &uri)
 {
@@ -192,6 +199,25 @@ bool GetReverseRestoreMarkerTime(int64_t &recordTimeMilliseconds)
     CHECK_AND_RETURN_RET_LOG(recordTimeMilliseconds > 0, false,
         "reverse clone marker time invalid, timeMs=%{public}lld", static_cast<long long>(recordTimeMilliseconds));
     return true;
+}
+
+static bool GetRebuildMarkerTime(const std::string &dbPath, int64_t &recordTimeMilliseconds)
+{
+    const auto separator = dbPath.find_last_of('/');
+    CHECK_AND_RETURN_RET(separator != std::string::npos, false);
+    const std::string path = dbPath.substr(0, separator + 1) + "media_library_rebuild_marker.xml";
+    struct stat markerInfo {};
+    if (stat(path.c_str(), &markerInfo) != 0) {
+        if (errno == ENOENT) {
+            recordTimeMilliseconds = 0;
+            return true;
+        }
+        MEDIA_WARN_LOG("stat rebuild marker failed, errno=%{public}d", errno);
+        return false;
+    }
+    recordTimeMilliseconds = static_cast<int64_t>(markerInfo.st_mtim.tv_sec) * MARKER_MILLISECONDS_PER_SECOND +
+        static_cast<int64_t>(markerInfo.st_mtim.tv_nsec) / MARKER_NANOSECONDS_PER_MILLISECOND;
+    return recordTimeMilliseconds > 0;
 }
 
 std::string GetTableNameFromOprnObject(const OperationObject& object)
@@ -344,6 +370,124 @@ int32_t MediaAssetRdbStore::TryGetRdbStore(bool isIgnoreSELinux)
     return OpenRdbStore(isIgnoreSELinux);
 }
 
+namespace {
+// QueryByStep keeps its public signature. Only the immediately delegated call consumes this request.
+struct VisitorQueryScope;
+thread_local VisitorQueryScope *g_visitorQuery = nullptr;
+
+struct VisitorQueryScope {
+    explicit VisitorQueryScope(int32_t &error) : errCode(error), previous(std::exchange(g_visitorQuery, this)) {}
+    ~VisitorQueryScope()
+    {
+        g_visitorQuery = previous;
+    }
+    VisitorQueryScope(const VisitorQueryScope &) = delete;
+    VisitorQueryScope &operator=(const VisitorQueryScope &) = delete;
+
+    int32_t &errCode;
+    VisitorQueryScope *previous;
+    bool pending = true;
+};
+
+// The singleton serializes opening and probing with MediaAssetRdbStore::mutex_.
+struct VisitorSnapshot {
+    int32_t OpenStore(NativeRdb::RdbStoreConfig &config, std::shared_ptr<NativeRdb::RdbStore> &store,
+        int64_t &openedMarkerTimeMs);
+    bool HasDatabaseChanged(const std::string &dbPath, std::chrono::milliseconds now);
+
+    int64_t markerTimeMs {0};
+    std::chrono::milliseconds nextCheck {};
+    std::chrono::milliseconds lastProbe {};
+    std::optional<std::pair<dev_t, ino_t>> databaseId;
+};
+static VisitorSnapshot g_visitorSnapshot;
+
+static std::chrono::milliseconds GetRebuildProbeTime()
+{
+    // BOOTTIME includes suspend, so the first query after waking can detect an expired marker.
+    struct timespec now {};
+    if (clock_gettime(CLOCK_BOOTTIME, &now) != 0) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch());
+    }
+    return std::chrono::seconds(now.tv_sec) +
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::nanoseconds(now.tv_nsec));
+}
+
+static std::optional<std::pair<dev_t, ino_t>> ReadVisitorDatabaseId(const std::string &dbPath)
+{
+    struct stat info {};
+    CHECK_AND_RETURN_RET(stat(dbPath.c_str(), &info) == 0, std::nullopt);
+    return std::make_pair(info.st_dev, info.st_ino);
+}
+
+int32_t VisitorSnapshot::OpenStore(NativeRdb::RdbStoreConfig &config,
+    std::shared_ptr<NativeRdb::RdbStore> &store, int64_t &openedMarkerTimeMs)
+{
+    const auto &dbPath = config.GetVisitorDir();
+    // Sample before opening so a concurrent replacement stays visible to the next probe.
+    int64_t markerTime = 0;
+    const bool hasMarker = GetReverseRestoreMarkerTime(markerTime);
+    const auto probeTime = GetRebuildProbeTime();
+    int64_t initialRebuildMarkerTimeMs = 0;
+    GetRebuildMarkerTime(dbPath, initialRebuildMarkerTimeMs);
+    const auto openedId = ReadVisitorDatabaseId(dbPath);
+    int32_t errCode = 0;
+    MediaLibraryAssetCallBack rdbDataCallBack;
+    store = RdbHelper::GetRdbStore(config, MEDIA_RDB_VERSION, rdbDataCallBack, errCode);
+    if (store == nullptr || errCode != NativeRdb::E_OK) {
+        MEDIA_WARN_LOG("Failed to get visitor RdbStore, errCode: %{public}d", errCode);
+        store = nullptr;
+        return errCode == NativeRdb::E_OK ? NativeRdb::E_ERROR : errCode;
+    }
+    openedMarkerTimeMs = hasMarker ? markerTime : 0;
+    databaseId = openedId;
+    markerTimeMs = initialRebuildMarkerTimeMs;
+    lastProbe = probeTime;
+    nextCheck = probeTime + REBUILD_MARKER_CHECK_INTERVAL;
+    MEDIA_INFO_LOG("visitor rdb opened, openedMarkerTimeMs=%{public}lld",
+        static_cast<long long>(openedMarkerTimeMs));
+    return NativeRdb::E_OK;
+}
+
+static bool ResolveVisitorRdbDir(std::string &directory, int32_t &accountId)
+{
+    accountId = 0;
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    CHECK_AND_RETURN_RET(ReadKvAccountId(accountId), false);
+#endif
+    directory = CONST_MEDIA_DB_DIR;
+    if (accountId > 0) {
+        directory += "/" + std::to_string(accountId);
+    }
+    directory += "/rdb";
+    return true;
+}
+
+bool VisitorSnapshot::HasDatabaseChanged(const std::string &dbPath, std::chrono::milliseconds now)
+{
+    nextCheck = now + REBUILD_MARKER_CHECK_INTERVAL;
+    int64_t rebuildTime = 0;
+    const bool markerReadable = GetRebuildMarkerTime(dbPath, rebuildTime);
+    if (markerReadable && rebuildTime != markerTimeMs) {
+        MEDIA_INFO_LOG("visitor rebuild marker changed from %{public}lld to %{public}lld",
+            static_cast<long long>(markerTimeMs), static_cast<long long>(rebuildTime));
+        return true;
+    }
+    const auto currentId = ReadVisitorDatabaseId(dbPath);
+    // In-place imports can keep the same inode and the entire marker lifetime may have elapsed.
+    if ((currentId && currentId != databaseId) ||
+        now - lastProbe >= REBUILD_MARKER_TTL) {
+        return true;
+    }
+    if (markerReadable) {
+        lastProbe = now;
+    }
+    return false;
+}
+
+} // namespace
+
 int32_t MediaAssetRdbStore::OpenRdbStore(bool isIgnoreSELinux)
 {
     auto context = AbilityRuntime::Context::GetApplicationContext();
@@ -360,24 +504,18 @@ int32_t MediaAssetRdbStore::OpenRdbStore(bool isIgnoreSELinux)
         "media library db update not complete, key:%{public}s", key.c_str());
 
     string name = CONST_MEDIA_DATA_ABILITY_DB_NAME;
-    string databaseDir = string(CONST_MEDIA_DB_DIR) + "/rdb";
-
+    string databaseDir;
     int32_t currentAccountId = 0;
-#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
-    CHECK_AND_RETURN_RET_LOG(ReadKvAccountId(currentAccountId), NativeRdb::E_ERROR,
+    CHECK_AND_RETURN_RET_LOG(ResolveVisitorRdbDir(databaseDir, currentAccountId), NativeRdb::E_ERROR,
         "Cannot read published media account");
-    if (currentAccountId > 0) {
-        databaseDir = string(CONST_MEDIA_DB_DIR) + "/" + std::to_string(currentAccountId) + "/rdb";
-    }
-#endif
     MEDIA_INFO_LOG("no ipc databaseDir=%{private}s, accountId=%{public}d", databaseDir.c_str(), currentAccountId);
 
     if (access(databaseDir.c_str(), E_OK) != 0) {
+        const int error = errno;
         MEDIA_WARN_LOG("can not get rdb through sandbox");
-        return NativeRdb::E_ERROR;
+        return (error == EACCES || error == EPERM) ? E_PERMISSION_DENIED : NativeRdb::E_ERROR;
     }
     string dbPath = databaseDir.append("/").append(name);
-    int32_t errCode = 0;
     config_.SetName(name);
     config_.SetVisitorDir(dbPath);
     config_.SetBundleName(context->GetBundleName());
@@ -391,22 +529,11 @@ int32_t MediaAssetRdbStore::OpenRdbStore(bool isIgnoreSELinux)
     config_.SetScalarFunction("photo_map_code_func", MAP_CODE_PARAM, PhotoMapCodeFunc);
     config_.SetCollatorLocales("zh_CN");
 
-    // Snapshot the marker before opening to detect changes during the open.
-    int64_t markerTime = 0;
-    const bool hasMarker = GetReverseRestoreMarkerTime(markerTime);
-    MediaLibraryAssetCallBack rdbDataCallBack;
-    rdbStore_ = RdbHelper::GetRdbStore(config_, MEDIA_RDB_VERSION, rdbDataCallBack, errCode);
-    if (rdbStore_ == nullptr || errCode != NativeRdb::E_OK) {
-        MEDIA_WARN_LOG("Failed to get visitor RdbStore, errCode: %{public}d", errCode);
-        rdbStore_ = nullptr;
-        return errCode;
-    }
-    openedMarkerTimeMs_ = hasMarker ? markerTime : 0;
+    const int32_t rc = g_visitorSnapshot.OpenStore(config_, rdbStore_, openedMarkerTimeMs_);
+    CHECK_AND_RETURN_RET(rc == NativeRdb::E_OK, rc);
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
     openedAccountId_ = currentAccountId;
 #endif
-    MEDIA_INFO_LOG("visitor rdb opened, openedMarkerTimeMs=%{public}lld",
-        static_cast<long long>(openedMarkerTimeMs_));
     return NativeRdb::E_OK;
 }
 
@@ -430,7 +557,8 @@ static void CloseRdbStore(std::shared_ptr<NativeRdb::RdbStore> &store, const Nat
     NativeRdb::RdbHelper::ClearStoreCache(config);
 }
 
-std::shared_ptr<NativeRdb::RdbStore> MediaAssetRdbStore::GetRdbStoreForQuery(bool isIgnoreSELinux, int32_t *accountId)
+std::shared_ptr<NativeRdb::RdbStore> MediaAssetRdbStore::GetRdbStoreForQuery(
+    bool isIgnoreSELinux, int32_t *accountId)
 {
     std::unique_lock<std::mutex> lock(mutex_);
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
@@ -442,6 +570,11 @@ std::shared_ptr<NativeRdb::RdbStore> MediaAssetRdbStore::GetRdbStoreForQuery(boo
         NativeRdb::RdbHelper::ClearStoreCache(config_);
     }
 #endif
+    const auto now = GetRebuildProbeTime();
+    if (rdbStore_ != nullptr && now >= g_visitorSnapshot.nextCheck &&
+        g_visitorSnapshot.HasDatabaseChanged(config_.GetVisitorDir(), now)) {
+        CloseRdbStore(rdbStore_, config_, MILLIS_FIVE_SECONDS);
+    }
     int64_t markerTime = 0;
     if (rdbStore_ != nullptr && GetReverseRestoreMarkerTime(markerTime) &&
         markerTime != openedMarkerTimeMs_) {
@@ -450,7 +583,13 @@ std::shared_ptr<NativeRdb::RdbStore> MediaAssetRdbStore::GetRdbStoreForQuery(boo
         // 5s内链接未释放完毕，也要清理缓存
         CloseRdbStore(rdbStore_, config_, MILLIS_FIVE_SECONDS);
     }
-    CHECK_AND_RETURN_RET(rdbStore_ != nullptr || OpenRdbStore(isIgnoreSELinux) == NativeRdb::E_OK, nullptr);
+    if (rdbStore_ == nullptr) {
+        const int32_t rc = OpenRdbStore(isIgnoreSELinux);
+        if (rc != NativeRdb::E_OK && g_visitorQuery != nullptr) {
+            g_visitorQuery->errCode = rc;
+        }
+        CHECK_AND_RETURN_RET(rc == NativeRdb::E_OK, nullptr);
+    }
     if (accountId != nullptr) {
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
         *accountId = openedAccountId_;
@@ -672,11 +811,97 @@ std::shared_ptr<NativeRdb::ResultSet> MediaAssetRdbStore::QueryRdb(
     return resultSet;
 }
 
+bool IsVisitorRebuildOrRestoreInProgress()
+{
+    std::string directory;
+    int32_t accountId;
+    CHECK_AND_RETURN_RET(ResolveVisitorRdbDir(directory, accountId), false);
+    return access((directory + "/" + REBUILD_STATUS_FILE_NAME).c_str(), F_OK) == 0 ||
+        access((directory + "/" + RDB_RESTORING_MARKER_NAME).c_str(), F_OK) == 0;
+}
+
+static int32_t MapQueryByStepError(int32_t error)
+{
+    switch (error) {
+        case NativeRdb::E_DATABASE_BUSY:
+        case NativeRdb::E_SQLITE_BUSY:
+        case NativeRdb::E_SQLITE_LOCKED:
+            return MEDIA_LIBRARY_DATABASE_BUSY_ERROR;
+        case E_PERMISSION_DENIED:
+            return OHOS_PERMISSION_DENIED_CODE;
+        case NativeRdb::E_SQLITE_CORRUPT:
+        case NativeRdb::E_SQLITE_NOT_DB:
+            return MEDIA_LIBRARY_DATABASE_CORRUPTED_ERROR;
+        case NativeRdb::E_SQLITE_ERROR:
+        case NativeRdb::E_INVALID_ARGS:
+        case NativeRdb::E_NOT_SELECT:
+            return MEDIA_LIBRARY_INVALID_PARAMETER_ERROR;
+        default:
+            return MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR;
+    }
+}
+
+std::shared_ptr<NativeRdb::ResultSet> QueryVisitorByStepWithErr(const std::string &sql, int32_t &errCode)
+{
+    auto *visitor = MediaAssetRdbStore::GetInstance();
+    VisitorQueryScope scope(errCode);
+    return visitor->QueryByStep(sql);
+}
+
+static std::shared_ptr<NativeRdb::ResultSet> ReadVisitorRows(NativeRdb::RdbStore &store,
+    const std::string &sql, int32_t &rc)
+{
+    auto result = store.QueryByStep(sql);
+    CHECK_AND_RETURN_RET(result != nullptr, nullptr);
+    int rowCount = -1;
+    rc = result->GetRowCount(rowCount);
+    if (rc == NativeRdb::E_OK && rowCount >= 0) {
+        return result;
+    }
+    if (rc == NativeRdb::E_OK) {
+        rc = NativeRdb::E_SQLITE_ERROR;
+    }
+    result->Close();
+    return nullptr;
+}
+
 std::shared_ptr<NativeRdb::ResultSet> MediaAssetRdbStore::QueryByStep(const std::string &sql)
 {
-    auto rdbStore = GetRdbStoreForQuery();
-    CHECK_AND_RETURN_RET(rdbStore != nullptr, nullptr);
-    return rdbStore->QueryByStep(sql);
+    auto *request = g_visitorQuery;
+    if (request == nullptr || !std::exchange(request->pending, false)) {
+        auto rdbStore = GetRdbStoreForQuery();
+        CHECK_AND_RETURN_RET(rdbStore != nullptr, nullptr);
+        return rdbStore->QueryByStep(sql);
+    }
+    auto &rc = request->errCode;
+    if (IsVisitorRebuildOrRestoreInProgress()) {
+        rc = MEDIA_LIBRARY_DATABASE_BUSY_ERROR;
+        return nullptr;
+    }
+    constexpr int32_t maxAttempts = 2;
+    for (int32_t attempt = 0; attempt < maxAttempts; ++attempt) {
+        rc = NativeRdb::E_ERROR;
+        auto store = GetRdbStoreForQuery();
+        auto result = store == nullptr ? nullptr : ReadVisitorRows(*store, sql, rc);
+        if (result != nullptr) {
+            return result;
+        }
+        const bool corrupt = rc == NativeRdb::E_SQLITE_CORRUPT || rc == NativeRdb::E_SQLITE_NOT_DB;
+        if (attempt != 0 || !corrupt || IsVisitorRebuildOrRestoreInProgress()) {
+            break;
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (store != rdbStore_) {
+            continue;
+        }
+        if (store == nullptr || !g_visitorSnapshot.HasDatabaseChanged(config_.GetVisitorDir(), GetRebuildProbeTime())) {
+            break;
+        }
+        store.reset();
+        CloseRdbStore(rdbStore_, config_, MILLIS_FIVE_SECONDS);
+    }
+    rc = IsVisitorRebuildOrRestoreInProgress() ? MEDIA_LIBRARY_DATABASE_BUSY_ERROR : MapQueryByStepError(rc);
+    return nullptr;
 }
 
 bool MediaAssetRdbStore::IsSupportSharedAssetQuery(Uri& uri, OperationObject& object, bool isIgnoreSELinux)

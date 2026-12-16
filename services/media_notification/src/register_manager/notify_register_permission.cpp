@@ -14,6 +14,7 @@
  */
 
 #include "notify_register_permission.h"
+#include "rebuild/media_rebuild_notify_info.h"
 #include "db_permission_handler.h"
 #include "permission_common.h"
 #include "permission_utils.h"
@@ -108,6 +109,12 @@ int32_t NotifyRegisterPermission::SinglePermissionCheck(const NotifyUriType &reg
 
 int32_t NotifyRegisterPermission::ExecuteCheckPermission(const NotifyUriType &registerUriType)
 {
+    if (registerUriType == REBUILD_PROGRESS_URI) {
+        CHECK_AND_RETURN_RET_LOG(PermissionUtils::IsSystemApp(), -E_CHECK_SYSTEMAPP_FAIL,
+            "Rebuild progress requires a system application");
+        return PermissionUtils::CheckCallerPermission(PERM_REBUILD_DB) &&
+            PermissionUtils::CheckCallerPermission(PERM_ACCESS_MEDIALIB_THUMB_DB) ? E_OK : E_PERMISSION_DENIED;
+    }
     int32_t ret = -1;
     if (registerUriType == NotifyUriType::PHOTO_URI || registerUriType == NotifyUriType::PHOTO_ALBUM_URI
         || registerUriType == NotifyUriType::BATCH_DOWNLOAD_PROGRESS_URI ||

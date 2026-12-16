@@ -80,6 +80,7 @@
 #include "medialibrary_kvstore_manager.h"
 #include "medialibrary_meta_recovery.h"
 #include "medialibrary_object_utils.h"
+#include "medialibrary_asset_operations.h"
 #include "medialibrary_photo_operations.h"
 #include "medialibrary_ptp_operations.h"
 #include "medialibrary_restore.h"
@@ -1693,6 +1694,9 @@ int32_t MediaLibraryDataManager::Insert(MediaLibraryCommand &cmd, const DataShar
         CHECK_AND_PRINT_LOG(SetCmdBundleAndDevice(cmd) == ERR_OK,
             "MediaLibraryDataManager SetCmdBundleAndDevice failed.");
     }
+    if (oprnType == OperationType::CREATE) {
+        MediaLibraryAssetOperations::SanitizeOwnerColumnsForNonTrustedCmd(cmd);
+    }
     // boardcast operation
     if (oprnType == OperationType::SCAN) {
         return MediaScannerManager::GetInstance()->ScanDir(
@@ -2723,6 +2727,15 @@ shared_ptr<NativeRdb::ResultSet> MediaLibraryDataManager::QuerySet(MediaLibraryC
         "illegal query key");
     MEDIA_DEBUG_LOG("CheckWhereClause end");
     tracer.Finish();
+
+    if (!MediaLibraryCommonUtils::IsValidQueryColums(columns)) {
+        errCode = E_INVALID_VALUES;
+        MEDIA_ERR_LOG("illegal query columns input");
+        VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__}, {KEY_ERR_CODE, errCode},
+            {KEY_OPT_TYPE, OptType::QUERY}};
+        PostEventUtils::GetInstance().PostErrorProcess(ErrType::DB_OPT_ERR, map);
+        return nullptr;
+    }
 
     cmd.SetDataSharePred(predicates);
     // CONST_MEDIALIBRARY_TABLE just for RdbPredicates
@@ -4234,6 +4247,12 @@ void MediaLibraryDataManager::CheckCleanLakeAsset()
             MEDIA_ERR_LOG("dir is not empty.");
             return;
         }
+#ifdef META_RECOVERY_SUPPORT
+        if (MediaLibraryMetaRecovery::GetInstance().IsForceRebuildBlockingTasks()) {
+            MEDIA_INFO_LOG("Skip lake asset cleanup during database rebuild");
+            return;
+        }
+#endif
 
         MEDIA_INFO_LOG("anco_media delete lake assets");
         // 3. 清空所有的数据库数据
@@ -4288,18 +4307,58 @@ void MediaLibraryDataManager::SetIsLakeAssetScanned(bool isScanned)
     MEDIA_INFO_LOG("anco_media SetIsLakeAssetScanned[%{public}d], ret: %{public}d", isScanned, ret);
 }
 
+static bool WaitForLakeScanDirectory()
+{
+    constexpr int waitTimeMilliseconds = 4000;
+    DIR *dir = opendir(LAKE_SCAN_DIR.c_str());
+    int loopCnt = 0;
+    while (dir == nullptr) {
+        ++loopCnt;
+        CHECK_AND_RETURN_RET_LOG(loopCnt <= MAX_LOOP_CNT, false, "dir[%{public}s] not access.", LAKE_SCAN_DIR.c_str());
+        MEDIA_INFO_LOG("anco_media wait dir ready[%{public}d]", loopCnt);
+        std::this_thread::sleep_for(std::chrono::milliseconds(waitTimeMilliseconds));
+        dir = opendir(LAKE_SCAN_DIR.c_str());
+    }
+    closedir(dir);
+    return true;
+}
+
+static bool RunLakeScanIfNotBlocked()
+{
+#ifdef META_RECOVERY_SUPPORT
+    auto &recovery = MediaLibraryMetaRecovery::GetInstance();
+    if (recovery.IsForceRebuildBlockingTasks()) {
+        MEDIA_INFO_LOG("Abort ScanLakeAsset before scan during database rebuild");
+        return false;
+    }
+#endif
+    int64_t startLoadTime = MediaFileUtils::UTCTimeMilliSeconds();
+    GlobalScanner::GetInstance().RunLakeScan(LAKE_SCAN_DIR.c_str());
+    int64_t endLoadTime = MediaFileUtils::UTCTimeMilliSeconds();
+#ifdef META_RECOVERY_SUPPORT
+    if (recovery.IsForceRebuildBlockingTasks()) {
+        MEDIA_INFO_LOG("ScanLakeAsset interrupted by database rebuild; keep unscanned state");
+        return false;
+    }
+#endif
+    AncoDfxManager::GetInstance().ReportFirstLoadInfo(startLoadTime, endLoadTime, LoadType::LAKE_FIRST_LOAD);
+    return true;
+}
+
 void MediaLibraryDataManager::ScanLakeAsset()
 {
     MEDIA_INFO_LOG("ScanLakeAsset enter.");
-
     if (!IsSupportHmos()) {
         MEDIA_INFO_LOG("anco_media no support hmos");
         return;
     }
-
     if (FileScanUtils::IsDefaultAccount() && IsLakeAssetScanned()) {
         return;
     }
+#ifdef META_RECOVERY_SUPPORT
+    CHECK_AND_RETURN_INFO_LOG(!MediaLibraryMetaRecovery::GetInstance().IsForceRebuildBlockingTasks(),
+        "Skip ScanLakeAsset while database rebuild is active or pending");
+#endif
 
     if (access(LAKE_SCAN_DIR.c_str(), F_OK) != 0) {
         MEDIA_ERR_LOG("anco_media dir[%{public}s] not exist.", LAKE_SCAN_DIR.c_str());
@@ -4308,25 +4367,13 @@ void MediaLibraryDataManager::ScanLakeAsset()
 
     thread scanTask([this]() {
         MEDIA_INFO_LOG("ScanLakeAsset thread start.");
-        DIR* dir = opendir(LAKE_SCAN_DIR.c_str());
-        int loopCnt = 0;
-        while (dir == nullptr) {
-            loopCnt++;
-            if (loopCnt > MAX_LOOP_CNT) {
-                MEDIA_ERR_LOG("dir[%{public}s] not access.", LAKE_SCAN_DIR.c_str());
-                this->SetIsLakeAssetScanned(true);
-                return;
-            }
-            MEDIA_INFO_LOG("anco_media wait dir ready[%{public}d]", loopCnt);
-            const int WAIT_TIME_MILLISECONDS = 4000;
-            std::this_thread::sleep_for(std::chrono::milliseconds(WAIT_TIME_MILLISECONDS));
-            dir = opendir(LAKE_SCAN_DIR.c_str());
+        if (!WaitForLakeScanDirectory()) {
+            this->SetIsLakeAssetScanned(true);
+            return;
         }
-        closedir(dir);
-        int64_t startLoadTime = MediaFileUtils::UTCTimeMilliSeconds();
-        GlobalScanner::GetInstance().RunLakeScan(LAKE_SCAN_DIR.c_str());
-        int64_t endLoadTime = MediaFileUtils::UTCTimeMilliSeconds();
-        AncoDfxManager::GetInstance().ReportFirstLoadInfo(startLoadTime, endLoadTime, LoadType::LAKE_FIRST_LOAD);
+        if (!RunLakeScanIfNotBlocked()) {
+            return;
+        }
         this->SetIsLakeAssetScanned(true);
         MEDIA_INFO_LOG("ScanLakeAsset thread end.");
     });

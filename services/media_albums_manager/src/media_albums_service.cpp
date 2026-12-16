@@ -69,6 +69,7 @@
 #include "location_column.h"
 #include "medialibrary_notify_new.h"
 #include "medialibrary_restore.h"
+#include "medialibrary_meta_recovery.h"
 #include "parameters.h"
 #include "singleton.h"
 #include "app_mgr_client.h"
@@ -1234,6 +1235,11 @@ int32_t MediaAlbumsService::GetAlbumIdByLpathOrBundleName(GetAlbumIdByLpathDto &
 
 void MediaAlbumsService::ReportFirstDbStatus()
 {
+    if (MediaLibraryMetaRecovery::GetInstance().IsForceRebuilding()) {
+        Notification::MediaLibraryNotifyNew::AddDbAvailabilityItem("unavailable",
+            Notification::MediaLibraryNotifyNew::GetRebuildAvailabilityReason());
+        return;
+    }
     std::string cloneFlagStr = OHOS::system::GetParameter("multimedia.medialibrary.cloneFlag", "0");
     bool currentCloningStatus = (cloneFlagStr != "0");
     bool isRestoring = MediaLibraryRestore::GetInstance().IsRestoring();

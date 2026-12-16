@@ -32,6 +32,9 @@
 #include "media_scanner_manager.h"
 #include "medialibrary_appstate_observer.h"
 #include "medialibrary_data_manager.h"
+#ifdef META_RECOVERY_SUPPORT
+#include "medialibrary_meta_recovery.h"
+#endif
 #include "dfx_manager.h"
 #include "dfx_timer.h"
 #include "dfx_deprecated_perm_usage.h"
@@ -297,25 +300,27 @@ static void RestartCloudMediaAssetDownload()
     }).detach();
 }
 
+static bool CheckStartupDependency(bool available, int32_t failureScene, int64_t startTime)
+{
+    if (available) {
+        return true;
+    }
+    DfxReporter::ReportStartResult(failureScene, 0, startTime);
+    DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance()->KillApplicationSelf();
+    return false;
+}
+
 void MediaDataShareExtAbility::OnStart(const AAFwk::Want &want)
 {
     int64_t startTime = MediaFileUtils::UTCTimeMilliSeconds();
     MEDIA_INFO_LOG("%{public}s begin.", __func__);
     Extension::OnStart(want);
     auto context = AbilityRuntime::Context::GetApplicationContext();
-    if (context == nullptr) {
-        DfxReporter::ReportStartResult(DfxType::START_CONTEXT_FAIL, 0, startTime);
-        DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance()->KillApplicationSelf();
-        return;
-    }
+    CHECK_AND_RETURN(CheckStartupDependency(context != nullptr, DfxType::START_CONTEXT_FAIL, startTime));
     MEDIA_INFO_LOG("%{public}s runtime language  %{public}d", __func__, runtime_.GetLanguage());
     InitPermissionHandler();
     auto dataManager = MediaLibraryDataManager::GetInstance();
-    if (dataManager == nullptr) {
-        DfxReporter::ReportStartResult(DfxType::START_DATAMANAGER_FAIL, 0, startTime);
-        DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance()->KillApplicationSelf();
-        return;
-    }
+    CHECK_AND_RETURN(CheckStartupDependency(dataManager != nullptr, DfxType::START_DATAMANAGER_FAIL, startTime));
 
     CHECK_AND_RETURN(CheckUnlockScene(startTime));
     auto extensionContext = GetContext();
@@ -329,15 +334,14 @@ void MediaDataShareExtAbility::OnStart(const AAFwk::Want &want)
         return;
     }
     dataManager->SetOwner(static_pointer_cast<MediaDataShareExtAbility>(shared_from_this()));
+#ifdef META_RECOVERY_SUPPORT
+    MediaLibraryMetaRecovery::GetInstance().ResumeForceRebuild();
+#endif
     MediaFuseManager::GetInstance().Start();
 
     DfxManager::GetInstance();
     auto scannerManager = MediaScannerManager::GetInstance();
-    if (scannerManager == nullptr) {
-        DfxReporter::ReportStartResult(DfxType::START_SCANNER_FAIL, 0, startTime);
-        DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance()->KillApplicationSelf();
-        return;
-    }
+    CHECK_AND_RETURN(CheckStartupDependency(scannerManager != nullptr, DfxType::START_SCANNER_FAIL, startTime));
     OnStartSub(want);
     Media::MedialibrarySubscriber::SubscribeAsync();
     Media::HeifTranscodingCheckUtils::InitCheckList();

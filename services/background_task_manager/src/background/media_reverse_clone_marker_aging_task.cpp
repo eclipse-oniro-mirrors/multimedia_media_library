@@ -33,6 +33,9 @@ void MediaReverseCloneMarkerAgingTask::Execute()
 {
     CHECK_AND_RETURN_INFO_LOG(Accept(), "reverse clone marker aging condition not met");
     int64_t currentTime = MediaFileUtils::UTCTimeMilliSeconds();
+    if (ReverseCloneRestoreMarker::DeleteRebuildMarkerIfExpired(currentTime)) {
+        MEDIA_INFO_LOG("rebuild marker expired and deleted");
+    }
     CHECK_AND_RETURN_INFO_LOG(ReverseCloneRestoreMarker::DeleteIfExpired(ReverseCloneMarkerType::RDB, currentTime),
         "reverse clone rdb marker is absent or not expired");
     MEDIA_INFO_LOG("reverse clone rdb marker expired and deleted");

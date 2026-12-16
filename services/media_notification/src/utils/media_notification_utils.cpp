@@ -14,6 +14,7 @@
  */
 
 #include "media_notification_utils.h"
+#include "rebuild/media_rebuild_notify_info.h"
 
 #include <thread>
 #include <securec.h>
@@ -71,6 +72,12 @@ std::shared_ptr<MediaChangeInfo> NotificationUtils::UnmarshalInMultiMode(Parcel 
         info = nullptr;
     }
     return std::shared_ptr<MediaChangeInfo>(info);
+}
+
+std::shared_ptr<RebuildProgressData> NotificationUtils::UnmarshalRebuildProgressData(Parcel &parcel)
+{
+    auto info = std::make_shared<RebuildProgressData>();
+    return info->Unmarshalling(parcel) ? info : nullptr;
 }
 
 std::shared_ptr<DbAvailabilityData> NotificationUtils::UnmarshalDbAvailabilityData(Parcel &parcel)

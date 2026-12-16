@@ -33,6 +33,10 @@ enum class ReverseCloneMarkerType {
 class ReverseCloneRestoreMarker {
 public:
     EXPORT static bool Recreate(ReverseCloneMarkerType type);
+    EXPORT static bool RecreateRebuildMarker(const std::string &rdbDirectory);
+    EXPORT static bool DeleteRebuildMarkerIfExpired(int64_t currentTimeMilliseconds);
+    EXPORT static bool DeleteRebuildMarkerIfExpired(const std::string &rdbDirectory,
+        int64_t currentTimeMilliseconds);
     EXPORT static bool Delete(ReverseCloneMarkerType type);
     EXPORT static bool DeleteIfExpired(ReverseCloneMarkerType type, int64_t currentTimeMilliseconds);
     EXPORT static bool Exists(ReverseCloneMarkerType type);

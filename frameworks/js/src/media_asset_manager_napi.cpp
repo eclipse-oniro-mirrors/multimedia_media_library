@@ -1609,7 +1609,12 @@ void MediaAssetManagerNapi::OnHandleRequestImage(napi_env env, MediaAssetManager
             break;
         case DeliveryMode::HIGH_QUALITY:
             asyncContext->photoQuality = status;
-            if (status == MultiStagesCapturePhotoStatus::HIGH_QUALITY_STATUS) {
+            if (status == MultiStagesCapturePhotoStatus::QUERY_INNER_FAIL) {
+                NAPI_ERR_LOG("QueryPhotoStatus inner fail, fileId: %{public}d", asyncContext->fileId);
+                ReleaseSafeFunc(asyncContext->onDataPreparedPtr);
+                ReleaseSafeFunc(asyncContext->onDataPreparedPtr2);
+                asyncContext->SaveError(E_FAIL);
+            } else if (status == MultiStagesCapturePhotoStatus::HIGH_QUALITY_STATUS) {
                 MediaAssetManagerNapi::NotifyDataPreparedWithoutRegister(env, asyncContext);
                 ReleaseSafeFunc(asyncContext->onDataPreparedPtr2);
             } else {
@@ -1628,7 +1633,6 @@ void MediaAssetManagerNapi::OnHandleRequestImage(napi_env env, MediaAssetManager
             break;
         default: {
             NAPI_ERR_LOG("invalid delivery mode");
-            return;
         }
     }
 }

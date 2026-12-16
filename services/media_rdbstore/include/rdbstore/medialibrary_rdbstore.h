@@ -50,7 +50,24 @@ public:
     EXPORT int32_t Close(int32_t timeoutMs);
     EXPORT static bool CheckRdbStore();
     EXPORT static std::shared_ptr<NativeRdb::RdbStore> GetRaw();
+    EXPORT static int32_t ReopenRebuiltMainStore(std::shared_ptr<NativeRdb::RdbStore> &main);
     EXPORT static bool AddPhotoMapTable(NativeRdb::RdbStore &store);
+    EXPORT static int32_t OpenRebuildStagingStore(const std::string &path, bool create,
+        std::shared_ptr<NativeRdb::RdbStore> &store);
+    EXPORT static int32_t CloseRebuildStagingStore(const std::string &path,
+        std::shared_ptr<NativeRdb::RdbStore> &store);
+    EXPORT static int32_t DeleteRebuildStagingStore(const std::string &path);
+
+    class ScopedRebuildStagingStore {
+    public:
+        EXPORT explicit ScopedRebuildStagingStore(std::shared_ptr<NativeRdb::RdbStore> store);
+        EXPORT ~ScopedRebuildStagingStore();
+        ScopedRebuildStagingStore(const ScopedRebuildStagingStore &) = delete;
+        ScopedRebuildStagingStore &operator=(const ScopedRebuildStagingStore &) = delete;
+
+    private:
+        std::shared_ptr<NativeRdb::RdbStore> previous_;
+    };
     EXPORT static std::shared_ptr<NativeRdb::RdbStore> GetRawChecked();
     EXPORT const NativeRdb::RdbStoreConfig &GetConfig() const;
 

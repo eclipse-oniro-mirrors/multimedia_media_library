@@ -1436,7 +1436,7 @@ int32_t MovingPhotoFileUtils::GetLivePhotoCoverPosition(const std::string livePh
 
     std::shared_ptr<Meta> meta = helper->GetAVMetadata();
     shared_ptr<Meta> customMeta = make_shared<Meta>();
-    bool isValid = meta->GetData(PHOTO_DATA_VIDEO_CUSTOM_INFO, customMeta);
+    bool isValid = meta != nullptr && meta->GetData(PHOTO_DATA_VIDEO_CUSTOM_INFO, customMeta);
     if (!isValid || customMeta == nullptr) {
         MEDIA_WARN_LOG("Unable to retrieve customInfo from Meta");
         customMeta = nullptr;
@@ -1509,7 +1509,7 @@ int32_t MovingPhotoFileUtils::GetLivePhotoCoverPositionAndDuration(const std::st
 
     std::shared_ptr<Meta> meta = helper->GetAVMetadata();
     shared_ptr<Meta> customMeta = make_shared<Meta>();
-    bool isValid = meta->GetData(PHOTO_DATA_VIDEO_CUSTOM_INFO, customMeta);
+    bool isValid = meta != nullptr && meta->GetData(PHOTO_DATA_VIDEO_CUSTOM_INFO, customMeta);
     if (!isValid || customMeta == nullptr) {
         MEDIA_WARN_LOG("Unable to retrieve customInfo from Meta");
         customMeta = nullptr;

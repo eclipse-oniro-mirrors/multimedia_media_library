@@ -1443,11 +1443,7 @@ int32_t MediaAssetsService::CreateTmpCompatibleDup(const CreateTmpCompatibleDupD
     TranscodeType transcodeType = TranscodeType::DEFAULT;
     auto dfxManager = DfxManager::GetInstance();
     CHECK_AND_RETURN_RET_LOG(dfxManager != nullptr, E_INVALID_VALUES, "DfxManager::GetInstance() returned nullptr");
-    int32_t err = TriggerLivePhoto4dTranscode(createTmpCompatibleDupDto, fileId, path);
-    if (err != E_OK) {
-        return err;
-    }
-
+    int32_t err = E_OK;
     // assetCompatible=true 表示需要原 HEIF/200M/4K 兜底转码；
     // 未传 config 时保持原兜底行为（向后兼容）
     if (!createTmpCompatibleDupDto.hasCompatibleConfig ||
@@ -1467,6 +1463,14 @@ int32_t MediaAssetsService::CreateTmpCompatibleDup(const CreateTmpCompatibleDupD
             }
         }
     }
+    if (err != E_OK) {
+        MEDIA_ERR_LOG("CreateTmpCompatibleDup image transcode failed, skip LivePhoto4d transcode, "
+            "fileId=%{public}d, ret=%{public}d", fileId, err);
+        return err;
+    }
+
+    err = TriggerLivePhoto4dTranscode(createTmpCompatibleDupDto, fileId, path);
+
     return err;
 }
 

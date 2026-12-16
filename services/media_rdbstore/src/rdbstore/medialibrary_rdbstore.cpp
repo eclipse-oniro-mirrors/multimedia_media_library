@@ -15,6 +15,11 @@
 #define MLOG_TAG "RdbStore"
 
 #include "medialibrary_rdbstore.h"
+#include <unistd.h>
+#include <sys/stat.h>
+#include <cerrno>
+#include <optional>
+#include <filesystem>
 
 #include <regex>
 #include <thread>
@@ -1418,6 +1423,232 @@ const NativeRdb::RdbStoreConfig &MediaLibraryRdbStore::GetConfig() const
     return config_;
 }
 
+namespace {
+thread_local std::shared_ptr<NativeRdb::RdbStore> g_rebuildStagingStore;
+constexpr const char *REBUILD_STAGE_DIR_PREFIX = ".media-rebuild-";
+constexpr const char *REBUILD_STAGE_SYNCHRONOUS = "PRAGMA synchronous = FULL";
+constexpr int32_t REBUILD_STAGE_CLOSE_TIMEOUT_MS = 2000;
+constexpr int32_t RDB_SKIP_SCHEMA_CALLBACK = -1;
+
+int32_t EnsureRebuildStageColumn(RdbStore &store, const std::string &table, const std::string &column,
+    const char *typeAndDefault)
+{
+    int64_t found = 0;
+    const int32_t rc = store.ExecuteAndGetLong(found,
+        "SELECT COUNT(1) FROM pragma_table_info(?) WHERE name = ?",
+        {NativeRdb::ValueObject(table), NativeRdb::ValueObject(column)});
+    CHECK_AND_RETURN_RET_LOG(rc == NativeRdb::E_OK, rc, "Cannot inspect rebuild schema for %{public}s, rc=%{public}d",
+        table.c_str(), rc);
+    if (found > 0) { return NativeRdb::E_OK; }
+    return store.ExecuteSql("ALTER TABLE " + table + " ADD COLUMN " + column + " " + typeAndDefault);
+}
+
+class RebuildStagingDataCallBack final : public MediaLibraryDataCallBack {
+public:
+    int32_t OnCreate(RdbStore &store) override
+    {
+        // ArkData owns store for the duration of this synchronous callback.
+        const MediaLibraryRdbStore::ScopedRebuildStagingStore binding {
+            std::shared_ptr<RdbStore>(std::shared_ptr<RdbStore>(), &store) };
+        return MediaLibraryDataCallBack::OnCreate(store);
+    }
+};
+} // namespace
+
+MediaLibraryRdbStore::ScopedRebuildStagingStore::ScopedRebuildStagingStore(std::shared_ptr<RdbStore> store)
+    : previous_(std::move(g_rebuildStagingStore))
+{
+    g_rebuildStagingStore = std::move(store);
+}
+
+MediaLibraryRdbStore::ScopedRebuildStagingStore::~ScopedRebuildStagingStore()
+{
+    g_rebuildStagingStore = std::move(previous_);
+}
+
+static int32_t BuildRebuildStagingConfig(const std::string &path, bool create,
+    std::optional<RdbStoreConfig> &stagingConfig)
+{
+    CHECK_AND_RETURN_RET_LOG(g_rebuildStagingStore == nullptr, E_ERR,
+        "Staging database requires a thread without an existing binding");
+    auto managerStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    auto mainStore = MediaLibraryRdbStore::GetRawChecked();
+    CHECK_AND_RETURN_RET_LOG(managerStore != nullptr && mainStore != nullptr, E_HAS_DB_ERROR,
+        "Cannot resolve main database for rebuild staging");
+
+    const std::filesystem::path stagePath(path);
+    const std::filesystem::path mainPath(mainStore->GetPath());
+    const auto stageDir = stagePath.parent_path();
+    const auto stageDirName = stageDir.filename().string();
+    CHECK_AND_RETURN_RET_LOG(path.find('\0') == std::string::npos && stagePath.is_absolute() &&
+        stagePath.lexically_normal() == stagePath && stagePath.filename() == mainPath.filename() &&
+        stageDir.parent_path() == mainPath.parent_path() &&
+        MediaStringUtils::StartsWith(stageDirName, REBUILD_STAGE_DIR_PREFIX), E_INVALID_PATH,
+        "Invalid rebuild staging path");
+    struct stat dirInfo {};
+    CHECK_AND_RETURN_RET_LOG(lstat(stageDir.c_str(), &dirInfo) == 0 && S_ISDIR(dirInfo.st_mode), E_HAS_FS_ERROR,
+        "Rebuild staging directory unavailable, errno=%{public}d", errno);
+
+    auto &config = stagingConfig.emplace(managerStore->GetConfig());
+    config.SetPath(path);
+    config.SetName(stageDirName + ".db");
+    config.SetHaMode(HAMode::SINGLE);
+    config.SetReplicaPath("");
+    config.SetAllowRebuild(false);
+    config.SetCreateNecessary(create);
+    config.SetLocalOnly(true);
+    config.SetSearchable(false);
+    config.SetEnableSemanticIndex(false);
+    config.EnableDumpStackOnFileDeletion(false);
+    config.SetReadConSize(0);
+    config.SetJournalMode(JournalMode::MODE_DELETE);
+
+    const auto quiet = [](const std::vector<std::string> &) { return std::string(); };
+    auto functions = config.GetScalarFunctions();
+    functions.insert_or_assign("cloud_sync_func", ScalarFunctionInfo(quiet, 0));
+    functions.insert_or_assign("photo_album_notify_func", ScalarFunctionInfo(quiet, ARG_COUNT));
+    functions.insert_or_assign("begin_generate_highlight_thumbnail", ScalarFunctionInfo(quiet, STAMP_PARAM));
+    config.SetScalarFunctions(functions);
+    return E_OK;
+}
+
+static int32_t OpenImportedMainStore(const RdbStoreConfig &ownerConfig,
+    const std::shared_ptr<RdbStore> &old, std::shared_ptr<RdbStore> &opened)
+{
+    RdbStore::ReleaseOption option;
+    option.waitTime = REBUILD_STAGE_CLOSE_TIMEOUT_MS;
+    option.clearMetadata = false;
+    int32_t rc = old->Release(option);
+    CHECK_AND_RETURN_RET_LOG(rc == NativeRdb::E_OK || rc == NativeRdb::E_ALREADY_CLOSED, rc,
+        "[REBUILD] cannot drain owner connections, rc=%{public}d", rc);
+    rc = RdbHelper::ClearStoreCache(ownerConfig);
+    CHECK_AND_RETURN_RET_LOG(rc == NativeRdb::E_OK, rc,
+        "[REBUILD] cannot clear owner store cache, rc=%{public}d", rc);
+
+    // A confirmed import may be reopened only as an existing database.
+    auto config = ownerConfig;
+    config.SetAllowRebuild(false);
+    config.SetCreateNecessary(false);
+    MediaLibraryDataCallBack callback;
+    opened = RdbHelper::GetRdbStore(config, RDB_SKIP_SCHEMA_CALLBACK, callback, rc);
+    CHECK_AND_RETURN_RET_LOG(rc == NativeRdb::E_OK && opened != nullptr && opened->IsHoldingConnection(),
+        rc == NativeRdb::E_OK ? E_HAS_DB_ERROR : rc, "[REBUILD] owner reopen failed, rc=%{public}d", rc);
+    return E_OK;
+}
+
+int32_t MediaLibraryRdbStore::ReopenRebuiltMainStore(std::shared_ptr<RdbStore> &main)
+{
+    const auto manager = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET(main != nullptr && manager != nullptr && g_rebuildStagingStore == nullptr, E_HAS_DB_ERROR);
+    auto config = manager->GetConfig();
+    config.SetPath(main->GetPath());
+    std::shared_ptr<RdbStore> opened;
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    std::lock_guard<std::mutex> switchLock(accountDbSwitchMutex_);
+    int32_t accountId = INVALID_ACCOUNT_ID;
+    {
+        std::lock_guard<std::mutex> lock(rdbStoreMapMutex_);
+        for (const auto &[id, store] : rdbStoreMap_) {
+            if (store == main) {
+                accountId = id;
+                break;
+            }
+        }
+    }
+    if (accountId != INVALID_ACCOUNT_ID) {
+        const int32_t rc = OpenImportedMainStore(config, main, opened);
+        CHECK_AND_RETURN_RET(rc == E_OK, rc);
+        std::lock_guard<std::mutex> lock(rdbStoreMapMutex_);
+        const auto it = rdbStoreMap_.find(accountId);
+        CHECK_AND_RETURN_RET(it != rdbStoreMap_.end() && it->second == main, E_HAS_DB_ERROR);
+        it->second = opened;
+        main = std::move(opened);
+        return E_OK;
+    }
+#endif
+    CHECK_AND_RETURN_RET(std::atomic_load(&rdbStore_) == main, E_HAS_DB_ERROR);
+    const int32_t rc = OpenImportedMainStore(config, main, opened);
+    CHECK_AND_RETURN_RET(rc == E_OK, rc);
+    auto expected = main;
+    CHECK_AND_RETURN_RET(std::atomic_compare_exchange_strong(&rdbStore_, &expected, opened), E_HAS_DB_ERROR);
+    main = std::move(opened);
+    return E_OK;
+}
+
+int32_t MediaLibraryRdbStore::OpenRebuildStagingStore(const std::string &path, bool create,
+    std::shared_ptr<RdbStore> &store)
+{
+    std::optional<RdbStoreConfig> config;
+    const int32_t configResult = BuildRebuildStagingConfig(path, create, config);
+    CHECK_AND_RETURN_RET(configResult == E_OK, configResult);
+    struct stat fileInfo {};
+    const int32_t status = lstat(path.c_str(), &fileInfo);
+    CHECK_AND_RETURN_RET_LOG(create ? status != 0 && errno == ENOENT :
+        status == 0 && S_ISREG(fileInfo.st_mode) && fileInfo.st_nlink == 1, E_HAS_FS_ERROR,
+        "Rebuild staging file does not match its creation phase");
+
+    RebuildStagingDataCallBack callback;
+    int32_t result = NativeRdb::E_OK;
+    store = RdbHelper::GetRdbStore(*config, create ? MEDIA_RDB_VERSION : RDB_SKIP_SCHEMA_CALLBACK, callback, result);
+    CHECK_AND_RETURN_RET_LOG(store != nullptr && result == NativeRdb::E_OK && store->IsHoldingConnection(),
+        result == NativeRdb::E_OK ? E_HAS_DB_ERROR : result, "Cannot open rebuild staging database, rc=%{public}d",
+        result);
+    int32_t version = 0;
+    result = store->GetVersion(version);
+    CHECK_AND_RETURN_RET_LOG(result == NativeRdb::E_OK && version == MEDIA_RDB_VERSION, E_HAS_DB_ERROR,
+        "Rebuild staging schema version mismatch, rc=%{public}d version=%{public}d", result, version);
+    result = store->ExecuteSql(REBUILD_STAGE_SYNCHRONOUS);
+    CHECK_AND_RETURN_RET(result == NativeRdb::E_OK, result);
+    // Legacy Photos creation omits the flag populated when recovery finds edit attachments.
+    result = EnsureRebuildStageColumn(*store, PhotoColumn::PHOTOS_TABLE, PhotoColumn::PHOTO_EDIT_DATA_EXIST,
+        "INT NOT NULL DEFAULT 0");
+    CHECK_AND_RETURN_RET(result == NativeRdb::E_OK, result);
+    return create ? NativeRdb::E_OK : EnsureRebuildStageColumn(*store, PhotoAlbumColumns::TABLE,
+        PhotoColumn::PHOTO_METADATA_FLAGS, "INT DEFAULT 0");
+}
+
+int32_t MediaLibraryRdbStore::CloseRebuildStagingStore(const std::string &path, std::shared_ptr<RdbStore> &store)
+{
+    std::optional<RdbStoreConfig> config;
+    const int32_t configResult = BuildRebuildStagingConfig(path, false, config);
+    CHECK_AND_RETURN_RET(configResult == E_OK, configResult);
+    if (store != nullptr) {
+        CHECK_AND_RETURN_RET_LOG(store->GetPath() == path, E_INVALID_PATH, "Cannot release a different database");
+        NativeRdb::RdbStore::ReleaseOption option;
+        option.waitTime = REBUILD_STAGE_CLOSE_TIMEOUT_MS;
+        const int32_t result = store->Release(option);
+        CHECK_AND_RETURN_RET_LOG(result == NativeRdb::E_OK || result == NativeRdb::E_ALREADY_CLOSED, result,
+            "Cannot release rebuild staging database, rc=%{public}d", result);
+        store.reset();
+    }
+    return RdbHelper::ClearStoreCache(*config);
+}
+
+int32_t MediaLibraryRdbStore::DeleteRebuildStagingStore(const std::string &path)
+{
+    std::optional<RdbStoreConfig> config;
+    const int32_t configResult = BuildRebuildStagingConfig(path, false, config);
+    CHECK_AND_RETURN_RET(configResult == E_OK, configResult);
+    struct stat fileInfo {};
+    const int32_t status = lstat(path.c_str(), &fileInfo);
+    CHECK_AND_RETURN_RET_LOG(status == 0 ? S_ISREG(fileInfo.st_mode) && fileInfo.st_nlink == 1 : errno == ENOENT,
+        E_HAS_FS_ERROR, "Cannot delete an invalid rebuild staging database");
+    const std::string qcachePath = path + ".qcache";
+    struct stat qcacheInfo {};
+    const int32_t cacheStatus = lstat(qcachePath.c_str(), &qcacheInfo);
+    const int cacheError = cacheStatus == 0 ? 0 : errno;
+    CHECK_AND_RETURN_RET_LOG(cacheStatus == 0 ? S_ISREG(qcacheInfo.st_mode) && qcacheInfo.st_nlink == 1 :
+        cacheError == ENOENT, E_HAS_FS_ERROR, "Cannot inspect rebuild staging qcache, errno=%{public}d", cacheError);
+
+    const int32_t deleteRc = RdbHelper::DeleteRdbStore(*config, true);
+    CHECK_AND_RETURN_RET(deleteRc == E_OK, deleteRc);
+    if (cacheStatus == 0) {
+        CHECK_AND_RETURN_RET_LOG(unlink(qcachePath.c_str()) == 0 || errno == ENOENT, E_HAS_FS_ERROR,
+            "Cannot unlink rebuild staging qcache, errno=%{public}d", errno);
+    }
+    return E_OK;
+}
+
 bool MediaLibraryRdbStore::CheckRdbStore()
 {
     return GetRawChecked() != nullptr;
@@ -1425,6 +1656,7 @@ bool MediaLibraryRdbStore::CheckRdbStore()
 
 shared_ptr<NativeRdb::RdbStore> MediaLibraryRdbStore::GetRaw()
 {
+    if (g_rebuildStagingStore != nullptr) { return g_rebuildStagingStore; }
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
     int32_t accountId = AccountScope::Get();
     int32_t foregroundAccountId = 0;
@@ -1451,6 +1683,7 @@ shared_ptr<NativeRdb::RdbStore> MediaLibraryRdbStore::GetRaw()
 
 shared_ptr<NativeRdb::RdbStore> MediaLibraryRdbStore::GetRawChecked()
 {
+    if (g_rebuildStagingStore != nullptr) { return g_rebuildStagingStore; }
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
     int32_t accountId = AccountScope::Get();
     int32_t foregroundAccountId = 0;
@@ -2437,11 +2670,16 @@ static const vector<string> onCreateSqlStrs = {
     PhotoUpgrade::CREATE_PHOTO_SCHPT_SHARE_DATE_ADDED_INDEX,
 };
 
-static int32_t ExecuteSql(RdbStore &store)
+static int32_t ExecuteSql(RdbStore &store, bool recoverySchema)
 {
     for (const string& sqlStr : onCreateSqlStrs) {
         auto ret = MediaLibraryRdbHelper::ExecSqlWithRetry([&]() { return store.ExecuteSql(sqlStr); });
         CHECK_AND_RETURN_RET(ret == NativeRdb::E_OK, NativeRdb::E_ERROR);
+        if (recoverySchema && sqlStr == PhotoAlbumColumns::CREATE_TABLE) {
+            ret = EnsureRebuildStageColumn(store, PhotoAlbumColumns::TABLE, PhotoColumn::PHOTO_METADATA_FLAGS,
+                "INT DEFAULT 0");
+            CHECK_AND_RETURN_RET(ret == NativeRdb::E_OK, ret);
+        }
     }
     CHECK_AND_RETURN_RET(TabOldPhotosTableEventHandler().OnCreate(store) == NativeRdb::E_OK,
         NativeRdb::E_ERROR);
@@ -2455,6 +2693,9 @@ static int32_t ExecuteSql(RdbStore &store)
     if (TabClonedOldPhotosTableEventHandler().OnCreate(store) != NativeRdb::E_OK) {
         return NativeRdb::E_ERROR;
     }
+    if (recoverySchema) {
+        return DownloadResourcesTableEventHandler().OnCreate(MediaLibraryUnistoreManager::GetInstance().GetRdbStore());
+    }
     TableEventHandler().OnCreate(MediaLibraryUnistoreManager::GetInstance().GetRdbStore());
     return NativeRdb::E_OK;
 }
@@ -2462,12 +2703,16 @@ static int32_t ExecuteSql(RdbStore &store)
 int32_t MediaLibraryDataCallBack::OnCreate(RdbStore &store)
 {
     MEDIA_INFO_LOG("Rdb OnCreate");
+    const bool recoverySchema = g_rebuildStagingStore.get() == &store;
+    if (recoverySchema && store.ExecuteSql(REBUILD_STAGE_SYNCHRONOUS) != NativeRdb::E_OK) {
+        return NativeRdb::E_ERROR;
+    }
 #ifdef META_RECOVERY_SUPPORT
     NativeRdb::RebuiltType rebuilt = NativeRdb::RebuiltType::NONE;
-    store.GetRebuilt(rebuilt);
+    if (!recoverySchema) { store.GetRebuilt(rebuilt); }
 #endif
 
-    if (ExecuteSql(store) != NativeRdb::E_OK) {
+    if (ExecuteSql(store, recoverySchema) != NativeRdb::E_OK) {
         return NativeRdb::E_ERROR;
     }
 
@@ -2500,8 +2745,10 @@ int32_t MediaLibraryDataCallBack::OnCreate(RdbStore &store)
 
     MediaLibraryRdbHelper::PrepareShootingModeAlbum(store);
 
-    RdbUpgradeUtils::SetOldVersion(MEDIA_RDB_VERSION);
-    RdbUpgradeUtils::AddMapValueToPreference();
+    if (!recoverySchema) {
+        RdbUpgradeUtils::SetOldVersion(MEDIA_RDB_VERSION);
+        RdbUpgradeUtils::AddMapValueToPreference();
+    }
     return NativeRdb::E_OK;
 }
 

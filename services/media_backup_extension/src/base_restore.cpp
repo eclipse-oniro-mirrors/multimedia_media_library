@@ -27,6 +27,7 @@
 #include "directory_ex.h"
 #include "media_analysis_helper.h"
 #include "media_image_framework_utils.h"
+#include "media_edit_utils.h"
 #include "media_path_utils.h"
 #include "media_pure_file_utils.h"
 #include "media_scanner_manager.h"
@@ -1724,6 +1725,9 @@ static bool IsTranscodeFile(const std::string &filePath)
         displayName = filePath.substr(pos + 1);
     }
     bool isTranscodeFile = (displayName == "transcode.jpg" || displayName == "transcode.mp4");
+    // 子弹时间 4D 兜底视频同样属于可再生派生文件，克隆时跳过（避免兜底文件被带到新设备）
+    isTranscodeFile = isTranscodeFile ||
+        MediaEditUtils::IsLivePhoto4dTranscodeFile(filePath);
     if (isTranscodeFile && filePath.find(".editData") != std::string::npos) {
         MEDIA_INFO_LOG("displayname %{public}s, success", MediaFileUtils::DesensitizeName(displayName).c_str());
         return true;

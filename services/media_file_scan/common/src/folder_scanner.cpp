@@ -142,45 +142,46 @@ int32_t FolderScanner::ScanCurrentDirectory(queue<std::string> &subDirQueue)
 
         if (GlobalScanner::GetInstance().ShouldStopScan()) {
             closedir(dirPath);
-            dirPath = nullptr;
-            BatchInsertAssets(assetRefresh);
-            assetRefresh->Notify();
-            UpdateAndNotifyAlbumInfos(true);
+            if (!GlobalScanner::GetInstance().IsRebuildBlockingScan()) {
+                BatchInsertAssets(assetRefresh);
+                assetRefresh->Notify();
+                UpdateAndNotifyAlbumInfos(true);
+            }
             MEDIA_WARN_LOG("Current folder scan stop at file[%{public}s] scanning",
                 FileScanUtils::GarbleFilePath(currentFilePath).c_str());
             return ERR_SUCCESS;
         }
 
-        struct stat statInfo;
-        if (lstat(currentFilePath.c_str(), &statInfo) != 0) {
-            MEDIA_INFO_LOG("lstat error: %{public}s, errno: %{public}d",
-                FileScanUtils::GarbleFilePath(currentFilePath).c_str(), errno);
-            continue;
-        }
-        if (S_ISDIR(statInfo.st_mode)) {
-            subDirQueue.push(currentFilePath);
-        } else if (IsScanFolderFile() && S_ISREG(statInfo.st_mode)) {
-            if (FolderScannerUtils::IsSkipCurrentFile(currentFilePath, scanRule)) {
-                MEDIA_INFO_LOG("Skip file path: %{public}s", FileScanUtils::GarbleFilePath(currentFilePath).c_str());
-                continue;
-            }
-            CHECK_AND_PRINT_LOG(HandleFiles(currentFilePath, assetRefresh) == ERR_SUCCESS,
-                "Failed to handle file %{public}s ", FileScanUtils::GarbleFilePath(currentFilePath).c_str());
-        }
+        ScanDirectoryEntry(currentFilePath, subDirQueue, scanRule, assetRefresh);
     }
     closedir(dirPath);
-    dirPath = nullptr;
 
-    // 更新湖内相册文件夹date_modified
     CheckUpdateFolderModified();
-
-    // 批量插入资产
     BatchInsertAssets(assetRefresh);
-
-    // 更新相册发送通知
     assetRefresh->Notify();
     UpdateAndNotifyAlbumInfos(true);
     return ERR_SUCCESS;
+}
+
+void FolderScanner::ScanDirectoryEntry(std::string &path, queue<std::string> &subDirQueue,
+    const ScanRuleConfig &scanRule, const std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &assetRefresh)
+{
+    struct stat statInfo;
+    if (lstat(path.c_str(), &statInfo) != 0) {
+        MEDIA_INFO_LOG("lstat error: %{public}s, errno: %{public}d",
+            FileScanUtils::GarbleFilePath(path).c_str(), errno);
+        return;
+    }
+    if (S_ISDIR(statInfo.st_mode)) {
+        subDirQueue.push(path);
+    } else if (IsScanFolderFile() && S_ISREG(statInfo.st_mode)) {
+        if (FolderScannerUtils::IsSkipCurrentFile(path, scanRule)) {
+            MEDIA_INFO_LOG("Skip file path: %{public}s", FileScanUtils::GarbleFilePath(path).c_str());
+            return;
+        }
+        CHECK_AND_PRINT_LOG(HandleFiles(path, assetRefresh) == ERR_SUCCESS,
+            "Failed to handle file %{public}s ", FileScanUtils::GarbleFilePath(path).c_str());
+    }
 }
 
 int32_t FolderScanner::HandleNeedUpdateAssets(FileParser &fileParser)

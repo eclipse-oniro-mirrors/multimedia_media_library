@@ -32,6 +32,7 @@ public:
 
     EXPORT void CheckRestore(const int32_t &errCode);
     EXPORT bool IsRestoring() const;
+    EXPORT static bool IsUnavailableBackupResult(int32_t rc);
     EXPORT bool IsBackuping() const;
     EXPORT bool IsRealBackuping() const;
     EXPORT void CheckBackup();
@@ -49,6 +50,9 @@ private:
 #ifdef CLOUD_SYNC_MANAGER
     void StopCloudSync();
 #endif
+    std::atomic<int64_t> restoreRetryAfterMs_ {0};
+    void RestoreDatabase();
+    void RunDeferredRdbBackup();
     void DoRdbBackup();
     void ResetHAModeSwitchStatus();
     void SaveHAModeSwitchStatusToPara(const int64_t &status);

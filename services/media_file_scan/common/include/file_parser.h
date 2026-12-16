@@ -60,6 +60,8 @@ public:
     virtual FileUpdateType GetFileUpdateType() = 0;
 
 protected:
+    NativeRdb::ValuesBucket BuildRecoveryInsertValues(int32_t albumId, const std::string &bundleName,
+        const std::string &albumName);
     using PhotosRowData = PhotoDao::PhotosRowData;
     struct MetaStatus {
         bool isMediaTypeChanged {false};
@@ -94,9 +96,9 @@ private:
     void SetAlbumInfo(int32_t albumId, const std::string &bundleName, const std::string &albumName,
         bool setPackageName = true);
 
-    NativeRdb::ValuesBucket GetAssetInsertValues();
+    NativeRdb::ValuesBucket GetAssetInsertValues(bool forRecovery = false);
     NativeRdb::ValuesBucket GetAssetUpdateValues();
-    NativeRdb::ValuesBucket GetAssetCommonValues();
+    NativeRdb::ValuesBucket GetAssetCommonValues(bool forRecovery = false);
     void SetAssetAlbumValues(NativeRdb::ValuesBucket &values);
     void SetAssetBurstValues(NativeRdb::ValuesBucket &values);
     void SetAssetCloudEnhancementValues(NativeRdb::ValuesBucket &values);

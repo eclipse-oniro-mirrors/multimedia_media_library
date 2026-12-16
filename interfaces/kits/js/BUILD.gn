@@ -200,6 +200,7 @@ ohos_shared_library("medialibrary_nutils") {
   stack_protector_ret = true
   public_configs = [ ":public_napi_config" ]
   configs = [ ":napi_config" ]
+  include_dirs = [ "${MEDIALIB_ROOT_PATH}/frameworks/client/rebuild_include" ]
   sources = [
     "${MEDIALIB_INNERIMPL_PATH}/camera/src/media_asset_manager_adapter.cpp",
     "${MEDIALIB_INNERIMPL_PATH}/camera/src/picture_handle_client.cpp",
@@ -236,6 +237,7 @@ ohos_shared_library("medialibrary_nutils") {
     "${MEDIALIB_JS_PATH}/src/media_change_request_napi.cpp",
     "${MEDIALIB_JS_PATH}/src/media_library_comm_napi.cpp",
     "${MEDIALIB_JS_PATH}/src/media_library_napi.cpp",
+    "${MEDIALIB_JS_PATH}/src/rebuild_progress_napi.cpp",
     "${MEDIALIB_JS_PATH}/src/medialibrary_napi_utils.cpp",
     "${MEDIALIB_JS_PATH}/src/medialibrary_notify_asset_manager_observer.cpp",
     "${MEDIALIB_JS_PATH}/src/medialibrary_notify_new_observer.cpp",

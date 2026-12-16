@@ -21,6 +21,9 @@
 
 namespace OHOS {
 namespace Media {
+namespace Notification {
+class RebuildProgressData;
+}
 #define EXPORT __attribute__ ((visibility ("default")))
 class ClientObserverAni {
 public:
@@ -51,6 +54,7 @@ struct NewJsOnChangeCallbackWrapperAni {
     std::shared_ptr<Notification::UserDefineNotifyInfo> userDefineInfo_;
     std::vector<std::shared_ptr<ClientObserverAni>> ClientObserverAnis_;
     std::shared_ptr<Notification::DbAvailabilityData> dbAvailabilityInfo_;
+    std::shared_ptr<Notification::RebuildProgressData> rebuildProgressInfo_;
     std::map<std::string, std::vector<std::shared_ptr<ClientObserverAni>>> singleClientObserverAnis_;
     std::map<std::string, std::shared_ptr<AccurateRefresh::PhotoAssetChangeData>> singleAssetClientChangeInfoAni_;
     std::map<std::string, std::shared_ptr<AccurateRefresh::AlbumChangeData>> singleAlbumClientChangeInfoAni_;

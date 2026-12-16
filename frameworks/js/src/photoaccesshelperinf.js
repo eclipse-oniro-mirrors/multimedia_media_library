@@ -1699,6 +1699,7 @@ export default {
   AppLinkState: photoAccessHelper.AppLinkState,
   LivePhoto4dStatus: photoAccessHelper.LivePhoto4dStatus,
   AvailabilityStatus: photoAccessHelper.AvailabilityStatus,
+  RebuildState: photoAccessHelper.RebuildState,
   MediaAssetPermissionState: photoAccessHelper.MediaAssetPermissionState,
   TaskSignal: photoAccessHelper.TaskSignal,
   DeepOptimizeState: photoAccessHelper.DeepOptimizeState,

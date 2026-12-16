@@ -15,6 +15,7 @@
 
 
 #include "notification_distribution.h"
+#include "rebuild/media_rebuild_notify_info.h"
 
 #include "media_log.h"
 #include "notify_info.h"
@@ -282,6 +283,38 @@ int32_t NotificationDistribution::DistributeDbAvailabilityNotifyInfo(
             MEDIA_ERR_LOG("ProcessDbAvailabilityNotifyInfo failed for status=%s, reason=%s",
                           status.c_str(), reason.c_str());
         }
+    }
+    return E_OK;
+}
+
+static int32_t SendObserverParcel(const sptr<AAFwk::IDataAbilityObserver> &observer, Parcel &parcel)
+{
+    CHECK_AND_RETURN_RET(observer != nullptr, E_ERR);
+    std::vector<uint8_t> buffer(parcel.GetDataSize());
+    const auto *data = reinterpret_cast<const uint8_t *>(parcel.GetData());
+    CHECK_AND_RETURN_RET(memcpy_s(buffer.data(), buffer.size(), data, parcel.GetDataSize()) == EOK, E_ERR);
+    AAFwk::ChangeInfo change;
+    change.data_ = buffer.data();
+    change.size_ = buffer.size();
+    observer->OnChangeExt(change);
+    return E_OK;
+}
+
+int32_t NotificationDistribution::SendRebuildProgressNotification(
+    const sptr<AAFwk::IDataAbilityObserver> &observer, const std::string &progressJson)
+{
+    Parcel parcel;
+    RebuildProgressData progress;
+    progress.progressJson = progressJson;
+    CHECK_AND_RETURN_RET_LOG(progress.WriteToParcel(parcel), E_ERR, "Write rebuild progress failed");
+    return SendObserverParcel(observer, parcel);
+}
+
+int32_t NotificationDistribution::DistributeRebuildProgressInfo(const std::string &progressJson)
+{
+    for (const auto &observer : findObservers(REBUILD_PROGRESS_URI)) {
+        const int32_t result = SendRebuildProgressNotification(observer.observer, progressJson);
+        CHECK_AND_PRINT_LOG(result == E_OK, "Send rebuild progress failed, rc=%{public}d", result);
     }
     return E_OK;
 }

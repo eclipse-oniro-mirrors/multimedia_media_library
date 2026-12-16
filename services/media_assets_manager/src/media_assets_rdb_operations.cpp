@@ -578,6 +578,7 @@ const static vector<string> EDITED_COLUMN_VECTOR = {
     PhotoColumn::UNIQUE_ID,
     PhotoColumn::LOCAL_ENHANCEMENT_ABILITY,
     PhotoColumn::LOCAL_ENHANCEMENT_STATUS,
+    PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE,
 };
 
 // 图库编辑还原

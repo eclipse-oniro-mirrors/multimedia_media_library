@@ -1504,7 +1504,7 @@ static void CleanDbBinlogResiduals()
     MEDIA_INFO_LOG("CleanDbBinlogResiduals: completed");
 }
 
-void ReverseCloneRestore::CleanSlaveAndBinlog()
+void ReverseCloneRestore::CleanSlaveAndBinlog(bool shouldCleanMainDbBinlog)
 {
     MEDIA_INFO_LOG("CleanSlaveAndBinlog: start cleaning slave and binlog residuals");
     const std::string slaveBase = "/data/storage/el2/database/rdb/media_library_source_slave.db";
@@ -1513,8 +1513,10 @@ void ReverseCloneRestore::CleanSlaveAndBinlog()
         SafeDeleteFile(file);
     }
 
-    for (const auto &dir : {"/data/storage/el2/database/rdb/media_library.db_binlog",
-                            "/data/storage/el2/database/rdb/media_library_source.db_binlog",
+    if (shouldCleanMainDbBinlog) {
+        SafeDeleteDir(CONST_MEDIA_DB_BINLOG_DIR);
+    }
+    for (const auto &dir : {"/data/storage/el2/database/rdb/media_library_source.db_binlog",
                             "/data/storage/el2/database/rdb/media_library_source_slave.db_binlog"}) {
         SafeDeleteDir(dir);
     }
@@ -1531,8 +1533,8 @@ void ReverseCloneRestore::CleanReverseRestoreTempFiles()
         DeleteDbFileGroup("/data/storage/el2/database/rdb/old_media_library_temp.db");
     }
 
-    // 删除 slave 和 binlog
-    CleanSlaveAndBinlog();
+    // 最终库已开库并完成吸收，保留其 binlog
+    CleanSlaveAndBinlog(false);
 
     // 删除 source db 文件
     if (IsPathExists("/data/storage/el2/database/rdb/media_library_source.db")) {
@@ -1606,7 +1608,7 @@ bool ReverseCloneRestore::RollbackReverseRestore(bool isEarlyStage)
             MEDIA_INFO_LOG("RollbackReverseRestore (early): deleting old db temp copy");
             DeleteDbFileGroup(backupOldDbTemp);
         }
-        CleanSlaveAndBinlog();
+        CleanSlaveAndBinlog(true);
         MEDIA_INFO_LOG("RollbackReverseRestore (early) completed");
         return true;
     }
@@ -1651,7 +1653,7 @@ bool ReverseCloneRestore::RollbackReverseRestore(bool isEarlyStage)
     }
 
     // 4. 清理 slave 和 binlog
-    CleanSlaveAndBinlog();
+    CleanSlaveAndBinlog(true);
     MEDIA_INFO_LOG("RollbackReverseRestore completed");
     InsertForAncoProcess();
     return true;
