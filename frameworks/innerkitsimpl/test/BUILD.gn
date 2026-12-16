@@ -144,7 +144,7 @@ group("test") {
   #   deps += [
   #     "unittest/media_lake_file_monitor_test:unittest",
   #     "unittest/media_lake_load_test:unittest",
-        "unittest/media_notify_suppress_manager_test:unittest",
+  #     "unittest/media_notify_suppress_manager_test:unittest",
   #   ]
   # }
   # if (media_library_file_manager_enable || media_library_lake_enable) {
