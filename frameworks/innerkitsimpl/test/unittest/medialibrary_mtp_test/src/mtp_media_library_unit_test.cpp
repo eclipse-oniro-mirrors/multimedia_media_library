@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <fstream>
 #include <system_error>
+#include <vector>
 #include "mtp_media_library_unit_test.h"
 #include "mtp_media_library.h"
 #include "medialibrary_errno.h"
@@ -45,6 +46,30 @@ const std::string REAL_STORAGE_FILE = "/storage/media/100/local/files/Docs";
 const std::string REAL_DOCUMENT_FILE = "/storage/media/100/local/files/Docs/Document";
 static constexpr int32_t SLEEP_FIVE_SECONDS = 5;
 const std::shared_ptr<MtpMediaLibrary> mtpMediaLib_ = MtpMediaLibrary::GetInstance();
+
+namespace {
+// Directories created on demand by PrepareMtpDirectory, removed again in TearDownTestCase
+// so that running the suite twice leaves the device in its original state.
+std::vector<std::string> g_preparedDirs;
+/*
+ * The MTP UT creates real files under the logical public document root, which is normally
+ * provisioned by the media library service. In a bare CppTest environment the directory may
+ * be missing, so create it on demand and let callers skip the case if it is still unavailable.
+ */
+bool PrepareMtpDirectory(const std::string &dir)
+{
+    std::error_code ec;
+    if (sf::is_directory(dir, ec)) {
+        return true;
+    }
+    sf::create_directories(dir, ec);
+    if (!sf::is_directory(dir, ec)) {
+        return false;
+    }
+    g_preparedDirs.push_back(dir);
+    return true;
+}
+} // namespace
 void MtpMediaLibraryUnitTest::SetUpTestCase(void) {}
 
 void MtpMediaLibraryUnitTest::TearDownTestCase(void)
@@ -52,6 +77,12 @@ void MtpMediaLibraryUnitTest::TearDownTestCase(void)
     ASSERT_NE(mtpMediaLib_, nullptr);
     mtpMediaLib_->Clear();
     std::this_thread::sleep_for(std::chrono::seconds(SLEEP_FIVE_SECONDS));
+    // Non-recursive remove: only the empty directories this suite created are deleted.
+    for (const auto &dir : g_preparedDirs) {
+        std::error_code ec;
+        sf::remove(dir, ec);
+    }
+    g_preparedDirs.clear();
 }
 
 // SetUp:Execute before each test case
@@ -3011,6 +3042,9 @@ HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_129, TestSi
 HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_130, TestSize.Level1)
 {
     ASSERT_NE(mtpMediaLib_, nullptr);
+    if (!PrepareMtpDirectory(FILE_PATH)) {
+        GTEST_SKIP() << "MTP root " << FILE_PATH << " is unavailable in this environment";
+    }
     mtpMediaLib_->Clear();
     ASSERT_EQ(mtpMediaLib_->GetStorageIds(), MTP_SUCCESS);
     std::shared_ptr<MtpOperationContext> context = std::make_shared<MtpOperationContext>();
@@ -3056,6 +3090,9 @@ HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_130, TestSi
 HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_131, TestSize.Level1)
 {
     ASSERT_NE(mtpMediaLib_, nullptr);
+    if (!PrepareMtpDirectory(FILE_PATH)) {
+        GTEST_SKIP() << "MTP root " << FILE_PATH << " is unavailable in this environment";
+    }
     mtpMediaLib_->Clear();
     ASSERT_EQ(mtpMediaLib_->GetStorageIds(), MTP_SUCCESS);
     std::shared_ptr<MtpOperationContext> context = std::make_shared<MtpOperationContext>();
@@ -3098,6 +3135,9 @@ HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_131, TestSi
 HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_132, TestSize.Level1)
 {
     ASSERT_NE(mtpMediaLib_, nullptr);
+    if (!PrepareMtpDirectory(FILE_PATH)) {
+        GTEST_SKIP() << "MTP root " << FILE_PATH << " is unavailable in this environment";
+    }
     mtpMediaLib_->Clear();
     ASSERT_EQ(mtpMediaLib_->GetStorageIds(), MTP_SUCCESS);
     std::shared_ptr<MtpOperationContext> context = std::make_shared<MtpOperationContext>();
@@ -3135,6 +3175,9 @@ HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_132, TestSi
 HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_133, TestSize.Level1)
 {
     ASSERT_NE(mtpMediaLib_, nullptr);
+    if (!PrepareMtpDirectory(FILE_PATH)) {
+        GTEST_SKIP() << "MTP root " << FILE_PATH << " is unavailable in this environment";
+    }
     mtpMediaLib_->Clear();
     ASSERT_EQ(mtpMediaLib_->GetStorageIds(), MTP_SUCCESS);
     std::shared_ptr<MtpOperationContext> context = std::make_shared<MtpOperationContext>();
@@ -3170,6 +3213,9 @@ HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_133, TestSi
 HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_134, TestSize.Level1)
 {
     ASSERT_NE(mtpMediaLib_, nullptr);
+    if (!PrepareMtpDirectory(FILE_PATH)) {
+        GTEST_SKIP() << "MTP root " << FILE_PATH << " is unavailable in this environment";
+    }
     mtpMediaLib_->Clear();
     ASSERT_EQ(mtpMediaLib_->GetStorageIds(), MTP_SUCCESS);
     std::string oldFile = STORAGE_FILE + "/old_134.txt";
@@ -3208,6 +3254,9 @@ HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_134, TestSi
 HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_135, TestSize.Level1)
 {
     ASSERT_NE(mtpMediaLib_, nullptr);
+    if (!PrepareMtpDirectory(FILE_PATH)) {
+        GTEST_SKIP() << "MTP root " << FILE_PATH << " is unavailable in this environment";
+    }
     mtpMediaLib_->Clear();
     ASSERT_EQ(mtpMediaLib_->GetStorageIds(), MTP_SUCCESS);
     std::string oldFile = STORAGE_FILE + "/old_135.txt";
@@ -3251,6 +3300,9 @@ HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_135, TestSi
 HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_136, TestSize.Level1)
 {
     ASSERT_NE(mtpMediaLib_, nullptr);
+    if (!PrepareMtpDirectory(FILE_PATH)) {
+        GTEST_SKIP() << "MTP root " << FILE_PATH << " is unavailable in this environment";
+    }
     mtpMediaLib_->Clear();
     ASSERT_EQ(mtpMediaLib_->GetStorageIds(), MTP_SUCCESS);
     // symlink dir under STORAGE_FILE root pointing outside the mtp root.
@@ -3294,6 +3346,9 @@ HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_136, TestSi
 HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_137, TestSize.Level1)
 {
     ASSERT_NE(mtpMediaLib_, nullptr);
+    if (!PrepareMtpDirectory(FILE_PATH)) {
+        GTEST_SKIP() << "MTP root " << FILE_PATH << " is unavailable in this environment";
+    }
     mtpMediaLib_->Clear();
     ASSERT_EQ(mtpMediaLib_->GetStorageIds(), MTP_SUCCESS);
     std::string linkDir = STORAGE_FILE + "/sub_137";
@@ -3340,6 +3395,9 @@ HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_137, TestSi
 HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_138, TestSize.Level1)
 {
     ASSERT_NE(mtpMediaLib_, nullptr);
+    if (!PrepareMtpDirectory(FILE_PATH)) {
+        GTEST_SKIP() << "MTP root " << FILE_PATH << " is unavailable in this environment";
+    }
     mtpMediaLib_->Clear();
     ASSERT_EQ(mtpMediaLib_->GetStorageIds(), MTP_SUCCESS);
     std::string linkName = STORAGE_FILE + "/esc_link_138";
@@ -3381,6 +3439,9 @@ HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_138, TestSi
 HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_139, TestSize.Level1)
 {
     ASSERT_NE(mtpMediaLib_, nullptr);
+    if (!PrepareMtpDirectory(FILE_PATH)) {
+        GTEST_SKIP() << "MTP root " << FILE_PATH << " is unavailable in this environment";
+    }
     mtpMediaLib_->Clear();
     ASSERT_EQ(mtpMediaLib_->GetStorageIds(), MTP_SUCCESS);
     std::string linkName = STORAGE_FILE + "/esc_link_139";
@@ -3424,6 +3485,9 @@ HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_139, TestSi
 HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_140, TestSize.Level1)
 {
     ASSERT_NE(mtpMediaLib_, nullptr);
+    if (!PrepareMtpDirectory(FILE_PATH)) {
+        GTEST_SKIP() << "MTP root " << FILE_PATH << " is unavailable in this environment";
+    }
     mtpMediaLib_->Clear(); // storageIdToPathMap is now empty
     std::string srcFile = FILE_PATH + "/src_140.jpg";
     {
@@ -3472,6 +3536,9 @@ HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_140, TestSi
 HWTEST_F(MtpMediaLibraryUnitTest, medialibrary_MTP_message_testlevel_141, TestSize.Level1)
 {
     ASSERT_NE(mtpMediaLib_, nullptr);
+    if (!PrepareMtpDirectory(FILE_PATH)) {
+        GTEST_SKIP() << "MTP root " << FILE_PATH << " is unavailable in this environment";
+    }
     mtpMediaLib_->Clear(); // storageIdToPathMap is now empty
     std::string srcFile = FILE_PATH + "/src_141.jpg";
     {
