@@ -86,6 +86,29 @@ bool ReadAlbum(const std::shared_ptr<NativeRdb::ResultSet> &resultSet, AnalysisA
         ((metadata.coverSatisfied = static_cast<uint8_t>(satisfied)), true);
 }
 
+bool CollectAlbumGroup(const std::shared_ptr<NativeRdb::ResultSet> &row, AnalysisAlbumMetadata &album,
+    AnalysisAlbumGroupMembers &groups)
+{
+    bool isNull = true;
+    int32_t groupTagColumn = -1;
+    std::string tag;
+    CHECK_AND_RETURN_RET(ResultSetUtils::TryGetValue(ANALYSIS_COL_ALBUM_ID, row, album.albumId) &&
+        album.albumId > 0 &&
+        row->GetColumnIndex(ANALYSIS_COL_GROUP_TAG, groupTagColumn) == E_OK &&
+        row->IsColumnNull(groupTagColumn, isNull) == E_OK, false);
+    if (isNull) {
+        return true;
+    }
+    CHECK_AND_RETURN_RET(row->GetString(groupTagColumn, tag) == E_OK, false);
+    const bool petWithoutGroup = tag.empty() &&
+        album.subtype == static_cast<int32_t>(PhotoAlbumSubType::PET);
+    if (!petWithoutGroup) {
+        groups.albumGroups.emplace(album.albumId, tag);
+        groups.groups[tag].push_back(album.albumId);
+    }
+    return true;
+}
+
 } // namespace
 
 int32_t AnalysisAlbumRefreshDb::QueryAlbums(std::vector<AnalysisAlbumMetadata> &albums, bool supportedOnly,
@@ -97,21 +120,11 @@ int32_t AnalysisAlbumRefreshDb::QueryAlbums(std::vector<AnalysisAlbumMetadata> &
     AnalysisAlbumGroupMembers groups;
     const bool complete = ResultSetUtils::ReadRows(rdb_->QuerySql(ALBUM_QUERY), [&](const auto &row) {
         AnalysisAlbumMetadata album;
-        if (members != nullptr) {
-            bool isNull = true;
-            int32_t groupTagColumn = -1;
-            std::string tag;
-            CHECK_AND_RETURN_RET(ResultSetUtils::TryGetValue(ANALYSIS_COL_ALBUM_ID, row, album.albumId) &&
-                album.albumId > 0 &&
-                row->GetColumnIndex(ANALYSIS_COL_GROUP_TAG, groupTagColumn) == E_OK &&
-                row->IsColumnNull(groupTagColumn, isNull) == E_OK, false);
-            if (!isNull) {
-                CHECK_AND_RETURN_RET(row->GetString(groupTagColumn, tag) == E_OK, false);
-                groups.albumGroups.emplace(album.albumId, tag);
-                groups.groups[tag].push_back(album.albumId);
-            }
-        }
         CHECK_AND_RETURN_RET(ResultSetUtils::TryGetValue(ANALYSIS_COL_ALBUM_SUBTYPE, row, album.subtype), false);
+        if (members != nullptr) {
+            CHECK_AND_RETURN_RET(CollectAlbumGroup(row, album, groups), false);
+        }
+
         CHECK_AND_RETURN_RET(!supportedOnly || IsSupportedAnalysisSubtype(album.subtype), true);
         CHECK_AND_RETURN_RET(ReadAlbum(row, album), false);
         queried.push_back(std::move(album));
@@ -195,7 +208,14 @@ bool ReadRelationContribution(const std::shared_ptr<NativeRdb::ResultSet> &row,
         query.consume(album, id);
     }
     const auto found = members.albumGroups.find(album);
-    CHECK_AND_RETURN_RET(found != members.albumGroups.end(), true);
+    if (found == members.albumGroups.end()) {
+        // Only PET albums fall back to direct membership: pet albums may legitimately have a
+        // NULL/empty group_tag and must not have their whole mapping silently dropped.
+        if (query.directory.petAlbums.count(album) > 0 && query.directory.grouped.count(album) > 0) {
+            query.consume(album, id);
+        }
+        return true;
+    }
     const auto &group = members.groups.at(found->second);
     // Each asset may have several relations in the same group. Expand it only once per batch.
     CHECK_AND_RETURN_RET(query.groupedAssets.insert({group.front(), id}).second, true);
@@ -386,6 +406,9 @@ bool AnalysisAlbumRefreshDb::PrepareQueryDirectory(const std::vector<AnalysisAlb
             modes[type].push_back(scope.albumId);
         } else if (IsSingleSideAnalysisSubtype(scope.subtype)) {
             prepared.grouped.insert(scope.albumId);
+            if (scope.subtype == static_cast<int32_t>(PhotoAlbumSubType::PET)) {
+                prepared.petAlbums.insert(scope.albumId);
+            }
         } else {
             prepared.ordinary.insert(scope.albumId);
         }
@@ -461,7 +484,12 @@ std::shared_ptr<NativeRdb::ResultSet> QueryDefaultCoverRows(
 {
     RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
     std::vector<std::string> columns = {"Photos.file_id", "Photos.data", "Photos.display_name"};
-    if (IsSingleSideAnalysisSubtype(scope.subtype)) {
+    if (scope.subtype == static_cast<int32_t>(PhotoAlbumSubType::PET) ||
+        scope.subtype == static_cast<int32_t>(PhotoAlbumSubType::PET_GROUP_PHOTO)) {
+        MediaLibraryRdbUtils::GetPetAlbumCoverPredicates(std::to_string(scope.albumId), predicates);
+    } else if (scope.subtype == static_cast<int32_t>(PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO)) {
+        MediaLibraryRdbUtils::GetHumanPetGroupPhotoAlbumCoverPredicates(std::to_string(scope.albumId), predicates);
+    } else if (IsSingleSideAnalysisSubtype(scope.subtype)) {
         MediaLibraryRdbUtils::GetPortraitAlbumCoverPredicates(std::to_string(scope.albumId), predicates);
     } else {
         if (scope.subtype == PhotoAlbumSubType::SHOOTING_MODE) {
@@ -469,13 +497,13 @@ std::shared_ptr<NativeRdb::ResultSet> QueryDefaultCoverRows(
             CHECK_AND_RETURN_RET(ShootingModeAlbum::AlbumNameToShootingModeAlbumType(scope.albumName, type), nullptr);
         }
         UpdateAlbumData album {};
-        album.albumId = scope.albumId;
-        album.albumSubtype = scope.subtype;
-        album.albumName = scope.albumName;
-        MediaLibraryRdbUtils::GetAlbumCountAndCoverPredicates(album, predicates, false, true);
-        MediaLibraryRdbUtils::DetermineQueryOrder(predicates, album, false, columns);
-        predicates.Limit(1);
-    }
+            album.albumId = scope.albumId;
+            album.albumSubtype = scope.subtype;
+            album.albumName = scope.albumName;
+            MediaLibraryRdbUtils::GetAlbumCountAndCoverPredicates(album, predicates, false, true);
+            MediaLibraryRdbUtils::DetermineQueryOrder(predicates, album, false, columns);
+            predicates.Limit(1);
+        }
     return rdbStore->Query(predicates, columns);
 }
 

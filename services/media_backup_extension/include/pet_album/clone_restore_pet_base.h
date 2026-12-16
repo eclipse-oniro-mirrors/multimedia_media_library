@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 Huawei Device Co., Ltd.
+ * Copyright (C) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -41,11 +41,11 @@ public:
     void GenNewCoverUris(const std::vector<CoverUriInfo>& coverUriInfo);
     std::string GenCoverUriUpdateSql(const std::unordered_map<std::string, std::pair<std::string, int32_t>>&
         tagIdToCoverInfo, const std::unordered_map<std::string, int32_t>& oldToNewFileId,
-        const std::unordered_map<int32_t, PhotoInfo> &photoInfoMap, std::vector<std::string>& tagIds);
+        const std::unordered_map<int32_t, const PhotoInfo*> &fileIdNewToInfo, std::vector<std::string>& tagIds);
     std::string ProcessUriAndGenNew(const std::string& tagId, const std::string& oldCoverUri,
         const std::unordered_map<std::string, int32_t>& oldToNewFileId,
-        const std::unordered_map<int32_t, PhotoInfo> &photoInfoMap);
-    bool GetFileInfoByFileId(int32_t fileId, const std::unordered_map<int32_t, PhotoInfo> &photoInfoMap,
+        const std::unordered_map<int32_t, const PhotoInfo*> &fileIdNewToInfo);
+    bool GetFileInfoByFileId(int32_t fileId, const std::unordered_map<int32_t, const PhotoInfo*> &fileIdNewToInfo,
         PhotoInfo& outPhotoInfo);
     std::vector<FileIdPair> CollectFileIdPairs(const std::unordered_map<int32_t, PhotoInfo> &photoInfoMap);
     bool IsMapColumnOrderExist();

@@ -36,6 +36,25 @@ namespace OHOS::Media {
 const int32_t PAGE_SIZE = 200;
 const std::string RESTORE_STATUS_SUCCESS = "1";
 
+static std::string SubtypeList(const std::vector<int32_t> &subtypes)
+{
+    std::string subtypeList;
+    for (size_t i = 0; i < subtypes.size(); i++) {
+        if (i > 0) {
+            subtypeList += ", ";
+        }
+        subtypeList += std::to_string(subtypes[i]);
+    }
+    return subtypeList;
+}
+
+static std::string GroupPhotoSubtypeList()
+{
+    return std::to_string(GROUP_PHOTO) + ", " +
+           std::to_string(HUMAN_PET_GROUP_PHOTO) + ", " +
+           std::to_string(PET_GROUP_PHOTO);
+}
+
 void CloneRestoreGroupPhoto::Init(int32_t sceneCode, const std::string &taskId, std::string restoreInfo,
     std::shared_ptr<NativeRdb::RdbStore> mediaLibraryRdb,
     std::shared_ptr<NativeRdb::RdbStore> mediaRdb, bool isCloudRestoreSatisfied)
@@ -47,22 +66,36 @@ void CloneRestoreGroupPhoto::Init(int32_t sceneCode, const std::string &taskId, 
     analysisType_ = "";
     restoreInfo_ = restoreInfo;
     isCloudRestoreSatisfied_ = isCloudRestoreSatisfied;
+    subtypeList_ = GroupPhotoSubtypeList();
     MEDIA_INFO_LOG("isCloudRestoreSatisfied_ is %{public}d", (int)isCloudRestoreSatisfied_);
+}
+
+void CloneRestoreGroupPhoto::SetSubtypes(const std::vector<int32_t> &subtypes)
+{
+    CHECK_AND_RETURN_LOG(!subtypes.empty(), "SetSubtypes failed, subtypes is empty");
+    subtypeList_ = SubtypeList(subtypes);
 }
 
 void CloneRestoreGroupPhoto::Restore(const std::unordered_map<int32_t, PhotoInfo> &photoInfoMap, bool isReverse)
 {
     CHECK_AND_RETURN_LOG(mediaRdb_ != nullptr && mediaLibraryRdb_ != nullptr,
-        "GroupPhotoRestore failed, rdbStore is nullptr");
+                         "GroupPhotoRestore failed, rdbStore is nullptr");
     int64_t start = MediaFileUtils::UTCTimeMilliSeconds();
     photoInfoMap_ = photoInfoMap;
     int32_t ret = E_ERR;
     if (!isReverse) {
-        bool needCloneFlag = IsExistPortraitDataInOldDb();
-        CHECK_AND_RETURN_LOG(needCloneFlag,
-            "The old device does not have portrait album, "
-            "so there is no need to clone the photo album to the new device");
-        ret = DeleteGroupPhotoAlbumInfoInNewDb();
+        bool hasPortrait = IsExistPortraitDataInOldDb();
+        bool hasPet = IsExistPetDataInOldDb();
+        CHECK_AND_RETURN_LOG(hasPortrait || hasPet,
+                             "The old device does not have portrait or pet album, skip group photo clone");
+        std::vector<int32_t> subtypes = { static_cast<int32_t>(HUMAN_PET_GROUP_PHOTO) };
+        if (hasPortrait) {
+            subtypes.push_back(static_cast<int32_t>(GROUP_PHOTO));
+        }
+        if (hasPet) {
+            subtypes.push_back(static_cast<int32_t>(PET_GROUP_PHOTO));
+        }
+        ret = DeleteGroupPhotoAlbumInfoInNewDb(subtypes);
         CHECK_AND_RETURN_LOG(ret == E_OK, "fail to delete group photo album info in new db");
     }
     ret = RestoreGroupPhotoAlbumInfo(isReverse);
@@ -84,10 +117,10 @@ std::vector<GroupPhotoAlbumDfx> CloneRestoreGroupPhoto::QueryGroupPhotoAlbumInOl
     const std::string querySql = "SELECT album_name, cover_uri, tag_id, group_tag, count "
         "FROM AnalysisAlbum "
         "WHERE album_type = ? "
-        "AND album_subtype = ? "
+        "AND album_subtype IN (" + GroupPhotoSubtypeList() + ") "
         "LIMIT ?, ?";
 
-    std::vector<NativeRdb::ValueObject> bindArgs = { SMART, PhotoAlbumSubType::GROUP_PHOTO, offset, QUERY_COUNT };
+    std::vector<NativeRdb::ValueObject> bindArgs = { SMART, offset, QUERY_COUNT };
     CHECK_AND_RETURN_RET_LOG(this->mediaRdb_ != nullptr, result, "Media_Restore: mediaRdb_ is null.");
     auto resultSet = mediaRdb_->QuerySql(querySql, bindArgs);
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, result, "Query resultSql is null.");
@@ -221,7 +254,7 @@ int32_t CloneRestoreGroupPhoto::QueryGroupPhotoAlbumTbl(const std::vector<std::s
         " WHERE ";
     std::string whereClause = "(" +
         SMARTALBUM_DB_ALBUM_TYPE + " = " + std::to_string(SMART) + " AND " +
-        "album_subtype" + " = " + std::to_string(GROUP_PHOTO) + " AND (" + ANALYSIS_COL_IS_REMOVED +
+        "album_subtype" + " IN (" + subtypeList_ + ") AND (" + ANALYSIS_COL_IS_REMOVED +
         " != 1 OR " + ANALYSIS_COL_IS_REMOVED + " IS NULL))";
     AppendExtraWhereClause(whereClause);
     querySql += whereClause;
@@ -253,17 +286,18 @@ int32_t CloneRestoreGroupPhoto::QueryGroupPhotoAlbumTbl(const std::vector<std::s
 
 bool CloneRestoreGroupPhoto::QueryGroupPhotoAlbumIds(std::unordered_map<std::string, int32_t> &ids)
 {
-    auto rows = mediaLibraryRdb_->QuerySql("SELECT album_id, tag_id FROM AnalysisAlbum "
-        "WHERE album_type = ? AND album_subtype = ? AND tag_id IS NOT NULL AND tag_id <> '' "
-        "AND (is_removed <> 1 OR is_removed IS NULL) ORDER BY album_id", std::vector<std::string> {
-            std::to_string(static_cast<int32_t>(PhotoAlbumType::SMART)),
-            std::to_string(static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO))});
-    return ResultSetUtils::ReadRows(rows, [&ids](const auto &row) {
+    auto rows = mediaLibraryRdb_->QuerySql("SELECT album_id, tag_id, album_subtype FROM AnalysisAlbum "
+        "WHERE album_type = ? AND album_subtype IN (" + GroupPhotoSubtypeList() + ") AND tag_id IS NOT NULL "
+        "AND tag_id <> '' AND (is_removed <> 1 OR is_removed IS NULL) ORDER BY album_id",
+        std::vector<std::string> { std::to_string(static_cast<int32_t>(PhotoAlbumType::SMART)) });
+    return ResultSetUtils::ReadRows(rows, [this, &ids](const auto &row) {
         int32_t id = 0;
         std::string tag;
+        int32_t subtype = 0;
         CHECK_AND_RETURN_RET(ResultSetUtils::TryGetValue(ANALYSIS_COL_ALBUM_ID, row, id) && id > 0 &&
-            ResultSetUtils::TryGetValue(ANALYSIS_COL_TAG_ID, row, tag), false);
-        ids.try_emplace(std::move(tag), id);
+            ResultSetUtils::TryGetValue(ANALYSIS_COL_TAG_ID, row, tag) &&
+            ResultSetUtils::TryGetValue(ANALYSIS_COL_ALBUM_SUBTYPE, row, subtype), false);
+        ids.try_emplace(BuildAlbumRowKey(tag, subtype), id);
         return true;
     });
 }
@@ -287,7 +321,9 @@ int32_t CloneRestoreGroupPhoto::InsertGroupPhotoAlbum(bool isReverse)
             const auto &album = groupPhotoAlbumInfos_[index + offset];
             const int32_t sourceId = album.albumIdOld.value_or(0);
             if (isReverse && album.tagId.has_value() && !album.tagId->empty() &&
-                (existingIds.count(*album.tagId) > 0 || !insertSourceIds.try_emplace(*album.tagId, sourceId).second)) {
+                (existingIds.count(BuildAlbumRowKey(*album.tagId, album.albumSubtype.value_or(0))) > 0 ||
+                !insertSourceIds.try_emplace(BuildAlbumRowKey(*album.tagId, album.albumSubtype.value_or(0)),
+                    sourceId).second)) {
                 continue;
             }
             NativeRdb::ValuesBucket value;
@@ -319,17 +355,19 @@ void CloneRestoreGroupPhoto::UpdateRestoredAlbumIds(const std::unordered_set<int
     const std::unordered_map<std::string, int32_t> &insertSourceIds)
 {
     CHECK_AND_RETURN(!groupPhotoAlbumInfos_.empty());
-    auto rows = mediaLibraryRdb_->QuerySql("SELECT album_id, tag_id FROM AnalysisAlbum "
-        "WHERE album_subtype = ? AND album_id > ?", std::vector<std::string> {
-            std::to_string(static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO)),
-            std::to_string(maxAnalysisAlbumId_)});
+    auto rows = mediaLibraryRdb_->QuerySql("SELECT album_id, tag_id, album_subtype FROM AnalysisAlbum "
+        "WHERE album_subtype IN (" + GroupPhotoSubtypeList() + ") AND album_id > ?",
+        std::vector<std::string> { std::to_string(maxAnalysisAlbumId_) });
+
     std::unordered_map<std::string, int32_t> ids;
-    const bool complete = ResultSetUtils::ReadRows(rows, [&ids](const auto &row) {
+    const bool complete = ResultSetUtils::ReadRows(rows, [this, &ids](const auto &row) {
         int32_t id = 0;
         std::string tag;
+        int32_t subtype = 0;
         CHECK_AND_RETURN_RET(ResultSetUtils::TryGetValue(ANALYSIS_COL_ALBUM_ID, row, id) && id > 0 &&
-            ResultSetUtils::TryGetValue(ANALYSIS_COL_TAG_ID, row, tag), false);
-        const auto [it, inserted] = ids.emplace(tag, id);
+            ResultSetUtils::TryGetValue(ANALYSIS_COL_TAG_ID, row, tag) &&
+            ResultSetUtils::TryGetValue(ANALYSIS_COL_ALBUM_SUBTYPE, row, subtype), false);
+        const auto [it, inserted] = ids.emplace(BuildAlbumRowKey(tag, subtype), id);
         if (!inserted) {
             it->second = 0;
         }
@@ -337,11 +375,11 @@ void CloneRestoreGroupPhoto::UpdateRestoredAlbumIds(const std::unordered_set<int
     });
     int32_t unresolvedCount = 0;
     for (auto &album : groupPhotoAlbumInfos_) {
-        const std::string tag = album.tagId.value_or("");
-        const auto existing = existingIds.find(tag);
-        const auto found = ids.find(tag);
+        const std::string rowKey = BuildAlbumRowKey(album.tagId.value_or(""), album.albumSubtype.value_or(0));
+        const auto existing = existingIds.find(rowKey);
+        const auto found = ids.find(rowKey);
         const int32_t sourceId = album.albumIdOld.value_or(0);
-        const auto inserted = insertSourceIds.find(tag);
+        const auto inserted = insertSourceIds.find(rowKey);
         const int32_t insertedSourceId = inserted == insertSourceIds.end() ? sourceId : inserted->second;
         const bool committed = committedSourceIds.count(insertedSourceId) > 0;
         int32_t finalId = existing != existingIds.end() ? existing->second : 0;
@@ -353,7 +391,7 @@ void CloneRestoreGroupPhoto::UpdateRestoredAlbumIds(const std::unordered_set<int
             (finalId > 0 && (existing != existingIds.end() || insertedSourceId != sourceId));
         unresolvedCount += finalId <= 0 && committed;
         CHECK_AND_CONTINUE(albumRestoreObserver_);
-        albumRestoreObserver_({sourceId, finalId, 0, PhotoAlbumSubType::GROUP_PHOTO, finalId > 0});
+        albumRestoreObserver_({sourceId, finalId, 0, album.albumSubtype.value_or(0), finalId > 0});
     }
     CHECK_AND_RETURN(unresolvedCount > 0);
     ErrorInfo errorInfo(RestoreError::UPDATE_FAILED, unresolvedCount, std::to_string(E_HAS_DB_ERROR),
@@ -384,8 +422,9 @@ void CloneRestoreGroupPhoto::RestoreReverseCoverUris()
         std::string uri = ProcessUriAndGenNew(*album->tagId, *album->coverUri, oldToNewFileId, photoInfoMap_);
         CHECK_AND_CONTINUE(!uri.empty());
         const int32_t satisfied = album->isCoverSatisfied.value_or(INVALID_COVER_SATISFIED_STATUS);
-        updates.push_back({std::move(uri), satisfied, albumId, static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO),
-            satisfied, userSetting, userSettingEdited, userSetting, userSettingEdited});
+        const int32_t albumSubtype = album->albumSubtype.value_or(static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO));
+        updates.push_back({std::move(uri), satisfied, albumId, albumSubtype,
+            satisfied, userSetting, userSettingEdited, satisfied, userSettingEdited});
     }
     CHECK_AND_RETURN(!updates.empty());
 
@@ -413,8 +452,8 @@ int32_t CloneRestoreGroupPhoto::RestoreGroupPhotoAlbumInfo(bool isReverse)
 
     std::string querySql =  "SELECT count(1) AS count FROM " + ANALYSIS_ALBUM_TABLE + " WHERE ";
     std::string whereClause = "(" + ANALYSIS_COL_ALBUM_TYPE + " = " + std::to_string(SMART) + " AND " +
-        ANALYSIS_COL_ALBUM_SUBTYPE + " = " + std::to_string(GROUP_PHOTO) + " AND (" + ANALYSIS_COL_IS_REMOVED +
-        " != 1 OR " + ANALYSIS_COL_IS_REMOVED + " IS NULL))";
+        ANALYSIS_COL_ALBUM_SUBTYPE + " IN (" + subtypeList_ + ") AND (" + ANALYSIS_COL_IS_REMOVED +
+        " != 1 OR " + ANALYSIS_COL_IS_REMOVED + " IS NULL)";
     AppendExtraWhereClause(whereClause);
     querySql += whereClause;
     int32_t totalNumber = BackupDatabaseUtils::QueryInt(mediaRdb_, querySql, CUSTOM_COUNT);
@@ -484,7 +523,8 @@ void CloneRestoreGroupPhoto::UpdateMapInsertValues(std::vector<NativeRdb::Values
 {
     const std::string QUERY_SQL = "SELECT map.rowid, map.* FROM AnalysisPhotoMap AS map "
         " INNER JOIN AnalysisAlbum AS a ON map.map_album = a.album_id "
-        " WHERE a.album_subtype = 4103 AND (a.is_removed != 1 OR a.is_removed IS NULL) "
+        " WHERE a.album_subtype IN (" + subtypeList_ + ")"
+        " AND (a.is_removed != 1 OR a.is_removed IS NULL) "
         " AND map.rowid > ? ORDER BY map.rowid LIMIT ? ";
     std::vector<NativeRdb::ValueObject> params = { lastIdOfMap_, PAGE_SIZE };
     auto resultSet = BackupDatabaseUtils::QuerySql(mediaRdb_, QUERY_SQL, params);
@@ -538,7 +578,8 @@ int32_t CloneRestoreGroupPhoto::RestoreMaps()
     isMapOrder_ = IsMapColumnOrderExist();
     const std::string QUERY_TOTAL_COUNT_SQL = "SELECT count(1) AS count FROM AnalysisPhotoMap AS map "
         " INNER JOIN AnalysisAlbum AS a ON map.map_album = a.album_id "
-        " WHERE a.album_subtype = 4103 AND (a.is_removed != 1 OR a.is_removed IS NULL)";
+        " WHERE a.album_subtype IN (" + subtypeList_ + ")"
+        " AND (a.is_removed != 1 OR a.is_removed IS NULL)";
     int32_t totalNumber = BackupDatabaseUtils::QueryInt(mediaRdb_, QUERY_TOTAL_COUNT_SQL, "count");
     for (int32_t offset = 0; offset < totalNumber; offset += QUERY_COUNT) {
         RestoreMapsBatch();
@@ -610,6 +651,31 @@ bool CloneRestoreGroupPhoto::IsExistPortraitDataInOldDb()
     return value > 0;
 }
 
+bool CloneRestoreGroupPhoto::IsExistPetDataInOldDb()
+{
+    int32_t index = -1;
+    int32_t value = -1;
+    std::string querySql = "SELECT COUNT(1) FROM AnalysisAlbum WHERE album_type = " +
+        std::to_string(static_cast<int32_t>(PhotoAlbumType::SMART)) + " AND album_subtype = " +
+        std::to_string(static_cast<int32_t>(PhotoAlbumSubType::PET));
+    AppendExtraWhereClause(querySql);
+    auto resultSet = BackupDatabaseUtils::QuerySql(mediaRdb_, querySql);
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, false, "query analysis pet album err!");
+    int32_t ret = resultSet->GoToFirstRow();
+    CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, false, "fail to go to first row!");
+    ret = resultSet->GetColumnIndex("COUNT(1)", index);
+    CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, false, "fail to get column index!");
+    ret = resultSet->GetInt(index, value);
+    resultSet->Close();
+    CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, false, "fail to get count!");
+    return value > 0;
+}
+
+std::string CloneRestoreGroupPhoto::BuildAlbumRowKey(const std::string &tagId, int32_t albumSubtype) const
+{
+    return std::to_string(albumSubtype) + std::string(1, '\x1f') + tagId;
+}
+
 int32_t CloneRestoreGroupPhoto::DeleteGroupPhotoAlbumInNewDb(const std::vector<std::string> &deletedAlbumIds)
 {
     CHECK_AND_RETURN_RET(!deletedAlbumIds.empty(), E_ERR);
@@ -617,7 +683,7 @@ int32_t CloneRestoreGroupPhoto::DeleteGroupPhotoAlbumInNewDb(const std::vector<s
     NativeRdb::AbsRdbPredicates deletePredicates("AnalysisAlbum");
     deletePredicates.In("album_id", deletedAlbumIds);
     BackupDatabaseUtils::Delete(deletePredicates, deleteRows, mediaLibraryRdb_);
-    albumDeleteCnt_ = deleteRows;
+    albumDeleteCnt_ += deleteRows;
     MEDIA_INFO_LOG("delete exist analysis group photo album, delete nums: %{public}d", deleteRows);
     return deleteRows;
 }
@@ -633,19 +699,26 @@ int32_t CloneRestoreGroupPhoto::DeleteGroupPhotoMapInNewDb(const std::vector<std
     return deleteRows;
 }
 
-int32_t CloneRestoreGroupPhoto::DeleteGroupPhotoAlbumInfoInNewDb()
+int32_t CloneRestoreGroupPhoto::DeleteGroupPhotoAlbumInfoInNewDb(const std::vector<int32_t> &subtypes)
 {
+    if (subtypes.empty()) {
+        MEDIA_INFO_LOG("No group photo album subtype needs to be deleted in new database");
+        return E_OK;
+    }
+
     std::vector<string> deletedGroupPhotoAlbumIds;
-    const std::string querySql = "SELECT album_id FROM AnalysisAlbum WHERE album_type = 4096 AND album_subtype = 4103";
+    const std::string querySql = "SELECT album_id FROM AnalysisAlbum "
+        "WHERE album_type = 4096 AND album_subtype IN (" + SubtypeList(subtypes) + ")";
     auto resultSet = BackupDatabaseUtils::QuerySql(mediaLibraryRdb_, querySql);
-    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_ERR, "query analysis portrait album err!");
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_ERR, "query analysis group photo album err!");
     while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
-        int albumId = get<int32_t>(ResultSetUtils::GetValFromColumn(CONST_MEDIA_DATA_DB_ALBUM_ID,
-            resultSet, TYPE_INT32));
+        int32_t albumId = GetInt32Val(ANALYSIS_COL_ALBUM_ID, resultSet);
+
         deletedGroupPhotoAlbumIds.push_back(std::to_string(albumId));
     }
+    resultSet->Close();
     if (deletedGroupPhotoAlbumIds.size() == 0) {
-        MEDIA_INFO_LOG("The group photo album does not need to be deleted in new database");
+        MEDIA_INFO_LOG("No group photo album needs to be deleted in new database");
         return E_OK;
     }
     int32_t ret = DeleteGroupPhotoMapInNewDb(deletedGroupPhotoAlbumIds);

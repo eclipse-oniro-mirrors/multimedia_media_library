@@ -29,6 +29,8 @@
 #include "cloud_sync_manager.h"
 #include "clone_restore_classify.h"
 #include "clone_restore_cv_analysis.h"
+#include "clone_restore_pet_album.h"
+#include "pet_album_utils.h"
 #include "clone_restore_portrait_album.h"
 #include "clone_restore_selection.h"
 #include "clone_restore_dup_sim.h"
@@ -2956,6 +2958,7 @@ void CloneRestore::RestoreGallery()
     RestoreAnalysisClassify();
     RestoreAnalysisGeo();
     RestoreAnalysisPortrait();
+    RestoreAnalysisPet();
     RestoreGroupPhoto();
     cloneRestoreGeoDictionary_.ReportGeoRestoreTask();
     RestoreAnalysisData();
@@ -2996,6 +2999,7 @@ void CloneRestore::RestoreAnalysisData()
     RestoreHighlightAlbums();
     PopulateAnalysisAlbumIdMap({
         PhotoAlbumSubType::PORTRAIT, PhotoAlbumSubType::GROUP_PHOTO, PhotoAlbumSubType::SHOOTING_MODE,
+        PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO, PhotoAlbumSubType::PET_GROUP_PHOTO, PhotoAlbumSubType::PET,
     });
     RestorePortraitNickNameData();
     PopulateSystemAlbumIdMap();
@@ -4106,6 +4110,15 @@ void CloneRestore::RestoreAnalysisPortrait()
     portraitAlbumClone.Restore(false);
 }
 
+void CloneRestore::RestoreAnalysisPet()
+{
+    CloneRestorePet petAlbumClone;
+    bool isCloudRestoreSatisfied = IsCloudRestoreSatisfied();
+    petAlbumClone.Init(sceneCode_, taskId_, mediaLibraryRdb_, mediaRdb_, photoInfoMap_, isCloudRestoreSatisfied);
+    petAlbumClone.Preprocess();
+    petAlbumClone.Restore();
+}
+
 void CloneRestore::RestoreAnalysisGeo()
 {
     CloneRestoreGeo cloneRestoreGeo;
@@ -4646,7 +4659,7 @@ void CloneRestore::ProcessDuplicateSmartAlbums(const SmartAlbumCompareResult &co
     if (compareResult.duplicateAlbums.empty()) {
         return;
     }
- 
+
     // delta 计算仅依赖入参，无共享状态，可在锁外完成
     std::unordered_map<int32_t, int32_t> deltaMap;
     for (const auto& album : compareResult.duplicateAlbums) {
@@ -4660,10 +4673,14 @@ void CloneRestore::ProcessDuplicateSmartAlbums(const SmartAlbumCompareResult &co
                 delta = -1;
             }
         } else if (album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT) ||
-                   album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO) ||
-                   album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubtype::HIGHLIGHT) ||
-                   album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubtype::HIGHLIGHT_SUGGESTIONS)) {
-            // 人像/合照：克隆失败导致旧机可见资产丢失
+            album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO) ||
+            album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO) ||
+            album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::PET_GROUP_PHOTO) ||
+            album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::HIGHLIGHT) ||
+            album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS) ||
+            album.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::PET)) {
+            // 人像/合照(含人宠、宠宠)/时刻/宠物：克隆阶段被删旧重建，count 完全依赖旧机数据，
+            // 按可见性变化和克隆失败逐渐资产调整 delta
             if ((oldVisible && album.isCloneFailed) || (oldVisible && !newVisible)) {
                 delta = -1;
             } else if (!oldVisible && newVisible) {
@@ -4680,12 +4697,12 @@ void CloneRestore::ProcessDuplicateSmartAlbums(const SmartAlbumCompareResult &co
         }
         deltaMap[album.oldAlbumId] += delta;
     }
- 
+
     // 仅对共享 map 的读写加锁
     std::lock_guard<std::mutex> lock(albumDuplicateMutex_);
     for (const auto& album : compareResult.duplicateAlbums) {
         newAlbumIdToDiffMap_[album.oldAlbumId] += deltaMap[album.oldAlbumId];
- 
+
         if (albumDuplicateInfoMap_.count(album.oldAlbumId) == 0) {
             AlbumDuplicateInfo info;
             info.oldAlbumId = album.oldAlbumId;
@@ -4705,7 +4722,7 @@ void CloneRestore::ProcessDuplicateSmartAlbums(const SmartAlbumCompareResult &co
             albumDuplicateInfoMap_[album.oldAlbumId].newCoverId = album.newCoverId;
         }
     }
- 
+
     for (auto& pair : albumDuplicateInfoMap_) {
         pair.second.delta += deltaMap[pair.first];
     }
@@ -4809,10 +4826,14 @@ void CloneRestore::ReResolveRebuiltAlbumNewIds(
     // 重新从新机库解析最新的 album_id。group_tag 是人像/合影相册的稳定唯一标识；album_name 在旧机可能为空、
     // 重建后可能被聚类流程改写，因此不作为匹配条件，否则旧机 album_name 为空的人像相册会因新机 album_name 非空
     // 而匹配失败，导致 newAlbumId 保持失效值、后续相册不显示。
+    // 宠物(PET=4106)相册在 RestoreAnalysisPet 阶段同样被删除并重建，newAlbumId 同样失效，需一并重新解析。
     for (auto& pair : albumDuplicateInfoMap) {
         auto& info = pair.second;
         if (info.albumSubtype != static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT) &&
-            info.albumSubtype != static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO)) {
+            info.albumSubtype != static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO) &&
+            info.albumSubtype != static_cast<int32_t>(PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO) &&
+            info.albumSubtype != static_cast<int32_t>(PhotoAlbumSubType::PET_GROUP_PHOTO) &&
+            info.albumSubtype != static_cast<int32_t>(PhotoAlbumSubType::PET)) {
             continue;
         }
         if (info.tagId.empty()) {

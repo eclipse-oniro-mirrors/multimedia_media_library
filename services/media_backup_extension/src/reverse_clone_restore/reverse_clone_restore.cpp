@@ -36,6 +36,7 @@
 #include "clone_reverse_restore_geo.h"
 #include "clone_restore_highlight.h"
 #include "clone_restore_cv_analysis.h"
+#include "clone_restore_pet_album.h"
 #include "cloud_media_asset_manager.h"
 #include "media_library_db_upgrade.h"
 #include "medialibrary_asset_operations.h"
@@ -2256,34 +2257,94 @@ void ReverseCloneRestore::RestoreReverseAnalysisPortrait()
         isCloudRestoreSatisfied, &scoreMaskMap_);
     if (!duplicateAssetMap_.empty()) {
         BackupDatabaseUtils::UpdateDuplicateCoverUris(mediaLibraryRdb_, duplicateAssetMap_,
-            reversePhotoInfoMap_, {PORTRAIT, GROUP_PHOTO});
+            reversePhotoInfoMap_, {PORTRAIT, GROUP_PHOTO, HUMAN_PET_GROUP_PHOTO, PET_GROUP_PHOTO});
     }
     // 判断旧机是否有数据，没有数据则需从新机吸收
     if (!portraitAlbumClone.RefreshTotalAlbumNumber()) {
+        reversePortraitChannelActive_ = true;
         portraitAlbumClone.Init(
             sceneCode_, taskId_, mediaLibraryRdb_, mediaRdb_, reversePhotoInfoMap_,
             isCloudRestoreSatisfied, &scoreMaskMap_);
-        portraitAlbumClone.RefreshTotalAlbumNumber();
+        // 换库后该判定查的是新机库,返回值即新机是否有人像相册
+        newHasPortrait_ = portraitAlbumClone.RefreshTotalAlbumNumber();
         portraitAlbumClone.SetAlbumRestoreObserver(AnalysisAlbumObserver());
         portraitAlbumClone.Restore(true);
-        // 合影
-        RestoreReverseGroupPhoto();
     } else {
         // 旧机有人像数据，则处理新机tab_analysis_profile表
+        reversePortraitChannelActive_ = false;
         portraitAlbumClone.ClearProfileFaceScore(mediaRdb_);
         portraitAlbumClone.ClearTotalScoreBit2(mediaRdb_);
         portraitAlbumClone.DeleteExistingGdbPortraitData();
     }
 }
 
+void ReverseCloneRestore::RestoreReverseAnalysisPet()
+{
+    MEDIA_INFO_LOG("start RestoreReverseAnalysisPet");
+    CloneRestorePet petAlbumClone;
+    bool isCloudRestoreSatisfied = IsCloudRestoreSatisfied();
+    // 反向以旧机转正后的库为主库：目标是 mediaLibraryRdb_，源是新机 mediaRdb_。
+    petAlbumClone.Init(sceneCode_, taskId_, mediaLibraryRdb_, mediaRdb_, reversePhotoInfoMap_,
+        isCloudRestoreSatisfied);
+    if (petAlbumClone.RefreshTotalAlbumNumber()) {
+        // 旧机已有宠物：保留旧机相册/身份/用户属性，只刷新判重封面和 total.pet。
+        reversePetChannelActive_ = false;
+        MEDIA_INFO_LOG("target device has pet data, keep target pet data");
+        if (!duplicateAssetMap_.empty()) {
+            BackupDatabaseUtils::UpdateDuplicateCoverUris(mediaLibraryRdb_, duplicateAssetMap_,
+                reversePhotoInfoMap_, {PET});
+        }
+    } else {
+        // 旧机没有宠物：按源/新机数据吸收到旧机库；旧机相册为空，Preprocess 无删除副作用。
+        
+        reversePetChannelActive_ = true;
+        petAlbumClone.Preprocess();
+        const bool petAbsorbed = petAlbumClone.HasPetData();
+        // 旧机无宠物时，Preprocess 查的是新机库，记录新机是否有宠物相册
+        newHasPet_ = petAbsorbed;
+        if (petAbsorbed) {
+            petAlbumClone.SetAlbumRestoreObserver(AnalysisAlbumObserver());
+            petAlbumClone.Restore();
+        } else {
+            MEDIA_INFO_LOG("no pet data on source or target, skip pet restore");
+        }
+        if (!duplicateAssetMap_.empty()) {
+            BackupDatabaseUtils::UpdateDuplicateCoverUris(mediaLibraryRdb_, duplicateAssetMap_,
+                reversePhotoInfoMap_, {PET});
+        }
+    }
+    MEDIA_INFO_LOG("end RestoreReverseAnalysisPet");
+}
+
 void ReverseCloneRestore::RestoreReverseGroupPhoto()
 {
-    MEDIA_INFO_LOG("start RestoreReverseGroupPhoto");
+    // 合并规则：人人合影跟随人像域、宠宠合影跟随宠物域分别决策；人宠合影仅当
+    // 旧机无任何身份域且新机双域齐全时吸收。旧机已有数据一律保留（反向不删除）。
+    const bool oldHasPortrait = !reversePortraitChannelActive_;
+    const bool oldHasPet = !reversePetChannelActive_;
+    std::vector<int32_t> subtypes;
+    if (!oldHasPortrait) {
+        subtypes.push_back(static_cast<int32_t>(GROUP_PHOTO));
+    }
+    if (!oldHasPet) {
+        subtypes.push_back(static_cast<int32_t>(PET_GROUP_PHOTO));
+    }
+    if (!oldHasPortrait && !oldHasPet && newHasPortrait_ && newHasPet_) {
+        subtypes.push_back(static_cast<int32_t>(HUMAN_PET_GROUP_PHOTO));
+    }
+    MEDIA_INFO_LOG("start RestoreReverseGroupPhoto, oldHasPortrait:%{public}d, oldHasPet:%{public}d, "
+        "newHasPortrait:%{public}d, newHasPet:%{public}d, subtypeCnt:%{public}zu",
+        oldHasPortrait, oldHasPet, newHasPortrait_, newHasPet_, subtypes.size());
+    if (subtypes.empty()) {
+        MEDIA_INFO_LOG("no group photo subtype to absorb, skip reverse group photo restore");
+        return;
+    }
     bool isCloudRestoreSatisfied = IsCloudRestoreSatisfied();
-    // 旧机有数据，则不吸收新机数据；旧机无数据，就插入新机数据，跳过删除流程
+    // 按决策出的 subtype 集合吸收新机合影；反向跳过删除流程。
     CloneRestoreGroupPhoto cloneRestoreGroupPhoto;
     cloneRestoreGroupPhoto.Init(
         sceneCode_, taskId_, restoreInfo_, mediaLibraryRdb_, mediaRdb_, isCloudRestoreSatisfied);
+    cloneRestoreGroupPhoto.SetSubtypes(subtypes);
     cloneRestoreGroupPhoto.SetAlbumRestoreObserver(AnalysisAlbumObserver());
     cloneRestoreGroupPhoto.Restore(reversePhotoInfoMap_, true);
     MEDIA_INFO_LOG("end RestoreReverseGroupPhoto");
@@ -2559,9 +2620,10 @@ void ReverseCloneRestore::PopulateAnalysisAlbumIdMap(const std::vector<int32_t>&
             continue;
         }
         if (matchedAlbumId.value() == oldAlbumId &&
-            (useFullAnalysisRefreshForResume_ || albumSubtype == PhotoAlbumSubType::PORTRAIT)) {
-            MEDIA_INFO_LOG("old database has portrait data, skip nickname");
-            continue;
+		    (useFullAnalysisRefreshForResume_ || albumSubtype == PhotoAlbumSubType::PORTRAIT ||
+		    albumSubtype == PhotoAlbumSubType::PET)) {
+		    MEDIA_INFO_LOG("old database already has subtype %{public}d data, skip nickname", albumSubtype);
+		    continue;
         }
         albumIdMap[oldAlbumId] = matchedAlbumId.value();
     }
@@ -2575,6 +2637,8 @@ void ReverseCloneRestore::FinishAnalysisRestoreMappings()
     if (useFullAnalysisRefreshForResume_) {
         PopulateAnalysisAlbumIdMap({PhotoAlbumSubType::PORTRAIT});
     }
+    //宠物相册 id 映射:宠物昵称同样依赖智慧相册映射,独立于人像映射路径。
+    PopulateAnalysisAlbumIdMap({PhotoAlbumSubType::PET});
     // 人像昵称依赖智慧相册映射，放到最后
     ReverseRestorePortraitNickNameData();
     if (!useFullAnalysisRefreshForResume_) {
@@ -2596,8 +2660,12 @@ void ReverseCloneRestore::ReverseRestoreAnalysisData()
     ReverseRestoreClassifyData();
     // 城市
     RestoreReverseAnalysisGeo();
+    //宠物先于合影恢复:合影克隆的UpdateFaceTagsUnion依赖AnalysisAAlbum中已存在 pet
+    RestoreReverseAnalysisPet();
+    //人像身份恢复;合影在双身份通道探测完成后按"旧机无任何身份域"整体决断
     // 人像 & 合影
     RestoreReverseAnalysisPortrait();
+    RestoreReverseGroupPhoto();
     // 地理任务上报
     cloneRestoreGeoDictionary_.ReportGeoRestoreTask();
     // 搜索数据
@@ -3292,6 +3360,8 @@ void ReverseCloneRestore::PrepareAnalysisAbsorption()
             PhotoAlbumSubType::SHOOTING_MODE,
             PhotoAlbumSubType::PORTRAIT,
             PhotoAlbumSubType::GROUP_PHOTO,
+            PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO,
+            PhotoAlbumSubType::PET_GROUP_PHOTO,
             PhotoAlbumSubType::HIGHLIGHT,
             PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS,
         });
