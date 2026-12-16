@@ -284,8 +284,16 @@ static void SetTimeInfo(const int64_t dateTaken, const string &detailTime, std::
 
 void MetadataExtractor::ExtractImageTimeInfo(const unique_ptr<ImageSource> &imageSource, unique_ptr<Metadata> &data)
 {
-    auto [dateTaken, detailTime] = GetShootingTimeByExif(imageSource);
     bool forAdd = data->GetForAdd();
+    int64_t oldDateTaken = data->GetDateTaken();
+    string oldDetailTime = data->GetDetailTime();
+    if (!forAdd && oldDateTaken > 0 && !oldDetailTime.empty()) {
+        SetTimeInfo(oldDateTaken, oldDetailTime, data);
+        MEDIA_INFO_LOG("existing record, keep old dateTaken: %{public}lld, detailTime: %{public}s",
+            static_cast<long long>(oldDateTaken), oldDetailTime.c_str());
+        return;
+    }
+    auto [dateTaken, detailTime] = GetShootingTimeByExif(imageSource);
     if (dateTaken > 0) {
         SetTimeInfo(dateTaken, detailTime, data);
         MEDIA_INFO_LOG("forAdd:%{public}d, dateTaken:%{public}lld, detailTime:%{public}s",
@@ -296,13 +304,6 @@ void MetadataExtractor::ExtractImageTimeInfo(const unique_ptr<ImageSource> &imag
     }
     dateTaken = data->GetDateTaken();
     detailTime = data->GetDetailTime();
-    if (dateTaken > 0 && !detailTime.empty() && !forAdd) {
-        SetTimeInfo(dateTaken, detailTime, data);
-        MEDIA_WARN_LOG("use old dateTaken:%{public}lld, detailTime:%{public}s",
-            static_cast<long long>(dateTaken),
-            detailTime.c_str());
-        return;
-    }
     if (dateTaken < MIN_MILSEC_TIMESTAMP) {
         dateTaken = data->GetFileDateAdded();
         int64_t dateModified = data->GetFileDateModified();
@@ -707,9 +708,9 @@ void MetadataExtractor::PopulateVideoTimeInfo(const shared_ptr<Meta> &customMeta
     int64_t dateTaken = data->GetDateTaken();
     string detailTime = data->GetDetailTime();
     bool forAdd = data->GetForAdd();
-    if (dateTaken > 0 && !detailTime.empty() && !forAdd) {
+    if (!forAdd && dateTaken > 0 && !detailTime.empty()) {
         SetTimeInfo(dateTaken, detailTime, data);
-        MEDIA_WARN_LOG("use old dateTaken:%{public}lld, detailTime:%{public}s",
+        MEDIA_WARN_LOG("existing record, keep old dateTaken: %{public}lld, detailTime:%{public}s",
             static_cast<long long>(dateTaken),
             detailTime.c_str());
         return;
