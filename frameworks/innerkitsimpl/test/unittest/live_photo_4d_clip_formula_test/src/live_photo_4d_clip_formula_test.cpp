@@ -193,7 +193,7 @@ HWTEST_F(LivePhoto4dClipFormulaTest, CalcHitchcockGrammy_NormalRange_ReturnsFron
  * @brief frontMotion 超过 totalDuration：start=frontMotion-1s，end=max(total,start)=start，
  *        退化为等值区间，交由上层整段降级
  */
-HWTEST_F(LivePhoto4dClipFormulaTest, CalcHitchcockGrammy_FrontMotionExceedsTotal_ReturnsDegenerateRange, TestSize.Level1)
+HWTEST_F(LivePhoto4dClipFormulaTest, CalcHitchcockGrammy_FrontMotionExceedsTotal_DegenerateRange, TestSize.Level1)
 {
     LivePhoto4dClipRange range = LivePhoto4dClipFormula::CalcHitchcockGrammy(10000000, 5000000);
     EXPECT_EQ(range.startTime, 9000000);

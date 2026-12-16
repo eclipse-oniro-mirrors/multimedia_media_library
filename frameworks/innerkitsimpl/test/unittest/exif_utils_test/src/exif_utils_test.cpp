@@ -156,7 +156,8 @@ void ExifUtilsTest::SetUp()
     g_workPath = GetTestBaseDir() + TEST_WORK_PREFIX + to_string(caseIndex++) + ".jpg";
     chmod(src.c_str(), FILE_PERM_RW);
     chmod(g_workPath.c_str(), FILE_PERM_RW);
-    remove(g_workPath.c_str());
+    // The file may not exist yet on the first case; removal failure is harmless here.
+    (void)remove(g_workPath.c_str());
     ASSERT_TRUE(CopyFile(src, g_workPath));
 }
 
@@ -166,7 +167,8 @@ void ExifUtilsTest::TearDown()
         return;
     }
     chmod(g_workPath.c_str(), FILE_PERM_RW);
-    remove(g_workPath.c_str());
+    // Best-effort cleanup; leaving the temp file behind does not affect the next case.
+    (void)remove(g_workPath.c_str());
 }
 
 /**
