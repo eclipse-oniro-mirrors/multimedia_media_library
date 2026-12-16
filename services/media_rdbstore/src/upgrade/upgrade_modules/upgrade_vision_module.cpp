@@ -152,5 +152,49 @@ static vector<pair<int32_t, int32_t>> VersionAddPhotoBehaviorInfo(NativeRdb::Rdb
 }
 REGISTER_SYNC_UPGRADE_MODULE_TASK(
     VERSION_ADD_PHOTO_BEHAVIOR_INFO, VISION_MODULE_NAME, VersionAddPhotoBehaviorInfo)
+
+static vector<pair<int32_t, int32_t>> VersionAddPetFaceColumns(NativeRdb::RdbStore& store)
+{
+    SqlBuilder builder;
+    auto commands = builder.AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_BEAUTY_BOUNDER_VERSION, "TEXT")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_JOINT_BEAUTY_BOUNDER_X, "REAL")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_JOINT_BEAUTY_BOUNDER_Y, "REAL")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_JOINT_BEAUTY_BOUNDER_WIDTH, "REAL")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_JOINT_BEAUTY_BOUNDER_HEIGHT, "REAL")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_GROUP_VERSION, "TEXT")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_CATEGORY_ID, "INT")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_CATEGORY_PROB, "REAL")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_FACE_LANDMARKS, "BLOB")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_FACE_SCORE, "REAL")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_FACE_SCORE_VERSION, "TEXT")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_IS_EXCLUDED, "INT")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_FACE_CLARITY, "REAL")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_FACE_LUMINANCE, "REAL")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_FACE, COLUMN_PET_FACE_SATURATION, "REAL")
+            .AddColumn(TABLE_TAB_ANALYSIS_PET_TAG, COLUMN_PET_SELF, "REAL")
+            .DropTrigger(TRIGGER_PORTRAIT_NICKNAME_DELETE)
+            .AddRawSql(SQL_UPGRADE_CREATE_PORTRAIT_NICKNAME_DELETE_TRIGGER)
+            .DropTrigger(TRIGGER_ANALYSIS_ALBUM_UPDATE_SEARCH)
+            .AddRawSql(SQL_UPGRADE_CREATE_ANALYSIS_ALBUM_UPDATE_SEARCH_TRIGGER)
+            .DropTrigger(TRIGGER_ANALYSIS_ALBUM_UPDATE_ALBUM_STATUS)
+            .AddRawSql(SQL_UPGRADE_CREATE_ANALYSIS_ALBUM_UPDATE_ALBUM_STATUS_TRIGGER)
+            .Build();
+ 
+    return UpgradeHelper::ExecuteCommands(commands, store);
+}
+REGISTER_SYNC_UPGRADE_MODULE_TASK(
+    VERSION_ADD_PET_FACE_COLUMNS, VISION_MODULE_NAME, VersionAddPetFaceColumns)
+ 
+static vector<pair<int32_t, int32_t>> UpdatePetTagIdIndex(NativeRdb::RdbStore& store)
+{
+    SqlBuilder builder;
+    auto commands = builder.DropIndex(INDEX_PET_TAG_ID)
+            .AddRawSql(SQL_UPGRADE_CREATE_PET_TAG_ID_INDEX)
+            .Build();
+ 
+    return UpgradeHelper::ExecuteCommands(commands, store);
+}
+REGISTER_ASYNC_UPGRADE_MODULE_TASK(
+    VERSION_ADD_PET_FACE_COLUMNS, VISION_MODULE_NAME, UpdatePetTagIdIndex)
 }
 }

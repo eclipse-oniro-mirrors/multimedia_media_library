@@ -1489,6 +1489,7 @@ ohos_shared_library("medialibrary_data_extension") {
       "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/dao/analysis_data_album_dao.cpp",
       "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/dao/analysis_data_video_dao.cpp",
       "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/dao/analysis_data_watermark_dao.cpp",
+      "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/dao/analysis_data_pet_dao.cpp",
       "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/dao/analysis_data_caption_dao.cpp",
       "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/dao/medialibrary_location_operations.cpp",
       "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/dao/medialibrary_search_operations.cpp",

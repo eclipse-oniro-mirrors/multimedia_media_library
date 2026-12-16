@@ -332,10 +332,36 @@ void PhotoAlbumColumns::GetPortraitAlbumPredicates(const int32_t albumId, RdbPre
     predicates.EqualTo(PhotoColumn::PHOTO_IS_SHARED, "0");  // 智慧分析相册过滤共享资产
     predicates.EqualTo(PhotoColumn::PHOTO_SYNC_STATUS, to_string(static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE)));
     predicates.EqualTo(PhotoColumn::PHOTO_CLEAN_FLAG, to_string(static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN)));
+    predicates.EqualTo(ANALYSIS_ALBUM_TABLE + "." + ALBUM_SUBTYPE,
+        to_string(static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT)));
     predicates.Distinct();
     return;
 }
 
+void PhotoAlbumColumns::GetPetAlbumPredicates(const int32_t albumId, RdbPredicates &predicates)
+{
+    GetPetAlbumPredicates(albumId, predicates, false);
+}
+
+void PhotoAlbumColumns::GetPetAlbumPredicates(const int32_t albumId, RdbPredicates &predicates, const bool hiddenState)
+{
+    string onClause = MediaColumn::MEDIA_ID + " = " + PhotoMap::ASSET_ID;
+    vector<string> clauses = { onClause };
+    predicates.InnerJoin(ANALYSIS_PHOTO_MAP_TABLE)->On(clauses);
+    onClause = ALBUM_ID + " = " + PhotoMap::ALBUM_ID;
+    clauses = { onClause };
+    predicates.InnerJoin(ANALYSIS_ALBUM_TABLE)->On(clauses);
+    string tempTable = "(SELECT " + GROUP_TAG + " FROM " + ANALYSIS_ALBUM_TABLE +
+        " WHERE " + ALBUM_ID + " = " + to_string(albumId) + ") ag";
+    onClause = "ag." + GROUP_TAG + " = " + ANALYSIS_ALBUM_TABLE + "." + GROUP_TAG;
+    clauses = { onClause };
+    predicates.InnerJoin(tempTable)->On(clauses);
+    SetDefaultPredicatesCondition(predicates, 0, hiddenState, 0, false);
+    predicates.EqualTo(PhotoColumn::PHOTO_IS_SHARED, "0");
+    predicates.EqualTo(PhotoColumn::PHOTO_SYNC_STATUS, to_string(static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE)));
+    predicates.EqualTo(PhotoColumn::PHOTO_CLEAN_FLAG, to_string(static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN)));
+    predicates.Distinct();
+}
 void PhotoAlbumColumns::GetAnalysisPhotoMapPredicates(const int32_t albumId,
     RdbPredicates &predicates, const bool hiddenState)
 {

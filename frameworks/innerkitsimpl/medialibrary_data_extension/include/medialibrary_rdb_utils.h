@@ -173,9 +173,21 @@ public:
         std::set<std::string>& albumIds);
     EXPORT static std::shared_ptr<NativeRdb::ResultSet> QueryPortraitAlbumCover(
         const std::shared_ptr<MediaLibraryRdbStore>& rdbStore, const std::string &albumId);
+    // HUMAN_PET_GROUP_PHOTO: face candidates first, pet-face candidates next, visible assets last.
+    EXPORT static std::shared_ptr<NativeRdb::ResultSet> QueryHumanPetGroupPhotoAlbumCover(
+        const std::shared_ptr<MediaLibraryRdbStore> &rdStore, const std::string &albumId);
+    // PET and PET_GROUP_PHOTO share the same query, as portrait and GROUP_PHOTO share theirs.
+    EXPORT static std::shared_ptr<NativeRdb::ResultSet> QueryPetAlbumCover(
+        const std::shared_ptr<MediaLibraryRdbStore> &rdStore, const std::string &albumId);
     // Includes the visibility filters normally added by PhotosTableStrategy.
     EXPORT static std::string GetAnalysisPhotoCountClause(bool hiddenState = false);
     EXPORT static void GetPortraitAlbumCoverPredicates(const std::string &albumId,
+        NativeRdb::RdbPredicates &predicates);
+    // HUMAN_PET_GROUP_PHOTO cover predicates: LEFT JOIN image_face and pet_face, same-subtype siblings.
+    EXPORT static void GetHumanPetGroupPhotoAlbumCoverPredicates(const std::string &albumId,
+        NativeRdb::RdbPredicates &predicates);
+    // PET cover predicates: INNER JOIN pet_face, tag-match ranking first; also serves PET_GROUP_PHOTO.
+    EXPORT static void GetPetAlbumCoverPredicates(const std::string &albumId,
         NativeRdb::RdbPredicates &predicates);
     EXPORT static int32_t QueryAnalysisAlbumMapByAssets(const std::vector<std::string>& assetIds,
         std::unordered_map<int32_t, std::unordered_set<int32_t>>& fileToAlbums,
@@ -183,7 +195,8 @@ public:
     EXPORT static int32_t QueryAnalysisAlbumsForAccurateRefresh(
         const std::vector<int32_t> &affectedAlbumIds,
         std::vector<UpdateAlbumData> &albumDatas,
-        std::unordered_map<std::string, std::vector<int32_t>> &portraitGroupMap);
+        std::unordered_map<std::string, std::vector<int32_t>> &portraitGroupMap,
+        std::unordered_map<std::string, std::vector<int32_t>> &petGroupMap);
     EXPORT static void GetAlbumCountAndCoverPredicates(const UpdateAlbumData& albumInfo,
         NativeRdb::RdbPredicates &predicates, const bool hiddenState, const bool isUpdateAlbum = false,
         bool filterVisibility = true);
@@ -214,6 +227,8 @@ public:
     EXPORT static bool IsInRefreshTask();
     EXPORT static int32_t GetAlbumIdsForPortrait(const std::shared_ptr<MediaLibraryRdbStore>& rdbStore,
         std::vector<std::string> &portraitAlbumIds);
+    EXPORT static int32_t GetAlbumIdsForPet(const std::shared_ptr<MediaLibraryRdbStore>& rdbStore,
+        std::vector<std::string> &petAlbumIds);
     EXPORT static int32_t GetAlbumSubtypeArgument(const NativeRdb::RdbPredicates &predicates);
     EXPORT static void AddVirtualColumnsOfDateType(std::vector<std::string>& columns);
     EXPORT static void AddQueryIndex(NativeRdb::AbsPredicates& predicates, const std::vector<std::string>& columns);

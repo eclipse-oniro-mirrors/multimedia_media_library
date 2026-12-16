@@ -60,6 +60,11 @@ const string GROUP_ALBUM_SYSTEM_NAME_ORDER_CLAUSE =
 const string TRUE_VALUE = "1";
 const string FALSE_VALUE = "0";
 const std::string MINUS_5_SOMETHING = "-5_";
+const std::string ALBUM_SUBTYPE_IN = "album_subtype IN (";
+constexpr size_t GROUP_PHOTO_FAMILY_SIZE = 3;   // 4103/4112/4113
+constexpr int32_t GROUP_PHOTO_FAMILY_QUERY_ALL = 1;     // IN 恰为家族三值 → 全查
+constexpr int32_t GROUP_PHOTO_FAMILY_QUERY_ABSENT = 0;      // 无 album_subtype IN → 原逻辑
+constexpr int32_t GROUP_PHOTO_FAMILY_QUERY_INVALID = -1;        // IN 存在但非法 → 报错
 
 static int32_t ExecSqls(const vector<string> &sqls, const shared_ptr<MediaLibraryUnistore> &store)
 {
@@ -121,6 +126,74 @@ static int32_t GetAlbumId(const string &whereClause, const vector<string> &where
         return atoi(albumId.c_str());
     }
     return E_INDEX;
+}
+
+static bool IsSameWithGroupPhotoFamily(const vector<int32_t> &values)
+{
+    const vector<int32_t> family = {
+        PhotoAlbumSubType::GROUP_PHOTO,
+        PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO,
+        PhotoAlbumSubType::PET_GROUP_PHOTO
+    };
+    vector<bool> matched(family.size(), false);
+    for (const auto &value : values) {
+        bool found = false;
+        for (size_t j = 0; j < family.size(); j++) {
+            if (!matched[j] && value == family[j]) {
+                matched[j] = true;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static int32_t GetGroupPhotoFamilyQueryType(const string &whereClause, const vector<string> &whereArgs)
+{
+    size_t pos = whereClause.find(ALBUM_SUBTYPE_IN);
+    if (pos == string::npos) {
+        return GROUP_PHOTO_FAMILY_QUERY_ABSENT;
+    }
+    size_t lparen = pos + ALBUM_SUBTYPE_IN.length() - 1;
+    size_t rparen = whereClause.find(')', lparen);
+    if (rparen == string::npos) {
+        return GROUP_PHOTO_FAMILY_QUERY_INVALID;
+    }
+    // 第一道：查右括号数 '?'，个数不等于三 → 非法
+    size_t count = 0;
+    for (size_t i = lparen; i < rparen; i++) {
+        if (whereClause[i] == '?') {
+            count++;
+        }
+    }
+    if (count != GROUP_PHOTO_FAMILY_SIZE) {
+        return GROUP_PHOTO_FAMILY_QUERY_INVALID;
+    }
+    // 数 marker 之前的 '?'，得到本 IN 块在 whereArgs 的起始下标
+    size_t argBase = 0;
+    for (size_t i = 0; i < pos; i++) {
+        if (whereClause[i] == '?') {
+            argBase++;
+        }
+    }
+    if (whereArgs.empty() || argBase + count > whereArgs.size()) {
+        return GROUP_PHOTO_FAMILY_QUERY_INVALID;
+    }
+    // 第二道：逐值校验是不是那三个（非法整数 → -1；集合不等 → -1）
+    vector<int32_t> inValues;
+    inValues.reserve(count);
+    for (size_t i = 0; i < count; i++) {
+        if (!MediaStringUtils::IsValidInteger(whereArgs[argBase + i])) {
+            return GROUP_PHOTO_FAMILY_QUERY_INVALID;
+        }
+        inValues.push_back(atoi(whereArgs[argBase + i].c_str()));
+    }
+    return IsSameWithGroupPhotoFamily(inValues) ? GROUP_PHOTO_FAMILY_QUERY_ALL :
+       GROUP_PHOTO_FAMILY_QUERY_INVALID;
 }
 
 static int32_t GetIntValueFromResultSet(shared_ptr<NativeRdb::ResultSet> resultSet, const string &column, int &value)
@@ -366,8 +439,19 @@ std::shared_ptr<NativeRdb::ResultSet> MediaLibraryAnalysisAlbumOperations::Query
     auto whereArgs = cmd.GetAbsRdbPredicates()->GetWhereArgs();
     RdbPredicates rdbPredicates(ANALYSIS_ALBUM_TABLE);
 
-    string clause = PhotoAlbumColumns::ALBUM_TYPE + " = " + to_string(PhotoAlbumType::SMART) + " AND " +
-            PhotoAlbumColumns::ALBUM_SUBTYPE + " = " + to_string(PhotoAlbumSubType::GROUP_PHOTO);
+    int32_t familyQueryType = GetGroupPhotoFamilyQueryType(whereClause, whereArgs);
+    if (familyQueryType == GROUP_PHOTO_FAMILY_QUERY_INVALID) {
+        MEDIA_ERR_LOG("Invalid group photo family query, whereClause: %{private}s", whereClause.c_str());
+        return nullptr; // 上层 MediaLibraryDataManager::Query 收口报错 (errCode=E_FAIL + _event上报)
+    }
+
+    string subtypeClause = (familyQueryType == GROUP_PHOTO_FAMILY_QUERY_ALL) ?
+        PhotoAlbumColumns::ALBUM_SUBTYPE + " IN (" + to_string(PhotoAlbumSubType::GROUP_PHOTO) + "," +
+        to_string(PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO) + "," +
+        to_string(PhotoAlbumSubType::PET_GROUP_PHOTO) + ")" :
+        PhotoAlbumColumns::ALBUM_SUBTYPE + "=" + to_string(PhotoAlbumSubType::GROUP_PHOTO);
+    string clause = PhotoAlbumColumns::ALBUM_TYPE + "=" + to_string(PhotoAlbumType::SMART) +
+        " AND " + subtypeClause;
     auto albumId = GetAlbumId(whereClause, whereArgs);
     if (albumId != E_INDEX) {
         clause += " AND " + PhotoAlbumColumns::ALBUM_ID + " = " + to_string(albumId);
@@ -398,7 +482,6 @@ std::shared_ptr<NativeRdb::ResultSet> MediaLibraryAnalysisAlbumOperations::Query
     auto resultSet = MediaLibraryRdbStore::QueryWithFilter(rdbPredicates, columns);
     return resultSet;
 }
-
 static int32_t GetMergeAlbumCoverUri(MergeAlbumInfo &updateAlbumInfo, const MergeAlbumInfo &currentAlbum,
     const MergeAlbumInfo &targetAlbum)
 {
@@ -605,11 +688,20 @@ int32_t GetMergeAlbumInfo(shared_ptr<NativeRdb::ResultSet> resultSet, MergeAlbum
     return E_OK;
 }
 
-std::string GetQueryTagIdSql(std::string groupTag1, std::string groupTag2)
+std::string GetQueryTagIdSql(std::string groupTag1, std::string groupTag2,
+    const std::vector<PhotoAlbumSubType> &mergeAffectedSubtypes = { PhotoAlbumSubType::GROUP_PHOTO })
 {
+    std::string subtypeInClause;
+    for (size_t i = 0; i < mergeAffectedSubtypes.size(); i++) {
+        if (i > 0) {
+            subtypeInClause += ", ";
+        }
+        subtypeInClause += to_string(static_cast<int32_t>(mergeAffectedSubtypes[i]));
+    }
+
     std::string groupMergeSqlPre = "SELECT " + ALBUM_ID + ", " + COVER_URI + ", " + IS_COVER_SATISFIED + ", " + IS_ME +
         ", " + TAG_ID + ", " + RENAME_OPERATION + ", " + ALBUM_NAME + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " +
-        ALBUM_SUBTYPE + " = " + to_string(GROUP_PHOTO) + " AND (INSTR(" + TAG_ID + ", '";
+        ALBUM_SUBTYPE + " IN (" + subtypeInClause + ") AND (INSTR(" + TAG_ID + ", '";
     std::string queryTagId = groupMergeSqlPre + groupTag1 + "') > 0 OR INSTR(" + TAG_ID + ", '" +
         groupTag2 + "') > 0)";
     std::string albumMergeUserDisplayLevelOrderClause =
@@ -624,12 +716,14 @@ bool AlbumContainMe(const vector<MergeAlbumInfo> &mergeAlbumInfo)
     return mergeAlbumInfo[0].isMe == ALBUM_IS_ME || mergeAlbumInfo[1].isMe == ALBUM_IS_ME;
 }
 
-int32_t MediaLibraryAnalysisAlbumOperations::UpdateMergeGroupAlbumsInfo(const vector<MergeAlbumInfo> &mergeAlbumInfo)
+int32_t MediaLibraryAnalysisAlbumOperations::UpdateMergeGroupAlbumsInfo(const vector<MergeAlbumInfo> &mergeAlbumInfo,
+    const vector<PhotoAlbumSubType> &mergeAffectedSubtypes)
 {
     CHECK_AND_RETURN_RET_LOG(mergeAlbumInfo.size() > 1, E_INVALID_VALUES, "mergeAlbumInfo size is not enough.");
     auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(uniStore != nullptr, E_DB_FAIL, "UniStore is nullptr! Query album order failed.");
-    std::string queryTagId = GetQueryTagIdSql(mergeAlbumInfo[0].groupTag, mergeAlbumInfo[1].groupTag);
+    std::string queryTagId = GetQueryTagIdSql(mergeAlbumInfo[0].groupTag, mergeAlbumInfo[1].groupTag,
+        mergeAffectedSubtypes);
     auto resultSet = uniStore->QuerySql(queryTagId);
     CHECK_AND_RETURN_RET(resultSet != nullptr, E_HAS_DB_ERROR);
 
@@ -771,20 +865,36 @@ int32_t MediaLibraryAnalysisAlbumOperations::DismissGroupPhotoAlbum(const Values
 
 int32_t MediaLibraryAnalysisAlbumOperations::SetPortraitAlbumIsRemoved(const string &albumId, const string &value)
 {
+    return SetPortraitAlbumIsRemoved(albumId, value, PhotoAlbumSubType::PORTRAIT);
+}
+int32_t MediaLibraryAnalysisAlbumOperations::SetPortraitAlbumIsRemoved(const string &albumId, const string &value,
+    PhotoAlbumSubType subtype)
+{
+    CHECK_AND_RETURN_RET_LOG(subtype == PORTRAIT || subtype == PET, E_INVALID_VALUES, "invalid analysis subtype");
     CHECK_AND_RETURN_RET_LOG(!albumId.empty() && MediaLibraryDataManagerUtils::IsNumber(albumId),
         E_INVALID_VALUES, "target album id not exists");
     CHECK_AND_RETURN_RET_LOG(IsValidPortraitAlbumIsRemovedValue(value), E_INVALID_VALUES,
         "portrait album is_removed value is invalid");
+    if (subtype == PET) {
+        RdbPredicates target(ANALYSIS_ALBUM_TABLE);
+        target.EqualTo(ALBUM_ID, albumId)->EqualTo(ALBUM_TYPE, to_string(SMART))->EqualTo(ALBUM_SUBTYPE,
+            to_string(PET));
+        auto album = MediaLibraryRdbStore::QueryWithFilter(target, {GROUP_TAG});
+        CHECK_AND_RETURN_RET(album != nullptr && album->GoToFirstRow() == E_OK &&
+            !GetStringVal(GROUP_TAG, album).empty(), E_INVALID_VALUES);
+    }
 
-    std::string queryPortraitAlbumsSql = "SELECT " + ALBUM_ID + ", " + COVER_URI + ", " + IS_COVER_SATISFIED +
-        ", " + ALBUM_TYPE + ", " + ALBUM_SUBTYPE + ", " + COUNT + ", " + GROUP_TAG + ", " + ALBUM_NAME +
-        " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " + GROUP_TAG + " IN (SELECT " + GROUP_TAG + " FROM " +
-        ANALYSIS_ALBUM_TABLE + " WHERE " + ALBUM_ID + " = " + albumId + ") AND " + ALBUM_SUBTYPE + " = " +
-        to_string(static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT));
+    std::string queryPortraitAlbumsSql = "SELECT " + ALBUM_ID + ", " + COVER_URI + ", " +
+        IS_COVER_SATISFIED + ", " + ALBUM_TYPE + ", " + ALBUM_SUBTYPE + ", " + COUNT + ", " +
+        GROUP_TAG + ", " + ALBUM_NAME + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " + GROUP_TAG +
+        " IN (SELECT " + GROUP_TAG + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " + ALBUM_ID +
+        " = ? AND " + ALBUM_SUBTYPE + " = " + to_string(static_cast<int32_t>(subtype)) + ") AND " +
+        ALBUM_SUBTYPE + " = " + to_string(static_cast<int32_t>(subtype));
     std::string updatePortraitAlbumIsRemoved = "UPDATE " + ANALYSIS_ALBUM_TABLE + " SET " + IS_REMOVED +
-        " = " + value + " WHERE " + GROUP_TAG + " IN (SELECT " + GROUP_TAG + " FROM " +
-        ANALYSIS_ALBUM_TABLE + " WHERE " + ALBUM_ID + " = " + albumId + ") AND " + ALBUM_SUBTYPE + " = " +
-        to_string(static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT));
+        " = ? WHERE " + GROUP_TAG + " IN (SELECT " + GROUP_TAG + " FROM " + ANALYSIS_ALBUM_TABLE +
+        " WHERE " + ALBUM_ID + " = ? AND " + ALBUM_SUBTYPE + " = " +
+        to_string(static_cast<int32_t>(subtype)) + ") AND " + ALBUM_SUBTYPE + " = " +
+        to_string(static_cast<int32_t>(subtype));
 
     AccurateRefresh::AnalysisAlbumAccurateRefresh albumRefresh;
     std::vector<NativeRdb::ValueObject> bindArgs;
@@ -856,6 +966,23 @@ void MediaLibraryAnalysisAlbumOperations::UpdatePortraitAlbumCoverSatisfied(int3
         IS_COVER_SATISFIED + " | " + to_string(static_cast<uint8_t>(CoverSatisfiedType::DEFAULT_SETTING)) + " WHERE " +
         PhotoAlbumColumns::ALBUM_SUBTYPE + " = " + to_string(static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT)) +
         " AND " + PhotoAlbumColumns::ALBUM_COVER_URI + " LIKE " + coverUriPrefix;
+
+    int32_t ret = rdbStore->ExecuteSql(updateSql);
+    CHECK_AND_RETURN_LOG(ret == E_OK, "ExecuteSql error, fileId: %{public}d, ret: %{public}d.", fileId, ret);
+}
+void MediaLibraryAnalysisAlbumOperations::UpdatePetAlbumCoverSatisfied(int32_t fileId)
+{
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_LOG(rdbStore != nullptr,
+        "UpdatePetAlbumCoverSatisfied failed, fileId: %{public}d, rdbStore is null.", fileId);
+
+    const string coverUriPrefix = "'" + PhotoColumn::PHOTO_URI_PREFIX + to_string(fileId) + "/%'";
+
+    const string updateSql = "UPDATE " + ANALYSIS_ALBUM_TABLE + " SET " + IS_COVER_SATISFIED + " = " +
+        IS_COVER_SATISFIED + " | " + to_string(static_cast<uint8_t>(CoverSatisfiedType::DEFAULT_SETTING)) +
+        " WHERE " + PhotoAlbumColumns::ALBUM_SUBTYPE + " = " +
+        to_string(static_cast<int32_t>(PhotoAlbumSubType::PET)) + " AND " +
+        PhotoAlbumColumns::ALBUM_COVER_URI + " LIKE " + coverUriPrefix;
 
     int32_t ret = rdbStore->ExecuteSql(updateSql);
     CHECK_AND_RETURN_LOG(ret == E_OK, "ExecuteSql error, fileId: %{public}d, ret: %{public}d.", fileId, ret);
@@ -978,13 +1105,13 @@ int32_t MediaLibraryAnalysisAlbumOperations::UpdateAnalysisAlbum(vector<string> 
     albumRefresh.Notify();
     return E_OK;
 }
-static void PrepareSmartAlbum(const string &albumName, ValuesBucket &values)
+static void PrepareSmartAlbum(const string &albumName, ValuesBucket &values, PhotoAlbumSubType subtype)
 {
     int64_t timestamp = MediaFileUtils::UTCTimeNanoSeconds();  // 统一时间戳
     string current_time = MINUS_5_SOMETHING + to_string(timestamp);
     values.PutString(ALBUM_NAME, albumName);
     values.PutInt(ALBUM_TYPE, PhotoAlbumType::SMART);
-    values.PutInt(ALBUM_SUBTYPE, PhotoAlbumSubType::PORTRAIT);
+    values.PutInt(ALBUM_SUBTYPE, subtype);
     values.PutString(TAG_ID, current_time);
     values.PutString(GROUP_TAG, current_time);
     values.PutInt(USER_DISPLAY_LEVEL, DISPLAY_LEVEL_NUMBER);
@@ -994,6 +1121,12 @@ static void PrepareSmartAlbum(const string &albumName, ValuesBucket &values)
 
 int32_t MediaLibraryAnalysisAlbumOperations::CreatePortraitAlbum(const string &albumName)
 {
+    return CreateAnalysisAlbum(albumName, PhotoAlbumSubType::PORTRAIT);
+}
+
+int32_t MediaLibraryAnalysisAlbumOperations::CreateAnalysisAlbum(const string &albumName, PhotoAlbumSubType subtype)
+{
+    CHECK_AND_RETURN_RET_LOG(subtype == PORTRAIT || subtype == PET, E_INVALID_VALUES, "invalid analysis subtype");
     int32_t err = MediaFileUtils::CheckAlbumName(albumName);
     if (err < 0) {
         MEDIA_ERR_LOG("Check album name failed, album name: %{private}s", albumName.c_str());
@@ -1001,7 +1134,7 @@ int32_t MediaLibraryAnalysisAlbumOperations::CreatePortraitAlbum(const string &a
     }
 
     ValuesBucket albumValues;
-    PrepareSmartAlbum(albumName, albumValues);
+    PrepareSmartAlbum(albumName, albumValues, subtype);
 
     // Build insert sql
     string insertsql;

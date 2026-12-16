@@ -2557,13 +2557,13 @@ static const vector<string> onCreateSqlStrs = {
     CREATE_HEAD_INDEX,
     CREATE_POSE_INDEX,
     CREATE_PET_INDEX,
-    CREATE_PET_TAG_ID_INDEX,
+    CREATE_PET_TAG_ID_INDEX_V2,
     CREATE_GEO_KNOWLEDGE_TABLE,
     CREATE_GEO_DICTIONARY_TABLE,
     CREATE_ANALYSIS_ALBUM_FOR_ONCREATE,
     CREATE_ANALYSIS_NICK_NAME_TABLE,
     CREATE_ANALYSIS_NICK_NAME_UNIQUE_INDEX,
-    CREATE_ANALYSIS_NICK_NAME_DELETE_TRIGGER,
+    CREATE_ANALYSIS_NICK_NAME_DELETE_TRIGGER_V2,
     CREATE_ANALYSIS_ALBUM_GROUP_TAG_INDEX,
     CREATE_ANALYSIS_ALBUM_SUBTYPE_NAME_INDEX,
     CREATE_ANALYSIS_ALBUM_TAG_ID_INDEX,
@@ -2617,8 +2617,8 @@ static const vector<string> onCreateSqlStrs = {
     CREATE_ALBUM_UPDATE_SEARCH_TRIGGER,
     CREATE_ANALYSIS_UPDATE_SEARCH_TRIGGER,
     CREATE_ANALYSIS_UPDATE_VIDEO_SEARCH_TRIGGER,
-    CREATE_ANALYSIS_ALBUM_UPDATE_SEARCH_TRIGGER,
-    CREATE_ANALYSIS_ALBUM_UPDATE_ALBUM_STATUS_TRIGGER,
+    CREATE_ANALYSIS_ALBUM_UPDATE_SEARCH_TRIGGER_V2,
+    CREATE_ANALYSIS_ALBUM_UPDATE_ALBUM_STATUS_TRIGGER_V2,
     MedialibraryBusinessRecordColumn::CREATE_TABLE,
     MedialibraryBusinessRecordColumn::CREATE_BUSINESS_KEY_INDEX,
     PhotoExtUpgrade::CREATE_PHOTO_EXT_TABLE,
@@ -5730,9 +5730,43 @@ REGISTER_SYNC_UPGRADE_TASK(VERSION_ADD_HIGHLIGHT_MAP_TABLES, "Album", AddHighlig
 
 static int32_t AddPetTables(RdbStore &store)
 {
-    const vector<string> executeSqlStrs = {
-        CREATE_TAB_ANALYSIS_PET_FACE,
-        CREATE_TAB_ANALYSIS_PET_TAG,
+    static const string createTabAnalysisPetFace = "CREATE TABLE IF NOT EXISTS " + VISION_PET_FACE_TABLE
+    + " (" +
+        ID + " INTEGER PRIMARY KEY AUTOINCREMENT, " +
+        FILE_ID + " INT, " +
+        PET_ID + " INT, " +
+        PET_TAG_ID + " TEXT, " +
+        PET_TOTAL_FACES + " INT, " +
+        PET_LABEL + " INT, " +
+        FEATURES + " BLOB, " +
+        PROB + " REAL, " +
+        SCALE_X + " REAL DEFAULT 0, " +
+        SCALE_Y + " REAL DEFAULT 0, " +
+        SCALE_WIDTH + " REAL DEFAULT 0, " +
+        SCALE_HEIGHT + " REAL DEFAULT 0, " +
+        HEAD_VERSION + " TEXT, " +
+        PET_FEATURE_VERSION + " TEXT, " +
+        TAG_VERSION + " TEXT, " +
+        ANALYSIS_VERSION + " TEXT, " +
+        BEAUTY_BOUNDER_X + " REAL, " +
+        BEAUTY_BOUNDER_Y + " REAL, " +
+        BEAUTY_BOUNDER_WIDTH + " REAL, " +
+        BEAUTY_BOUNDER_HEIGHT + " REAL, " +
+        DATE_MODIFIED + " BIGINT)";
+    static const string createTabAnalysisPetTag = "CREATE TABLE IF NOT EXISTS " + VISION_PET_TAG_TABLE
+    + " (" +
+        ID + " INTEGER PRIMARY KEY AUTOINCREMENT, " +
+        TAG_ID + " TEXT UNIQUE, " +
+        CENTER_FEATURES + " BLOB, " +
+        PET_LABEL + " INT, " +
+        COUNT + " INT, " +
+        TAG_VERSION + " TEXT, " +
+        ANALYSIS_VERSION + " TEXT, " +
+        DATE_MODIFIED + " BIGINT)";
+
+    static const vector<string> executeSqlStrs = {
+        createTabAnalysisPetFace,
+        createTabAnalysisPetTag,
         ADD_PET_STATUS_COLUMN,
     };
     MEDIA_INFO_LOG("add pet tables start");

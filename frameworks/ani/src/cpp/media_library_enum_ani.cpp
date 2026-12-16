@@ -74,7 +74,10 @@ static const std::map<PhotoAlbumSubType, int32_t> ANI_PHOTOALBUMSUBTYPE_INDEX_MA
     {PhotoAlbumSubType::GROUP_PHOTO, 17},
     {PhotoAlbumSubType::HIGHLIGHT, 18},
     {PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS, 19},
-    {PhotoAlbumSubType::ANY, 20},
+    {PhotoAlbumSubType::PET, 20},
+    {PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO, 21},
+    {PhotoAlbumSubType::PET_GROUP_PHOTO, 22},
+    {PhotoAlbumSubType::ANY, 23},
 };
 
 static const std::map<NotifyType, int32_t> ANI_NOTIFYTYPE_INDEX_MAP = {
