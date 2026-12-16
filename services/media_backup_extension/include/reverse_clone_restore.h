@@ -471,7 +471,7 @@ private:
     NativeRdb::ValuesBucket BuildAlbumValuesBucket(const AlbumInfo& albumInfo,
         const std::unordered_set<std::string>& excludeColumns = {}, int32_t destAlbumId = -1);
 
-    void CleanSlaveAndBinlog();
+    void CleanSlaveAndBinlog(bool shouldCleanMainDbBinlog);
 
     // 清理反向克隆产生的中间文件（不包括 backup 目录下的原始旧 db）
     void CleanReverseRestoreTempFiles();
