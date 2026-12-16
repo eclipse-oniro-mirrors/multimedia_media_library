@@ -55,6 +55,8 @@ constexpr const char *NOT_EXIST_EXIF = "/data/test/not_exist_exif.jpg";
 constexpr int32_t TEST_PIXELMAP_WIDTH = 2;
 constexpr int32_t TEST_PIXELMAP_HEIGHT = 3;
 constexpr uint32_t TEST_PIXELMAP_BUFFER_LENGTH = 8;
+constexpr mode_t FILE_PERM_RW = 0644;
+constexpr mode_t DIR_PERM_RWX = 0755;
 
 // A fresh working copy per test case keeps each case independent of the EXIF
 // properties written by its predecessors.
@@ -86,10 +88,10 @@ void EnsureDirectory(const string &path)
     for (size_t pos = path.find('/', 1); pos != string::npos; pos = path.find('/', pos + 1)) {
         const string parent = path.substr(0, pos);
         if (stat(parent.c_str(), &st) != 0) {
-            mkdir(parent.c_str(), 0755);
+            mkdir(parent.c_str(), DIR_PERM_RWX);
         }
     }
-    mkdir(path.c_str(), 0755);
+    mkdir(path.c_str(), DIR_PERM_RWX);
 }
 
 void EnsureSourceExist(const string &path)
@@ -152,8 +154,8 @@ void ExifUtilsTest::SetUp()
     static int32_t caseIndex = 0;
     const string src = GetTestSourcePath();
     g_workPath = GetTestBaseDir() + TEST_WORK_PREFIX + to_string(caseIndex++) + ".jpg";
-    chmod(src.c_str(), 0644);
-    chmod(g_workPath.c_str(), 0644);
+    chmod(src.c_str(), FILE_PERM_RW);
+    chmod(g_workPath.c_str(), FILE_PERM_RW);
     remove(g_workPath.c_str());
     ASSERT_TRUE(CopyFile(src, g_workPath));
 }
@@ -163,7 +165,7 @@ void ExifUtilsTest::TearDown()
     if (g_workPath.empty()) {
         return;
     }
-    chmod(g_workPath.c_str(), 0644);
+    chmod(g_workPath.c_str(), FILE_PERM_RW);
     remove(g_workPath.c_str());
 }
 

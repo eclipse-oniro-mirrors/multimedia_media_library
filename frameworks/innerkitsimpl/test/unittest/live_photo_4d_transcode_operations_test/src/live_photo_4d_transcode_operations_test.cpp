@@ -39,6 +39,7 @@ namespace OHOS::Media {
 namespace {
 constexpr const char *DUPLICATE_VIDEO_NAME = "livephoto_4d_transcode_video.mp4";
 constexpr const char *EDITDATA_TOKEN = ".editData";
+constexpr int64_t INVALID_TIMESTAMP = -99;
 
 // 外部依赖打桩状态：被测文件通过以下静态接口访问外部依赖，此处以可编程桩替换。
 std::string g_stubEditDataDir;
@@ -47,8 +48,8 @@ std::string g_stubVideoPath;
 std::string g_stubExtraDataPath;
 int32_t g_stubClipRet = E_OK;
 bool g_stubClipCreateDst = false;
-int64_t g_stubLastStartMs = -99;
-int64_t g_stubLastEndMs = -99;
+int64_t g_stubLastStartMs = INVALID_TIMESTAMP;
+int64_t g_stubLastEndMs = INVALID_TIMESTAMP;
 
 void WriteFile(const std::string &path, size_t size)
 {
@@ -136,8 +137,8 @@ void LivePhoto4dTranscodeOperationsTest::SetUp()
     g_stubExtraDataPath.clear();
     g_stubClipRet = E_OK;
     g_stubClipCreateDst = false;
-    g_stubLastStartMs = -99;
-    g_stubLastEndMs = -99;
+    g_stubLastStartMs = INVALID_TIMESTAMP;
+    g_stubLastEndMs = INVALID_TIMESTAMP;
 }
 
 void LivePhoto4dTranscodeOperationsTest::TearDown()

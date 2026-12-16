@@ -39,6 +39,9 @@ enum class FakeStartBehavior {
     NO_CALLBACK                 // 不触发任何回调
 };
 
+constexpr int32_t PROGRESS_HALF = 50;
+constexpr int32_t PROGRESS_COMPLETE = 100;
+
 /**
  * @brief 测试替身：实现 TransCoder 接口，可配置每个 setter 的返回值并捕获入参
  *
@@ -204,8 +207,8 @@ public:
                     callback_->OnError(startErrorCode, "fake error");
                     break;
                 case FakeStartBehavior::PROGRESS_THEN_COMPLETE:
-                    callback_->OnInfo(INFO_TYPE_PROGRESS_UPDATE, 50);
-                    callback_->OnInfo(INFO_TYPE_TRANSCODER_COMPLETED, 100);
+                    callback_->OnInfo(INFO_TYPE_PROGRESS_UPDATE, PROGRESS_HALF);
+                    callback_->OnInfo(INFO_TYPE_TRANSCODER_COMPLETED, PROGRESS_COMPLETE);
                     break;
                 case FakeStartBehavior::NO_CALLBACK:
                 default:
