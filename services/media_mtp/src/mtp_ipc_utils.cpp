@@ -78,7 +78,7 @@ std::shared_ptr<DataShare::DataShareResultSet> MtpIpcUtils::GetAlbums(ConstHelpe
 int32_t MtpIpcUtils::CreateAsset(ConstHelper &dataShareHelper,
     const std::string &displayName, MediaType mediaType, int32_t &assetId)
 {
-    MEDIA_INFO_LOG("CreateAsset start, displayName: %{public}s", displayName.c_str());
+    MEDIA_INFO_LOG("CreateAsset start, displayName: %{private}s", displayName.c_str());
     CHECK_AND_RETURN_RET_LOG(dataShareHelper != nullptr, E_ERR, "dataShareHelper is null");
     CHECK_AND_RETURN_RET_LOG(!displayName.empty(), E_ERR, "displayName is empty");
 
