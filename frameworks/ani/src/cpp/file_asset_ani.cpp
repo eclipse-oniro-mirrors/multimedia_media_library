@@ -3113,17 +3113,6 @@ ani_string FileAssetAni::PhotoAccessHelperGenerateUniqueIdSync(ani_env *env, ani
 }
 
 // ===== 临时兼容性兜底 createTemporaryCompatibleDuplicateInner 实现 =====
-
-// 读取对象上的可选 boolean 属性，缺失或类型不符时返回默认值
-static bool GetAniBoolProperty(ani_env *env, ani_object obj, const char *name, bool defaultValue)
-{
-    ani_boolean value = defaultValue ? ANI_TRUE : ANI_FALSE;
-    if (env->Object_GetPropertyByName_Boolean(obj, name, &value) != ANI_OK) {
-        return defaultValue;
-    }
-    return value == ANI_TRUE;
-}
-
 void FileAssetAni::PhotoAccessHelperCreateTemporaryCompatibleDuplicate(ani_env *env, ani_object object,
     ani_object compatibleConfig)
 {
