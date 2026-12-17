@@ -988,8 +988,13 @@ int32_t GlobalScanner::CheckToDeleteAssets(FolderScanner &folderScanner)
 
 void GlobalScanner::ReleaseOwnedScanStatus()
 {
-    std::lock_guard<std::mutex> lock(scanMutex_);
-    return IsForceScanningLocked();
+    {
+        std::lock_guard<std::mutex> lock(scanMutex_);
+        scannerStatus_ = ScannerStatus::IDLE;
+        isChargingLost_ = false;
+    }
+    // The rebuild may already have finished while this scanner was releasing its slot.
+    ResumeDeferredScanTasks();
 }
 
 // bug42: 调用方必须已持有 scanMutex_。IsRestoring() 内部仅取事件管理器自身的叶锁
@@ -1008,8 +1013,8 @@ bool GlobalScanner::IsForceScanningLocked()
         isChargingLost_ = false;
         MEDIA_INFO_LOG("LakeClone: set scannerStatus to IDLE");
     }
-    // The rebuild may already have finished while this scanner was releasing its slot.
-    ResumeDeferredScanTasks();
+    MEDIA_WARN_LOG("Global scan is forcibly stopped");
+    return true;
 }
 
 void GlobalScanner::ResumeDeferredScanTasks()

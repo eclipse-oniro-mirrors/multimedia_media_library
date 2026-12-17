@@ -103,14 +103,8 @@ void MediaLibraryRestore::CheckRestore(const int32_t &errCode)
     VariantMap map = {{KEY_DB_CORRUPT, std::move(date)}};
     PostEventUtils::GetInstance().PostErrorProcess(ErrType::DB_CORRUPT_ERR, map);
 
-    std::thread([] {
-        MEDIA_INFO_LOG("MediaLibraryRestore::Restore [start]");
-        auto rdb = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-        if (rdb == nullptr) {
-            MediaLibraryRestore::GetInstance().isRestoring_ = false;
-            MEDIA_ERR_LOG("Restore rdbStore is nullptr");
-            return;
-        }
+    std::thread(&MediaLibraryRestore::RestoreDatabase, this).detach();
+}
 
 void MediaLibraryRestore::RestoreDatabase()
 {
