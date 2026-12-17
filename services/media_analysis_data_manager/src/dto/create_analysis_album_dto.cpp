@@ -22,5 +22,6 @@ using namespace std;
 void CreateAnalysisAlbumDto::FromVo(const CreateAnalysisAlbumReqBody &reqBody)
 {
     this->albumName = reqBody.albumName;
+    this->subType = reqBody.subType;
 }
 } // namespace OHOS::Media

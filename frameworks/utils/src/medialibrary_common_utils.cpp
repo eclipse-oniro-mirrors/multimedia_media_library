@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <regex>
+#include <cctype>
 #include <sstream>
 #include <unordered_set>
 #include "medialibrary_errno.h"
@@ -35,6 +36,7 @@
 #include "vision_image_face_column.h"
 #include "vision_label_column.h"
 #include "vision_photo_map_column.h"
+#include "vision_pet_face_column.h"
 #include "vision_recommendation_column.h"
 #include "vision_total_column.h"
 #include "highlight_column.h"
@@ -238,6 +240,8 @@ static const std::unordered_set<std::string> FILE_KEY_WHITE_LIST {
     HEAD,
     POSE,
     PET_STATUS,
+    PET_ID,
+    PET_TAG_ID,
     SCALE_X,
     SCALE_Y,
     SCALE_HEIGHT,
@@ -364,6 +368,22 @@ bool MediaLibraryCommonUtils::CheckIllegalCharacter(const std::string &strCondit
         strCondition.find("--") != std::string::npos ||
         strCondition.find("/*") != std::string::npos) {
         return false;
+    }
+    return true;
+}
+
+bool MediaLibraryCommonUtils::IsValidQueryColums(const std::vector<std::string> &columns)
+{
+    for (const auto &column : columns) {
+        if (column.empty()) {
+            continue;
+        }
+        for (const char &c : column) {
+            bool isValid = (std::isalnum(static_cast<unsigned char>(c)) != 0) || c == '_' || c == '.' || c == '$';
+            if (!isValid) {
+                return false;
+            }
+        }
     }
     return true;
 }

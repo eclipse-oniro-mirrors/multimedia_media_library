@@ -95,6 +95,7 @@ void FetchResult<T>::SetInfo(const unique_ptr<FetchResult<T>> &fetch)
     resultNapiType_ = fetch->resultNapiType_;
     hiddenOnly_ = fetch->hiddenOnly_;
     locationOnly_ = fetch->locationOnly_;
+    supportedLivePhoto4d = fetch->supportedLivePhoto4d;
 }
 
 template <class T>
@@ -460,6 +461,41 @@ void FetchResult<T>::SetTranscodeInfo(FileAsset *fileAsset)
     }
 }
 
+/**
+ * @brief 子弹时间 4D 兜底视频字段替换（result→fileAsset 转换时）
+ *
+ * 调用方不支持 4D（在黑名单内）且已生成有效兜底视频时，将查询返回的字段
+ * 替换为兜底视频对应的值，与原 HEIF 兜底 SetTranscodeInfo 的 size 等字段
+ * 替换逻辑对齐：
+ * - coverPosition：PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION（int64 微秒，
+ *   已与 PHOTO_COVER_POSITION 类型/单位统一）直接覆写 PHOTO_COVER_POSITION
+ * - size：替换为兜底转码文件大小 livephoto_4d_transcode_file_size
+ * 仅对动图（MovingPhoto）资产生效，普通图片/视频不受影响。
+ */
+template<class T>
+void FetchResult<T>::SetLivePhoto4dTranscodeInfo(FileAsset *fileAsset)
+{
+    // 调用方支持 4D 时无需兜底，字段保持原值
+    if (supportedLivePhoto4d == 1) {
+        return;
+    }
+    // 仅在有效兜底记录（已生成且 fileActive=VALID 有效未消费）时替换；
+    // VALID=1（LivePhoto4dFileActive 枚举定义于 data_extension 模块，此处不跨模块依赖）
+    if (fileAsset->GetExistLivePhoto4dCompatibleDuplicate() != 1 ||
+        fileAsset->GetLivePhoto4dTranscodeFileActive() != 1) {
+        return;
+    }
+    // coverPosition：兜底记录（微秒 int64）覆写原 PHOTO_COVER_POSITION
+    fileAsset->SetCoverPosition(fileAsset->GetInt64Member(
+        PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION));
+    // size：替换为兜底转码文件大小
+    int64_t transcodeFileSize = fileAsset->GetInt64Member(
+        PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE);
+    if (transcodeFileSize > 0) {
+        fileAsset->SetSize(transcodeFileSize);
+    }
+}
+
 template<class T>
 void FetchResult<T>::SetFileAsset(FileAsset *fileAsset, shared_ptr<NativeRdb::ResultSet> &resultSet)
 {
@@ -501,6 +537,8 @@ void FetchResult<T>::SetFileAsset(FileAsset *fileAsset, shared_ptr<NativeRdb::Re
     }
     SetAssetUri(fileAsset);
     SetTranscodeInfo(fileAsset);
+    // 子弹时间 4D 兜底视频字段替换：不支持 4D 的调用方（黑名单内）拿到兜底视频对应的字段
+    SetLivePhoto4dTranscodeInfo(fileAsset);
 }
 
 template<class T>

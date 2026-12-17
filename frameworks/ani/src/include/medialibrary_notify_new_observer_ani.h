@@ -47,6 +47,7 @@ public:
     ~MediaOnNotifyNewObserverAni() = default;
 
     void OnChange(const ChangeInfo &changeInfo) override;
+    void QueueRebuildProgress(Parcel &parcel);
     bool BuildCallbackWrapper(NewJsOnChangeCallbackWrapperAni &callbackWrapper,
         std::shared_ptr<MessageParcel> parcel);
     void static ReadyForCallbackEvent(const NewJsOnChangeCallbackWrapperAni &callbackWrapper);
@@ -80,7 +81,6 @@ private:
     void HandleNotifyTask();
     void HandleTimeoutNotifyTask();
     void WaitForTask();
-    bool IsTaskInfosEmpty();
     void GetTaskInfos();
 
 private:
@@ -89,7 +89,6 @@ private:
     static std::mutex instanceMtx_;
     std::atomic<bool> isThreadRunning_{false};
     static std::mutex vectorMutex_;
-    static std::mutex taskInfoMutex_;
     int64_t lastTaskTime_ = 0;
     int32_t notifyTaskCount_ = 0;
     size_t notifyTaskInfoSize_ = 0;

@@ -18,6 +18,8 @@
 #include <functional>
 
 #include "media_assets_controller_service.h"
+#include "medialibrary_meta_recovery.h"
+#include "rebuild_vo.h"
 #include "media_assets_service.h"
 #include "media_albums_service.h"
 #include "media_share_assets_service.h"
@@ -140,6 +142,8 @@
 #include "media_empty_obj_vo.h"
 #include "generate_unique_id_vo.h"
 #include "validate_latest_pair_vo.h"
+#include "medialibrary_bundle_manager.h"
+#include "live_photo_4d_capability_vo.h"
 #include "thumbnail_power_notification_helper.h"
 
 namespace OHOS::Media {
@@ -147,6 +151,8 @@ using namespace std;
 using namespace OHOS::Security::AccessToken;
 using namespace Notification;
 static const size_t FACARD_MAX_REGISTER_OBSERVER = 500;
+constexpr int32_t REBUILD_ARGUMENT_ERROR = 23800151;
+constexpr int32_t REBUILD_QUERY_FAILED = 23800310;
 
 using SpecialRequestHandle = int32_t (MediaAssetsControllerService::*)(
     MessageParcel &, MessageParcel &, OHOS::Media::IPC::IPCContext &);
@@ -165,6 +171,11 @@ const std::map<uint32_t, SpecialRequestHandle> SPECIAL_HANDLERS = {
 };
 
 const std::map<uint32_t, RequestHandle> HANDLERS = {
+    {static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_REBUILD), &MediaAssetsControllerService::RebuildDatabase},
+    {static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_GET_REBUILD_INFO),
+        &MediaAssetsControllerService::GetRebuildInfo},
+    {static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_CLEAR_REBUILD_INFO),
+        &MediaAssetsControllerService::ClearRebuildInfo},
     {
         static_cast<uint32_t>(MediaLibraryBusinessCode::REMOVE_FORM_INFO),
         &MediaAssetsControllerService::RemoveFormInfo
@@ -722,12 +733,20 @@ const std::map<uint32_t, RequestHandle> HANDLERS = {
         &MediaAssetsControllerService::SetCompatibleInfo
     },
     {
+        static_cast<uint32_t>(MediaLibraryBusinessCode::SET_COMPATIBLE_INFO_FOR_PICKER),
+        &MediaAssetsControllerService::SetCompatibleInfoForPicker
+    },
+    {
         static_cast<uint32_t>(MediaLibraryBusinessCode::GET_COMPATIBLE_INFO),
         &MediaAssetsControllerService::GetCompatibleInfo
     },
     {
         static_cast<uint32_t>(MediaLibraryBusinessCode::GET_TRANSCODE_CHECK_INFO),
         &MediaAssetsControllerService::GetTranscodeCheckInfo
+    },
+    {
+        static_cast<uint32_t>(MediaLibraryBusinessCode::GET_LIVE_PHOTO_4D_CAPABILITY),
+        &MediaAssetsControllerService::GetLivePhoto4dCapability
     },
     {
         static_cast<uint32_t>(MediaLibraryBusinessCode::CONVERT_TO_ASSET),
@@ -1525,6 +1544,54 @@ int32_t MediaAssetsControllerService::SetCompositeDisplayMode(MessageParcel &dat
     return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
 }
 
+int32_t MediaAssetsControllerService::RebuildDatabase(MessageParcel &data, MessageParcel &reply)
+{
+    if (!PermissionUtils::CheckCallerPermission(PERM_REBUILD_DB) ||
+        !PermissionUtils::CheckCallerPermission(PERM_ACCESS_MEDIALIB_THUMB_DB)) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_PERMISSION_DENIED);
+    }
+    IPC::MediaEmptyObjVo request;
+    const int32_t result = IPC::UserDefineIPC().ReadRequestBody(data, request);
+    if (result != E_OK) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, REBUILD_ARGUMENT_ERROR);
+    }
+    return IPC::UserDefineIPC().WriteResponseBody(reply,
+        MediaLibraryMetaRecovery::GetInstance().StartForceRebuild());
+}
+
+int32_t MediaAssetsControllerService::GetRebuildInfo(MessageParcel &data, MessageParcel &reply)
+{
+    if (!PermissionUtils::CheckCallerPermission(PERM_REBUILD_DB) ||
+        !PermissionUtils::CheckCallerPermission(PERM_ACCESS_MEDIALIB_THUMB_DB)) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_PERMISSION_DENIED);
+    }
+    IPC::MediaEmptyObjVo request;
+    const int32_t result = IPC::UserDefineIPC().ReadRequestBody(data, request);
+    if (result != E_OK) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, REBUILD_ARGUMENT_ERROR);
+    }
+    RebuildProgressRespBody response;
+    response.progressJson = MediaLibraryMetaRecovery::GetInstance().GetForceRebuildInfo();
+    if (response.progressJson.empty()) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, REBUILD_QUERY_FAILED);
+    }
+    return IPC::UserDefineIPC().WriteResponseBody(reply, response);
+}
+
+int32_t MediaAssetsControllerService::ClearRebuildInfo(MessageParcel &data, MessageParcel &reply)
+{
+    if (!PermissionUtils::CheckCallerPermission(PERM_REBUILD_DB) ||
+        !PermissionUtils::CheckCallerPermission(PERM_ACCESS_MEDIALIB_THUMB_DB)) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_PERMISSION_DENIED);
+    }
+    IPC::MediaEmptyObjVo request;
+    if (IPC::UserDefineIPC().ReadRequestBody(data, request) != E_OK) {
+        return IPC::UserDefineIPC().WriteResponseBody(reply, REBUILD_ARGUMENT_ERROR);
+    }
+    return IPC::UserDefineIPC().WriteResponseBody(reply,
+        MediaLibraryMetaRecovery::GetInstance().ClearForceRebuildInfo());
+}
+
 int32_t MediaAssetsControllerService::GetAssets(
     MessageParcel &data, MessageParcel &reply, OHOS::Media::IPC::IPCContext &context)
 {
@@ -2040,6 +2107,11 @@ int32_t MediaAssetsControllerService::CheckMimeType(MessageParcel &data, Message
 int32_t MediaAssetsControllerService::CreateTmpCompatibleDup(MessageParcel &data, MessageParcel &reply)
 {
     MEDIA_INFO_LOG("enter CreateTmpCompatibleDup");
+    // 7-2 修复：IPC 入口增加系统应用校验，与 ANI/NAPI 侧 IsSystemApp 对齐，防止非系统应用通过 IPC 绕过
+    if (!PermissionUtils::IsSystemApp()) {
+        MEDIA_ERR_LOG("CreateTmpCompatibleDup caller is not system app");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_CHECK_SYSTEMAPP_FAIL);
+    }
     CreateTmpCompatibleDupReqBody reqBody;
 
     int32_t ret = IPC::UserDefineIPC().ReadRequestBody(data, reqBody);
@@ -2051,6 +2123,10 @@ int32_t MediaAssetsControllerService::CreateTmpCompatibleDup(MessageParcel &data
     CreateTmpCompatibleDupDto createTmpCompatibleDupDto;
     createTmpCompatibleDupDto.fileId = reqBody.fileId;
     createTmpCompatibleDupDto.path = reqBody.path;
+    // 传递可选 TemporaryCompatibleConfig 参数（向后兼容：不传时 hasCompatibleConfig=false）
+    createTmpCompatibleDupDto.hasCompatibleConfig = reqBody.hasCompatibleConfig;
+    createTmpCompatibleDupDto.compatibleConfig.assetCompatible = reqBody.compatibleConfig.assetCompatible;
+    createTmpCompatibleDupDto.compatibleConfig.supportedLivePhoto4d = reqBody.compatibleConfig.supportedLivePhoto4d;
 
     ret = MediaAssetsService::GetInstance().CreateTmpCompatibleDup(createTmpCompatibleDupDto);
     return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
@@ -3523,6 +3599,26 @@ int32_t MediaAssetsControllerService::SetCompatibleInfo(MessageParcel &data, Mes
         return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
     }
     CompatibleInfo compatibleInfo;
+    compatibleInfo.highResolution = reqBody.supportedHighResolution;
+    compatibleInfo.encodings = reqBody.supportedMimeTypes;
+    ret = MediaAssetsService::GetInstance().SetCompatibleInfo(compatibleInfo);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("MediaAssetsControllerService::SetCompatibleInfo fail, ret: %{public}d", ret);
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_INNER_FAIL);
+    }
+    return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+}
+
+int32_t MediaAssetsControllerService::SetCompatibleInfoForPicker(MessageParcel &data, MessageParcel &reply)
+{
+    MEDIA_INFO_LOG("MediaAssetsControllerService::SetCompatibleInfo start");
+    SetCompatibleInfoReqBody reqBody;
+    int32_t ret = IPC::UserDefineIPC().ReadRequestBody(data, reqBody);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("SetCompatibleInfo Read Request Error");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+    }
+    CompatibleInfo compatibleInfo;
     compatibleInfo.bundleName = reqBody.bundleName;
     compatibleInfo.highResolution = reqBody.supportedHighResolution;
     compatibleInfo.encodings = reqBody.supportedMimeTypes;
@@ -3626,6 +3722,29 @@ int32_t MediaAssetsControllerService::GetTranscodeCheckInfo(MessageParcel &data,
     ret = MediaAssetsService::GetInstance().GetTranscodeCheckInfo(reqBody.bundleName, respBody);
     if (ret != E_OK) {
         MEDIA_ERR_LOG("GetTranscodeCheckInfo faill %{public}d", ret);
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_INNER_FAIL);
+    }
+    return IPC::UserDefineIPC().WriteResponseBody(reply, respBody, ret);
+}
+
+int32_t MediaAssetsControllerService::GetLivePhoto4dCapability(MessageParcel &data, MessageParcel &reply)
+{
+    MEDIA_INFO_LOG("MediaAssetsControllerService::GetLivePhoto4dCapability start");
+    GetLivePhoto4dCapabilityReqBody reqBody;
+    int32_t ret = IPC::UserDefineIPC().ReadRequestBody(data, reqBody);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("GetLivePhoto4dCapability Read Request Error");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+    }
+
+    if (reqBody.bundleName.empty()) {
+        MEDIA_ERR_LOG("GetLivePhoto4dCapability: invalid bundleName");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_INVALID_ARGUMENTS);
+    }
+    GetLivePhoto4dCapabilityRespBody respBody;
+    ret = MediaAssetsService::GetInstance().GetLivePhoto4dCapability(reqBody.bundleName, respBody);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("GetLivePhoto4dCapability fail, ret=%{public}d", ret);
         return IPC::UserDefineIPC().WriteResponseBody(reply, E_INNER_FAIL);
     }
     return IPC::UserDefineIPC().WriteResponseBody(reply, respBody, ret);

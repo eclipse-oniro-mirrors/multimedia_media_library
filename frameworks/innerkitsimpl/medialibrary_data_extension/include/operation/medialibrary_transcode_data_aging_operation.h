@@ -17,6 +17,9 @@
 #define MEDIALIBRARY_TRANSCODE_DATA_AGING_OPERATION
 
 #include <memory>
+#include <atomic>
+#include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -53,13 +56,16 @@ public:
     EXPORT static void ModifyTransCodeFileExif(const ExifType type, const std::string &path,
         const TransCodeExifInfo &exifInfo, const std::string &functionName);
     static int32_t SetTranscodeUriToFileAsset(std::shared_ptr<FileAsset> &fileAsset, const std::string &mode,
-        const bool isHeif, const std::string &inputUri);
+        const bool isHeif, const std::string &inputUri, bool isMovingPhotoVideo = false,
+        const std::string &photoPath = "");
     static void DoTranscodeDfx(const int32_t &type, TranscodeType transcodeType);
     EXPORT void AgingTmpCompatibleDuplicates();
     EXPORT void InterruptAgingTmpCompatibleDuplicates();
     EXPORT int32_t AgingTmpCompatibleDuplicate(int32_t fileId, const std::string &filePath);
 private:
     std::atomic_bool isAgingDup_ {false};
+    std::mutex agingMutex_;
+    std::thread agingThread_;
     static std::unique_ptr<MediaLibraryTranscodeDataAgingOperation> instance_;
     static std::mutex mutex_;
     void AgingTmpCompatibleDuplicatesThread();

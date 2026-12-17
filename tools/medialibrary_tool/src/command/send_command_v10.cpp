@@ -36,6 +36,7 @@
 #include "medialibrary_errno.h"
 #include "medialibrary_napi_utils.h"
 #include "mediatool_uri.h"
+#include "mimetype_utils.h"
 #include "moving_photo_file_utils.h"
 #include "unique_fd.h"
 #include "userfile_client_ex.h"
@@ -128,6 +129,32 @@ static bool IsSourceUnchanged(const std::string &path, const struct stat &expect
     return lstat(path.c_str(), &actual) == 0 && IsSameSource(expected, actual);
 }
 
+static int32_t ReadImageMetadata(FileInfo &fileInfo, UniqueFd &sourceFd)
+{
+    if (MimeTypeUtils::GetImageMimetype(fileInfo.path, fileInfo.mimeType) != Media::E_OK) {
+        MEDIA_ERR_LOG("Get image mimetype failed, name:%{public}s", fileInfo.displayName.c_str());
+        return Media::E_ERR;
+    }
+    SourceOptions options;
+    uint32_t imageError = Media::E_OK;
+    auto imageSource = ImageSource::CreateImageSource(sourceFd.Get(), options, imageError);
+    if (imageSource == nullptr || imageError != Media::E_OK) {
+        MEDIA_ERR_LOG("Create candidate image source failed, err:%{public}u, name:%{private}s",
+            imageError, fileInfo.displayName.c_str());
+        fileInfo.isContentValid = false;
+        return Media::E_ERR;
+    }
+    ImageInfo imageInfo;
+    imageError = imageSource->GetImageInfo(0, imageInfo);
+    if (imageError != Media::E_OK || imageInfo.encodedFormat.empty()) {
+        MEDIA_ERR_LOG("Candidate image format invalid, err:%{public}u, name:%{private}s",
+            imageError, fileInfo.displayName.c_str());
+        fileInfo.isContentValid = false;
+        return Media::E_ERR;
+    }
+    return Media::E_OK;
+}
+
 static int32_t ReadMediaMetadata(FileInfo &fileInfo)
 {
     std::string realPath;
@@ -137,7 +164,7 @@ static int32_t ReadMediaMetadata(FileInfo &fileInfo)
     }
     UniqueFd sourceFd(open(realPath.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
     if (sourceFd.Get() < 0 || fstat(sourceFd.Get(), &fileInfo.sourceStat) != 0 ||
-        !S_ISREG(fileInfo.sourceStat.st_mode) || fileInfo.sourceStat.st_size <= 0) {
+        !S_ISREG(fileInfo.sourceStat.st_mode)) {
         MEDIA_ERR_LOG("Candidate source invalid, fd:%{public}d, errno:%{public}d, name:%{private}s",
             sourceFd.Get(), errno, fileInfo.displayName.c_str());
         if (fileInfo.mediaType == MediaType::MEDIA_TYPE_IMAGE) {
@@ -146,24 +173,10 @@ static int32_t ReadMediaMetadata(FileInfo &fileInfo)
         return Media::E_ERR;
     }
     fileInfo.hasSourceStat = true;
-    fileInfo.mimeType = MediaFileUtils::GetMimeTypeFromDisplayName(fileInfo.displayName);
     if (fileInfo.mediaType == MediaType::MEDIA_TYPE_IMAGE) {
-        SourceOptions options;
-        uint32_t imageError = Media::E_OK;
-        auto imageSource = ImageSource::CreateImageSource(sourceFd.Get(), options, imageError);
-        if (imageSource == nullptr || imageError != Media::E_OK) {
-            MEDIA_ERR_LOG("Create candidate image source failed, err:%{public}u, name:%{private}s",
-                imageError, fileInfo.displayName.c_str());
-            fileInfo.isContentValid = false;
-            return Media::E_ERR;
-        }
-        ImageInfo imageInfo;
-        imageError = imageSource->GetImageInfo(0, imageInfo);
-        if (imageError != Media::E_OK || imageInfo.encodedFormat.empty()) {
-            MEDIA_ERR_LOG("Candidate image format invalid, err:%{public}u, name:%{private}s",
-                imageError, fileInfo.displayName.c_str());
-            fileInfo.isContentValid = false;
-            return Media::E_ERR;
+        int32_t result = ReadImageMetadata(fileInfo, sourceFd);
+        if (result != Media::E_OK) {
+            return result;
         }
     } else if (fileInfo.mediaType == MediaType::MEDIA_TYPE_VIDEO) {
         fileInfo.durationMs = MovingPhotoFileUtils::GetMovingPhotoVideoDuration(sourceFd);

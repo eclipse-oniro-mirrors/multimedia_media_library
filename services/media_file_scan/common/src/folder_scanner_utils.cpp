@@ -209,7 +209,7 @@ void FolderScannerUtils::CleanNomediaInDefaultDirs(const std::string &dirPath, c
     }
 }
 
-bool FolderScannerUtils::IsSkipCurrentDirectory(const std::string &currentDir, const ScanRuleConfig &ruleConfig)
+bool FolderScannerUtils::IsDirectoryExcluded(const std::string &currentDir, const ScanRuleConfig &ruleConfig)
 {
     MEDIA_INFO_LOG("check path:%{public}s", MediaLogUtils::GarbleFilePath(currentDir).c_str());
     if (currentDir.empty()) {
@@ -229,7 +229,14 @@ bool FolderScannerUtils::IsSkipCurrentDirectory(const std::string &currentDir, c
         MEDIA_DEBUG_LOG("hidden currentDir: %{public}s", MediaLogUtils::GarbleFilePath(currentDir).c_str());
         return true;
     }
+    return false;
+}
 
+bool FolderScannerUtils::IsSkipCurrentDirectory(const std::string &currentDir, const ScanRuleConfig &ruleConfig)
+{
+    if (IsDirectoryExcluded(currentDir, ruleConfig)) {
+        return true;
+    }
     CleanNomediaInDefaultDirs(currentDir, ruleConfig);
 
     std::string nomediaFilePath = currentDir + "/.nomedia";

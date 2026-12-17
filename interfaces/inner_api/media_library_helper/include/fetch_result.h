@@ -78,6 +78,8 @@ public:
     std::map<std::string, std::string> uriMap;
     int32_t supportedHeif = -1;
     int32_t supportedHighResolution = -1;
+    // 子弹时间 4D：-1 未查询，0 不支持（需兜底，查询字段替换生效），1 支持
+    int32_t supportedLivePhoto4d = -1;
 private:
     EXPORT std::unique_ptr<T> GetObject(std::shared_ptr<NativeRdb::ResultSet> &resultSet);
     EXPORT std::variant<int32_t, int64_t, std::string, double> GetRowValFromColumn(std::string columnName,
@@ -107,6 +109,7 @@ private:
     void GetObjectFromResultSet(AlbumOrder *asset, shared_ptr<NativeRdb::ResultSet> &resultSet);
 
     void SetTranscodeInfo(FileAsset *fileAsset);
+    void SetLivePhoto4dTranscodeInfo(FileAsset *fileAsset);
     
     std::string networkId_;
     ResultNapiType resultNapiType_;

@@ -168,6 +168,12 @@ std::string FileScanUtils::GetReplacedPathByPrefixType(PrefixType srcPrefixType,
 int32_t FileScanUtils::CreateAssetPathById(int32_t fileId, int32_t mediaType, const std::string &extension,
     std::string &filePath)
 {
+    return CreateAssetPathById(fileId, mediaType, extension, filePath, true);
+}
+
+int32_t FileScanUtils::CreateAssetPathById(int32_t fileId, int32_t mediaType, const std::string &extension,
+    std::string &filePath, bool createLocalDir)
+{
     int32_t bucketNum = 0;
     string realName;
     int32_t errCode = CreateAssetRealName(fileId, mediaType, extension, realName);
@@ -178,7 +184,7 @@ int32_t FileScanUtils::CreateAssetPathById(int32_t fileId, int32_t mediaType, co
     std::string cloudPhotoDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_PHOTO, AdaptAccount::NO);
     string dirPath = cloudPhotoDir + to_string(bucketNum);
     string localDirPath = GetReplacedPathByPrefixType(PrefixType::CLOUD, PrefixType::LOCAL, dirPath);
-    if (!MediaPureFileUtils::IsFileExists(localDirPath)) {
+    if (createLocalDir && !MediaPureFileUtils::IsFileExists(localDirPath)) {
         bool ret = MediaPureFileUtils::CreateDirectory(localDirPath);
         errCode = ret? E_OK: E_CHECK_DIR_FAIL;
     }

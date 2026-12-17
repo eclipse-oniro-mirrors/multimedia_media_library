@@ -43,6 +43,7 @@
 #include "vision_multi_crop_column.h"
 #include "vision_dedup_selection_column.h"
 #include "vision_profile_column.h"
+#include "vision_photo_behavior_column.h"
 
 namespace OHOS {
 namespace Media {
@@ -139,7 +140,9 @@ const std::string CREATE_TAB_ANALYSIS_SALIENCY_DETECT = "CREATE TABLE IF NOT EXI
     SALIENCY_X + " REAL, " +
     SALIENCY_Y + " REAL, " +
     SALIENCY_VERSION + " TEXT, " +
-    ANALYSIS_VERSION + " TEXT)";
+    ANALYSIS_VERSION + " TEXT," +
+    MAIN_CHARACTER_AREA + " BLOB DEFAULT NULL, " +
+    MAIN_CHARACTER_VERSION + " TEXT DEFAULT NULL)";
 
 const std::string CREATE_TAB_ANALYSIS_OBJECT = "CREATE TABLE IF NOT EXISTS " + VISION_OBJECT_TABLE + " (" +
     ID + " INTEGER PRIMARY KEY AUTOINCREMENT, " +
@@ -284,6 +287,18 @@ const std::string CREATE_TAB_ANALYSIS_POSE = "CREATE TABLE IF NOT EXISTS " + VIS
     "caption_version TEXT, " \
     "caption_vector TEXT, " \
     "analysis_version TEXT)"
+
+#define SQL_CREATE_TAB_ANALYSIS_PHOTO_BEHAVIOR_INFO \
+    "CREATE TABLE IF NOT EXISTS tab_analysis_photo_behavior_info (" \
+    "file_id INTEGER PRIMARY KEY, " \
+    "score INT DEFAULT -1, " \
+    "behavior INT DEFAULT 0, " \
+    "view BLOB DEFAULT NULL, " \
+    "deepview BLOB DEFAULT NULL, " \
+    "behavior_time BIGINT, " \
+    "expired_flag INT DEFAULT 0, " \
+    "need_update_score INT DEFAULT 0, " \
+    "version TEXT DEFAULT '1.0')"
 
 const std::string CREATE_TAB_ANALYSIS_TOTAL = "CREATE TABLE IF NOT EXISTS " + VISION_TOTAL_TABLE + " (" +
     ID + " INTEGER PRIMARY KEY AUTOINCREMENT, " +
@@ -453,7 +468,8 @@ const std::string CREATE_ANALYSIS_ALBUM_MAP = "CREATE TABLE IF NOT EXISTS " + AN
     ORDER_POSITION + " INT, " +
     "PRIMARY KEY (" + MAP_ALBUM + "," + MAP_ASSET + ")) ";
 
-const std::string CREATE_TAB_ANALYSIS_PET_FACE = "CREATE TABLE IF NOT EXISTS " + VISION_PET_FACE_TABLE + " (" +
+const std::string CREATE_TAB_ANALYSIS_PET_FACE = "CREATE TABLE IF NOT EXISTS " + VISION_PET_FACE_TABLE +
+" (" +
     ID + " INTEGER PRIMARY KEY AUTOINCREMENT, " +
     FILE_ID + " INT, " +
     PET_ID + " INT, " +
@@ -474,9 +490,25 @@ const std::string CREATE_TAB_ANALYSIS_PET_FACE = "CREATE TABLE IF NOT EXISTS " +
     BEAUTY_BOUNDER_Y + " REAL, " +
     BEAUTY_BOUNDER_WIDTH + " REAL, " +
     BEAUTY_BOUNDER_HEIGHT + " REAL, " +
-    DATE_MODIFIED + " BIGINT) ";
+    DATE_MODIFIED + " BIGINT, " +
+    PET_BEAUTY_BOUNDER_VERSION + " TEXT, " +
+    PET_JOINT_BEAUTY_BOUNDER_X + " REAL, " +
+    PET_JOINT_BEAUTY_BOUNDER_Y + " REAL, " +
+    PET_JOINT_BEAUTY_BOUNDER_WIDTH + " REAL, " +
+    PET_JOINT_BEAUTY_BOUNDER_HEIGHT + " REAL, " +
+    PET_GROUP_VERSION + " TEXT, " +
+    PET_CATEGORY_ID + " INT, " +
+    PET_CATEGORY_PROB + " REAL, " +
+    PET_FACE_LANDMARKS + " BLOB, " +
+    PET_FACE_SCORE + " REAL, " +
+    PET_FACE_SCORE_VERSION + " TEXT, " +
+    PET_IS_EXCLUDED + " INT, " +
+    PET_FACE_CLARITY + " REAL, " +
+    PET_FACE_LUMINANCE + " REAL, " +
+    PET_FACE_SATURATION + " REAL)" ;
 
-const std::string CREATE_TAB_ANALYSIS_PET_TAG = "CREATE TABLE IF NOT EXISTS " + VISION_PET_TAG_TABLE + " (" +
+const std::string CREATE_TAB_ANALYSIS_PET_TAG = "CREATE TABLE IF NOT EXISTS " + VISION_PET_TAG_TABLE +
+" (" +
     ID + " INTEGER PRIMARY KEY AUTOINCREMENT, " +
     TAG_ID + " TEXT UNIQUE, " +
     CENTER_FEATURES + " BLOB, " +
@@ -484,7 +516,8 @@ const std::string CREATE_TAB_ANALYSIS_PET_TAG = "CREATE TABLE IF NOT EXISTS " + 
     COUNT + " INTEGER, " +
     TAG_VERSION + " TEXT, " +
     ANALYSIS_VERSION + " TEXT, " +
-    DATE_MODIFIED + " BIGINT)";
+    DATE_MODIFIED + " BIGINT," +
+    PET_SELF + " REAL)" ;
 
 const std::string CREATE_TAB_ANALYSIS_ALBUM_TOTAL = "CREATE TABLE IF NOT EXISTS " +
     VISION_ANALYSIS_ALBUM_TOTAL_TABLE + " (" +
@@ -904,6 +937,8 @@ const std::string CREATE_PET_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS " + PET_
 const std::string PET_TAG_ID_INDEX = "pet_tag_id_index";
 const std::string CREATE_PET_TAG_ID_INDEX = "CREATE INDEX IF NOT EXISTS " + PET_TAG_ID_INDEX + " ON " +
     VISION_PET_FACE_TABLE + " (" + PET_TAG_ID + ")" + " WHERE " + PET_TAG_ID + " LIKE " + "'ser%'";
+const std::string CREATE_PET_TAG_ID_INDEX_V2 = "CREATE INDEX IF NOT EXISTS " + PET_TAG_ID_INDEX + " ON " +
+    VISION_PET_FACE_TABLE + " (" + PET_TAG_ID + ")" + " WHERE " + PET_TAG_ID + " LIKE " + "'pet%'";
 const std::string UPDATE_PET_TOTAL_VALUE = "UPDATE " + VISION_TOTAL_TABLE + " SET " + STATUS + " = 0, " + PET_STATUS +
     " = 0 WHERE " + FILE_ID + " IN (SELECT " + FILE_ID + " FROM " + PhotoColumn::PHOTOS_TABLE +
     " WHERE media_type = 1)";

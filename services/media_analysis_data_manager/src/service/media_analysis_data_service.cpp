@@ -573,6 +573,66 @@ int32_t MediaAnalysisDataService::GetHighlightAlbumInfo(GetHighlightAlbumReqBody
     return E_SUCCESS;
 }
 
+static const std::string HIGHLIGHT_COVER_QUERY =
+    "SELECT a.album_id, a.ai_album_id, a.sub_title, a.cluster_type, a.cluster_sub_type, "
+    "a.cluster_condition, a.min_date_added, a.max_date_added, a.generate_time, a.highlight_version, "
+    "a.remarks, a.highlight_status, c.ratio, c.background, c.foreground, c.wordart, c.is_covered, "
+    "c.color, c.radius, c.saturation, c.brightness, c.background_color_type, c.shadow_level, "
+    "c.title_scale_x, c.title_scale_y, c.title_rect_width, c.title_rect_height, c.background_scale_x, "
+    "c.background_scale_y, c.background_rect_width, c.background_rect_height, c.layout_index, "
+    "c.cover_algo_version, c.cover_key, c.status AS status, "
+    "a.is_muted, a.is_favorite, a.theme, a.pin_time, a.use_subtitle "
+    "FROM tab_highlight_cover_info c INNER JOIN tab_highlight_album a ON c.album_id = a.id "
+    "WHERE a.album_id IN (";
+
+static bool ReadHighlightCoverRows(NativeRdb::ResultSet &cursor, GetHighlightAlbumsRespBody &response)
+{
+    std::vector<std::string> columns;
+    if (cursor.GetAllColumnNames(columns) != NativeRdb::E_OK || !response.SetColumns(columns)) {
+        return false;
+    }
+
+    HighlightCoverRow row(columns.size());
+    int status = cursor.GoToNextRow();
+    while (status == NativeRdb::E_OK) {
+        for (size_t column = 0; column < row.size(); ++column) {
+            if (cursor.Get(static_cast<int32_t>(column), row[column]) != NativeRdb::E_OK) {
+                return false;
+            }
+        }
+        if (!response.AppendRow(row)) {
+            return false;
+        }
+        status = cursor.GoToNextRow();
+    }
+    return status == NativeRdb::E_ROW_OUT_RANGE;
+}
+
+int32_t MediaAnalysisDataService::GetHighlightAlbumInfos(const GetHighlightAlbumsReqBody &reqBody,
+    GetHighlightAlbumsRespBody &respBody)
+{
+    CHECK_AND_RETURN_RET(reqBody.infoType == COVER_INFO, E_INVALID_PARAM);
+
+    auto store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET(store != nullptr, E_RDB);
+
+    std::vector<NativeRdb::ValueObject> args;
+    std::string filter = reqBody.albumIds.empty() ? "NULL" : "?";
+    for (int32_t albumId : reqBody.albumIds) {
+        if (!args.empty()) {
+            filter += ", ?";
+        }
+        args.emplace_back(albumId);
+    }
+
+    auto result = store->QueryByStep(HIGHLIGHT_COVER_QUERY + filter + ")", args);
+    CHECK_AND_RETURN_RET(result != nullptr, E_RDB);
+    const bool readSuccess = ReadHighlightCoverRows(*result, respBody);
+    result->Close();
+    CHECK_AND_RETURN_RET_LOG(readSuccess, E_RDB, "Failed to read highlight cover result");
+    return E_OK;
+}
+
 int32_t MediaAnalysisDataService::SetHighlightUserActionData(const SetHighlightUserActionDataDto& dto)
 {
     int32_t err = this->albumDao_.SetHighlightUserActionData(dto);
@@ -711,10 +771,15 @@ int32_t MediaAnalysisDataService::ChangeRequestDismiss(int32_t albumId, PhotoAlb
     DataShare::DataSharePredicates predicates;
     predicates.EqualTo(PhotoAlbumColumns::ALBUM_ID, to_string(albumId));
     CHECK_AND_RETURN_RET_LOG(albumSubtype == PhotoAlbumSubType::GROUP_PHOTO ||
-        albumSubtype == PhotoAlbumSubType::PORTRAIT, E_INVALID_VALUES, "album subtype is invalid");
-    return albumSubtype == PhotoAlbumSubType::GROUP_PHOTO ?
+        albumSubtype == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO ||
+        albumSubtype == PhotoAlbumSubType::PET_GROUP_PHOTO ||
+        albumSubtype == PhotoAlbumSubType::PORTRAIT || albumSubtype == PhotoAlbumSubType::PET,
+        E_INVALID_VALUES, "album subtype is invalid");
+    return (albumSubtype == PhotoAlbumSubType::GROUP_PHOTO ||
+        albumSubtype == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO ||
+        albumSubtype == PhotoAlbumSubType::PET_GROUP_PHOTO) ?
         MediaLibraryAnalysisAlbumOperations::DismissGroupPhotoAlbum(values, predicates) :
-        MediaLibraryAnalysisAlbumOperations::SetPortraitAlbumIsRemoved(to_string(albumId), "1");
+        MediaLibraryAnalysisAlbumOperations::SetPortraitAlbumIsRemoved(to_string(albumId), "1", albumSubtype);
 }
 
 int32_t MediaAnalysisDataService::ChangeRequestSetDefaultCoverUri(const ChangeRequestSetDefaultCoverUriDto& dto)
@@ -730,7 +795,8 @@ int32_t MediaAnalysisDataService::CreateAnalysisAlbum(CreateAnalysisAlbumDto &dt
     CreateAnalysisAlbumRespBody &respBody)
 {
     std::string albumName = dto.albumName;
-    auto rowId = MediaLibraryAnalysisAlbumOperations::CreatePortraitAlbum(albumName);
+    auto rowId = MediaLibraryAnalysisAlbumOperations::CreateAnalysisAlbum(albumName,
+        static_cast<PhotoAlbumSubType>(dto.subType));
     CHECK_AND_RETURN_RET_LOG(rowId > 0, E_INNER_FAIL, "Failed to createportraitalbum");
     respBody.albumId = rowId;
     return E_OK;

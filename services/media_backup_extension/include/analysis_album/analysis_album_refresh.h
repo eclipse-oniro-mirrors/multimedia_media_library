@@ -34,10 +34,16 @@ class RdbStore;
 namespace OHOS::Media {
 bool IsSupportedAnalysisSubtype(int32_t subtype);
 
+// Analysis-arbitrated albums: the cover is re-selected by this device's own analysis result
+// (image_face / pet_face ranking), so clone accounting must not merge the peer baseline
+// (RecordAlbumResult include=false when the target album already exists).
 inline bool IsSingleSideAnalysisSubtype(int32_t subtype)
 {
     return subtype == static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT) ||
-        subtype == static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO);
+        subtype == static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO) ||
+        subtype == static_cast<int32_t>(PhotoAlbumSubType::PET) ||
+        subtype == static_cast<int32_t>(PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO) ||
+        subtype == static_cast<int32_t>(PhotoAlbumSubType::PET_GROUP_PHOTO);
 }
 
 inline constexpr size_t ANALYSIS_REFRESH_SQL_VARIABLE_LIMIT = 999;
@@ -116,6 +122,8 @@ struct AnalysisAlbumShootingQuery {
 struct AnalysisAlbumQueryDirectory {
     std::unordered_set<int32_t> ordinary;
     std::unordered_set<int32_t> grouped;
+    // PET albums that must fall back to direct membership when group_tag is NULL/empty.
+    std::unordered_set<int32_t> petAlbums;
     std::vector<AnalysisAlbumShootingQuery> shootingQueries;
 };
 

@@ -14,10 +14,14 @@
  */
 #define MLOG_TAG "MediaLibraryAni"
 #include "media_library_ani.h"
+#include "media_library_rebuild_ani.h"
+#include "rebuild/media_rebuild_notify_info.h"
 
 #include <iostream>
 #include <string>
 #include <array>
+#include <cmath>
+#include <limits>
 #include <mutex>
 #include <thread>
 #include <unistd.h>
@@ -94,6 +98,8 @@
 #include "cancel_analysis_tool_vo.h"
 #include "analysis_tool_ani_callback.h"
 #include "compatible_info_vo.h"
+#include "live_photo_4d_capability_vo.h"
+#include "create_tmp_compatible_dup_vo.h"
 #include "ability_context.h"
 #include "application_context.h"
 #include "modal_ui_extension_config.h"
@@ -101,6 +107,7 @@
 #include "ui_content.h"
 #include "ui_extension_context.h"
 #include "ani_common_want.h"
+#include "default_album_name_callback_ani.h"
 #include "short_term_callback_ani.h"
 #include "confirm_callback_ani.h"
 #include "modal_ui_callback_ani.h"
@@ -131,6 +138,9 @@ using DataShareValuesBucket = OHOS::DataShare::DataShareValuesBucket;
 
 
 thread_local unique_ptr<ChangeListenerAni> g_listObj = nullptr;
+// IPC header 路由参数（与 file_asset_napi.cpp 保持一致）
+static const std::string URI_TYPE = "uriType";
+static const std::string TYPE_PHOTOS = "1";
 static SafeMap<int32_t, std::shared_ptr<ThumbnailBatchGenerateObserver>> thumbnailGenerateObserverMap;
 static SafeMap<int32_t, std::shared_ptr<ThumbnailGenerateHandler>> thumbnailGenerateHandlerMap;
 static std::atomic<int32_t> requestIdCounter_ = 0;
@@ -140,6 +150,8 @@ static const std::unordered_set<std::string> BETACLUB_FAULT_TREE_CODES = {
 };
 const std::string SUPPORTED_COMPATIBLE_HEIC_MIME_TYPE = "image/heic";
 const std::string SUPPORTED_COMPATIBLE_JPEG_MIME_TYPE = "image/jpeg";
+// Resource bound for raw entries, independent of the deduplicated MIME-type limit.
+constexpr size_t MAX_SUPPORTED_MIME_TYPE_ITEMS = 1024;
 constexpr size_t MAX_SUPPORTED_COMPATIBLE_MIME_TYPES = 2;
 constexpr int32_t SHARED_ASSET_FLAG = 1;
 
@@ -148,6 +160,7 @@ const int32_t THIRD_ENUM = 3;
 const int32_t FORMID_MAX_LEN = 19;
 const int64_t MAX_INT64 = 9223372036854775807;
 const int32_t MAX_QUERY_LIMIT = 15;
+const size_t MAX_GRANT_URI_COUNT = 1000;
 constexpr int32_t DEFAULT_ALBUM_COUNT = 1;
 const int32_t MAX_LEN_LIMIT = 9999;
 const int32_t MAX_QUERY_ALBUM_LIMIT = 500;
@@ -242,6 +255,11 @@ const int32_t DEFAULT_SESSION_ID = 0;
 const int32_t SLEEP_TIME = 10;
 std::mutex ChangeListenerAni::trashMutex_;
 
+// 4D 能力查询结果打包位：复用 MediaLibraryAsyncContext::retVal 传递异步结果，避免新增头文件成员
+constexpr int32_t LIVE_PHOTO_4D_GLOBAL_ACTIVE_BIT = 1;
+constexpr int32_t LIVE_PHOTO_4D_SUPPORTED_BIT = 2;
+static ani_object GetLivePhoto4dCapability(ani_env *env, ani_object object, ani_string bundleName);
+
 namespace {
 const std::array photoAccessHelperMethos = {
     ani_native_function {"getAssetsSync", nullptr,
@@ -320,6 +338,12 @@ const std::array photoAccessHelperMethos = {
         reinterpret_cast<void *>(MediaLibraryAni::PhotoAccessGetSupportedPhotoFormats)},
     ani_native_function {"startAssetAnalysisInner", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::StartAssetAnalysis)},
+    ani_native_function {"rebuildInner", nullptr, reinterpret_cast<void *>(MediaRebuildAni::Rebuild)},
+    ani_native_function {"getRebuildInfoInner", nullptr, reinterpret_cast<void *>(MediaRebuildAni::GetRebuildInfo)},
+    ani_native_function {"clearRebuildInfoInner", nullptr, reinterpret_cast<void *>(MediaRebuildAni::ClearRebuildInfo)},
+    ani_native_function {"queryExtInner", nullptr, reinterpret_cast<void *>(MediaRebuildAni::QueryExt)},
+    ani_native_function {"onRebuildProgress", nullptr, reinterpret_cast<void *>(MediaLibraryAni::OnRebuildProgress)},
+    ani_native_function {"offRebuildProgress", nullptr, reinterpret_cast<void *>(MediaLibraryAni::OffRebuildProgress)},
     ani_native_function {"invokeAnalysisToolInner", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::InvokeAnalysisTool)},
     ani_native_function {"cancelAnalysisToolInner", nullptr,
@@ -386,6 +410,9 @@ const std::array photoAccessHelperMethos = {
         reinterpret_cast<void *>(MediaLibraryAni::SetFileCompatibleConfig)},
     ani_native_function {"getAssetCompatibleConfigInner", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::GetAssetCompatibleConfig)},
+    // 子弹时间 4D 能力查询 native 入口
+    ani_native_function {"getLivePhoto4dCapabilityInner", nullptr,
+        reinterpret_cast<void *>(GetLivePhoto4dCapability)},
     ani_native_function {"onMediaLibraryAvailability", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::AvailabilityRegisterCallback)},
     ani_native_function {"offMediaLibraryAvailability", nullptr,
@@ -402,6 +429,8 @@ const std::array photoAccessHelperMethos = {
         reinterpret_cast<void *>(MediaLibraryAni::MoveAssetsToDir)},
     ani_native_function {"moveAssetsByPathInner", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::MoveAssetsByPath)},
+    ani_native_function {"getPhotoPickerComponentDefaultAlbumNameInner", nullptr,
+        reinterpret_cast<void *>(MediaLibraryAni::GetPhotoPickerComponentDefaultAlbumName)},
     ani_native_function {"startDeepOptimizeSpaceInner", nullptr,
         reinterpret_cast<void *>(MediaLibraryAni::PhotoAccessStartDeepOptimizeSpace)},
     ani_native_function {"stopDeepOptimizeSpaceInner", nullptr,
@@ -447,6 +476,7 @@ static void SetUserIdFromObjectInfo(unique_ptr<MediaLibraryAsyncContext> &asyncC
 std::shared_ptr<NativeRdb::ResultSet> ChangeListenerAni::GetSharedResultSetFromIds(std::vector<string>& Ids,
     bool isPhoto)
 {
+    CHECK_COND_RET(!Ids.empty() && Ids.size() <= MAX_QUERY_LIMIT, nullptr, "invalid ids size");
     string queryString = isPhoto ? CONST_PAH_QUERY_PHOTO : CONST_PAH_QUERY_PHOTO_ALBUM;
     MediaLibraryAniUtils::UriAppendKeyValue(queryString, API_VERSION, to_string(MEDIA_API_VERSION_V10));
     Uri queryUri(queryString);
@@ -463,6 +493,10 @@ std::shared_ptr<NativeRdb::ResultSet> ChangeListenerAni::GetSharedResultSetFromI
 void ChangeListenerAni::GetIdsFromUris(std::list<Uri>& listValue, std::vector<std::string>& ids, bool isPhoto)
 {
     for (auto& uri : listValue) {
+        if (ids.size() >= MAX_QUERY_LIMIT) {
+            ANI_WARN_LOG("uri count exceeds query limit");
+            break;
+        }
         string assetId = isPhoto ? MediaLibraryAniUtils::GetFileIdFromUriString(uri.ToString()) :
             MediaLibraryAniUtils::GetAlbumIdFromUriString(uri.ToString());
         if (assetId.empty()) {
@@ -510,6 +544,7 @@ void ChangeListenerAni::HandleMessageData(UvChangeMsg *msg, ChangeListenerAni::J
         }
     } else {
         free(msg->data_);
+        msg->data_ = nullptr;
     }
 }
 
@@ -531,6 +566,34 @@ void ChangeListenerAni::GetResultSetFromMsg(UvChangeMsg *msg, ChangeListenerAni:
     wrapper->uriSize_ = ids.size();
     wrapper->sharedAssets_ = sharedAssets;
     HandleMessageData(msg, wrapper);
+}
+
+MediaOnNotifyObserver::MediaOnNotifyObserver(const ChangeListenerAni &listObj, std::string uri, ani_ref ref,
+    ani_env *env) : listObj_(listObj), env_(env)
+{
+    uri_ = uri;
+    ref_ = ref;
+    if (env_ == nullptr || env_->GetVM(&vm_) != ANI_OK) {
+        vm_ = nullptr;
+    }
+}
+
+MediaOnNotifyObserver::~MediaOnNotifyObserver()
+{
+    if (vm_ != nullptr && ref_ != nullptr) {
+        ani_env *cleanupEnv = nullptr;
+        bool attached = false;
+        if (vm_->GetEnv(ANI_VERSION_1, &cleanupEnv) != ANI_OK || cleanupEnv == nullptr) {
+            attached = vm_->AttachCurrentThread(nullptr, ANI_VERSION_1, &cleanupEnv) == ANI_OK;
+        }
+        if (cleanupEnv != nullptr) {
+            cleanupEnv->GlobalReference_Delete(ref_);
+            if (attached) {
+                vm_->DetachCurrentThread();
+            }
+        }
+        ref_ = nullptr;
+    }
 }
 
 void ChangeListenerAni::OnChange(MediaChangeListener &listener, const ani_ref cbRef)
@@ -722,7 +785,8 @@ void ChangeListenerAni::ExecuteThreadWork(ani_vm *etsVm, ChangeListenerAni::JsOn
         }
     } while (0);
 
-    delete wrapper->msg_->data_;
+    free(wrapper->msg_->data_);
+    wrapper->msg_->data_ = nullptr;
     delete wrapper->msg_;
     delete wrapper;
 }
@@ -1056,9 +1120,15 @@ static void PhotoAccessRemoveGalleryFormInfoExec(ani_env *env, unique_ptr<MediaL
     RemoveGalleryFormInfoExec(env, context, ResultNapiType::TYPE_PHOTOACCESS_HELPER);
 }
 
+static ani_status CheckFormId(string &formId);
+
 static ani_status ParseArgsRemoveGalleryFormInfo(ani_env *env, ani_object info,
                                                  unique_ptr<MediaLibraryAsyncContext> &context)
 {
+    if (!MediaLibraryAniUtils::IsSystemApp()) {
+        AniError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system apps");
+        return ANI_ERROR;
+    }
     CHECK_COND_RET(context != nullptr, ANI_ERROR, "context is nullptr");
     std::string propertyValue = "";
     ani_status ret = MediaLibraryAniUtils::GetProperty(env, info, "formId", propertyValue);
@@ -1068,6 +1138,7 @@ static ani_status ParseArgsRemoveGalleryFormInfo(ani_env *env, ani_object info,
     }
     CHECK_STATUS_RET(ret, "GetProperty formId fail");
     context->formId = propertyValue;
+    CHECK_STATUS_RET(CheckFormId(context->formId), "CheckFormId fail");
 
     const std::string assetUrisKey = "assetUris";
     std::vector<std::string> urisValue {};
@@ -1927,7 +1998,12 @@ static int32_t ParseUserIdFormCbInfo(ani_env *env, ani_object userIdObject)
         ANI_DEBUG_LOG("userId is undefined");
         return userId;
     }
-    userId = static_cast<int>(result);
+    if (!std::isfinite(result) || result < std::numeric_limits<int32_t>::min() ||
+        result > std::numeric_limits<int32_t>::max()) {
+        ANI_DEBUG_LOG("userId is out of range");
+        return userId;
+    }
+    userId = static_cast<int32_t>(result);
     return userId;
 }
 
@@ -2350,7 +2426,7 @@ static std::shared_ptr<DataShareResultSet> CallPahGetAlbums(unique_ptr<MediaLibr
 {
     CHECK_COND_RET(context, nullptr, "context is nullptr");
     if (context->businessCode != 0) {
-        QueryAlbumsReqBody reqBody;
+        QueryAlbumsReqBody reqBody {};
         QueryAlbumsRespBody rspBody;
         reqBody.albumType = context->photoAlbumType;
         reqBody.albumSubType = context->photoAlbumSubType;
@@ -4575,7 +4651,7 @@ void MediaLibraryAni::RegisterNotifyChange(ani_env *env, const std::string &uri,
     ChangeListenerAni &listObj)
 {
     Uri notifyUri(uri);
-    shared_ptr<MediaOnNotifyObserver> observer = make_shared<MediaOnNotifyObserver>(listObj, uri, ref);
+    shared_ptr<MediaOnNotifyObserver> observer = make_shared<MediaOnNotifyObserver>(listObj, uri, ref, env);
     CHECK_NULL_PTR_RETURN_VOID(observer, "observer is nullptr");
     UserFileClient::RegisterObserverExt(notifyUri,
         static_cast<shared_ptr<DataShare::DataShareObserver>>(observer), isDerived);
@@ -4918,7 +4994,8 @@ static ani_status ParseArgsSaveGalleryFormInfo(ani_env *env, ani_object info,
     CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, info, formId, formIdValue),
         "GetProperty %{public}s fail", formId.c_str());
     std::vector<std::string> urisValue {};
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetArrayProperty(env, info, assetUrisKey, urisValue),
+    CHECK_STATUS_RET(MediaLibraryAniUtils::GetArrayProperty(env, info, assetUrisKey, urisValue,
+        MAX_CREATE_ASSET_LIMIT),
         "GetArrayProperty %{public}s fail", assetUrisKey.c_str());
     std::size_t arrayLength = urisValue.size();
     if (arrayLength == 0) {
@@ -4929,7 +5006,6 @@ static ani_status ParseArgsSaveGalleryFormInfo(ani_env *env, ani_object info,
         if (uriValue.empty()) {
             return ANI_INVALID_ARGS;
         }
-        context->valuesBucketArray.emplace_back();
         OHOS::DataShare::DataShareValuesBucket bucket;
         bucket.Put(TabFaCardPhotosColumn::FACARD_PHOTOS_FORM_ID, formIdValue);
         bucket.Put(TabFaCardPhotosColumn::FACARD_PHOTOS_ASSET_URI, uriValue);
@@ -5087,15 +5163,25 @@ void MediaLibraryAni::PhotoAccessSaveGalleryFormInfo(ani_env *env, ani_object ob
 static ani_status ParseBundleInfo(ani_env *env, ani_object appInfo, BundleInfo &bundleInfo)
 {
     CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, appInfo, CONFIRM_BOX_BUNDLE_NAME, bundleInfo.bundleName),
-        "Failed to get bundleName");
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, appInfo, CONFIRM_BOX_APP_NAME, bundleInfo.packageName),
-        "Failed to get appName");
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, appInfo, CONFIRM_BOX_APP_ID, bundleInfo.appId),
-        "Failed to get appId");
+    // Diagnostic probe: log each field read separately so a silent failure pinpoints the exact step
+    ani_status bundleNameStatus = MediaLibraryAniUtils::GetProperty(env, appInfo,
+        CONFIRM_BOX_BUNDLE_NAME, bundleInfo.bundleName);
+    ANI_ERR_LOG("ParseBundleInfo probe bundleName status: %{public}d, value: %{public}s",
+        static_cast<int32_t>(bundleNameStatus), bundleInfo.bundleName.c_str());
+    CHECK_STATUS_RET(bundleNameStatus, "Failed to get bundleName");
+    ani_status appNameStatus = MediaLibraryAniUtils::GetProperty(env, appInfo,
+        CONFIRM_BOX_APP_NAME, bundleInfo.packageName);
+    ANI_ERR_LOG("ParseBundleInfo probe appName status: %{public}d", static_cast<int32_t>(appNameStatus));
+    CHECK_STATUS_RET(appNameStatus, "Failed to get appName");
+    ani_status appIdStatus = MediaLibraryAniUtils::GetProperty(env, appInfo,
+        CONFIRM_BOX_APP_ID, bundleInfo.appId);
+    ANI_ERR_LOG("ParseBundleInfo probe appId status: %{public}d", static_cast<int32_t>(appIdStatus));
+    CHECK_STATUS_RET(appIdStatus, "Failed to get appId");
     uint64_t tokenId_val{0};
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, appInfo, TOKEN_ID, tokenId_val),
-        "Failed to get tokenId");
+    ani_status tokenIdStatus = MediaLibraryAniUtils::GetProperty(env, appInfo, TOKEN_ID, tokenId_val);
+    ANI_ERR_LOG("ParseBundleInfo probe tokenId status: %{public}d, value: %{public}llu",
+        static_cast<int32_t>(tokenIdStatus), static_cast<unsigned long long>(tokenId_val));
+    CHECK_STATUS_RET(tokenIdStatus, "Failed to get tokenId");
     bundleInfo.tokenId = static_cast<uint32_t>(tokenId_val);
     return ANI_OK;
 }
@@ -5113,6 +5199,62 @@ static void HandleBundleInfo(OHOS::DataShare::DataShareValuesBucket &valuesBucke
         ANI_INFO_LOG("client put ownerAlbumId: %{public}s", bundleInfo.ownerAlbumId.c_str());
     }
 }
+static void ParseCreateConfigProbe(const std::string &step, ani_status status)
+{
+    ANI_ERR_LOG("ParseCreateConfig probe %{public}s: %{public}d", step.c_str(),
+        static_cast<int32_t>(status));
+}
+static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig, PhotoCreationConfig &config)
+{
+    CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
+    ani_object photoTypeAni {};
+    ani_status status = MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, PHOTO_TYPE, photoTypeAni);
+    ParseCreateConfigProbe("photoType get", status);
+    CHECK_STATUS_RET(status, "Failed to get %{public}s", PHOTO_TYPE.c_str());
+    int32_t photoType = 0;
+    status = MediaLibraryEnumAni::EnumGetValueInt32(env, static_cast<ani_enum_item>(photoTypeAni), photoType);
+    ParseCreateConfigProbe("photoType enum", status);
+    ANI_ERR_LOG("ParseCreateConfig probe photoType value: %{public}d", photoType);
+    CHECK_STATUS_RET(status, "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_TYPE.c_str());
+    config.photoType = photoType;
+
+    ani_object subTypeAni {};
+    status = MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, PHOTO_SUB_TYPE, subTypeAni);
+    ParseCreateConfigProbe("subtype get", status);
+    CHECK_STATUS_RET(status, "Failed to get %{public}s", PHOTO_SUB_TYPE.c_str());
+    if (MediaLibraryAniUtils::IsUndefined(env, subTypeAni) == ANI_FALSE) {
+        int32_t subType = 0;
+        status = MediaLibraryEnumAni::EnumGetValueInt32(env, static_cast<ani_enum_item>(subTypeAni), subType);
+        ParseCreateConfigProbe("subtype enum", status);
+        ANI_ERR_LOG("ParseCreateConfig probe subtype value: %{public}d", subType);
+        CHECK_STATUS_RET(status, "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_SUB_TYPE.c_str());
+        config.subtype = subType;
+    }
+
+    ani_object titleAni {};
+    status = MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, TITLE, titleAni);
+    ParseCreateConfigProbe("title get", status);
+    CHECK_STATUS_RET(status, "Failed to get %{public}s", TITLE.c_str());
+    if (MediaLibraryAniUtils::IsUndefined(env, titleAni) == ANI_FALSE) {
+        std::string title = "";
+        status = MediaLibraryAniUtils::GetString(env, titleAni, title);
+        ParseCreateConfigProbe("title str", status);
+        CHECK_STATUS_RET(status, "Failed to call GetString for %{public}s", TITLE.c_str());
+        config.title = title;
+    }
+
+    ani_object extensionAni {};
+    status = MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, EXTENSION, extensionAni);
+    ParseCreateConfigProbe("extension get", status);
+    CHECK_STATUS_RET(status, "Failed to get %{public}s", EXTENSION.c_str());
+    std::string extension = "";
+    status = MediaLibraryAniUtils::GetString(env, extensionAni, extension);
+    ParseCreateConfigProbe("extension str", status);
+    ANI_ERR_LOG("ParseCreateConfig probe extension value: %{public}s", extension.c_str());
+    CHECK_STATUS_RET(status, "Failed to call GetString for %{public}s", EXTENSION.c_str());
+    config.fileNameExtension = extension;
+    return ANI_OK;
+}
 
 static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig, const BundleInfo &bundleInfo,
     unique_ptr<MediaLibraryAsyncContext> &context, bool isAuthorization = true)
@@ -5127,7 +5269,7 @@ static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig
     CHECK_STATUS_RET(MediaLibraryEnumAni::EnumGetValueInt32(env, static_cast<ani_enum_item>(photoTypeAni), photoType),
         "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_TYPE.c_str());
     valuesBucket.Put(CONST_MEDIA_DATA_DB_MEDIA_TYPE, photoType);
-
+ 
     ani_object subTypeAni {};
     CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, PHOTO_SUB_TYPE, subTypeAni),
         "Failed to get %{public}s", PHOTO_SUB_TYPE.c_str());
@@ -5137,7 +5279,7 @@ static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig
             "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_SUB_TYPE.c_str());
         valuesBucket.Put(PhotoColumn::PHOTO_SUBTYPE, photoType);
     }
-
+ 
     ani_object titleAni {};
     CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, TITLE, titleAni),
         "Failed to get %{public}s", TITLE.c_str());
@@ -5147,7 +5289,7 @@ static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig
             "Failed to call GetString for %{public}s", TITLE.c_str());
         valuesBucket.Put(MediaColumn::MEDIA_TITLE, title);
     }
-
+ 
     ani_object extensionAni {};
     CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, EXTENSION, extensionAni),
         "Failed to get %{public}s", EXTENSION.c_str());
@@ -5155,53 +5297,10 @@ static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig
     CHECK_STATUS_RET(MediaLibraryAniUtils::GetString(env, extensionAni, extension),
         "Failed to call GetString for %{public}s", EXTENSION.c_str());
     valuesBucket.Put(CONST_ASSET_EXTENTION, extension);
-
+ 
     HandleBundleInfo(valuesBucket, isAuthorization, bundleInfo);
     context->tokenId = bundleInfo.tokenId;
     context->valuesBucketArray.push_back(move(valuesBucket));
-    return ANI_OK;
-}
-
-static ani_status ParseCreateConfig(ani_env *env, ani_object photoCreationConfig, PhotoCreationConfig &config)
-{
-    CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is nullptr");
-
-    ani_object photoTypeAni {};
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, PHOTO_TYPE, photoTypeAni),
-        "Failed to get %{public}s", PHOTO_TYPE.c_str());
-    int32_t photoType = 0;
-    CHECK_STATUS_RET(MediaLibraryEnumAni::EnumGetValueInt32(env, static_cast<ani_enum_item>(photoTypeAni), photoType),
-        "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_TYPE.c_str());
-    config.photoType = photoType;
-
-    ani_object subTypeAni {};
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, PHOTO_SUB_TYPE, subTypeAni),
-        "Failed to get %{public}s", PHOTO_SUB_TYPE.c_str());
-    if (MediaLibraryAniUtils::IsUndefined(env, subTypeAni) == ANI_FALSE) {
-        int32_t subType = 0;
-        CHECK_STATUS_RET(MediaLibraryEnumAni::EnumGetValueInt32(env, static_cast<ani_enum_item>(subTypeAni), subType),
-            "Failed to call EnumGetValueInt32 for %{public}s", PHOTO_SUB_TYPE.c_str());
-        config.subtype = subType;
-    }
-
-    ani_object titleAni {};
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, TITLE, titleAni),
-        "Failed to get %{public}s", TITLE.c_str());
-    if (MediaLibraryAniUtils::IsUndefined(env, titleAni) == ANI_FALSE) {
-        std::string title = "";
-        CHECK_STATUS_RET(MediaLibraryAniUtils::GetString(env, titleAni, title),
-            "Failed to call GetString for %{public}s", TITLE.c_str());
-        config.title = title;
-    }
-
-    ani_object extensionAni {};
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetProperty(env, photoCreationConfig, EXTENSION, extensionAni),
-        "Failed to get %{public}s", EXTENSION.c_str());
-    std::string extension = "";
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetString(env, extensionAni, extension),
-        "Failed to call GetString for %{public}s", EXTENSION.c_str());
-    config.fileNameExtension = extension;
-
     return ANI_OK;
 }
 
@@ -5307,7 +5406,7 @@ static void PhotoAccessAgentCreateAssetsExecute(ani_env *env, unique_ptr<MediaLi
                 index = OHOS_INVALID_PARAM_CODE;
             }
             context->uriArray.push_back(to_string(index));
-            ANI_ERR_LOG("InsertExt fail, index: %{public}d title: %{public}s.", index, title.c_str());
+            ANI_ERR_LOG("InsertExt fail, index: %{public}d.", index);
         } else {
             context->uriArray.push_back(move(outUri));
         }
@@ -5538,6 +5637,8 @@ static ani_status ParseArgsGrantPhotoUriPermission(ani_env *env, unique_ptr<Medi
 static ani_status ParseUriTypes(std::vector<std::string> &uris, unique_ptr<MediaLibraryAsyncContext> &context)
 {
     CHECK_COND_RET(context != nullptr, ANI_ERROR, "context is nullptr");
+    CHECK_COND_RET(!uris.empty() && uris.size() <= MAX_GRANT_URI_COUNT, ANI_INVALID_ARGS,
+        "invalid uri count");
     // used for deduplication
     std::set<int32_t> fileIdSet;
     for (const auto &uri : uris) {
@@ -5594,7 +5695,8 @@ static ani_status ParseArgsGrantPhotoUrisPermission(ani_env *env, unique_ptr<Med
 
     // parse uris
     vector<string> uris;
-    CHECK_STATUS_RET(MediaLibraryAniUtils::GetArrayProperty(env, param, "uriList", uris), "Invalid uris");
+    CHECK_STATUS_RET(MediaLibraryAniUtils::GetArrayProperty(env, param, "uriList", uris, MAX_GRANT_URI_COUNT),
+        "Invalid uris");
     CHECK_STATUS_RET(ParseUriTypes(uris, context), "ParseUriTypes failed");
     return ANI_OK;
 }
@@ -6178,6 +6280,21 @@ static std::string GetTotalCount()
     return to_string(totalCount);
 }
 
+static std::string GetFaceAnalysisProgressFallback(const std::string &curTotalCount, int32_t errCode,
+    const std::shared_ptr<DataShare::DataShareResultSet> &ret)
+{
+    ret->Close();
+    nlohmann::json jsonObj;
+    jsonObj["cvFinishedCount"] = 0;
+    jsonObj["geoFinishedCount"] = 0;
+    jsonObj["searchFinishedCount"] = 0;
+    jsonObj["totalCount"] = curTotalCount;
+    string retJson = jsonObj.dump();
+    ANI_ERR_LOG("GetFaceAnalysisProgress failed, errCode is %{public}d, json is %{public}s", errCode,
+        retJson.c_str());
+    return retJson;
+}
+
 static std::string GetFaceAnalysisProgress()
 {
     string curTotalCount = GetTotalCount();
@@ -6191,16 +6308,7 @@ static std::string GetFaceAnalysisProgress()
     shared_ptr<DataShare::DataShareResultSet> ret = rspBody.resultSet;
     CHECK_COND_RET(ret != nullptr, "", "ret is nullptr");
     if (ret->GoToNextRow() != NativeRdb::E_OK) {
-        ret->Close();
-        nlohmann::json jsonObj;
-        jsonObj["cvFinishedCount"] = 0;
-        jsonObj["geoFinishedCount"] = 0;
-        jsonObj["searchFinishedCount"] = 0;
-        jsonObj["totalCount"] = curTotalCount;
-        string retJson = jsonObj.dump();
-        ANI_ERR_LOG("GetFaceAnalysisProgress failed, errCode is %{public}d, json is %{public}s", errCode,
-            retJson.c_str());
-        return retJson;
+        return GetFaceAnalysisProgressFallback(curTotalCount, errCode, ret);
     }
     string retJson = MediaLibraryAniUtils::GetStringValueByColumn(ret, HIGHLIGHT_ANALYSIS_PROGRESS);
     if (retJson == "" || !nlohmann::json::accept(retJson)) {
@@ -6209,12 +6317,18 @@ static std::string GetFaceAnalysisProgress()
         return "";
     }
     nlohmann::json curJsonObj = nlohmann::json::parse(retJson);
-    if (!curJsonObj.contains("totalCount")) {
+    if (!curJsonObj.contains("totalCount") || !curJsonObj["totalCount"].is_number_integer()) {
         ret->Close();
-        ANI_ERR_LOG("curJsonObj does not contain totalCount");
+        ANI_ERR_LOG("curJsonObj totalCount is invalid");
         return "";
     }
-    int preTotalCount = curJsonObj["totalCount"];
+    int64_t totalCount = curJsonObj["totalCount"].get<int64_t>();
+    if (totalCount < std::numeric_limits<int32_t>::min() || totalCount > std::numeric_limits<int32_t>::max()) {
+        ret->Close();
+        ANI_ERR_LOG("curJsonObj totalCount is out of range");
+        return "";
+    }
+    int32_t preTotalCount = static_cast<int32_t>(totalCount);
     if (to_string(preTotalCount) != curTotalCount) {
         ANI_ERR_LOG("preTotalCount != curTotalCount, curTotalCount is %{public}s, preTotalCount is %{public}d",
             curTotalCount.c_str(), preTotalCount);
@@ -7459,6 +7573,12 @@ int32_t MediaLibraryAni::RemoveClientObserver(ani_env *env, ani_ref ref,
     }
     if (ref == nullptr) {
         ANI_ERR_LOG("remove all client observers of uriType");
+        for (const auto &observer : ClientObservers[uriType]) {
+            if (observer != nullptr && observer->ref_ != nullptr) {
+                env->GlobalReference_Delete(observer->ref_);
+                observer->ref_ = nullptr;
+            }
+        }
         ClientObservers.erase(uriType);
         return E_OK;
     }
@@ -7471,6 +7591,8 @@ int32_t MediaLibraryAni::RemoveClientObserver(ani_env *env, ani_ref ref,
             continue;
         }
 
+        env->GlobalReference_Delete(onCallback);
+        iter->get()->ref_ = nullptr;
         ClientObservers[uriType].erase(iter);
         if (ClientObservers[uriType].empty()) {
             ClientObservers.erase(uriType);
@@ -7652,7 +7774,8 @@ static ani_status ParseSupportedMimeTypesFromConfig(ani_env *env, ani_object con
         return ANI_OK;
     }
 
-    ret = MediaLibraryAniUtils::GetStringArray(env, propertyValue, supportedMimeTypes);
+    ret = MediaLibraryAniUtils::GetStringArray(env, propertyValue, supportedMimeTypes,
+        MAX_SUPPORTED_MIME_TYPE_ITEMS);
     CHECK_STATUS_RET(ret, "GetStringArray supportedMimeTypes fail");
     vector<string> normalizedMimeTypes;
     CHECK_COND_RET(NormalizeSupportedMimeTypes(env, supportedMimeTypes, normalizedMimeTypes) == ANI_OK,
@@ -8059,9 +8182,12 @@ static void SetFileCompatibleConfigExec(ani_env *env, unique_ptr<MediaLibraryAsy
     reqBody.bundleName = context->bundleName;
     reqBody.supportedHighResolution = context->supportedHighResolution;
     reqBody.supportedMimeTypes = context->supportedMimeTypes;
+    uint32_t businesscode = context->bundleName.empty() ?
+        static_cast<uint32_t>(MediaLibraryBusinessCode::SET_COMPATIBLE_INFO) :
+        static_cast<uint32_t>(MediaLibraryBusinessCode::SET_COMPATIBLE_INFO_FOR_PICKER);
 
     int32_t ret = IPC::UserDefineIPCClient().Call(
-        static_cast<uint32_t>(MediaLibraryBusinessCode::SET_COMPATIBLE_INFO), reqBody);
+        businesscode, reqBody);
     if (ret != 0) {
         AniError::ThrowError(env, JS_INNER_FAIL);
         return;
@@ -8202,6 +8328,107 @@ ani_object MediaLibraryAni::GetAssetCompatibleConfig(ani_env *env, ani_object ob
     return GetAssetCompatibleConfigComplete(env, context);
 }
 
+// ===== 子弹时间 4D 能力查询 getLivePhoto4dCapabilityInner 实现 =====
+
+static ani_status ParseArgsGetLivePhoto4dCapability(ani_env *env, ani_string bundleName,
+    unique_ptr<MediaLibraryAsyncContext> &context)
+{
+    if (!MediaLibraryAniUtils::IsSystemApp()) {
+        AniError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system app");
+        return ANI_ERROR;
+    }
+    CHECK_COND_RET(context != nullptr, ANI_ERROR, "context is nullptr");
+    string bundleNameStr;
+    CHECK_ARGS_WITH_RET_MSG(env,
+        MediaLibraryAniUtils::GetParamStringPathMax(env, bundleName, bundleNameStr) == ANI_OK,
+        JS_E_PARAM_INVALID, ANI_ERROR, "Failed to parse bundleName");
+    context->bundleName = bundleNameStr;
+    return ANI_OK;
+}
+
+static void GetLivePhoto4dCapabilityExec(ani_env *env, unique_ptr<MediaLibraryAsyncContext> &context)
+{
+    if (context == nullptr) {
+        return;
+    }
+    MediaLibraryTracer tracer;
+    tracer.Start("GetLivePhoto4dCapabilityExec");
+
+    GetLivePhoto4dCapabilityReqBody reqBody;
+    GetLivePhoto4dCapabilityRespBody respBody;
+    reqBody.bundleName = context->bundleName;
+    int32_t ret = IPC::UserDefineIPCClient().Call(
+        static_cast<uint32_t>(MediaLibraryBusinessCode::GET_LIVE_PHOTO_4D_CAPABILITY), reqBody, respBody);
+    if (ret != 0) {
+        ANI_ERR_LOG("GetLivePhoto4dCapability IPC Call failed, ret: %{public}d", ret);
+        AniError::ThrowError(env, JS_INNER_FAIL);
+        return;
+    }
+    // 首次上库 isGlobalActive=false、supportedLivePhoto4d 按配置返回；结果按位打包进 retVal
+    context->retVal = (respBody.isGlobalActive ? LIVE_PHOTO_4D_GLOBAL_ACTIVE_BIT : 0) |
+        (respBody.supportedLivePhoto4d ? LIVE_PHOTO_4D_SUPPORTED_BIT : 0);
+}
+
+static ani_object CreateLivePhoto4dCapabilityObject(ani_env *env, ani_class &cls)
+{
+    CHECK_COND_RET(env != nullptr, nullptr, "env is nullptr");
+    CHECK_COND_RET(env->FindClass(PAH_ANI_CLASS_LIVE_PHOTO_4D_CAPABILITY.c_str(), &cls) == ANI_OK,
+        nullptr, "Find LivePhoto4dCapabilityHandle class fail");
+    ani_method ctor {};
+    CHECK_COND_RET(env->Class_FindMethod(cls, "<ctor>", nullptr, &ctor) == ANI_OK,
+        nullptr, "Find LivePhoto4dCapabilityHandle ctor fail");
+    ani_object obj {};
+    CHECK_COND_RET(env->Object_New(cls, ctor, &obj) == ANI_OK, nullptr, "New LivePhoto4dCapability object fail");
+    return obj;
+}
+
+static ani_object GetLivePhoto4dCapabilityComplete(ani_env *env, unique_ptr<MediaLibraryAsyncContext> &context)
+{
+    ani_class cls {};
+    ani_object result = CreateLivePhoto4dCapabilityObject(env, cls);
+    CHECK_COND_RET(result != nullptr, nullptr, "Create LivePhoto4dCapability object fail");
+    ani_object aniresult = nullptr;
+    bool isGlobalActive = (context->retVal & LIVE_PHOTO_4D_GLOBAL_ACTIVE_BIT) != 0;
+    ani_status status = MediaLibraryAniUtils::ToAniBooleanObject(env, isGlobalActive, aniresult);
+    if (status == ANI_OK) {
+        env->Object_SetPropertyByName_Ref(result, "isGlobalActive", aniresult);
+    }
+    bool supportedLivePhoto4d = (context->retVal & LIVE_PHOTO_4D_SUPPORTED_BIT) != 0;
+    status = MediaLibraryAniUtils::ToAniBooleanObject(env, supportedLivePhoto4d, aniresult);
+    if (status == ANI_OK) {
+        env->Object_SetPropertyByName_Ref(result, "supportedLivePhoto4d", aniresult);
+    }
+    return result;
+}
+
+static ani_object GetLivePhoto4dCapability(ani_env *env, ani_object object, ani_string bundleName)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("GetLivePhoto4dCapability");
+
+    unique_ptr<MediaLibraryAsyncContext> context = make_unique<MediaLibraryAsyncContext>();
+    if (env == nullptr || context == nullptr) {
+        AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
+        ani_object result {};
+        return result;
+    }
+    context->objectInfo = MediaLibraryAni::Unwrap(env, object);
+    if (context->objectInfo == nullptr) {
+        AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
+        ani_object result {};
+        return result;
+    }
+
+    if (ParseArgsGetLivePhoto4dCapability(env, bundleName, context) != ANI_OK) {
+        AniError::ThrowError(env, JS_ERR_PARAMETER_INVALID);
+        ani_object result {};
+        return result;
+    }
+
+    GetLivePhoto4dCapabilityExec(env, context);
+    return GetLivePhoto4dCapabilityComplete(env, context);
+}
+
 static void ConvertToAssetExecute(ani_env *env, unique_ptr<MediaLibraryAsyncContext> &context)
 {
     MediaLibraryTracer tracer;
@@ -8336,14 +8563,12 @@ static ani_int GetAlbumIdByLpathComplete(ani_env *env,
         if (MediaLibraryAniUtils::ToAniInt(env,
             asyncContext->photoAlbumData->GetAlbumId(), retVal) != ANI_OK) {
             ANI_ERR_LOG("ToAniInt failed");
-            (void)asyncContext.release();
             return retVal;
         }
     } else {
         ani_object error = {};
         asyncContext->HandleError(env, error);
     }
-    (void)asyncContext.release();
     return retVal;
 }
 
@@ -8913,16 +9138,20 @@ static bool InitShortTermRequest(OHOS::AAFwk::Want &want, shared_ptr<ShortTermCa
 {
     want.SetElementName(CONFIRM_BOX_PACKAGE_NAME, CONFIRM_BOX_EXT_ABILITY_NAME);
     want.SetParam(CONFIRM_BOX_EXTENSION_TYPE, CONFIRM_BOX_REQUEST_TYPE);
-
+ 
     CHECK_COND_RET(callback != nullptr, false, "ShortTermCallback is nullptr");
+    // Diagnostic probe: confirm the appInfo object marshalled from ets is not undefined/null
+    ANI_ERR_LOG("InitShortTermRequest probe appInfo undefined: %{public}d",
+        static_cast<int32_t>(MediaLibraryAniUtils::IsUndefined(params.env, params.appInfo)));
     BundleInfo bundleInfo;
     PhotoCreationConfig config;
-    CHECK_COND_RET(ParseBundleInfo(params.env, params.appInfo, bundleInfo), false, "ParseBundleInfo fail");
+    CHECK_COND_RET(ParseBundleInfo(params.env, params.appInfo, bundleInfo) == ANI_OK, false,
+        "InitShortTermRequest ParseBundleInfo fail");
     CHECK_COND_RET(ParseCreateConfig(params.env,
-        params.photoCreationConfigs, config), false, "Parse asset create config failed");
+        params.photoCreationConfigs, config) == ANI_OK, false, "InitShortTermRequest ParseCreateConfig fail");
     if (!config.title.empty() && MediaFileUtils::CheckTitleForPhoto(config.title) != E_OK) {
         // 与 JS 侧 InitShortTermRequest 保持一致：仅记录并返回失败，由外层统一抛错
-        ANI_ERR_LOG("Title contains invalid characters: %{private}s", config.title.c_str());
+        ANI_ERR_LOG("InitShortTermRequest title contains invalid characters: %{private}s", config.title.c_str());
         return false;
     }
 
@@ -8931,11 +9160,11 @@ static bool InitShortTermRequest(OHOS::AAFwk::Want &want, shared_ptr<ShortTermCa
     want.SetParam(SHORT_TERM_EXTENSION, config.fileNameExtension);
     want.SetParam(SHORT_TERM_PHOTO_TYPE, config.photoType);
     want.SetParam(SHORT_TERM_PHOTO_SUB_TYPE, config.subtype);
-
+ 
     want.SetParam(CONFIRM_BOX_BUNDLE_NAME, bundleInfo.bundleName);
     want.SetParam(CONFIRM_BOX_APP_NAME, bundleInfo.packageName);
     want.SetParam(CONFIRM_BOX_APP_ID, bundleInfo.appId);
-
+ 
     callback->SetFunc(params.resultcb);
     return true;
 }
@@ -8951,7 +9180,7 @@ ani_object MediaLibraryAni::CreateAssetWithShortTermPermission(ani_env *env, ani
     CHECK_COND_WITH_MESSAGE(env, abilityContext != nullptr, "abilityContext is null");
     auto uiContent = abilityContext->GetUIContent();
     CHECK_COND_WITH_MESSAGE(env, uiContent != nullptr, "uiContent is null");
-
+ 
     OHOS::AAFwk::Want want;
     shared_ptr<ShortTermCallback> callback = make_shared<ShortTermCallback>(env, uiContent);
     InitShortTermRequestParams shortTermParams { env, photoCreationConfig, appInfo, resultcb };
@@ -8964,13 +9193,58 @@ ani_object MediaLibraryAni::CreateAssetWithShortTermPermission(ani_env *env, ani
         ([callback](auto arg) { callback->OnReceive(arg); }),
         ([callback](auto arg1, auto arg2, auto arg3) { callback->OnError(arg1, arg2, arg3); }),
     };
+ 
+    OHOS::Ace::ModalUIExtensionConfig config;
+    config.isProhibitBack = true;
+    int32_t sessionId = uiContent->CreateModalUIExtension(want, extensionCallback, config);
+    CHECK_COND_WITH_MESSAGE(env, sessionId != DEFAULT_SESSION_ID, "get sessionId fail");
+    callback->SetSessionId(sessionId);
+    ani_string emptyString = nullptr;
+    if (MediaLibraryAniUtils::ToAniString(env, "", emptyString) != ANI_OK || emptyString == nullptr) {
+        ANI_ERR_LOG("CreateAssetWithShortTermPermission build placeholder fail");
+        return nullptr;
+    }
+    return emptyString;
+}
+
+ani_object MediaLibraryAni::GetPhotoPickerComponentDefaultAlbumName(ani_env *env, ani_object object,
+    ani_object context, ani_fn_object resultcb)
+{
+    CHECK_COND_RET(env != nullptr, nullptr, "env is nullptr");
+    auto stageModeContext = OHOS::AbilityRuntime::GetStageModeContext(env, context);
+    CHECK_COND_WITH_MESSAGE(env, stageModeContext != nullptr, "stageModeContext is null");
+    shared_ptr<OHOS::AbilityRuntime::AbilityContext> abilityContext =
+        OHOS::AbilityRuntime::Context::ConvertTo<OHOS::AbilityRuntime::AbilityContext>(stageModeContext);
+    CHECK_COND_WITH_MESSAGE(env, abilityContext != nullptr, "abilityContext is null");
+    auto uiContent = abilityContext->GetUIContent();
+    CHECK_COND_WITH_MESSAGE(env, uiContent != nullptr, "uiContent is null");
+
+    OHOS::AAFwk::Want want;
+    want.SetElementName(CONFIRM_BOX_PACKAGE_NAME, CONFIRM_BOX_EXT_DEFAULT_ALBUM_NAME_ABILITY_NAME);
+    want.SetParam(CONFIRM_BOX_EXTENSION_TYPE, CONFIRM_BOX_REQUEST_TYPE);
+    shared_ptr<DefaultAlbumNameCallback> callback = make_shared<DefaultAlbumNameCallback>(env, uiContent);
+    callback->SetFunc(resultcb);
+
+    OHOS::Ace::ModalUIExtensionCallbacks extensionCallback = {
+        ([callback](auto arg) { callback->OnRelease(arg); }),
+        ([callback](auto arg1, auto arg2) { callback->OnResult(arg1, arg2); }),
+        ([callback](auto arg) { callback->OnReceive(arg); }),
+        ([callback](auto arg1, auto arg2, auto arg3) { callback->OnError(arg1, arg2, arg3); }),
+    };
 
     OHOS::Ace::ModalUIExtensionConfig config;
     config.isProhibitBack = true;
     int32_t sessionId = uiContent->CreateModalUIExtension(want, extensionCallback, config);
     CHECK_COND_WITH_MESSAGE(env, sessionId != DEFAULT_SESSION_ID, "get sessionId fail");
     callback->SetSessionId(sessionId);
-    return nullptr;
+    // Static ArkTS: the ets native declaration has a non-null string return type; returning
+    // nullptr would be fatal on the static VM. The real result is delivered through resultcb.
+    ani_string emptyString = nullptr;
+    if (MediaLibraryAniUtils::ToAniString(env, "", emptyString) != ANI_OK || emptyString == nullptr) {
+        ANI_ERR_LOG("GetPhotoPickerComponentDefaultAlbumName build placeholder fail");
+        return nullptr;
+    }
+    return emptyString;
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -9101,7 +9375,7 @@ ani_object MediaLibraryAni::ShowAssetsCreationDialog(ani_env *env, ani_object ob
             callback->OnReceive(receive);
         },
         [callback](int32_t code, const std::string &name, const std::string &message) {
-            callback->OnError(code, name, name);
+            callback->OnError(code, name, message);
         },
     };
     OHOS::Ace::ModalUIExtensionConfig config;
@@ -9111,7 +9385,13 @@ ani_object MediaLibraryAni::ShowAssetsCreationDialog(ani_env *env, ani_object ob
     CHECK_COND_WITH_MESSAGE(env, sessionId != DEFAULT_SESSION_ID, "CreateModalUIExtension fail");
     ANI_INFO_LOG("SessionId is %{public}d.", sessionId);
     callback->SetSessionId(sessionId);
-    return nullptr;
+    ani_object emptyArray = nullptr;
+    if (MediaLibraryAniUtils::ToAniStringArray(env, std::vector<std::string> {}, emptyArray) != ANI_OK ||
+        emptyArray == nullptr) {
+        ANI_ERR_LOG("ShowAssetsCreationDialog build placeholder fail");
+        return nullptr;
+    }
+    return emptyArray;
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -9218,7 +9498,13 @@ ani_object MediaLibraryAni::RequestPhotoUrisReadPermission(ani_env *env, ani_obj
     CHECK_COND_WITH_MESSAGE(env, sessionId != DEFAULT_SESSION_ID, "CreateModalUIExtension fail");
     callback->SetSessionId(sessionId);
     ANI_INFO_LOG("set SetSessionId ok finish.");
-    return nullptr;
+    ani_object emptyArray = nullptr;
+    if (MediaLibraryAniUtils::ToAniStringArray(env, std::vector<std::string> {}, emptyArray) != ANI_OK ||
+        emptyArray == nullptr) {
+        ANI_ERR_LOG("RequestPhotoUrisReadPermission build placeholder fail");
+        return nullptr;
+    }
+    return emptyArray;
 }
 
 //startpicker
@@ -10009,6 +10295,13 @@ static void DoTransAssetSingleExecute(shared_ptr<FileAsset> fileAsset)
         fileAsset->SetWidth(width);
         fileAsset->SetHeight(height);
     }
+    // 动图视频兜底可用（已生成且未被消费）且兜底 size 非 0 时，size 替换为动图兜底大小
+    // （livephoto_4d_transcode_file_size 含图片+视频+extraData，优先于图片兜底大小）
+    // file_active==1 即 VALID（枚举定义于 data_extension 模块，此处不跨模块依赖）
+    int64_t livePhoto4dFileSize = fileAsset->GetLivePhoto4dTranscodeFileSize();
+    if (fileAsset->GetLivePhoto4dTranscodeFileActive() == 1 && livePhoto4dFileSize != 0) {
+        fileAsset->SetSize(livePhoto4dFileSize);
+    }
 }
  
 ani_object MediaLibraryAni::ConvertAssetToCompatibleAsset(ani_env *env, ani_object object, ani_object assets)
@@ -10047,6 +10340,175 @@ ani_object MediaLibraryAni::ConvertAssetToCompatibleAsset(ani_env *env, ani_obje
     }
 
     return assets;
+}
+
+namespace {
+constexpr auto REBUILD_PROGRESS_URI_TYPE = Notification::REBUILD_PROGRESS_URI;
+constexpr char REBUILD_PROGRESS_EVENT[] = "rebuildProgress";
+constexpr int32_t REBUILD_SUBSCRIPTION_FAILED = 23800310;
+
+bool MatchRebuildObserver(const std::shared_ptr<MediaOnNotifyNewObserverAni> &observer)
+{
+    return observer != nullptr && observer->uriType_ == REBUILD_PROGRESS_URI_TYPE;
+}
+
+bool SameRebuildCallback(ani_env *env, ani_ref registered, ani_ref requested)
+{
+    ani_boolean equal = ANI_FALSE;
+    return registered != nullptr && env->Reference_StrictEquals(registered, requested, &equal) == ANI_OK && equal;
+}
+
+int32_t AppendRebuildCallback(ani_env *env, const std::shared_ptr<MediaOnNotifyNewObserverAni> &observer,
+    ani_ref callback, ani_ref &saved)
+{
+    lock_guard<mutex> guard(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
+    auto &callbacks = observer->ClientObserverAnis_[REBUILD_PROGRESS_URI_TYPE];
+    const auto matches = [env, callback](const auto &client) {
+        return SameRebuildCallback(env, client->ref_, callback);
+    };
+    if (std::any_of(callbacks.begin(), callbacks.end(), matches)) {
+        return E_OK;
+    }
+    if (env->GlobalReference_Create(callback, &saved) != ANI_OK) {
+        return REBUILD_SUBSCRIPTION_FAILED;
+    }
+    callbacks.push_back(make_shared<ClientObserverAni>(REBUILD_PROGRESS_URI_TYPE, saved));
+    return E_OK;
+}
+
+void ClearRebuildObserverCallbacks(ani_env *env, const std::shared_ptr<MediaOnNotifyNewObserverAni> &observer)
+{
+    lock_guard<mutex> guard(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
+    auto it = observer->ClientObserverAnis_.find(REBUILD_PROGRESS_URI_TYPE);
+    if (it == observer->ClientObserverAnis_.end()) {
+        return;
+    }
+    for (auto &client : it->second) {
+        if (client != nullptr && client->ref_ != nullptr) {
+            env->GlobalReference_Delete(client->ref_);
+            client->ref_ = nullptr;
+        }
+    }
+    it->second.clear();
+}
+
+int32_t AddRebuildObserver(ani_env *env, ani_ref callback, std::mutex &observersMutex)
+{
+    auto uriType = REBUILD_PROGRESS_URI_TYPE;
+    std::string uri = REBUILD_PROGRESS_EVENT;
+    ani_ref saved {};
+    {
+        lock_guard<mutex> listLock(observersMutex);
+        auto &observers = g_listObj->newObservers_;
+        const auto existing = std::find_if(observers.begin(), observers.end(), MatchRebuildObserver);
+        if (existing != observers.end()) {
+            return AppendRebuildCallback(env, *existing, callback, saved);
+        }
+    }
+    auto observer = make_shared<MediaOnNotifyNewObserverAni>(uriType, uri, env);
+    const int32_t appendError = AppendRebuildCallback(env, observer, callback, saved);
+    if (appendError != E_OK) {
+        return appendError;
+    }
+    const int32_t error = UserFileClient::RegisterObserverExtProvider(Uri(uri), observer, false);
+    if (error != E_OK) {
+        ClearRebuildObserverCallbacks(env, observer);
+        return MediaRebuildAni::NormalizeRebuildError(error);
+    }
+    {
+        lock_guard<mutex> listLock(observersMutex);
+        auto &observers = g_listObj->newObservers_;
+        if (std::find_if(observers.begin(), observers.end(), MatchRebuildObserver) == observers.end()) {
+            observers.push_back(std::move(observer));
+            return E_OK;
+        }
+    }
+    (void)UserFileClient::UnregisterObserverExtProvider(Uri(uri), observer);
+    ClearRebuildObserverCallbacks(env, observer);
+    lock_guard<mutex> listLock(observersMutex);
+    auto &observers = g_listObj->newObservers_;
+    const auto existing = std::find_if(observers.begin(), observers.end(), MatchRebuildObserver);
+    if (existing != observers.end()) {
+        return AppendRebuildCallback(env, *existing, callback, saved);
+    }
+    return REBUILD_SUBSCRIPTION_FAILED;
+}
+
+std::shared_ptr<MediaOnNotifyNewObserverAni> DetachRebuildObserver(ani_env *env, ani_ref callback,
+    std::mutex &observersMutex)
+{
+    lock_guard<mutex> listLock(observersMutex);
+    auto &observers = g_listObj->newObservers_;
+    const auto item = std::find_if(observers.begin(), observers.end(), MatchRebuildObserver);
+    if (item == observers.end()) {
+        return nullptr;
+    }
+    auto observer = *item;
+    {
+        lock_guard<mutex> guard(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
+        auto &callbacks = observer->ClientObserverAnis_.at(REBUILD_PROGRESS_URI_TYPE);
+        const auto matches = [env, callback](const auto &client) {
+            if (callback != nullptr && !SameRebuildCallback(env, client->ref_, callback)) {
+                return false;
+            }
+            env->GlobalReference_Delete(client->ref_);
+            client->ref_ = nullptr;
+            return true;
+        };
+        callbacks.erase(std::remove_if(callbacks.begin(), callbacks.end(), matches), callbacks.end());
+        if (!callbacks.empty()) {
+            return nullptr;
+        }
+    }
+    observers.erase(item);
+    return observer;
+}
+}
+
+void MediaLibraryAni::OnRebuildProgress(ani_env *env, ani_object object, ani_fn_object callback)
+{
+    ani_boolean isUndefined = ANI_FALSE;
+    ani_boolean isNull = ANI_FALSE;
+    if (callback == nullptr || (env->Reference_IsUndefined(callback, &isUndefined) == ANI_OK && isUndefined) ||
+        (env->Reference_IsNull(callback, &isNull) == ANI_OK && isNull)) {
+        AniError::ThrowError(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "Missing rebuild progress callback");
+        return;
+    }
+    std::string state;
+    int32_t error = MediaRebuildAni::ReadRebuildProgress(env, object, state);
+    if (error == E_OK) {
+        error = g_listObj == nullptr ? REBUILD_SUBSCRIPTION_FAILED : AddRebuildObserver(env, callback, sOnOffMutex_);
+    }
+    if (error != E_OK) {
+        AniError::ThrowError(env, error, "Subscribe to rebuild progress failed");
+    }
+}
+
+void MediaLibraryAni::OffRebuildProgress(ani_env *env, ani_object object, ani_fn_object callback)
+{
+    if (Unwrap(env, object) == nullptr) {
+        AniError::ThrowError(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "Unsubscribe from rebuild progress failed");
+        return;
+    }
+    ani_boolean omitted = ANI_FALSE;
+    if (callback == nullptr || (env->Reference_IsUndefined(callback, &omitted) == ANI_OK && omitted)) {
+        callback = nullptr;
+    }
+    const auto observer = g_listObj != nullptr ? DetachRebuildObserver(env, callback, sOnOffMutex_) : nullptr;
+    int32_t unregisterError = E_OK;
+    if (observer != nullptr) {
+        const int32_t unregisterRc =
+            UserFileClient::UnregisterObserverExtProvider(Uri(REBUILD_PROGRESS_EVENT), observer);
+        unregisterError = MediaRebuildAni::NormalizeRebuildError(unregisterRc);
+    }
+    std::string state;
+    int32_t error = MediaRebuildAni::ReadRebuildProgress(env, object, state);
+    if (error == E_OK) {
+        error = unregisterError;
+    }
+    if (error != E_OK) {
+        AniError::ThrowError(env, error, "Unsubscribe from rebuild progress failed");
+    }
 }
 } // namespace Media
 } // namespace OHOS

@@ -399,6 +399,34 @@ HWTEST_F(MediaLibraryMetadataExtractorTest, ExtractImageTimeInfo_test_004, TestS
         MediaFileUtils::StrCreateTimeByMilliseconds("%Y%m%d", data->GetDateTaken()));
 }
 
+HWTEST_F(MediaLibraryMetadataExtractorTest, ExtractImageTimeInfo_test_005, TestSize.Level1)
+{
+    const string srcPath = "/storage/cloud/100/files/Documents/CreateImageLcdTest_001.jpg";
+    const string destPath = "/storage/cloud/100/files/Documents/medialib_ExtractImageTimeInfo_test_005.jpg";
+    const string cmd = "cp " + srcPath + " " + destPath;
+    std::system(cmd.c_str());
+    std::unique_ptr<ImageSource> imageSource = CreateImageSource(destPath);
+    uint32_t index = 0;
+    // file exif carries a new generation time, like a replaced moving-photo effect file
+    std::string valueModify = "2026:12:07 09:06:47";
+    uint32_t retModify =
+        imageSource->ModifyImageProperty(index, PHOTO_DATA_IMAGE_DATE_TIME_ORIGINAL, valueModify, destPath);
+    ASSERT_EQ(retModify, E_OK);
+
+    unique_ptr<Metadata> data = CreateImageMetadata(destPath);
+    // existing DB record: keep the original shooting time
+    data->SetForAdd(false);
+    int64_t oldDateTaken = 1796371922225;  // 2026-11-04 10:12:02.225
+    string oldDetailTime = "2026:11:04 10:12:02";
+    data->SetDateTaken(oldDateTaken);
+    data->SetDetailTime(oldDetailTime);
+
+    MetadataExtractor::ExtractImageTimeInfo(imageSource, data);
+    EXPECT_EQ(data->GetDateTaken(), oldDateTaken);
+    EXPECT_EQ(data->GetDetailTime(), oldDetailTime);
+    EXPECT_EQ(data->GetDateDay(), "20261104");
+}
+
 static unique_ptr<Metadata> CreateVideoMetadata()
 {
     unique_ptr<Metadata> data = make_unique<Metadata>();
@@ -480,6 +508,27 @@ HWTEST_F(MediaLibraryMetadataExtractorTest, PopulateVideoTimeInfo_test_005, Test
         {AV_KEY_CREATION_TIME, "2026"}};
     MetadataExtractor::PopulateVideoTimeInfo(nullptr, resultMap, data);
     EXPECT_EQ(data->GetDateDay(), "20181111");
+}
+
+HWTEST_F(MediaLibraryMetadataExtractorTest, PopulateVideoTimeInfo_test_006, TestSize.Level1)
+{
+    unique_ptr<Metadata> data = CreateVideoMetadata();
+    data->SetForAdd(false);
+    int64_t oldDateTaken = 1796371922225;  // 2026-11-04 10:12:02.225
+    string oldDetailTime = "2026:11:04 10:12:02";
+    data->SetDateTaken(oldDateTaken);
+    data->SetDetailTime(oldDetailTime);
+
+    // all extractors offer a poison "generation time", like a replaced effect file
+    std::shared_ptr<Media::Meta> meta = std::make_shared<Media::Meta>();
+    meta->SetData(PHOTO_DATA_VIDEO_IOS_CREATION_DATE, "2026-12-07T09:06:47+0800");
+    unordered_map<int32_t, std::string> resultMap = {{AV_KEY_DATE_TIME_ISO8601, "2026-12-07T01:06:47.000000Z"},
+        {AV_KEY_DATE_TIME, "2026-12-07 09:06:47"}, {AV_KEY_CREATION_TIME, "2026-12-07 09:06:47"}};
+
+    MetadataExtractor::PopulateVideoTimeInfo(meta, resultMap, data);
+    EXPECT_EQ(data->GetDateTaken(), oldDateTaken);
+    EXPECT_EQ(data->GetDetailTime(), oldDetailTime);
+    EXPECT_EQ(data->GetDateDay(), "20261104");
 }
 
 HWTEST_F(MediaLibraryMetadataExtractorTest, FillExtractedMetadata_photo, TestSize.Level1)

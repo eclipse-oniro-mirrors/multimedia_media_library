@@ -16,6 +16,10 @@
 #define MLOG_TAG "NotifyNew"
 
 #include "medialibrary_notify_new.h"
+#include "rebuild/media_rebuild_notify_info.h"
+#include "medialibrary_meta_recovery.h"
+#include "notification_distribution.h"
+#include <nlohmann/json.hpp>
 
 #include "media_log.h"
 #include "medialibrary_rdbstore.h"
@@ -69,6 +73,25 @@ void MediaLibraryNotifyNew::AddUserDefineItem(const UserDefineNotifyInfo &notify
     worker->AddUserDefineTaskInfo(notifyInfoInner);
     worker->StartWorker();
     MEDIA_INFO_LOG("AddUserDefineItem");
+}
+
+int32_t MediaLibraryNotifyNew::AddRebuildProgressItem(const std::string &progressJson)
+{
+    return NotificationDistribution::DistributeRebuildProgressInfo(progressJson);
+}
+
+std::string MediaLibraryNotifyNew::GetRebuildAvailabilityReason()
+{
+    const auto progress = nlohmann::json::parse(
+        MediaLibraryMetaRecovery::GetInstance().GetForceRebuildInfo(), nullptr, false);
+    const auto state = static_cast<RebuildState>(progress.is_object() ? progress.value("state", 0) : 0);
+    if (state == RebuildState::CHECKING) {
+        return "rebuilding: checking";
+    }
+    if (state == RebuildState::IMPORTING) {
+        return "rebuilding: importing";
+    }
+    return "Database rebuilding";
 }
 
 void MediaLibraryNotifyNew::AddDbAvailabilityItem(const std::string& status, const std::string& reason)

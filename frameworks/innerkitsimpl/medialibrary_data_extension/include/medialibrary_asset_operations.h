@@ -90,6 +90,7 @@ enum ExifType {
 class MediaLibraryAssetOperations {
 public:
     static int32_t HandleInsertOperation(MediaLibraryCommand &cmd);
+    static void SanitizeOwnerColumnsForNonTrustedCmd(MediaLibraryCommand &cmd);
     static int32_t HandleInsertOperationExt(MediaLibraryCommand& cmd);
     static int32_t DeleteOperation(MediaLibraryCommand &cmd);
     static std::shared_ptr<NativeRdb::ResultSet> QueryOperation(MediaLibraryCommand &cmd,
@@ -111,6 +112,8 @@ public:
     EXPORT static int32_t DeletePermanentlyWithUri(NativeRdb::AbsRdbPredicates &predicates);
     EXPORT static int32_t DeleteNormalPhotoPermanently(std::shared_ptr<FileAsset> &fileAsset,
         std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> assetRefresh = nullptr);
+    EXPORT static void DeleteLivePhoto4dTranscodeInfo(const std::string &filePath, int32_t fileId,
+        const std::string functionName);
     EXPORT static int32_t GetAlbumIdByPredicates(const std::string &whereClause,
         const std::vector<std::string> &whereArgs);
     EXPORT static int32_t CheckExist(const std::string &path);

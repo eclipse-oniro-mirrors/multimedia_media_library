@@ -23,6 +23,9 @@
 #include "media_file_change_manager.h"
 #include "media_file_monitor_proxy_wrapper.h"
 #include "media_file_change_processor.h"
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+#include "global_scanner.h"
+#endif
 
 namespace OHOS::Media {
 constexpr int32_t MAX_RETRY_COUNT = 3;
@@ -124,6 +127,17 @@ void MediaFileChangeManager::StopProcessChangeData()
 {
     auto processor = MediaFileChangeProcessor::GetInstance();
     processor->StopProcessMsgs();
+}
+
+void MediaFileChangeManager::ResumeDeferredFileChanges()
+{
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+    GlobalScanner::GetInstance().ResumeDeferredScanTasks();
+#endif
+    auto processor = MediaFileChangeProcessor::GetInstance();
+    if (processor != nullptr && processor->HasFileMonitorProxy()) {
+        (void)processor->OnFileChanged();
+    }
 }
 
 }

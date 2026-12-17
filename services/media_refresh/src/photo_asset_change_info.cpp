@@ -235,7 +235,7 @@ string PhotoAssetChangeInfo::ToString(bool isDetail) const
         ss << ", timePending_: " << timePending_ << ", isTemp_: " << isTemp_;
         ss << ", burstCoverLevel_: " << burstCoverLevel_;
         ss << ", hiddenTime_: " << hiddenTime_ << ", thumbnailReady_: " << thumbnailReady_;
-        ss << ", displayName_: " << MediaFileUtils::DesensitizeName(displayName_);
+        ss << ", displayName_: " << MediaFileUtils::DesensitizeNameStrict(displayName_);
         ss << ", path_: " << MediaPathUtils::DesensitizePath(path_) << ", dirty_: " << dirty_;
         ss << ", position_: " << position_ << ", size_: " << size_;
         ss << ", mimeType_: " << mimeType_ << ", shootingMode_: " << shootingMode_;
@@ -540,8 +540,8 @@ string PhotoAssetChangeInfo::GetAssetDiff(const PhotoAssetChangeInfo &asset, con
     GET_ASSET_DIFF(shareRiskStatus_);
     GET_ASSET_DIFF(shareRiskType_);
     if (asset.displayName_ != compare.displayName_) {
-        ss << "displayName_: " << MediaFileUtils::DesensitizeName(asset.displayName_) << " -> ";
-        ss << MediaFileUtils::DesensitizeName(compare.displayName_) << ", ";
+        ss << "displayName_: " << MediaFileUtils::DesensitizeNameStrict(asset.displayName_) << " -> ";
+        ss << MediaFileUtils::DesensitizeNameStrict(compare.displayName_) << ", ";
     }
     if (asset.path_ != compare.path_) {
         ss << "path_: " << MediaPathUtils::DesensitizePath(asset.path_) << " -> ";

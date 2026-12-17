@@ -17,15 +17,21 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "ability_context.h"
+#include "accesstoken_kit.h"
 #include "ani_class_name.h"
+#include "ipc_skeleton.h"
+#include "permission_utils.h"
 #include "file_asset_ani.h"
 #include "media_album_change_request_ani.h"
 #include "media_file_utils.h"
 #include "media_library_enum_ani.h"
 #include "medialibrary_ani_utils.h"
+#include "medialibrary_client_errno.h"
 #include "medialibrary_tracer.h"
 #include "photo_album_ani.h"
 #include "photo_map_column.h"
+#include "result_set_ani.h"
 #include "result_set_utils.h"
 #include "story_album_column.h"
 #include "story_cover_info_column.h"
@@ -42,6 +48,7 @@
 #include "set_highlight_user_action_data_vo.h"
 #include "get_order_position_vo.h"
 #include "get_highlight_album_info_vo.h"
+#include "get_highlight_albums_vo.h"
 #include "query_result_vo.h"
 
 namespace OHOS::Media {
@@ -110,6 +117,7 @@ ani_status HighlightAlbumAni::Init(ani_env *env)
 
     std::array staticMethods = {
         ani_native_function {"deleteHighlightAlbumsInner", nullptr, reinterpret_cast<void *>(DeleteHighlightAlbums)},
+        ani_native_function {"getHighlightAlbumInfosInner", nullptr, reinterpret_cast<void *>(GetHighlightAlbumInfos)},
     };
     if (ANI_OK != env->Class_BindStaticNativeMethods(cls, staticMethods.data(), staticMethods.size())) {
         ANI_ERR_LOG("Failed to bind static native methods to: %{public}s", PAH_ANI_CLASS_HIGHLIGHT_ALBUM.c_str());
@@ -263,6 +271,76 @@ ani_string HighlightAlbumAni::GetHighlightAlbumInfo(ani_env *env, ani_object obj
     context->resultNapiType = ResultNapiType::TYPE_PHOTOACCESS_HELPER;
     GetHighlightAlbumInfoExecute(env, context);
     return GetHighlightAlbumInfoComplete(env, context);
+}
+
+static ani_object ThrowHighlightAlbumInfosError(ani_env *env, int32_t code, const char *message)
+{
+    ani_boolean pending = ANI_FALSE;
+    if (env->ExistUnhandledError(&pending) == ANI_OK && pending == ANI_TRUE) {
+        env->ResetError();
+    }
+    AniError::ThrowError(env, code, message);
+    return nullptr;
+}
+
+static bool ParseHighlightAlbumInfosArgs(ani_env *env, ani_object context, ani_enum_item type, ani_object uris,
+    std::vector<int32_t> &albumIds)
+{
+    auto stageContext = AbilityRuntime::GetStageModeContext(env, context);
+    int32_t infoType = 0;
+    ani_int count = 0;
+    if (stageContext == nullptr || AbilityRuntime::Context::ConvertTo<AbilityRuntime::AbilityContext>(stageContext) ==
+        nullptr || MediaLibraryEnumAni::EnumGetValueInt32(env, type, infoType) != ANI_OK || infoType != COVER_INFO ||
+        env->Object_GetPropertyByName_Int(uris, "length", &count) != ANI_OK || count < 0 ||
+        static_cast<uint32_t>(count) > MediaFileUtils::HIGHLIGHT_ALBUM_URI_MAX_COUNT) {
+        return false;
+    }
+    std::vector<std::string> uriArray;
+    if (MediaLibraryAniUtils::GetStringArray(env, uris, uriArray) != ANI_OK ||
+        uriArray.size() > MediaFileUtils::HIGHLIGHT_ALBUM_URI_MAX_COUNT) {
+        return false;
+    }
+    albumIds.reserve(uriArray.size());
+    for (const auto &uri : uriArray) {
+        int32_t albumId = 0;
+        if (!MediaFileUtils::ParseHighlightAlbumUri(uri, albumId)) {
+            return false;
+        }
+        albumIds.push_back(albumId);
+    }
+    return true;
+}
+
+ani_object HighlightAlbumAni::GetHighlightAlbumInfos(ani_env *env, ani_class, ani_object context,
+    ani_enum_item type, ani_object uris)
+{
+    if (!MediaLibraryAniUtils::IsSystemApp()) {
+        return ThrowHighlightAlbumInfosError(env, E_CHECK_SYSTEMAPP_FAIL, "System app required");
+    }
+    std::vector<int32_t> albumIds;
+    if (!ParseHighlightAlbumInfosArgs(env, context, type, uris, albumIds)) {
+        return ThrowHighlightAlbumInfosError(env, JS_E_PARAM_INVALID, "Invalid highlight album query arguments");
+    }
+    if (Security::AccessToken::AccessTokenKit::VerifyAccessToken(IPCSkeleton::GetSelfTokenID(),
+        PERM_READ_IMAGEVIDEO) != Security::AccessToken::PermissionState::PERMISSION_GRANTED) {
+        return ThrowHighlightAlbumInfosError(env, OHOS_PERMISSION_DENIED_CODE, "Permission denied");
+    }
+    GetHighlightAlbumsReqBody reqBody;
+    reqBody.infoType = COVER_INFO;
+    reqBody.albumIds = std::move(albumIds);
+    GetHighlightAlbumsRespBody respBody;
+    uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::GET_HIGHLIGHT_ALBUM_INFOS);
+    int32_t ret = IPC::UserDefineIPCClient().Call(businessCode, reqBody, respBody);
+    std::shared_ptr<NativeRdb::ResultSet> resultSet;
+    const int32_t status = respBody.CreateResultSet(ret, resultSet);
+    if (status != E_OK) {
+        return ThrowHighlightAlbumInfosError(env, status, jsErrMap.at(status).c_str());
+    }
+    ani_object result = ResultSetAni::Create(env, std::move(resultSet));
+    if (result == nullptr) {
+        return ThrowHighlightAlbumInfosError(env, JS_E_INNER_FAIL, "Failed to create highlight album result set");
+    }
+    return result;
 }
 
 static int32_t GetFdForArrayBuffer(std::string uriStr)
@@ -441,6 +519,9 @@ static ani_object GetOrderPositionComplete(ani_env *env, std::unique_ptr<Highlig
     ani_object errorObj {};
     auto cond = context->orderPositionArray.size() == context->assetIdArray.size();
     if (context->error != ERR_DEFAULT || !cond) {
+        if (context->error == ERR_DEFAULT) {
+            context->SaveError(JS_INNER_FAIL);
+        }
         ANI_ERR_LOG("GetOrderPosition failed, error code: %{public}d, orderPositionArray size: %{public}zu",
             context->error, context->orderPositionArray.size());
         context->HandleError(env, errorObj);
@@ -580,7 +661,9 @@ ani_status HighlightAlbumAni::SetSubTitle(ani_env *env, ani_object object, ani_o
     context->objectInfo = Unwrap(env, object);
     CHECK_COND_WITH_RET_MESSAGE(env, context->objectInfo != nullptr, ANI_INVALID_ARGS, "objectInfo is null");
 
-    auto ret = MediaLibraryAniUtils::GetString(env, subTitle, context->subtitle);
+    constexpr int32_t MAX_HIGHLIGHT_SUBTITLE_LENGTH = 255;
+    auto ret = MediaLibraryAniUtils::GetParamStringWithLength(env, static_cast<ani_string>(subTitle),
+        MAX_HIGHLIGHT_SUBTITLE_LENGTH, context->subtitle);
     CHECK_COND_WITH_RET_MESSAGE(env, ret == ANI_OK, ANI_INVALID_ARGS, "parse param subtile failed");
 
     CHECK_COND_WITH_RET_MESSAGE(env, MediaFileUtils::CheckHighlightSubtitle(context->subtitle) == E_OK,

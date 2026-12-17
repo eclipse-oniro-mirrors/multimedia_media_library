@@ -50,6 +50,7 @@ const std::string VISION_FACE_TAG_TABLE = "tab_analysis_face_tag";
 const std::string VISION_AFFECTIVE_TABLE = "tab_analysis_affective";
 #define CONST_VISION_WATERMARK_TABLE "tab_analysis_watermark"
 #define CONST_VISION_CAPTION_TABLE "tab_analysis_caption"
+#define CONST_VISION_PHOTO_BEHAVIOR_TABLE "tab_analysis_photo_behavior_info"
 const std::string VISION_DEDUP_SELECTION = "tab_analysis_dedup_selection";
 const std::string VISION_PROFILE = "tab_analysis_profile";
 const std::string SEARCH_TOTAL_TABLE = "tab_analysis_search_index";
@@ -108,6 +109,9 @@ const std::string URI_DEDUP_SELECTION = MEDIALIBRARY_DATA_URI + "/" + CONST_PAH_
 const std::string URI_PROFILE = MEDIALIBRARY_DATA_URI + "/" + CONST_PAH_ANA_PROFILE;
 #define CONST_URI_WATERMARK "datashare:///media/phaccess_ana_watermark_operation"
 #define CONST_URI_CAPTION "datashare:///media/phaccess_ana_caption_operation"
+#define CONST_URI_PHOTO_BEHAVIOR "datashare:///media/phaccess_ana_photo_behavior_operation"
+#define CONST_URI_PET_FACE "datashare:///media/phaccess_ana_pet_operation"
+#define CONST_URI_PET_TAG "datashare:///media/phaccess_ana_pet_tag_operation"
 
 constexpr int32_t ANALYSIS_ALBUM_OFFSET = 100000000;
 } // namespace Media

@@ -27,6 +27,9 @@
 #include "cloud_sync_helper.h"
 #include "hi_audit.h"
 #include "medialibrary_async_worker.h"
+#ifdef META_RECOVERY_SUPPORT
+#include "medialibrary_meta_recovery.h"
+#endif
 
 using namespace std;
 
@@ -120,6 +123,12 @@ void CloneStatusListener::HandleCloneStatusChanged()
         return;
     }
     MEDIA_INFO_LOG("CloneStatusListener HandleCloneStatusChanged not in clone");
+#ifdef META_RECOVERY_SUPPORT
+    if (MediaLibraryMetaRecovery::GetInstance().IsForceRebuildBlockingTasks()) {
+        MEDIA_INFO_LOG("Preserve cloneFlag and skip cloud sync during database rebuild");
+        return;
+    }
+#endif
     if (system::GetParameter(RESTORE_FLAG, "0") == "0" && system::GetParameter(UPGRADE_FLAG, "") != "1") {
         bool retFlag = system::SetParameter(CLONE_FLAG, "0");
         CHECK_AND_PRINT_LOG(retFlag, "Failed to set parameter cloneFlag, retFlag:%{public}d", retFlag);

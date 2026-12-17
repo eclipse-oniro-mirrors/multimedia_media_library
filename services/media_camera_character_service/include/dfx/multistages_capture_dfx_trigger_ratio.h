@@ -44,8 +44,8 @@ private:
     bool ShouldReport();
     void Report();
 
-    int32_t thirdPartCount_;
-    int32_t autoCount_;
+    std::atomic<int32_t> thirdPartCount_{0};
+    std::atomic<int32_t> autoCount_{0};
     int64_t lastReportTime_;
     volatile bool isReporting_;
     std::mutex shouldReportMutex_;

@@ -40,6 +40,7 @@ ohos_shared_library("mediabackup") {
     "./include/highlight",
     "./include/log",
     "./include/ocr",
+    "./include/pet_album",
     "./include/portrait_album",
     "./include/selection",
     "./include/dup_sim",
@@ -70,6 +71,13 @@ ohos_shared_library("mediabackup") {
     "${MEDIALIB_NEW_SERVICES_PATH}/media_lcd_aging/include",
     "${MEDIALIB_NEW_SERVICES_PATH}/background_task_manager/include",
   ]
+
+  if (media_library_lake_enable) {
+    include_dirs += [
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/include",
+      "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/include",
+    ]
+  }
 
   include_common_utils_dirs = [ "${MEDIALIB_COMMON_PATH}/utils/include" ]
 
@@ -146,6 +154,9 @@ ohos_shared_library("mediabackup") {
     "./src/native_module_ohos_medialibrary_backup.cpp",
     "./src/ocr/ocr_restore.cpp",
     "./src/others_clone_restore.cpp",
+    "./src/pet_album/clone_restore_pet_album.cpp",
+    "./src/pet_album/clone_restore_pet_base.cpp",
+    "./src/pet_album/pet_album_utils.cpp",
     "./src/portrait_album/clone_restore_portrait_album.cpp",
     "./src/portrait_album/clone_restore_portrait_base.cpp",
     "./src/portrait_album/portrait_album_utils.cpp",
@@ -265,6 +276,10 @@ ohos_shared_library("mediabackup") {
 
   if (media_library_reverse_clone_restore_enable) {
     defines += [ "REVERSE_RESTORE_SUPPORT" ]
+  }
+
+  if (media_library_lake_enable) {
+    defines += [ "MEDIALIBRARY_LAKE_SUPPORT" ]
   }
 
   sanitize = {

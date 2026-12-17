@@ -115,6 +115,10 @@ public:
     static ani_string GetExif(ani_env *env, ani_object object);
     static ani_status PhotoAccessHelperSetPending(ani_env *env, ani_object object, ani_boolean pendingState);
     static ani_string PhotoAccessHelperGenerateUniqueIdSync(ani_env *env, ani_object object);
+    // 临时兼容性兜底（含子弹时间参数 TemporaryCompatibleConfig）：asset 级接口，重载共用 native 入口，
+    // 无参重载 compatibleConfig 为 undefined（hasCompatibleConfig=false），带参重载必选
+    static void PhotoAccessHelperCreateTemporaryCompatibleDuplicate(ani_env *env, ani_object object,
+        ani_object compatibleConfig);
     std::string GetFileDisplayName() const;
     std::string GetFileUri() const;
     int32_t GetFileId() const;

@@ -252,6 +252,7 @@ public:
     EXPORT static napi_value Init(napi_env env, napi_value exports);
     EXPORT static napi_value UserFileMgrInit(napi_env env, napi_value exports);
     EXPORT static napi_value PhotoAccessHelperInit(napi_env env, napi_value exports);
+    static napi_value CreateRebuildProgressInfo(napi_env env, const std::string &payload);
 
     static void ReplaceSelection(std::string &selection, std::vector<std::string> &selectionArgs,
         const std::string &key, const std::string &keyInstead, const int32_t mode = ReplaceSelectionMode::DEFAULT);
@@ -377,6 +378,12 @@ private:
     EXPORT static napi_value PhotoAccessHelperOnCallback(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessHelperOffCallback(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessGetPhotoAssets(napi_env env, napi_callback_info info);
+    EXPORT static napi_value PhotoAccessRebuild(napi_env env, napi_callback_info info);
+    EXPORT static napi_value PhotoAccessGetRebuildInfo(napi_env env, napi_callback_info info);
+    EXPORT static napi_value PhotoAccessClearRebuildInfo(napi_env env, napi_callback_info info);
+    EXPORT static napi_value RebuildRegisterCallback(napi_env env, napi_callback_info info);
+    EXPORT static napi_value RebuildUnregisterCallback(napi_env env, napi_callback_info info);
+    static napi_value CreateRebuildStateEnum(napi_env env);
     EXPORT static napi_value PhotoAccessGetPhotoAssetsSync(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessCreatePhotoAlbum(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessDeletePhotoAlbums(napi_env env, napi_callback_info info);
@@ -406,6 +413,7 @@ private:
     EXPORT static napi_value PhotoAccessGetPhotoAlbumOrder(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessSetPhotoAlbumOrder(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessQuery(napi_env env, napi_callback_info info);
+    EXPORT static napi_value PhotoAccessQueryExt(napi_env env, napi_callback_info info);
     EXPORT static napi_value CanSupportedCompatibleDuplicate(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessGetAlbumIdByLpath(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessGetAlbumIdByBundleName(napi_env env, napi_callback_info info);
@@ -413,6 +421,8 @@ private:
     EXPORT static napi_value PhotoAccessHelperGetPreferredCompatibleMode(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessHelperSetFileCompatibleConfig(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessHelperGetAssetCompatibleConfig(napi_env env, napi_callback_info info);
+    // 子弹时间 4D 能力查询：返回 LivePhoto4dCapability（isGlobalActive + supportedLivePhoto4d）
+    EXPORT static napi_value PhotoAccessHelperGetLivePhoto4dCapability(napi_env env, napi_callback_info info);
     EXPORT static napi_value GetAssetCompatibleUris(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessStartDeepOptimizeSpace(napi_env env, napi_callback_info info);
     EXPORT static napi_value PhotoAccessStopDeepOptimizeSpace(napi_env env, napi_callback_info info);
@@ -734,6 +744,9 @@ struct MediaLibraryAsyncContext : public NapiError {
     uint32_t length = 0;
     vector<map<string, std::variant<int32_t, int64_t, std::string, double>>> valuesBucketvector;
     bool supportedHighResolution = false;
+    // 子弹时间 4D 能力查询结果
+    bool isGlobalActive = false;
+    bool supportedLivePhoto4d = false;
     bool isRealTimeThumb = true;
     std::string path;
     std::vector<int32_t> activeAnalysisTypes;

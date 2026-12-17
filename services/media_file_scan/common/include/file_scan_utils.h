@@ -43,6 +43,8 @@ public:
         const std::string &path);
     static int32_t CreateAssetPathById(int32_t fileId, int32_t mediaType, const std::string &extension,
         std::string &filePath);
+    static int32_t CreateAssetPathById(int32_t fileId, int32_t mediaType, const std::string &extension,
+        std::string &filePath, bool createLocalDir);
     static std::string FindObjectHash(InnerFileInfo &fileInfo);
     static std::string GenerateUuid();
     static int32_t FindGroupIndex(InnerFileInfo &fileInfo);

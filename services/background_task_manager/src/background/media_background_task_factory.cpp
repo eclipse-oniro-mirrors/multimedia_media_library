@@ -25,6 +25,7 @@
 #include "media_deleted_file_task.h"
 #include "media_thumbnail_acl_task.h"
 #include "media_live_photo_4d_status_task.h"
+#include "media_live_photo_4d_cleanup_task.h"
 #include "media_music_master_mode_task.h"
 #include "media_xt_style_template_task.h"
 #ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
@@ -70,6 +71,7 @@ MediaBackgroundTaskFactory::MediaBackgroundTaskFactory()
         std::make_shared<MediaCriticalLabelTask>(),
         #endif
         std::make_shared<MediaLivePhoto4dStatusTask>(),
+        std::make_shared<MediaLivePhoto4dCleanupTask>(),
         std::make_shared<MediaUpdateMovingPhotoDurationTask>(),
         std::make_shared<MediaBurstKeyDuplicateTask>(),
         std::make_shared<MediaUpdateLocalAssetSizeTask>(),

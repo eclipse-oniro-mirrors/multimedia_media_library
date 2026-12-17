@@ -428,6 +428,14 @@ int32_t MediaAssetsDeleteService::CleanLocalFileAndCreateDentryFile(
         MediaLibraryTranscodeDataAgingOperation::DeleteTransCodeInfo(photoInfo.data.value_or(""),
             to_string(photoInfo.fileId.value_or(-1)), __func__);
     }
+    // 子弹时间 4D 兜底为纯本地文件，本地清理转云时一并清理兜底视频并重置记录。
+    // 4D 兜底与 HEIF 兜底互相独立，必须用 4D 的 exist_livephoto_4d_compatible_duplicate 判断，
+    // 不能复用 HEIF 的 exist_compatible_duplicate；同时要求标志非 0，避免对无兜底资产做无效清理。
+    auto livePhoto4dDupIt = photoInfo.attributes.find(PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE);
+    if (livePhoto4dDupIt != photoInfo.attributes.end() && livePhoto4dDupIt->second != "0") {
+        MediaLibraryAssetOperations::DeleteLivePhoto4dTranscodeInfo(photoInfo.data.value_or(""),
+            photoInfo.fileId.value_or(-1), __func__);
+    }
     MEDIA_INFO_LOG("ResetPositionToCloudOnly, "
                    "ret: %{public}d, fileId: %{public}d.",
         ret,
@@ -1148,6 +1156,12 @@ int32_t MediaAssetsDeleteService::ResetTransCode(PhotosPo &photoInfo)
     if (photoInfo.attributes.find(PhotoColumn::PHOTO_EXIST_COMPATIBLE_DUPLICATE) != photoInfo.attributes.end()) {
         photoInfo.attributes.erase(PhotoColumn::PHOTO_EXIST_COMPATIBLE_DUPLICATE);
     }
+    // 4D 兜底字段同样属于转码信息，新建的副本记录不应继承，避免误判存在 4D 兜底文件
+    photoInfo.attributes.erase(PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE);
+    photoInfo.attributes.erase(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME);
+    photoInfo.attributes.erase(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE);
+    photoInfo.attributes.erase(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_COVER_POSITION);
+    photoInfo.attributes.erase(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE);
     return E_OK;
 }
 

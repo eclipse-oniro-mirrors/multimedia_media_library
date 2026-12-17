@@ -40,6 +40,27 @@ namespace OHOS::Media::Background {
 static const int32_t BATCH_SIZE = 50;
 static const std::string CONST_MEDIA_SECURE_ALBUM = "const.media.secure_album";
 std::mutex MediaCriticalLabelTask::mtx;
+std::mutex MediaCriticalLabelTask::logMtx;
+std::unordered_set<int32_t> MediaCriticalLabelTask::lastSkippedIds;
+
+#ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
+namespace {
+std::string JoinFileIds(const std::vector<int32_t> &fileIds)
+{
+    std::string result;
+    // Each file id is an int32 (up to 10 digits) plus a comma separator, about 8 chars on average
+    constexpr size_t AVG_CHARS_PER_FILE_ID = 8;
+    result.reserve(fileIds.size() * AVG_CHARS_PER_FILE_ID);
+    for (size_t i = 0; i < fileIds.size(); ++i) {
+        if (i != 0) {
+            result += ",";
+        }
+        result += std::to_string(fileIds[i]);
+    }
+    return result;
+}
+} // namespace
+#endif
  
 bool MediaCriticalLabelTask::Accept()
 {
@@ -119,44 +140,71 @@ void MediaCriticalLabelTask::SendToAnlyze(AsyncTaskData *data)
     CriticalLabelAsyncTaskData* notifyData = static_cast<CriticalLabelAsyncTaskData*>(data);
     CHECK_AND_RETURN_LOG(notifyData != nullptr, "notifyData is empty");
 
+#ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
+    std::vector<int32_t> addedIds;
+    std::vector<int32_t> skippedIds;
+    addedIds.reserve(notifyData->batchInfo.size());
+    skippedIds.reserve(notifyData->batchInfo.size());
+    bool secureAlbumOn = OHOS::system::GetParameter(CONST_MEDIA_SECURE_ALBUM, "") == "true";
+    auto criticalLabelTaskQueue = secureAlbumOn ? TTLPriorityQueue::GetInstance() : nullptr;
     for (const auto &photo : notifyData->batchInfo) {
+        if (!secureAlbumOn || criticalLabelTaskQueue == nullptr ||
+            !MedialibrarySubscriber::IsCriticalTypeStatusOn()) {
+            skippedIds.push_back(photo.fileId);
+            continue;
+        }
         std::string uri = ConstructPhotoUri(photo.filePath, MediaFileUtils::GetFileName(photo.filePath),
             photo.fileId);
-        MEDIA_DEBUG_LOG("file_id: %{public}d, truncated_path: %{public}s, type: %{public}d, uri: %{public}s",
-            photo.fileId,
-            MediaFileUtils::DesensitizeName(photo.displayName).c_str(),
-            photo.mediaType,
-            MediaFileUtils::DesensitizeUri(uri).c_str());
-        // Sepreate this part make for unit test work in phone
+        // parse display name here
+        std::string truncatedPath = "";
+        WatchSystemHandler::ParseAssetName(photo.filePath, truncatedPath);
+        TTLPriorityQueue::AssetParams params;
+        params.truncated_path = truncatedPath;
+        params.original_path = photo.filePath;
+        params.id = 0;
+        params.priority = 1;
+        params.type = photo.mediaType;
+        params.uri = uri;
+        params.added_time = photo.addedTime;
+        auto ret = criticalLabelTaskQueue->AddElement(params);
+        if (ret) {
+            addedIds.push_back(photo.fileId);
+        } else {
+            skippedIds.push_back(photo.fileId);
+        }
+    }
+    LogBatchResult(addedIds, skippedIds, notifyData->batchInfo.size());
+#else
+    (void)notifyData;
+#endif
+}
+
 #ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
-        if (OHOS::system::GetParameter(CONST_MEDIA_SECURE_ALBUM, "") == "true") {
-            // parse display name here
-            std::string truncatedPath = "";
-            WatchSystemHandler::ParseAssetName(photo.filePath, truncatedPath);
-            TTLPriorityQueue::AssetParams params;
-            params.truncated_path = truncatedPath;
-            params.original_path = photo.filePath;
-            params.id = 0;
-            params.priority = 1;
-            params.type = photo.mediaType;
-            params.uri = uri;
-            params.added_time = photo.addedTime;
-            auto criticalLabelTaskQueue = TTLPriorityQueue::GetInstance();
-            CHECK_AND_RETURN_LOG(criticalLabelTaskQueue != nullptr, "criticalLabelTaskQueue is nullptr");
-            CHECK_AND_CONTINUE_ERR_LOG(MedialibrarySubscriber::IsCriticalTypeStatusOn(),
-                "MediaCriticalLabelTask check condition failed, skiping adding queue.");
-            auto ret = criticalLabelTaskQueue->AddElement(params);
-            if (ret) {
-                MEDIA_DEBUG_LOG("non-realtime addElement, added to queue with displayName: %{public}s",
-                    MediaFileUtils::DesensitizeName(params.truncated_path).c_str());
-            } else {
-                MEDIA_DEBUG_LOG("non-realtime addElement skipped adding queue, displayName: %{public}s",
-                    MediaFileUtils::DesensitizeName(params.truncated_path).c_str());
+void MediaCriticalLabelTask::LogBatchResult(const std::vector<int32_t> &addedIds,
+    const std::vector<int32_t> &skippedIds, size_t queriedCount)
+{
+    std::unordered_set<int32_t> currentSkipped(skippedIds.begin(), skippedIds.end());
+    std::vector<int32_t> newlySkipped;
+    newlySkipped.reserve(currentSkipped.size());
+    {
+        std::lock_guard<std::mutex> lock(logMtx);
+        for (int32_t fileId : currentSkipped) {
+            if (lastSkippedIds.find(fileId) == lastSkippedIds.end()) {
+                newlySkipped.push_back(fileId);
             }
         }
-#endif
+        lastSkippedIds.swap(currentSkipped);
     }
+    // Log once per batch, and only list skipped photos the first time they are skipped.
+    if (addedIds.empty() && newlySkipped.empty()) {
+        return;
+    }
+    MEDIA_INFO_LOG("[CriticalLabel] trigger, queried: %{public}zu, added: %{public}zu [%{public}s], "
+        "skipped: %{public}zu, newlySkipped: %{public}zu [%{public}s]",
+        queriedCount, addedIds.size(), JoinFileIds(addedIds).c_str(),
+        skippedIds.size(), newlySkipped.size(), JoinFileIds(newlySkipped).c_str());
 }
+#endif
 
 void MediaCriticalLabelTask::HandleCriticalLabelProcessing()
 {

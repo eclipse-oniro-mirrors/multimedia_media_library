@@ -84,6 +84,16 @@ string MediaEditUtils::GetEditDataCameraPath(const string& photoPath, int32_t us
     return parentPath + "/editdata_camera";
 }
 
+bool MediaEditUtils::IsCameraEditDataPath(const std::string& editDataPath)
+{
+    // 仅判断路径是否为 editdata_camera 文件。
+    const std::string cameraEditDataFileName = "editdata_camera";
+    bool isCameraEditDataPath = MediaPathUtils::GetFileName(editDataPath) == cameraEditDataFileName;
+    MEDIA_DEBUG_LOG("IsCameraEditDataPath: %{public}d, path: %{private}s",
+        isCameraEditDataPath, editDataPath.c_str());
+    return isCameraEditDataPath;
+}
+
 std::string MediaEditUtils::GetTransCodePath(const std::string &photoPath, int32_t userId)
 {
     std::string parentPath = GetEditDataDirForCloud(photoPath, userId);
@@ -176,5 +186,19 @@ bool MediaEditUtils::CheckAndCreateEditDataDir(const string& photoPath)
         }
     }
     return true;
+}
+
+bool MediaEditUtils::IsLivePhoto4dTranscodeFile(const std::string &path)
+{
+    // 子弹时间兜底文件名前缀：livephoto_4d_transcode_（返工后仅生成 video；image/extraData 不再生成，
+    // 前缀匹配兼容历史路径用于清理与克隆跳过判断）
+    static const std::string LIVE_PHOTO_4D_TRANSCODE_PREFIX = "livephoto_4d_transcode_";
+    if (path.empty()) {
+        return false;
+    }
+    // 提取文件名部分（最后一个 '/' 之后的内容）
+    size_t pos = path.find_last_of('/');
+    std::string fileName = (pos == std::string::npos) ? path : path.substr(pos + 1);
+    return fileName.find(LIVE_PHOTO_4D_TRANSCODE_PREFIX) == 0;
 }
 } // namespace OHOS::Media

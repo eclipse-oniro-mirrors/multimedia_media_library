@@ -101,6 +101,7 @@ public:
     EXPORT static bool IsCriticalTypeStatusOn();
     EXPORT static bool IsCharging();
     EXPORT static bool IsBackgroundTaskAllowed();
+    EXPORT static void RefreshBackgroundTaskStatus();
 private:
     std::shared_ptr<DataShare::DataShareHelper> cloudHelper_;
 #ifdef MEDIALIBRARY_FEATURE_CLOUD_DOWNLOAD
@@ -111,15 +112,15 @@ private:
     bool isScreenOff_ {false};
     bool isCharging_ {false};
     bool isDeviceTemperatureProper_{false};
-    static bool isWifiConnected_;
-    static bool currentStatus_;
-    static bool checkCriticalTypeStatus_;
+    static std::atomic<bool> isWifiConnected_;
+    static std::atomic_bool currentStatus_;
+    static std::atomic<bool> checkCriticalTypeStatus_;
     bool thumbnailBgGenerationStatus_{false};
     bool checkInLakeStatus_{false};
     bool timerStatus_{false};
     bool isBackgroundTaskAllowed_{true};
     bool checkInFileManagerStatus_{false};
-    static bool isCellularNetConnected_;
+    static std::atomic<bool> isCellularNetConnected_;
     std::mutex mutex_;
     int32_t agingCount_ {0};
     int32_t deviceTemperatureLevel_ {0};
@@ -136,6 +137,7 @@ private:
     DelayTask backgroundDelayTask_{"backgroundTask"};
     DelayTask thumbnailBgDelayTask_{"thumbnailBgTask"};
     EXPORT static bool Subscribe(void);
+    static void HandleConnectivityChange(const EventFwk::CommonEventData &eventData);
     EXPORT void OnReceiveEventSubAction(const std::string &action);
     EXPORT void OnReceiveEventSub(const EventFwk::CommonEventData &eventData);
     EXPORT void ClearDirtyData();

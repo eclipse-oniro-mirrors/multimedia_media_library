@@ -30,6 +30,10 @@ bool MediaLibraryAlbumHelper::GetAnalysisAlbumPredicates(const int32_t albumId, 
     const string albumName, NativeRdb::RdbPredicates& predicates, const bool hiddenState)
 {
     switch (subType) {
+        case PhotoAlbumSubType::PET: {
+            PhotoAlbumColumns::GetPetAlbumPredicates(albumId, predicates, hiddenState);
+            return true;
+        }
         case PhotoAlbumSubType::PORTRAIT: {
             PhotoAlbumColumns::GetPortraitAlbumPredicates(albumId, predicates);
             return true;

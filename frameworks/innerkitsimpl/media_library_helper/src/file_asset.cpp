@@ -894,6 +894,21 @@ int32_t FileAsset::GetOpenStatus(int32_t fd)
     }
 }
 
+int32_t FileAsset::ConsumeOpenStatus(int32_t fd)
+{
+    lock_guard<mutex> lock(openStatusMapMutex_);
+    CHECK_AND_RETURN_RET(openStatusMap_ != nullptr, E_INVALID_VALUES);
+
+    auto it = openStatusMap_->find(fd);
+    if (it == openStatusMap_->end()) {
+        MEDIA_ERR_LOG("can not find this fd: [%{public}d]", fd);
+        return E_INVALID_VALUES;
+    }
+    int32_t openStatus = it->second;
+    openStatusMap_->erase(it);
+    return openStatus;
+}
+
 unordered_map<string, variant<int32_t, int64_t, string, double>> &FileAsset::GetMemberMap()
 {
     return member_;
@@ -903,6 +918,17 @@ variant<int32_t, int64_t, string, double> &FileAsset::GetMemberValue(const strin
 {
     std::shared_lock<std::shared_mutex> sharedlock(memberMapMutex_);
     return member_[name];
+}
+
+bool FileAsset::GetMemberValue(const string &name, variant<int32_t, int64_t, string, double> &value) const
+{
+    std::shared_lock<std::shared_mutex> sharedlock(memberMapMutex_);
+    auto it = member_.find(name);
+    if (it == member_.end()) {
+        return false;
+    }
+    value = it->second;
+    return true;
 }
 
 const string &FileAsset::GetStrMember(const string &name) const
@@ -953,6 +979,27 @@ void FileAsset::SetExistCompatibleDuplicate(int32_t existCompatibleDuplicate)
 {
     std::unique_lock<std::shared_mutex> sharedLock(memberMapMutex_);
     member_[PhotoColumn::PHOTO_EXIST_COMPATIBLE_DUPLICATE] = existCompatibleDuplicate;
+}
+
+// 子弹时间 4D 兜底转码字段 getter：从 member_ 读，未查询到时返回默认值（0）
+int64_t FileAsset::GetLivePhoto4dTranscodeTime() const
+{
+    return GetInt64Member(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_TIME);
+}
+
+int64_t FileAsset::GetLivePhoto4dTranscodeFileSize() const
+{
+    return GetInt64Member(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_SIZE);
+}
+
+int32_t FileAsset::GetExistLivePhoto4dCompatibleDuplicate() const
+{
+    return GetInt32Member(PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE);
+}
+
+int32_t FileAsset::GetLivePhoto4dTranscodeFileActive() const
+{
+    return GetInt32Member(PhotoColumn::PHOTO_LIVEPHOTO_4D_TRANSCODE_FILE_ACTIVE);
 }
 
 void FileAsset::SetChangeTime(const int64_t changeTime)

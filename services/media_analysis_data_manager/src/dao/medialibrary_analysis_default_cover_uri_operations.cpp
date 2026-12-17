@@ -76,11 +76,11 @@ int32_t QueryGroupTag(const string &albumId, string &groupTag,
 }
 
 int32_t GetAlbumIdByGroupTag(const string &groupTag, std::vector<int32_t> &albumIds,
-    shared_ptr<MediaLibraryRdbStore> uniStore)
+    shared_ptr<MediaLibraryRdbStore> uniStore, PhotoAlbumSubType subtype)
 {
     RdbPredicates queryPredicates(ANALYSIS_ALBUM_TABLE);
     queryPredicates.EqualTo(GROUP_TAG, groupTag);
-    queryPredicates.And()->EqualTo(ALBUM_SUBTYPE, to_string(PhotoAlbumSubType::PORTRAIT));
+    queryPredicates.And()->EqualTo(ALBUM_SUBTYPE, to_string(subtype));
     vector<string> columns = { ALBUM_ID };
 
     CHECK_AND_RETURN_RET_LOG(uniStore != nullptr, E_ERR, "uniStore is nullptr!");
@@ -94,7 +94,7 @@ int32_t GetAlbumIdByGroupTag(const string &groupTag, std::vector<int32_t> &album
 }
 
 int32_t NotifyAndUpdateForPortraitCoverUri(const string &albumId, const string &coverUri,
-    shared_ptr<MediaLibraryRdbStore> uniStore)
+    shared_ptr<MediaLibraryRdbStore> uniStore, PhotoAlbumSubType subtype)
 {
     string groupTag;
     CHECK_AND_RETURN_RET_LOG(QueryGroupTag(albumId, groupTag, uniStore) == E_OK,
@@ -103,12 +103,13 @@ int32_t NotifyAndUpdateForPortraitCoverUri(const string &albumId, const string &
         MEDIA_ERR_LOG("QueryGroupTag GroupTag is empty");
         return E_ERR;
     }
-    string updataUriSql = "UPDATE AnalysisAlbum SET is_cover_satisfied = " +
-        to_string(IS_COVER_SATISFIED_DEFAULT_COVER) + ",cover_uri = '" + coverUri +
-        "' WHERE group_tag IN ( '" + groupTag + "' );";
     vector<int32_t> changeAlbumIds;
-    CHECK_AND_RETURN_RET_LOG(GetAlbumIdByGroupTag(groupTag, changeAlbumIds, uniStore) == E_OK,
-        E_ERR, "SetPortraitCoverByUri fail");
+    CHECK_AND_RETURN_RET_LOG(GetAlbumIdByGroupTag(groupTag, changeAlbumIds, uniStore, subtype) == E_OK,
+        E_ERR, "GetAlbumIdByGroupTag fail");
+    string updataUriSql = "UPDATE " + ANALYSIS_ALBUM_TABLE + " SET " + IS_COVER_SATISFIED + " = " +
+        to_string(IS_COVER_SATISFIED_DEFAULT_COVER) + ", " + COVER_URI + " = '" + coverUri +
+        "' WHERE " + GROUP_TAG + " IN ( '" + groupTag + " ) AND " + ALBUM_SUBTYPE + " = " +
+        to_string(static_cast<int32_t>(subtype)) + ";";
     int32_t result = MediaLibraryAnalysisAlbumOperations::UpdateAnalysisAlbum({updataUriSql}, changeAlbumIds);
     CHECK_AND_RETURN_RET_LOG(result == E_OK, E_ERR, "update default cover uri fail");
     return result;
@@ -127,13 +128,15 @@ bool IsAssetInAlbum(const std::vector<string> &albumIds, const string &fileId,
     return resultSet->GoToFirstRow() == NativeRdb::E_OK;
 }
 
-static int32_t GetPortraitAlbumIds(const string &albumId, vector<string> &portraitAlbumIds)
+static int32_t GetPortraitAlbumIds(const string &albumId, vector<string> &portraitAlbumIds,
+    PhotoAlbumSubType subtype)
 {
     auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(uniStore != nullptr, E_HAS_DB_ERROR, "uniStore is nullptr! failed query album order");
-    const std::string queryPortraitAlbumIds = "SELECT " + ALBUM_ID + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " +
-        GROUP_TAG + " IN(SELECT " + GROUP_TAG + " FROM " + ANALYSIS_ALBUM_TABLE +
-        " WHERE " + ALBUM_ID + " = " + albumId + " AND " + ALBUM_SUBTYPE + " = " + to_string(PORTRAIT) +")";
+    const std::string queryPortraitAlbumIds = "SELECT " + ALBUM_ID + " FROM " + ANALYSIS_ALBUM_TABLE +
+        " WHERE " + GROUP_TAG + " IN(SELECT " + GROUP_TAG + " FROM " + ANALYSIS_ALBUM_TABLE +
+        " WHERE " + ALBUM_ID + " = " + albumId + " AND " + ALBUM_SUBTYPE + " = " +
+        to_string(static_cast<int32_t>(subtype)) + ")";
 
     auto resultSet = uniStore->QuerySql(queryPortraitAlbumIds);
     CHECK_AND_RETURN_RET(resultSet != nullptr, E_DB_FAIL);
@@ -144,13 +147,12 @@ static int32_t GetPortraitAlbumIds(const string &albumId, vector<string> &portra
 }
 
 bool CheckAssetInAlbum(const string &albumId, const string &coverUri,
-    shared_ptr<MediaLibraryRdbStore> uniStore)
+    shared_ptr<MediaLibraryRdbStore> uniStore, PhotoAlbumSubType subtype)
 {
-    string groupTag;
     string fileId = MediaLibraryDataManagerUtils::GetFileIdFromPhotoUri(coverUri);
     std::vector<string> albumIdsStr;
-    CHECK_AND_RETURN_RET_LOG(GetPortraitAlbumIds(albumId, albumIdsStr) == E_OK,
-        false, "QueryGroupTag fail");
+    CHECK_AND_RETURN_RET_LOG(GetPortraitAlbumIds(albumId, albumIdsStr, subtype) == E_OK,
+        false, "GetPortraitAlbumIds fail");
     return IsAssetInAlbum(albumIdsStr, fileId, uniStore);
 }
 
@@ -160,11 +162,18 @@ int32_t AnalysisSetDefaultCoverUriOperations::SetDefaultCoverUri(const string &a
     MEDIA_INFO_LOG("SetAnalysisAlbumCoverUri start ");
     auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(uniStore != nullptr, E_ERR, "uniStore is nullptr!");
+    RdbPredicates target(ANALYSIS_ALBUM_TABLE);
+    target.EqualTo(ALBUM_ID, albumId)->EqualTo(ALBUM_TYPE, to_string(SMART));
+    auto album = uniStore->Query(target, {ALBUM_SUBTYPE});
+    CHECK_AND_RETURN_RET(album != nullptr && album->GoToFirstRow() == E_OK, E_INVALID_VALUES);
+    auto subtype = static_cast<PhotoAlbumSubType>(GetInt32Val(ALBUM_SUBTYPE, album));
+    CHECK_AND_RETURN_RET(subtype == PORTRAIT || subtype == PET, E_INVALID_VALUES);
+
     CHECK_AND_RETURN_RET_LOG(CheckIsCoverSatisfied(albumId, uniStore),
         E_INVALID_VALUES, "only no setting or default setting can be changed");
-    CHECK_AND_RETURN_RET_LOG(CheckAssetInAlbum(albumId, coverUri, uniStore),
+    CHECK_AND_RETURN_RET_LOG(CheckAssetInAlbum(albumId, coverUri, uniStore, subtype),
         E_INVALID_VALUES, "coverUri is not found in this album");
-    CHECK_AND_RETURN_RET_LOG(NotifyAndUpdateForPortraitCoverUri(albumId, coverUri, uniStore) == E_OK,
+    CHECK_AND_RETURN_RET_LOG(NotifyAndUpdateForPortraitCoverUri(albumId, coverUri, uniStore, subtype) == E_OK,
         E_ERR, "NotifyAndUpdateForPortraitCoverUri fail");
     vector<int32_t> changeAlbumIds;
     CHECK_AND_RETURN_RET_LOG(MediaStringUtils::ConvertToInt(albumId.c_str(), changeAlbumIds[0]),

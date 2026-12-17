@@ -21,6 +21,9 @@
 
 namespace OHOS {
 namespace Media {
+namespace Notification {
+class RebuildProgressData;
+}
 #define EXPORT __attribute__ ((visibility ("default")))
 class ClientObserverAni {
 public:
@@ -43,18 +46,19 @@ enum PhotoChangeListenScene {
 };
 
 struct NewJsOnChangeCallbackWrapperAni {
-    ani_env *env_;
-    ani_vm *etsVm_;
-    Notification::NotifyUriType observerUriType_;
+    ani_env *env_ = nullptr;
+    ani_vm *etsVm_ = nullptr;
+    Notification::NotifyUriType observerUriType_ = Notification::NotifyUriType::INVALID;
     std::shared_ptr<Notification::MediaChangeInfo> mediaChangeInfo_;
     std::shared_ptr<Notification::AssetManagerNotifyInfo> assetManagerInfo_;
     std::shared_ptr<Notification::UserDefineNotifyInfo> userDefineInfo_;
     std::vector<std::shared_ptr<ClientObserverAni>> ClientObserverAnis_;
     std::shared_ptr<Notification::DbAvailabilityData> dbAvailabilityInfo_;
+    std::shared_ptr<Notification::RebuildProgressData> rebuildProgressInfo_;
     std::map<std::string, std::vector<std::shared_ptr<ClientObserverAni>>> singleClientObserverAnis_;
     std::map<std::string, std::shared_ptr<AccurateRefresh::PhotoAssetChangeData>> singleAssetClientChangeInfoAni_;
     std::map<std::string, std::shared_ptr<AccurateRefresh::AlbumChangeData>> singleAlbumClientChangeInfoAni_;
-    PhotoChangeListenScene changeListenScene;
+    PhotoChangeListenScene changeListenScene = PhotoChangeListenScene::Other;
 };
 } // Media
 } // OHOS

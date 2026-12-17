@@ -36,6 +36,7 @@ public:
 
     void DisableCheck();
     void EnableCheck();
+    void Interrupt();
 
 private:
     enum class StopAction {

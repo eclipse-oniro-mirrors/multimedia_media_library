@@ -16,6 +16,9 @@
 
 #include "sendable_medialibrary_napi_utils.h"
 
+#include <cmath>
+#include <cstdlib>
+
 #include "js_proxy.h"
 #include "sendable_photo_album_napi.h"
 #include "sendable_photo_access_helper_napi.h"
@@ -40,6 +43,10 @@ using namespace OHOS::DataShare;
 namespace OHOS {
 namespace Media {
 static const string EMPTY_STRING = "";
+constexpr double LOCATION_LATITUDE_MAX = 90.0;
+constexpr double LOCATION_LATITUDE_MIN = -90.0;
+constexpr double LOCATION_LONGITUDE_MAX = 180.0;
+constexpr double LOCATION_LONGITUDE_MIN = -180.0;
 using json = nlohmann::json;
 using SendablePAHAsyncContext = SendablePhotoAccessHelperAsyncContext;
 using SendablePANAsyncContext = SendablePhotoAlbumNapiAsyncContext;
@@ -105,13 +112,16 @@ napi_status SendableMediaLibraryNapiUtils::GetProperty(napi_env env, const napi_
     return napi_ok;
 }
 
-napi_status SendableMediaLibraryNapiUtils::GetStringArray(napi_env env, napi_value arg, vector<string> &array)
+napi_status SendableMediaLibraryNapiUtils::GetStringArray(napi_env env, napi_value arg, vector<string> &array,
+    uint32_t maxCount)
 {
     bool isArray = false;
     uint32_t len = 0;
     CHECK_STATUS_RET(napi_is_array(env, arg, &isArray), "Failed to check array type");
     CHECK_COND_RET(isArray, napi_array_expected, "Expected array type");
     CHECK_STATUS_RET(napi_get_array_length(env, arg, &len), "Failed to get array length");
+    CHECK_COND_RET(maxCount == 0 || len <= maxCount, napi_invalid_arg, "Array length exceeds limit");
+    array.reserve(array.size() + len);
     for (uint32_t i = 0; i < len; i++) {
         napi_value item = nullptr;
         string val;
@@ -123,7 +133,7 @@ napi_status SendableMediaLibraryNapiUtils::GetStringArray(napi_env env, napi_val
 }
 
 napi_status SendableMediaLibraryNapiUtils::GetArrayProperty(napi_env env, napi_value arg, const string &propName,
-    vector<string> &array)
+    vector<string> &array, uint32_t maxCount)
 {
     bool present = false;
     CHECK_STATUS_RET(napi_has_named_property(env, arg, propName.c_str(), &present), "Failed to check property name");
@@ -131,7 +141,11 @@ napi_status SendableMediaLibraryNapiUtils::GetArrayProperty(napi_env env, napi_v
         napi_value property = nullptr;
         CHECK_STATUS_RET(napi_get_named_property(env, arg, propName.c_str(), &property),
             "Failed to get selectionArgs property");
-        GetStringArray(env, property, array);
+        napi_status status = GetStringArray(env, property, array, maxCount);
+        if (status != napi_ok) {
+            // Preserve the legacy behavior of ignoring array parsing failures.
+            NAPI_WARN_LOG("Failed to parse array property, status: %{public}d", status);
+        }
     }
     return napi_ok;
 }
@@ -152,22 +166,22 @@ napi_status SendableMediaLibraryNapiUtils::HasCallback(napi_env env, const size_
 static bool HandleSpecialDateTypePredicate(const OperationItem &item,
     vector<OperationItem> &operations, const FetchOptionType &fetchOptType)
 {
-    constexpr int32_t FIELD_IDX = 0;
+    constexpr int32_t fieldIdx = 0;
     vector<string>dateTypes = { CONST_MEDIA_DATA_DB_DATE_ADDED, CONST_MEDIA_DATA_DB_DATE_TRASHED,
         CONST_MEDIA_DATA_DB_DATE_MODIFIED, CONST_MEDIA_DATA_DB_DATE_TAKEN };
-    string dateType = item.GetSingle(FIELD_IDX);
+    string dateType = item.GetSingle(fieldIdx);
     OperationItem tempItem = item;
     auto it = find(dateTypes.begin(), dateTypes.end(), dateType);
     if (it != dateTypes.end() && fetchOptType == ASSET_FETCH_OPT && item.operation != DataShare::ORDER_BY_ASC &&
         item.operation != DataShare::ORDER_BY_DESC) {
         dateType += "_s";
-        tempItem.singleParams[FIELD_IDX] = dateType;
+        tempItem.singleParams[fieldIdx] = dateType;
         operations.push_back(tempItem);
         return true;
     }
     if (DATE_TRANSITION_MAP.count(dateType) != 0 && fetchOptType == ASSET_FETCH_OPT) {
         dateType = DATE_TRANSITION_MAP.at(dateType);
-        tempItem.singleParams[FIELD_IDX] = dateType;
+        tempItem.singleParams[fieldIdx] = dateType;
         operations.push_back(tempItem);
         return true;
     }
@@ -178,9 +192,9 @@ template <class AsyncContext>
 static void HandleSpecialPredicateProcessUri(AsyncContext &context, const FetchOptionType &fetchOptType,
     const OperationItem &item, vector<OperationItem> &operations, bool &hasUri)
 {
-    constexpr int32_t VALUE_IDX = 1;
+    constexpr int32_t valueIdx = 1;
     hasUri = true;
-    string uri = static_cast<string>(item.GetSingle(VALUE_IDX));
+    string uri = static_cast<string>(item.GetSingle(valueIdx));
     MediaFileUri::RemoveAllFragment(uri);
     MediaFileUri fileUri(uri);
     context->uri = uri;
@@ -334,6 +348,58 @@ bool SendableMediaLibraryNapiUtils::HandleSpecialPredicate(AsyncContext &context
     return true;
 }
 
+static bool ParseLocationPredicate(const DataShare::OperationItem &item, string &param, string &value)
+{
+    if (item.operation != DataShare::EQUAL_TO) {
+        NAPI_ERR_LOG("location predicates not support %{public}d", item.operation);
+        return false;
+    }
+    param = static_cast<string>(item.GetSingle(0));
+    string rawValue = static_cast<string>(item.GetSingle(1));
+    char *end = nullptr;
+    double numericValue = std::strtod(rawValue.c_str(), &end);
+    if (end == rawValue.c_str() || *end != '\0' || !std::isfinite(numericValue) ||
+        (param == DIAMETER && numericValue <= 0) ||
+        (param == START_LATITUDE && (numericValue < LOCATION_LATITUDE_MIN || numericValue > LOCATION_LATITUDE_MAX)) ||
+        (param == START_LONGITUDE &&
+            (numericValue < LOCATION_LONGITUDE_MIN || numericValue > LOCATION_LONGITUDE_MAX))) {
+        NAPI_ERR_LOG("invalid location predicate value");
+        return false;
+    }
+    value = std::to_string(numericValue);
+    return true;
+}
+
+template <class AsyncContext>
+static void ApplyLocationPredicate(AsyncContext &context, const string &param, const string &value)
+{
+    const auto &locationParam = LOCATION_PARAM_MAP.at(param);
+    if (locationParam.second == DataShare::GREATER_THAN_OR_EQUAL_TO) {
+        context->predicates.GreaterThanOrEqualTo(locationParam.first, value);
+    } else if (locationParam.second == DataShare::LESS_THAN) {
+        context->predicates.LessThan(locationParam.first, value);
+    } else if (locationParam.second == DataShare::EQUAL_TO) {
+        context->predicates.EqualTo(locationParam.first, value);
+    }
+}
+
+template <class AsyncContext>
+static void ApplyLocationGrouping(AsyncContext &context, const map<string, string> &locationMap)
+{
+    if (locationMap.count(DIAMETER) != 1 || locationMap.count(START_LATITUDE) != 1 ||
+        locationMap.count(START_LONGITUDE) != 1) {
+        return;
+    }
+    string latitudeIndex = "round((latitude - " + locationMap.at(START_LATITUDE) + ") / " +
+        locationMap.at(DIAMETER) + " - 0.5)";
+    string longitudeIndex = "round((longitude - " + locationMap.at(START_LONGITUDE) + ") / " +
+        locationMap.at(DIAMETER) + " - 0.5)";
+    string albumName = LATITUDE + "||'_'||" + LONGITUDE + "||'_'||" + latitudeIndex + "||'_'||" +
+        longitudeIndex + " AS " + ALBUM_NAME;
+    context->fetchColumn.push_back(albumName);
+    context->predicates.GroupBy({ latitudeIndex + "," + longitudeIndex });
+}
+
 template <class AsyncContext>
 bool SendableMediaLibraryNapiUtils::GetLocationPredicate(AsyncContext &context,
     shared_ptr<DataShareAbsPredicates> &predicate)
@@ -343,48 +409,25 @@ bool SendableMediaLibraryNapiUtils::GetLocationPredicate(AsyncContext &context,
     map<string, string> locationMap;
     auto &items = predicate->GetOperationList();
     for (auto &item : items) {
-        if (item.singleParams.empty()) {
+        if (item.singleParams.size() <= VALUE_IDX ||
+            !std::holds_alternative<std::string>(item.GetSingle(FIELD_IDX).value) ||
+            !std::holds_alternative<std::string>(item.GetSingle(VALUE_IDX).value)) {
             continue;
         }
-        if (LOCATION_PARAM_MAP.find(static_cast<string>(item.GetSingle(FIELD_IDX))) != LOCATION_PARAM_MAP.end()) {
-            if (item.operation != DataShare::EQUAL_TO) {
-                NAPI_ERR_LOG("location predicates not support %{public}d", item.operation);
-                return false;
-            }
-            string param = static_cast<string>(item.GetSingle(FIELD_IDX));
-            string value = static_cast<string>(item.GetSingle(VALUE_IDX));
-            locationMap.insert(make_pair(param, value));
-            if (param == DIAMETER) {
-                continue;
-            }
-            if (LOCATION_PARAM_MAP.at(param).second == DataShare::GREATER_THAN_OR_EQUAL_TO) {
-                context->predicates.GreaterThanOrEqualTo(LOCATION_PARAM_MAP.at(param).first, value);
-                continue;
-            }
-            if (LOCATION_PARAM_MAP.at(param).second == DataShare::LESS_THAN) {
-                context->predicates.LessThan(LOCATION_PARAM_MAP.at(param).first, value);
-                continue;
-            }
-            if (LOCATION_PARAM_MAP.at(param).second == DataShare::EQUAL_TO) {
-                context->predicates.EqualTo(LOCATION_PARAM_MAP.at(param).first, value);
-                continue;
-            }
+        string param = static_cast<string>(item.GetSingle(FIELD_IDX));
+        if (LOCATION_PARAM_MAP.find(param) == LOCATION_PARAM_MAP.end()) {
+            continue;
+        }
+        string value;
+        if (!ParseLocationPredicate(item, param, value)) {
+            return false;
+        }
+        locationMap.insert(make_pair(param, value));
+        if (param != DIAMETER) {
+            ApplyLocationPredicate(context, param, value);
         }
     }
-
-    if (locationMap.count(DIAMETER) == 1 && locationMap.count(START_LATITUDE) == 1
-        && locationMap.count(START_LONGITUDE) == 1) {
-        // 0.5:Used for rounding down
-        string latitudeIndex = "round((latitude - " + locationMap.at(START_LATITUDE) + ") / " +
-            locationMap.at(DIAMETER) + " - 0.5)";
-        string longitudeIndex = "round((longitude - " + locationMap.at(START_LONGITUDE) + ") / " +
-            locationMap.at(DIAMETER) + " - 0.5)";
-        string albumName = LATITUDE + "||'_'||" + LONGITUDE + "||'_'||" + latitudeIndex + "||'_'||" +
-            longitudeIndex + " AS " + ALBUM_NAME;
-        context->fetchColumn.push_back(albumName);
-        string locationGroup = latitudeIndex + "," + longitudeIndex;
-        context->predicates.GroupBy({ locationGroup });
-    }
+    ApplyLocationGrouping(context, locationMap);
     return true;
 }
 
@@ -427,7 +470,8 @@ napi_status SendableMediaLibraryNapiUtils::GetFetchOption(napi_env env, napi_val
     // Parse the argument into fetchOption if any
     CHECK_STATUS_RET(GetPredicate(env, arg, "predicates", context, fetchOptType, move(operations)),
         "invalid predicate");
-    CHECK_STATUS_RET(GetArrayProperty(env, arg, "fetchColumns", context->fetchColumn),
+    constexpr uint32_t MAX_FETCH_COLUMNS = 256;
+    CHECK_STATUS_RET(GetArrayProperty(env, arg, "fetchColumns", context->fetchColumn, MAX_FETCH_COLUMNS),
         "Failed to parse fetchColumn");
     return napi_ok;
 }
@@ -818,6 +862,26 @@ int32_t SendableMediaLibraryNapiUtils::GetAnalysisPhotoMapPredicates(const int32
     return E_SUCCESS;
 }
 
+static void HandleFeaturedSinglePortraitLike(OperationItem &operationItem,
+    DataSharePredicates &featuredSinglePortraitPredicates, bool &isFeaturedSinglePortrait)
+{
+    if (operationItem.singleParams.size() < 2) { // 2 min size
+        return;
+    }
+    auto fieldParam = operationItem.GetSingle(0);
+    auto valueParam = operationItem.GetSingle(1);
+    auto field = std::get_if<string>(&fieldParam.value);
+    auto value = std::get_if<string>(&valueParam.value);
+    if (field == nullptr || value == nullptr) {
+        return;
+    }
+    if (field->compare("FeaturedSinglePortrait") == 0 && value->compare("true") == 0) {
+        isFeaturedSinglePortrait = true;
+    } else {
+        featuredSinglePortraitPredicates.Like(*field, *value);
+    }
+}
+
 bool SendableMediaLibraryNapiUtils::IsFeaturedSinglePortraitAlbum(
     std::string albumName, DataShare::DataSharePredicates &predicates)
 {
@@ -832,16 +896,8 @@ bool SendableMediaLibraryNapiUtils::IsFeaturedSinglePortraitAlbum(
     for (auto& operationItem : operationList) {
         switch (operationItem.operation) {
             case OHOS::DataShare::OperationType::LIKE : {
-                if (operationItem.singleParams.size() < 2) { // 2 min size
-                    break;
-                }
-                std::string field = std::get<string>(operationItem.singleParams[0]);
-                std::string value = std::get<string>(operationItem.singleParams[1]);
-                if (field.compare("FeaturedSinglePortrait") == 0 && value.compare("true") == 0) {
-                    isFeaturedSinglePortrait = true;
-                } else {
-                    featuredSinglePortraitPredicates.Like(field, value);
-                }
+                HandleFeaturedSinglePortraitLike(operationItem, featuredSinglePortraitPredicates,
+                    isFeaturedSinglePortrait);
                 break;
             }
             case OHOS::DataShare::OperationType::ORDER_BY_DESC : {
@@ -922,8 +978,8 @@ int32_t SendableMediaLibraryNapiUtils::GetAllLocationPredicates(DataSharePredica
 static int32_t GetFavoritePredicates(DataSharePredicates &predicates, const bool hiddenOnly)
 {
     predicates.BeginWrap();
-    constexpr int32_t IS_FAVORITE = 1;
-    predicates.EqualTo(MediaColumn::MEDIA_IS_FAV, to_string(IS_FAVORITE));
+    constexpr int32_t isFavorite = 1;
+    predicates.EqualTo(MediaColumn::MEDIA_IS_FAV, to_string(isFavorite));
     SetDefaultPredicatesCondition(predicates, {0, hiddenOnly, 0, false, 0});
     predicates.EndWrap();
     return E_SUCCESS;

@@ -212,8 +212,7 @@ static AssetHandler* CreateAssetHandler(const std::string &photoId, const std::s
     const std::string &uri, const MediaAssetDataHandlerPtr &handler, napi_threadsafe_function func)
 {
     AssetHandler *assetHandler = new AssetHandler(photoId, requestId, uri, handler, func);
-    NAPI_DEBUG_LOG("[AssetHandler create] photoId: %{public}s, requestId: %{public}s, uri: %{public}s",
-        photoId.c_str(), requestId.c_str(), uri.c_str());
+    NAPI_DEBUG_LOG("[AssetHandler create] request created");
     return assetHandler;
 }
 
@@ -242,6 +241,7 @@ static void DeleteProcessHandlerSafe(ProgressHandler *handler, napi_env env)
         napi_delete_reference(env, handler->progressRef);
         handler->progressRef = nullptr;
     }
+    MediaAssetManagerNapi::progressHandlerMap_.Erase(handler->requestId);
     if (handler->progressFunc != nullptr) {
         napi_release_threadsafe_function(handler->progressFunc, napi_tsfn_release);
         handler->progressFunc = nullptr;
@@ -312,6 +312,7 @@ static void DeleteInProcessMapRecord(const std::string &requestUri, const std::s
 
 static int32_t IsInProcessInMapRecord(const std::string &requestId, AssetHandler* &handler)
 {
+    std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
     for (auto record : inProcessUriMap) {
         if (record.second.find(requestId) != record.second.end()) {
             handler = record.second[requestId];
@@ -1602,7 +1603,12 @@ void MediaAssetManagerNapi::OnHandleRequestImage(napi_env env, MediaAssetManager
             break;
         case DeliveryMode::HIGH_QUALITY:
             asyncContext->photoQuality = status;
-            if (status == MultiStagesCapturePhotoStatus::HIGH_QUALITY_STATUS) {
+            if (status == MultiStagesCapturePhotoStatus::QUERY_INNER_FAIL) {
+                NAPI_ERR_LOG("QueryPhotoStatus inner fail, fileId: %{public}d", asyncContext->fileId);
+                ReleaseSafeFunc(asyncContext->onDataPreparedPtr);
+                ReleaseSafeFunc(asyncContext->onDataPreparedPtr2);
+                asyncContext->SaveError(E_FAIL);
+            } else if (status == MultiStagesCapturePhotoStatus::HIGH_QUALITY_STATUS) {
                 MediaAssetManagerNapi::NotifyDataPreparedWithoutRegister(env, asyncContext);
                 ReleaseSafeFunc(asyncContext->onDataPreparedPtr2);
             } else {
@@ -1621,7 +1627,6 @@ void MediaAssetManagerNapi::OnHandleRequestImage(napi_env env, MediaAssetManager
             break;
         default: {
             NAPI_ERR_LOG("invalid delivery mode");
-            return;
         }
     }
 }
@@ -2588,8 +2593,6 @@ void MediaAssetManagerNapi::SendFile(napi_env env, int srcFd, int destFd, napi_v
         return;
     }
     if (sendfile(destFd, srcFd, nullptr, fileSize) == -1) {
-        close(srcFd);
-        close(destFd);
         napi_get_boolean(env, false, &result);
         NAPI_ERR_LOG("send file failed, %{public}d", errno);
         return;
@@ -2618,7 +2621,6 @@ static bool IsMapRecordCanceled(const std::string &requestId, std::string &photo
     std::string &requestUri, napi_env env)
 {
     AssetHandler *assetHandler = nullptr;
-    std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
     if (!IsInProcessInMapRecord(requestId, assetHandler)) {
         NAPI_ERR_LOG("requestId(%{public}s) not in progress.", requestId.c_str());
         return false;

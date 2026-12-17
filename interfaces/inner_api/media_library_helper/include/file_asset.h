@@ -190,9 +190,12 @@ public:
     EXPORT void SetOpenStatus(int32_t fd, int32_t openStatus);
     EXPORT void RemoveOpenStatus(int32_t fd);
     EXPORT int32_t GetOpenStatus(int32_t fd);
+    EXPORT int32_t ConsumeOpenStatus(int32_t fd);
 
     EXPORT std::unordered_map<std::string, std::variant<int32_t, int64_t, std::string, double>> &GetMemberMap();
     EXPORT std::variant<int32_t, int64_t, std::string, double> &GetMemberValue(const std::string &name);
+    EXPORT bool GetMemberValue(const std::string &name,
+                               std::variant<int32_t, int64_t, std::string, double> &value) const;
 
     EXPORT std::string GetAssetJson();
     EXPORT void SetResultTypeMap(const std::string &colName, ResultSetDataType type);
@@ -295,6 +298,12 @@ public:
     EXPORT int64_t GetTransCodeTime() const;
     EXPORT int32_t GetExistCompatibleDuplicate() const;
     EXPORT void SetExistCompatibleDuplicate(int32_t existCompatibleDuplicate);
+
+    // 子弹时间 4D 兜底转码字段（Photos 表 5 字段，访问侧随 fileAsset 一次查询带出）
+    EXPORT int64_t GetLivePhoto4dTranscodeTime() const;
+    EXPORT int64_t GetLivePhoto4dTranscodeFileSize() const;
+    EXPORT int32_t GetExistLivePhoto4dCompatibleDuplicate() const;
+    EXPORT int32_t GetLivePhoto4dTranscodeFileActive() const;
 
     EXPORT int32_t GetEditDataExist() const;
     EXPORT void SetEditDataExist(int32_t editDataExist);

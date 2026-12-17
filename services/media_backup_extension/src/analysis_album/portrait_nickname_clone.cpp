@@ -112,7 +112,7 @@ std::string PortraitNickNameClone::BuildReadyPortraitAlbumSql() const
 {
     const std::string positionClause = isCloudRestoreSatisfied_ ? " IN (1, 2, 3) " : " IN (1, 3) ";
     return "SELECT COUNT(1) AS count FROM AnalysisAlbum WHERE album_id = ? "
-        "AND album_type = 4096 AND album_subtype = 4102 "
+        "AND album_type = 4096 AND album_subtype IN (4102, 4106) "
         "AND EXISTS (SELECT 1 FROM AnalysisPhotoMap WHERE map_album = AnalysisAlbum.album_id "
         "AND EXISTS (SELECT 1 FROM Photos WHERE file_id = map_asset "
         "AND position" + positionClause +

@@ -38,8 +38,8 @@ static const std::unordered_map<std::string, TableProcessType> TABLE_PROCESS_CON
     {"RefreshAlbum", TableProcessType::DROP_AND_INSERT},
     {"selected_node_asset_map", TableProcessType::DROP_AND_INSERT},
     {"tab_analysis_highlight_events", TableProcessType::DROP_AND_INSERT},
-    {"tab_analysis_pet_face", TableProcessType::DROP_AND_INSERT},
-    {"tab_analysis_pet_tag", TableProcessType::DROP_AND_INSERT},
+    {"tab_analysis_pet_face", TableProcessType::SKIP},
+    {"tab_analysis_pet_tag", TableProcessType::SKIP},
     {"tab_analysis_progress", TableProcessType::DROP_AND_INSERT},
     {"tab_analysis_similar_face", TableProcessType::DROP_AND_INSERT},
     {"tab_analysis_UG", TableProcessType::DROP_AND_INSERT},
@@ -54,10 +54,14 @@ static const std::unordered_map<std::string, TableProcessType> TABLE_PROCESS_CON
     {"tab_user_photography_info", TableProcessType::DROP_AND_INSERT},
     {"UriPermission", TableProcessType::DROP_AND_INSERT},
     {"UriSensitive", TableProcessType::DROP_AND_INSERT},
+    // tab_compatible_info 反向恢复清空策略：沿用 DROP_AND_INSERT，
+    // 子弹时间 4D 能力字段（live_photo_4d_global_active、supported_live_photo_4d）随表清空，
+    // 满足"新设备元数据不吸收"需求（delta-design §12.2 反向克隆）
     {"tab_compatible_info", TableProcessType::DROP_AND_INSERT},
     {"tab_file_opt", TableProcessType::DROP_AND_INSERT},
     {"tab_operation_log", TableProcessType::DROP_AND_INSERT},
     {"tab_cover_record", TableProcessType::DROP_AND_INSERT},
+    {"tab_analysis_photo_behavior_info", TableProcessType::DROP_AND_INSERT},
 
     // DROP_AND_CREATE: 仅drop再create，不继承新机的数据（创建空表）
     {"tab_old_albums", TableProcessType::DROP_AND_CREATE},

@@ -94,6 +94,7 @@ static const set<OperationObject> PHOTO_ACCESS_HELPER_OBJECTS = {
     OperationObject::VISION_ANALYSIS,
     OperationObject::TAB_PHOTOS_EXT_OPERATE,
     OperationObject::VISION_CAPTION,
+    OperationObject::VISION_PHOTO_BEHAVIOR,
 };
 
 std::string USER_STR = "user";

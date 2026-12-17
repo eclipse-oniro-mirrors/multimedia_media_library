@@ -22,6 +22,10 @@
 #define TABLE_TAB_ANALYSIS_AFFECTIVE "tab_analysis_affective"
 #define TABLE_TAB_ANALYSIS_AESTHETICS_SCORE "tab_analysis_aesthetics_score"
 #define TABLE_TAB_ANALYSIS_IMAGE_FACE "tab_analysis_image_face"
+#define TABLE_TAB_ANALYSIS_SALIENCY_DETECT "tab_analysis_saliency_detect"
+#define TABLE_TAB_ANALYSIS_PHOTO_BEHAVIOR "tab_analysis_photo_behavior_info"
+#define TABLE_TAB_ANALYSIS_PET_FACE "tab_analysis_pet_face"
+#define TABLE_TAB_ANALYSIS_PET_TAG "tab_analysis_pet_tag"
 // column name should be added here
 #define COLUMN_ANALYSIS_CAPTION "caption"
 #define COLUMN_OCR_TIME "ocr_time"
@@ -57,8 +61,31 @@
 #define COLUMN_FACIAL_EXPRESSION_VERSION "facial_expression_version"
 #define COLUMN_AESTHETICS_VLM "aesthetics_vlm"
 #define COLUMN_FACIAL_DETECTION "facial_detection"
+#define COLUMN_MAIN_CHARACTER_AREA "main_character_area"
+#define COLUMN_MAIN_CHARACTER_VERSION "main_character_version"
+#define COLUMN_PET_BEAUTY_BOUNDER_VERSION "beauty_bounder_version"
+#define COLUMN_PET_JOINT_BEAUTY_BOUNDER_X "joint_beauty_bounder_x"
+#define COLUMN_PET_JOINT_BEAUTY_BOUNDER_Y "joint_beauty_bounder_y"
+#define COLUMN_PET_JOINT_BEAUTY_BOUNDER_WIDTH "joint_beauty_bounder_width"
+#define COLUMN_PET_JOINT_BEAUTY_BOUNDER_HEIGHT "joint_beauty_bounder_height"
+#define COLUMN_PET_GROUP_VERSION "group_version"
+#define COLUMN_PET_CATEGORY_ID "category_id"
+#define COLUMN_PET_FACE_LANDMARKS "face_landmarks"
+#define COLUMN_PET_FACE_SCORE "face_score"
+#define COLUMN_PET_CATEGORY_PROB "category_prob"
+#define COLUMN_PET_FACE_SCORE_VERSION "face_score_version"
+#define COLUMN_PET_IS_EXCLUDED "is_excluded"
+#define COLUMN_PET_FACE_CLARITY "face_clarity"
+#define COLUMN_PET_FACE_LUMINANCE "face_luminance"
+#define COLUMN_PET_FACE_SATURATION "face_saturation"
+#define COLUMN_PET_SELF "self"
 // trigger name should be added here
 #define TRIGGER_ANALYSIS_UPDATE_SEARCH_TRIGGER "analysis_update_search_trigger"
+#define TRIGGER_PORTRAIT_NICKNAME_DELETE "portrait_nickname_delete_trigger"
+#define TRIGGER_ANALYSIS_ALBUM_UPDATE_SEARCH "analysis_album_update_search_trigger"
+#define TRIGGER_ANALYSIS_ALBUM_UPDATE_ALBUM_STATUS "analysis_album_update_album_status_trigger"
+// index name should be added here
+#define INDEX_PET_TAG_ID "pet_tag_id_index"
 
 // sqls only execute in upgrade progress should be added here
 #define SQL_CREATE_TAB_ANALYSIS_OCR \
@@ -190,6 +217,18 @@
     "caption_vector TEXT, " \
     "analysis_version TEXT)"
 
+#define SQL_UPGRADE_CREATE_TAB_ANALYSIS_PHOTO_BEHAVIOR_INFO \
+    "CREATE TABLE IF NOT EXISTS tab_analysis_photo_behavior_info (" \
+    "file_id INTEGER PRIMARY KEY, " \
+    "score INT DEFAULT -1, " \
+    "behavior INT DEFAULT 0, " \
+    "view BLOB DEFAULT NULL, " \
+    "deepview BLOB DEFAULT NULL, " \
+    "behavior_time BIGINT, " \
+    "expired_flag INT DEFAULT 0, " \
+    "need_update_score INT DEFAULT 0, " \
+    "version TEXT DEFAULT '1.0')"
+
 #define SQL_UPGRADE_CREATE_ANALYSIS_UPDATE_SEARCH_TRIGGER \
     "CREATE TRIGGER IF NOT EXISTS analysis_update_search_trigger AFTER UPDATE " \
     " OF status, ocr, label, face, caption" \
@@ -205,5 +244,45 @@
     " AND cv_status = 1" \
     " AND EXISTS (SELECT 1 FROM Photos WHERE file_id = old.file_id AND media_type != 2));" \
     " END;"
+
+#define SQL_UPGRADE_CREATE_PORTRAIT_NICKNAME_DELETE_TRIGGER "\
+    CREATE TRIGGER IF NOT EXISTS portrait_nickname_delete_trigger \
+    AFTER DELETE ON AnalysisAlbum \
+    FOR EACH ROW WHEN OLD.album_subtype IN (4102, 4106) \
+    BEGIN \
+        DELETE FROM tab_analysis_nick_name WHERE album_id = OLD.album_id; \
+    END;"
+
+#define SQL_UPGRADE_CREATE_ANALYSIS_ALBUM_UPDATE_SEARCH_TRIGGER \
+    "CREATE TRIGGER IF NOT EXISTS analysis_album_update_search_trigger" \
+    " AFTER UPDATE OF album_name, is_me, relationship" \
+    " ON AnalysisAlbum" \
+    " FOR EACH ROW WHEN (NEW.album_subtype IN (4102, 4106))" \
+    " BEGIN " \
+    " UPDATE tab_analysis_search_index" \
+    " SET cv_status = 0 " \
+    " WHERE (file_id IN( " \
+    " SELECT map_asset" \
+    " FROM AnalysisPhotoMap" \
+    " WHERE (old.album_id = AnalysisPhotoMap.map_album)" \
+    ")); END;"
+
+#define SQL_UPGRADE_CREATE_ANALYSIS_ALBUM_UPDATE_ALBUM_STATUS_TRIGGER \
+    "CREATE TRIGGER IF NOT EXISTS analysis_album_update_album_status_trigger" \
+    " AFTER UPDATE OF album_name, is_me, relationship, cover_uri, rank, tag_id, " \
+    "user_operation, group_tag, user_display_level" \
+    " ON AnalysisAlbum" \
+    " FOR EACH ROW WHEN (NEW.album_subtype IN (4102, 4106))" \
+    " BEGIN " \
+    " UPDATE tab_analysis_search_index" \
+    " SET album_status = CASE WHEN album_status != 0 THEN 2 ELSE album_status END " \
+    " WHERE (file_id IN (" \
+    " SELECT map_asset" \
+    " FROM AnalysisPhotoMap" \
+    " WHERE (old.album_id = AnalysisPhotoMap.map_album)" \
+    ")); END;"
+
+#define SQL_UPGRADE_CREATE_PET_TAG_ID_INDEX \
+    "CREATE INDEX IF NOT EXISTS pet_tag_id_index ON tab_analysis_pet_face (pet_tag_id) WHERE pet_tag_id LIKE 'pet%'"
 
 #endif // UPGRADE_VISION_SQLS_H

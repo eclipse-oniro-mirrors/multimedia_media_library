@@ -15,6 +15,7 @@
 #define MLOG_TAG "MediaLibraryVisionTest"
 
 #include <thread>
+#include <chrono>
 #include "medialibrary_vision_test.h"
 #include "datashare_result_set.h"
 #include "photo_album_column.h"
@@ -56,8 +57,10 @@
 #include "medialibrary_db_const_sqls.h"
 #include "medialibrary_mock_tocken.h"
 #include "media_upgrade.h"
+#include "analysis_data_vision_dao.h"
 #include "analysis_data_watermark_dao.h"
 #include "analysis_data_caption_dao.h"
+#include "analysis_data_pet_dao.h"
 #include "vision_affective_column.h"
 
 using namespace std;
@@ -103,6 +106,7 @@ static std::vector<std::string> createTableSqlLists = {
     CREATE_TAB_ANALYSIS_HEAD,
     CREATE_TAB_ANALYSIS_PET_TAG,
     CREATE_TAB_ANALYSIS_PET_FACE,
+    CREATE_PET_INDEX,
     CREATE_TAB_ANALYSIS_POSE,
     CREATE_TAB_ANALYSIS_TOTAL_FOR_ONCREATE,
     CREATE_TAB_ANALYSIS_DEDUP_SELECTION,
@@ -121,6 +125,7 @@ static std::vector<std::string> createTableSqlLists = {
     CREATE_GEO_KNOWLEDGE_TABLE,
     CREATE_TAB_ANALYSIS_WATERMARK,
     SQL_CREATE_TAB_ANALYSIS_CAPTION,
+    SQL_CREATE_TAB_ANALYSIS_PHOTO_BEHAVIOR_INFO,
 };
 
 static std::vector<std::string> testTables = {
@@ -149,6 +154,7 @@ static std::vector<std::string> testTables = {
     PhotoAlbumColumns::TABLE,
     CONST_VISION_WATERMARK_TABLE,
     CONST_VISION_CAPTION_TABLE,
+    CONST_VISION_PHOTO_BEHAVIOR_TABLE,
 };
 
 void CleanVisionDataPart1(DataShare::DataSharePredicates &predicates)
@@ -243,6 +249,15 @@ void ClearAnalysisCaptionData()
     EXPECT_GE(deleteRet, 0) << "Failed to clear caption data, deleteRet" << deleteRet;
 }
 
+void ClearAnalysisPhotoBehaviorData()
+{
+    DataShare::DataSharePredicates predicates;
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand photoBehaviorCmd(photoBehaviorUri);
+    int32_t deleteRet = MediaLibraryDataManager::GetInstance()->Delete(photoBehaviorCmd, predicates);
+    EXPECT_GE(deleteRet, 0) << "Failed to clear photo behavior data, deleteRet" << deleteRet;
+}
+
 void ClearVideoFaceData()
 {
     DataShare::DataSharePredicates predicates;
@@ -335,6 +350,7 @@ void MediaLibraryVisionTest::SetUpTestCase(void)
     ClearPetTagData();
     ClearAnalysisWaterMarkData();
     ClearAnalysisCaptionData();
+    ClearAnalysisPhotoBehaviorData();
 }
 
 void MediaLibraryVisionTest::TearDownTestCase(void)
@@ -347,6 +363,7 @@ void MediaLibraryVisionTest::TearDownTestCase(void)
     ClearPetTagData();
     ClearAnalysisWaterMarkData();
     ClearAnalysisCaptionData();
+    ClearAnalysisPhotoBehaviorData();
     if (mockToken != nullptr) {
         delete mockToken;
         mockToken = nullptr;
@@ -370,6 +387,7 @@ void MediaLibraryVisionTest::SetUp(void)
     ClearPetTagData();
     ClearAnalysisWaterMarkData();
     ClearAnalysisCaptionData();
+    ClearAnalysisPhotoBehaviorData();
     MediaLibraryUnitTestUtils::CleanTestFiles();
     MediaLibraryUnitTestUtils::CleanBundlePermission();
     MediaLibraryUnitTestUtils::InitRootDirs();
@@ -1728,43 +1746,74 @@ HWTEST_F(MediaLibraryVisionTest, Vision_QueryVideoFace_Test_001, TestSize.Level1
     EXPECT_EQ(retVal, 2);
 }
 
-HWTEST_F(MediaLibraryVisionTest, Vision_InsertPetFace_Test_001, TestSize.Level1)
+namespace {
+constexpr double PET_FACE_PROB = 0.9;
+constexpr int32_t PET_FACE_LABEL_CAT = 9;
+constexpr double PET_FACE_SCALE_X = 1.2;
+constexpr double PET_FACE_SCALE_Y = 1.3;
+constexpr double PET_FACE_SCALE_HEIGHT = 3.4;
+constexpr double PET_FACE_SCALE_WIDTH = 2.3;
+constexpr double PET_FACE_BEAUTY_BOUNDER_X = 1.2;
+constexpr double PET_FACE_BEAUTY_BOUNDER_Y = 1.3;
+constexpr double PET_FACE_BEAUTY_BOUNDER_WIDTH = 3.4;
+constexpr double PET_FACE_BEAUTY_BOUNDER_HEIGHT = 2.3;
+constexpr int32_t PET_FACE_DATE_MODIFIED = 1627891234;
+
+DataShare::DataShareValuesBucket BuildPetFaceValuesBucket()
 {
-    MEDIA_INFO_LOG("Vision_InsertPetImage_Test_001::Start");
-    Uri petFaceUri(URI_PET_FACE);
-    MediaLibraryCommand cmd(petFaceUri);
     DataShare::DataShareValuesBucket valuesBucket;
     valuesBucket.Put(FILE_ID, 1);
     valuesBucket.Put(PET_ID, 1);
-    valuesBucket.Put(PROB, 0.9);
-    valuesBucket.Put(PET_LABEL, 9); // cat
+    valuesBucket.Put(PROB, PET_FACE_PROB);
+    valuesBucket.Put(PET_LABEL, PET_FACE_LABEL_CAT); // cat
     valuesBucket.Put(PET_TOTAL_FACES, 1);
     valuesBucket.Put(FEATURES, "xyijd");
     valuesBucket.Put(PET_TAG_ID, "11");
-    valuesBucket.Put(SCALE_X, 1.2);
-    valuesBucket.Put(SCALE_Y, 1.3);
-    valuesBucket.Put(SCALE_HEIGHT, 3.4);
-    valuesBucket.Put(SCALE_WIDTH, 2.3);
+    valuesBucket.Put(SCALE_X, PET_FACE_SCALE_X);
+    valuesBucket.Put(SCALE_Y, PET_FACE_SCALE_Y);
+    valuesBucket.Put(SCALE_HEIGHT, PET_FACE_SCALE_HEIGHT);
+    valuesBucket.Put(SCALE_WIDTH, PET_FACE_SCALE_WIDTH);
     valuesBucket.Put(HEAD_VERSION, "1.01");
     valuesBucket.Put(PET_FEATURE_VERSION, "0.01");
     valuesBucket.Put(TAG_VERSION, "1.0");
     valuesBucket.Put(ANALYSIS_VERSION, "2.0");
-    valuesBucket.Put(BEAUTY_BOUNDER_X, 1.2);
-    valuesBucket.Put(BEAUTY_BOUNDER_Y, 1.3);
-    valuesBucket.Put(BEAUTY_BOUNDER_WIDTH, 3.4);
-    valuesBucket.Put(BEAUTY_BOUNDER_HEIGHT, 2.3);
-    valuesBucket.Put(DATE_MODIFIED, 1627891234);
+    valuesBucket.Put(BEAUTY_BOUNDER_X, PET_FACE_BEAUTY_BOUNDER_X);
+    valuesBucket.Put(BEAUTY_BOUNDER_Y, PET_FACE_BEAUTY_BOUNDER_Y);
+    valuesBucket.Put(BEAUTY_BOUNDER_WIDTH, PET_FACE_BEAUTY_BOUNDER_WIDTH);
+    valuesBucket.Put(BEAUTY_BOUNDER_HEIGHT, PET_FACE_BEAUTY_BOUNDER_HEIGHT);
+    valuesBucket.Put(DATE_MODIFIED, PET_FACE_DATE_MODIFIED);
+    return valuesBucket;
+}
+} // namespace
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertPetFace_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertPetFace_Test_001::Start");
+    Uri petFaceUri(CONST_URI_PET_FACE);
+    MediaLibraryCommand cmd(petFaceUri);
+    DataShare::DataShareValuesBucket valuesBucket = BuildPetFaceValuesBucket();
     auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
     EXPECT_GT(retVal, 0);
-    MEDIA_INFO_LOG("Vision_InsertImageFace_Test_001::retVal = %{public}d. End", retVal);
+    int errCode = 0;
+    vector<string> countColumns = { FILE_ID };
+    DataShare::DataSharePredicates countPredicates;
+    countPredicates.EqualTo(FILE_ID, 1);
+    auto queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, countColumns, countPredicates, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResultSet);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_EQ(count, 1);
     DataShare::DataShareValuesBucket valuesBucket1;
-    valuesBucket1.Put(ID, retVal);
     valuesBucket1.Put(FILE_ID, 1);
     valuesBucket1.Put(PET_ID, 1);
     valuesBucket1.Put(PET_FEATURE_VERSION, "1.01");
     valuesBucket1.Put(PROB, 2.344);
     auto retVal1 = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket1);
-    EXPECT_LT(retVal1, 0);
+    EXPECT_EQ(retVal1, E_HAS_DB_ERROR); // pet_index UNIQUE(file_id, pet_id) 冲突
+    queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, countColumns, countPredicates, errCode);
+    resultSet = make_shared<DataShare::DataShareResultSet>(queryResultSet);
+    resultSet->GetRowCount(count);
+    EXPECT_EQ(count, 1);
     DataShare::DataSharePredicates predicates;
     predicates.EqualTo(FILE_ID, 1);
     MediaLibraryDataManager::GetInstance()->Delete(cmd, predicates);
@@ -1773,7 +1822,7 @@ HWTEST_F(MediaLibraryVisionTest, Vision_InsertPetFace_Test_001, TestSize.Level1)
 HWTEST_F(MediaLibraryVisionTest, Vision_UpdatePetFace_Test_001, TestSize.Level1)
 {
     MEDIA_INFO_LOG("Vision_UpdatePetFace_Test_001::Start");
-    Uri petFaceUri(URI_PET_FACE);
+    Uri petFaceUri(CONST_URI_PET_FACE);
     MediaLibraryCommand cmd(petFaceUri);
     DataShare::DataShareValuesBucket valuesBucket;
     valuesBucket.Put(FILE_ID, 2);
@@ -1815,7 +1864,7 @@ HWTEST_F(MediaLibraryVisionTest, Vision_UpdatePetFace_Test_001, TestSize.Level1)
 HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetFace_Test_001, TestSize.Level1)
 {
     MEDIA_INFO_LOG("Vision_DeletePetFace_Test_001::Start");
-    Uri petFaceUri(URI_PET_FACE);
+    Uri petFaceUri(CONST_URI_PET_FACE);
     MediaLibraryCommand cmd(petFaceUri);
     DataShare::DataShareValuesBucket valuesBucket;
     valuesBucket.Put(FILE_ID, 4);
@@ -1855,7 +1904,7 @@ HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetFace_Test_001, TestSize.Level1)
 HWTEST_F(MediaLibraryVisionTest, Vision_QueryPetFace_Test_001, TestSize.Level1)
 {
     MEDIA_INFO_LOG("Vision_QueryPetFace_Test_001::Start");
-    Uri petFaceUri(URI_PET_FACE);
+    Uri petFaceUri(CONST_URI_PET_FACE);
     MediaLibraryCommand cmd(petFaceUri);
     DataShare::DataShareValuesBucket valuesBucket;
     valuesBucket.Put(FILE_ID, 5);
@@ -1889,9 +1938,10 @@ HWTEST_F(MediaLibraryVisionTest, Vision_QueryPetFace_Test_001, TestSize.Level1)
     DataShare::DataSharePredicates predicates;
     predicates.EqualTo(FILE_ID, 5);
     vector<string> columns = { PET_ID };
-    int errCode = 0;
-    auto queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
-    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResultSet);
+    int errorCode = 0;
+    auto queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errorCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet =
+        make_shared<DataShare::DataShareResultSet>(queryResultSet);
     int count;
     resultSet->GetRowCount(count);
     EXPECT_EQ(count, 2);
@@ -1905,7 +1955,7 @@ HWTEST_F(MediaLibraryVisionTest, Vision_QueryPetFace_Test_001, TestSize.Level1)
 HWTEST_F(MediaLibraryVisionTest, Vision_InsertPetTag_Test_001, TestSize.Level1)
 {
     MEDIA_INFO_LOG("Vision_InsertPetTag_Test_001::Start");
-    Uri petTagUri(URI_PET_TAG);
+    Uri petTagUri(CONST_URI_PET_TAG);
     MediaLibraryCommand cmd(petTagUri);
     DataShare::DataShareValuesBucket valuesBucket;
     valuesBucket.Put(TAG_ID, 1);
@@ -1918,12 +1968,28 @@ HWTEST_F(MediaLibraryVisionTest, Vision_InsertPetTag_Test_001, TestSize.Level1)
     auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
     EXPECT_GT(retVal, 0);
     MEDIA_INFO_LOG("Vision_InsertPetTag_Test_001::retVal = %{public}d. End", retVal);
+    int errCode = 0;
+    vector<string> countColumns = { TAG_ID };
+    DataShare::DataSharePredicates countPredicates;
+    countPredicates.EqualTo(TAG_ID, 1);
+    auto queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, countColumns, countPredicates,
+        errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet =
+        make_shared<DataShare::DataShareResultSet>(queryResultSet);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_EQ(count, 1);
     DataShare::DataShareValuesBucket valuesBucket1;
     valuesBucket1.Put(TAG_ID, 1);
     valuesBucket1.Put(TAG_VERSION, "2.3");
     valuesBucket1.Put(ANALYSIS_VERSION, "1.1");
     auto retVal1 = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket1);
-    EXPECT_LT(retVal1, 0);
+    EXPECT_EQ(retVal1, E_HAS_DB_ERROR); // TAG_ID TEXT UNIQUE 冲突
+    queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, countColumns, countPredicates,
+        errCode);
+    resultSet = make_shared<DataShare::DataShareResultSet>(queryResultSet);
+    resultSet->GetRowCount(count);
+    EXPECT_EQ(count, 1);
     DataShare::DataSharePredicates predicates;
     predicates.EqualTo(TAG_ID, 1);
     MediaLibraryDataManager::GetInstance()->Delete(cmd, predicates);
@@ -1932,7 +1998,7 @@ HWTEST_F(MediaLibraryVisionTest, Vision_InsertPetTag_Test_001, TestSize.Level1)
 HWTEST_F(MediaLibraryVisionTest, Vision_UpdatePetTag_Test_001, TestSize.Level1)
 {
     MEDIA_INFO_LOG("Vision_UpdatePetFace_Test_001::Start");
-    Uri petTagUri(URI_PET_TAG);
+    Uri petTagUri(CONST_URI_PET_TAG);
     MediaLibraryCommand cmd(petTagUri);
     DataShare::DataShareValuesBucket valuesBucket;
     valuesBucket.Put(TAG_ID, 2);
@@ -1954,14 +2020,14 @@ HWTEST_F(MediaLibraryVisionTest, Vision_UpdatePetTag_Test_001, TestSize.Level1)
     EXPECT_EQ(retVal, 1);
     MEDIA_INFO_LOG("Vision_UpdatePetFace_Test_001::retVal = %{public}d. End", retVal);
     DataShare::DataSharePredicates predicates1;
-    predicates1.EqualTo(TAG_ID, 2);
+    predicates1.EqualTo(TAG_ID, "2");
     MediaLibraryDataManager::GetInstance()->Delete(cmd, predicates1);
 }
 
 HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetTag_Test_001, TestSize.Level1)
 {
     MEDIA_INFO_LOG("Vision_DeletePetFace_Test_001::Start");
-    Uri petTagUri(URI_PET_TAG);
+    Uri petTagUri(CONST_URI_PET_TAG);
     MediaLibraryCommand cmd(petTagUri);
     DataShare::DataShareValuesBucket valuesBucket;
     valuesBucket.Put(TAG_ID, 3);
@@ -1988,7 +2054,7 @@ HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetTag_Test_001, TestSize.Level1)
 HWTEST_F(MediaLibraryVisionTest, Vision_QueryPetTag_Test_001, TestSize.Level1)
 {
     MEDIA_INFO_LOG("Vision_QueryPetFace_Test_001::Start");
-    Uri petTagUri(URI_PET_TAG);
+    Uri petTagUri(CONST_URI_PET_TAG);
     MediaLibraryCommand cmd(petTagUri);
     DataShare::DataShareValuesBucket valuesBucket;
     valuesBucket.Put(TAG_ID, 5);
@@ -2011,7 +2077,8 @@ HWTEST_F(MediaLibraryVisionTest, Vision_QueryPetTag_Test_001, TestSize.Level1)
     vector<string> columns = { TAG_ID };
     int errCode = 0;
     auto queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
-    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResultSet);
+    shared_ptr<DataShare::DataShareResultSet> resultSet =
+        make_shared<DataShare::DataShareResultSet>(queryResultSet);
     int count;
     resultSet->GetRowCount(count);
     EXPECT_EQ(count, 2);
@@ -4859,6 +4926,596 @@ HWTEST_F(MediaLibraryVisionTest, Vision_DeleteFacialExpression_Test_001, TestSiz
     resultSet->GetRowCount(count);
     EXPECT_EQ(count, 0);
     MEDIA_INFO_LOG("Vision_DeleteFacialExpression_Test_001::retVal=%{public}d. End", retVal);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertMainCharacter_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertMainCharacter_Test_001::Start");
+    Uri saliencyUri(URI_SALIENCY);
+    MediaLibraryCommand cmd(saliencyUri);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 500);
+    valuesBucket.Put(SALIENCY_X, 0.5);
+    valuesBucket.Put(SALIENCY_Y, 0.6);
+    // 主角区域：2 个坐标点，每个点 8 字节，共 16 字节（最小长度）
+    std::vector<uint8_t> area = {1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0};
+    valuesBucket.Put(MAIN_CHARACTER_AREA, area);
+    valuesBucket.Put(MAIN_CHARACTER_VERSION, "1.0");
+    auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(retVal, 0);
+
+    // 查询验证 main_character_version
+    vector<string> columns;
+    columns.push_back(MAIN_CHARACTER_VERSION);
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(FILE_ID, to_string(500));
+    int errCode = 0;
+    auto queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResultSet);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_GT(count, 0);
+    resultSet->GoToFirstRow();
+    string version;
+    resultSet->GetString(0, version);
+    EXPECT_EQ(version, "1.0");
+    MEDIA_INFO_LOG("Vision_InsertMainCharacter_Test_001::version=%{public}s. End", version.c_str());
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertMainCharacter_MaxArea_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertMainCharacter_MaxArea_Test_001::Start");
+    Uri saliencyUri(URI_SALIENCY);
+    MediaLibraryCommand cmd(saliencyUri);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 501);
+    valuesBucket.Put(SALIENCY_X, 0.5);
+    valuesBucket.Put(SALIENCY_Y, 0.6);
+    std::vector<uint8_t> maxArea(480, 1); // 60 点 * 8 字节 = 480 字节
+    valuesBucket.Put(MAIN_CHARACTER_AREA, maxArea);
+    valuesBucket.Put(MAIN_CHARACTER_VERSION, "1.0");
+    auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(retVal, 0);
+    MEDIA_INFO_LOG("Vision_InsertMainCharacter_MaxArea_Test_001::retVal=%{public}d. End", retVal);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_UpdateMainCharacter_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_UpdateMainCharacter_Test_001::Start");
+    Uri saliencyUri(URI_SALIENCY);
+    MediaLibraryCommand cmd(saliencyUri);
+    DataShare::DataShareValuesBucket insertBucket;
+    insertBucket.Put(FILE_ID, 502);
+    insertBucket.Put(SALIENCY_X, 0.5);
+    insertBucket.Put(SALIENCY_Y, 0.6);
+    std::vector<uint8_t> area = {1, 0, 0, 0, 2, 0, 0, 0};
+    insertBucket.Put(MAIN_CHARACTER_AREA, area);
+    insertBucket.Put(MAIN_CHARACTER_VERSION, "1.0");
+    auto insertRet = MediaLibraryDataManager::GetInstance()->Insert(cmd, insertBucket);
+    EXPECT_GT(insertRet, 0);
+
+    // 更新主角区域和版本
+    DataShare::DataShareValuesBucket updateBucket;
+    std::vector<uint8_t> newArea = {5, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0};
+    updateBucket.Put(MAIN_CHARACTER_AREA, newArea);
+    updateBucket.Put(MAIN_CHARACTER_VERSION, "2.0");
+    DataShare::DataSharePredicates updatePred;
+    updatePred.EqualTo(FILE_ID, to_string(502));
+    auto updateRet = MediaLibraryDataManager::GetInstance()->Update(cmd, updateBucket, updatePred);
+    EXPECT_EQ(updateRet, 1);
+
+    // 查询验证版本已更新
+    vector<string> columns;
+    columns.push_back(MAIN_CHARACTER_VERSION);
+    DataShare::DataSharePredicates queryPred;
+    queryPred.EqualTo(FILE_ID, to_string(502));
+    int errCode = 0;
+    auto queryResult = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, queryPred, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResult);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_GT(count, 0);
+    resultSet->GoToFirstRow();
+    string version;
+    resultSet->GetString(0, version);
+    EXPECT_EQ(version, "2.0");
+    MEDIA_INFO_LOG("Vision_UpdateMainCharacter_Test_001::version=%{public}s. End", version.c_str());
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_DeleteMainCharacter_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_DeleteMainCharacter_Test_001::Start");
+    Uri saliencyUri(URI_SALIENCY);
+    MediaLibraryCommand cmd(saliencyUri);
+    DataShare::DataShareValuesBucket insertBucket;
+    insertBucket.Put(FILE_ID, 503);
+    insertBucket.Put(SALIENCY_X, 0.5);
+    insertBucket.Put(SALIENCY_Y, 0.6);
+    std::vector<uint8_t> area = {1, 0, 0, 0, 2, 0, 0, 0};
+    insertBucket.Put(MAIN_CHARACTER_AREA, area);
+    insertBucket.Put(MAIN_CHARACTER_VERSION, "1.0");
+    auto insertRet = MediaLibraryDataManager::GetInstance()->Insert(cmd, insertBucket);
+    EXPECT_GT(insertRet, 0);
+
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(FILE_ID, to_string(503));
+    auto retVal = MediaLibraryDataManager::GetInstance()->Delete(cmd, predicates);
+    EXPECT_EQ(retVal, 1);
+
+    // 查询验证已删除
+    vector<string> columns;
+    columns.push_back(MAIN_CHARACTER_VERSION);
+    int errCode = 0;
+    auto queryResult = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResult);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_EQ(count, 0);
+    MEDIA_INFO_LOG("Vision_DeleteMainCharacter_Test_001::retVal=%{public}d. End", retVal);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertPhotoBehavior_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_Test_001::Start");
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand cmd(photoBehaviorUri);
+    DataShare::DataShareValuesBucket valuesBucket;
+
+    valuesBucket.Put(FILE_ID, 200);
+    valuesBucket.Put("score", -1);
+    valuesBucket.Put("behavior", 0);
+    valuesBucket.Put("expired_flag", 0);
+    valuesBucket.Put("need_update_score", 0);
+    valuesBucket.Put("version", "1.0");
+
+    auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(retVal, 0);
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_Test_001::retVal = %{public}d. End", retVal);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_DeletePhotoBehavior_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_DeletePhotoBehavior_Test_001::Start");
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand cmd(photoBehaviorUri);
+
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 201);
+    valuesBucket.Put("score", -1);
+    valuesBucket.Put("behavior", 0);
+    valuesBucket.Put("version", "1.0");
+    auto insertRet = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(insertRet, 0);
+
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(FILE_ID, to_string(201));
+    auto retVal = MediaLibraryDataManager::GetInstance()->Delete(cmd, predicates);
+    EXPECT_EQ(retVal, 1);
+    MEDIA_INFO_LOG("Vision_DeletePhotoBehavior_Test_001::retVal = %{public}d. End", retVal);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_UpdatePhotoBehavior_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_UpdatePhotoBehavior_Test_001::Start");
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand cmd(photoBehaviorUri);
+
+    // 先插入一条记录
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 204);
+    valuesBucket.Put("score", -1);
+    valuesBucket.Put("behavior", 0);
+    valuesBucket.Put("version", "1.0");
+    auto insertRet = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(insertRet, 0);
+
+    // 更新 score 和 behavior
+    DataShare::DataShareValuesBucket updateValues;
+    updateValues.Put("score", 80);
+    updateValues.Put("behavior", 1);
+    DataShare::DataSharePredicates predicates;
+    vector<string> inValues;
+    inValues.push_back("204");
+    predicates.In(FILE_ID, inValues);
+    auto retVal = MediaLibraryDataManager::GetInstance()->Update(cmd, updateValues, predicates);
+    EXPECT_EQ(retVal, 1);
+
+    // 查询验证更新后的值
+    vector<string> columns;
+    columns.push_back("score");
+    columns.push_back("behavior");
+    int errCode = 0;
+    auto queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResultSet);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_GT(count, 0);
+    resultSet->GoToFirstRow();
+    int score = -1;
+    int behavior = 0;
+    resultSet->GetInt(0, score);
+    resultSet->GetInt(1, behavior);
+    EXPECT_EQ(score, 80);
+    EXPECT_EQ(behavior, 1);
+    MEDIA_INFO_LOG("Vision_UpdatePhotoBehavior_Test_001::score=%{public}d behavior=%{public}d. End", score, behavior);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertPhotoBehavior_Full_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_Full_Test_001::Start");
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand cmd(photoBehaviorUri);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 202);
+    valuesBucket.Put("score", 80);
+    valuesBucket.Put("behavior", 3);
+    std::vector<uint8_t> viewData(24, 1); // 24 字节，每月浏览 1 次
+    valuesBucket.Put("view", viewData);
+    std::vector<uint8_t> deepviewData(24, 2);
+    valuesBucket.Put("deepview", deepviewData);
+    valuesBucket.Put("behavior_time", (int64_t)1000);
+    valuesBucket.Put("expired_flag", 0);
+    valuesBucket.Put("need_update_score", 1);
+    valuesBucket.Put("version", "1.0");
+    auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(retVal, 0);
+
+    // 查询验证 score 和 behavior
+    vector<string> columns;
+    columns.push_back("score");
+    columns.push_back("behavior");
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(FILE_ID, to_string(202));
+    int errCode = 0;
+    auto queryResultSet = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResultSet);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_GT(count, 0);
+    resultSet->GoToFirstRow();
+    int score = -1;
+    int behavior = 0;
+    resultSet->GetInt(0, score);
+    resultSet->GetInt(1, behavior);
+    EXPECT_EQ(score, 80);
+    EXPECT_EQ(behavior, 3);
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_Full_Test_001::score=%{public}d behavior=%{public}d. End",
+        score, behavior);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertPhotoBehavior_Duplicate_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_Duplicate_Test_001::Start");
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand cmd(photoBehaviorUri);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 203);
+    valuesBucket.Put("score", -1);
+    valuesBucket.Put("behavior", 0);
+    valuesBucket.Put("version", "1.0");
+    auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(retVal, 0);
+    // 重复插入同 file_id（主键冲突）
+    auto retVal2 = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_LT(retVal2, 0);
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_Duplicate_Test_001::retVal=%{public}d retVal2=%{public}d. End",
+        retVal, retVal2);
+}
+
+HWTEST_F(MediaLibraryVisionTest, Vision_InsertPhotoBehavior_BlobRoundtrip_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_BlobRoundtrip_Test_001::Start");
+    Uri photoBehaviorUri(CONST_URI_PHOTO_BEHAVIOR);
+    MediaLibraryCommand cmd(photoBehaviorUri);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(FILE_ID, 205);
+    valuesBucket.Put("score", 80);
+    valuesBucket.Put("behavior", 1);
+    std::vector<uint8_t> viewData(24, 3);       // 24 字节，每月浏览 3 次
+    std::vector<uint8_t> deepviewData(24, 5);   // 24 字节，每月深度浏览 5 次
+    valuesBucket.Put("view", viewData);
+    valuesBucket.Put("deepview", deepviewData);
+    auto retVal = MediaLibraryDataManager::GetInstance()->Insert(cmd, valuesBucket);
+    EXPECT_GT(retVal, 0);
+
+    // 回读 view/deepview 字节数组
+    vector<string> columns;
+    columns.push_back("view");
+    columns.push_back("deepview");
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(FILE_ID, to_string(205));
+    int errCode = 0;
+    auto queryResult = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    shared_ptr<DataShare::DataShareResultSet> resultSet = make_shared<DataShare::DataShareResultSet>(queryResult);
+    int count = 0;
+    resultSet->GetRowCount(count);
+    EXPECT_GT(count, 0);
+    resultSet->GoToFirstRow();
+    vector<uint8_t> viewOut;
+    vector<uint8_t> deepviewOut;
+    resultSet->GetBlob(0, viewOut);
+    resultSet->GetBlob(1, deepviewOut);
+    EXPECT_EQ(viewOut, viewData);
+    EXPECT_EQ(deepviewOut, deepviewData);
+    MEDIA_INFO_LOG("Vision_InsertPhotoBehavior_BlobRoundtrip_Test_001::End");
+}
+
+namespace {
+constexpr int32_t PET_EDIT_FILE_ID = 10001;
+constexpr int32_t PET_EDIT_OTHER_FILE_ID = 10002;
+
+void InsertPetEditData(int32_t fileId, int32_t petStatus, int32_t faceCount = 1)
+{
+    auto store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    ASSERT_NE(store, nullptr);
+    const string sql = "INSERT INTO tab_analysis_total (file_id, status, pet, face, facial_detection) VALUES (" +
+        to_string(fileId) + ", 1, " + to_string(petStatus) + ", 3, 1);";
+    ASSERT_EQ(store->ExecuteSql(sql), NativeRdb::E_OK);
+    for (int32_t petId = 0; petId < faceCount; petId++) {
+        const string faceSql = "INSERT INTO tab_analysis_pet_face (file_id, pet_id, pet_tag_id) VALUES (" +
+            to_string(fileId) + ", " + to_string(petId) + ", 'pet_edit_shared_tag');";
+        ASSERT_EQ(store->ExecuteSql(faceSql), NativeRdb::E_OK);
+    }
+}
+
+int32_t QueryPetEditValue(const string &sql)
+{
+    auto store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    if (store == nullptr) {
+        ADD_FAILURE() << "rdbStore is null";
+        return -1;
+    }
+    auto resultSet = store->QuerySql(sql);
+    if (resultSet == nullptr) {
+        ADD_FAILURE() << "Failed to query pet edit data";
+        return -1;
+    }
+    int32_t value = -1;
+    const auto rowResult = resultSet->GoToFirstRow();
+    EXPECT_EQ(rowResult, NativeRdb::E_OK);
+    if (rowResult == NativeRdb::E_OK) {
+        EXPECT_EQ(resultSet->GetInt(0, value), NativeRdb::E_OK);
+    }
+    resultSet->Close();
+    return value;
+}
+
+int32_t QueryPetEditFaceCount(int32_t fileId)
+{
+    return QueryPetEditValue("SELECT COUNT(*) FROM tab_analysis_pet_face WHERE file_id = " + to_string(fileId));
+}
+
+void ExpectPetEditTotal(int32_t fileId, int32_t status, int32_t petStatus)
+{
+    const string suffix = " FROM tab_analysis_total WHERE file_id = " + to_string(fileId);
+    EXPECT_EQ(QueryPetEditValue("SELECT status" + suffix), status);
+    EXPECT_EQ(QueryPetEditValue("SELECT pet" + suffix), petStatus);
+}
+
+class ScopedPetEditFailureTrigger {
+public:
+    explicit ScopedPetEditFailureTrigger(const string &name) : name_(name) {}
+    ~ScopedPetEditFailureTrigger()
+    {
+        auto store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+        if (store != nullptr) {
+            EXPECT_EQ(store->ExecuteSql("DROP TRIGGER IF EXISTS " + name_), NativeRdb::E_OK);
+        }
+    }
+
+    int32_t Create(const string &event)
+    {
+        auto store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+        if (store == nullptr) {
+            return E_ERR;
+        }
+        return store->ExecuteSql("CREATE TRIGGER " + name_ + " " + event +
+            " WHEN OLD.file_id = " + to_string(PET_EDIT_FILE_ID) +
+            " BEGIN SELECT RAISE(ABORT, 'pet edit test failure'); END;");
+    }
+
+private:
+    string name_;
+};
+} // namespace
+
+/*
+ * @tc.name: Vision_DeletePetFaceAfterEdit_Test_001
+ * @tc.desc: Reset target pet analysis and preserve other assets, human analysis and pet identity data.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetFaceAfterEdit_Test_001, TestSize.Level1)
+{
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_FILE_ID, 1, 2));
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_OTHER_FILE_ID, 2));
+    auto store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(store->ExecuteSql("INSERT INTO tab_analysis_pet_tag (tag_id, pet_label, count) "
+        "VALUES ('pet_edit_shared_tag', 7, 3)"), NativeRdb::E_OK);
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(to_string(PET_EDIT_FILE_ID)), E_OK);
+    ExpectPetEditTotal(PET_EDIT_FILE_ID, 0, 0);
+    EXPECT_EQ(QueryPetEditFaceCount(PET_EDIT_FILE_ID), 0);
+    ExpectPetEditTotal(PET_EDIT_OTHER_FILE_ID, 1, 2);
+    EXPECT_EQ(QueryPetEditFaceCount(PET_EDIT_OTHER_FILE_ID), 1);
+    EXPECT_EQ(QueryPetEditValue("SELECT face FROM tab_analysis_total WHERE file_id = 10001"), 3);
+    EXPECT_EQ(QueryPetEditValue("SELECT facial_detection FROM tab_analysis_total WHERE file_id = 10001"), 1);
+    EXPECT_EQ(QueryPetEditValue("SELECT count FROM tab_analysis_pet_tag WHERE tag_id = 'pet_edit_shared_tag'"), 3);
+    EXPECT_EQ(QueryPetEditValue("SELECT pet_label FROM tab_analysis_pet_tag WHERE tag_id = 'pet_edit_shared_tag'"),
+        7);
+}
+
+/*
+ * @tc.name: Vision_DeletePetFaceAfterEdit_Test_002
+ * @tc.desc: Zero pet state leaves total status and residual pet face rows unchanged.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetFaceAfterEdit_Test_002, TestSize.Level1)
+{
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_FILE_ID, 0));
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(to_string(PET_EDIT_FILE_ID)), E_OK);
+    ExpectPetEditTotal(PET_EDIT_FILE_ID, 1, 0);
+    EXPECT_EQ(QueryPetEditFaceCount(PET_EDIT_FILE_ID), 1);
+}
+
+/*
+ * @tc.name: Vision_DeletePetFaceAfterEdit_Test_004
+ * @tc.desc: Missing total data leaves orphan pet face rows intact and does not insert total data.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetFaceAfterEdit_Test_004, TestSize.Level1)
+{
+    auto store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(store->ExecuteSql("INSERT INTO tab_analysis_pet_face (file_id, pet_id) VALUES (10001, 0)"),
+        NativeRdb::E_OK);
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(to_string(PET_EDIT_FILE_ID)), E_OK);
+    EXPECT_EQ(QueryPetEditFaceCount(PET_EDIT_FILE_ID), 1);
+    EXPECT_EQ(QueryPetEditValue("SELECT COUNT(*) FROM tab_analysis_total WHERE file_id = 10001"), 0);
+}
+
+/*
+ * @tc.name: Vision_DeletePetFaceAfterEdit_Test_005
+ * @tc.desc: Positive pet state is reset even if no pet face rows exist.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetFaceAfterEdit_Test_005, TestSize.Level1)
+{
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_FILE_ID, 1, 0));
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(to_string(PET_EDIT_FILE_ID)), E_OK);
+    ExpectPetEditTotal(PET_EDIT_FILE_ID, 0, 0);
+    EXPECT_EQ(QueryPetEditFaceCount(PET_EDIT_FILE_ID), 0);
+}
+
+/*
+ * @tc.name: Vision_DeletePetFaceAfterEdit_Test_006
+ * @tc.desc: Repeated cleanup succeeds without modifying another asset.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetFaceAfterEdit_Test_006, TestSize.Level1)
+{
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_FILE_ID, 1));
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_OTHER_FILE_ID, 1));
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(to_string(PET_EDIT_FILE_ID)), E_OK);
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(to_string(PET_EDIT_FILE_ID)), E_OK);
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_OTHER_FILE_ID, 1));
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(to_string(PET_EDIT_FILE_ID)), E_OK);
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(to_string(PET_EDIT_FILE_ID)), E_OK);
+    ExpectPetEditTotal(PET_EDIT_FILE_ID, 0, 0);
+    EXPECT_EQ(QueryPetEditFaceCount(PET_EDIT_FILE_ID), 0);
+    ExpectPetEditTotal(PET_EDIT_OTHER_FILE_ID, 1, 1);
+    EXPECT_EQ(QueryPetEditFaceCount(PET_EDIT_OTHER_FILE_ID), 1);
+}
+
+/*
+ * @tc.name: Vision_DeletePetFaceAfterEdit_Test_007
+ * @tc.desc: Empty and SQL-like file IDs cannot clear another asset.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetFaceAfterEdit_Test_007, TestSize.Level1)
+{
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_FILE_ID, 1));
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(""), E_OK);
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit("10001 OR 1 = 1"), E_OK);
+    ExpectPetEditTotal(PET_EDIT_FILE_ID, 1, 1);
+    EXPECT_EQ(QueryPetEditFaceCount(PET_EDIT_FILE_ID), 1);
+}
+
+/*
+ * @tc.name: Vision_DeletePetFaceAfterEdit_Test_008
+ * @tc.desc: Reset failure is returned without resetting total data or deleting pet face rows.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetFaceAfterEdit_Test_008, TestSize.Level1)
+{
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_FILE_ID, 1));
+    ScopedPetEditFailureTrigger trigger("pet_edit_reset_failure");
+    ASSERT_EQ(trigger.Create("BEFORE UPDATE ON tab_analysis_total"), NativeRdb::E_OK);
+    auto store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    ASSERT_NE(store, nullptr);
+    int64_t changedRows = 0;
+    const auto expectedError = store->ExecuteForChangedRowCount(changedRows,
+        "UPDATE tab_analysis_total SET status = 0, pet = 0 WHERE file_id = 10001 AND pet > 0");
+    ASSERT_NE(expectedError, NativeRdb::E_OK);
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(to_string(PET_EDIT_FILE_ID)),
+        expectedError);
+    ExpectPetEditTotal(PET_EDIT_FILE_ID, 1, 1);
+    EXPECT_EQ(QueryPetEditFaceCount(PET_EDIT_FILE_ID), 1);
+}
+
+/*
+ * @tc.name: Vision_DeletePetFaceAfterEdit_Test_009
+ * @tc.desc: Delete failure is returned after resetting total data, without a transaction rollback.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetFaceAfterEdit_Test_009, TestSize.Level1)
+{
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_FILE_ID, 1));
+    ScopedPetEditFailureTrigger trigger("pet_edit_delete_failure");
+    ASSERT_EQ(trigger.Create("BEFORE DELETE ON tab_analysis_pet_face"), NativeRdb::E_OK);
+    auto store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    ASSERT_NE(store, nullptr);
+    const auto expectedError = store->ExecuteSql("DELETE FROM tab_analysis_pet_face WHERE file_id = 10001");
+    ASSERT_NE(expectedError, NativeRdb::E_OK);
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(to_string(PET_EDIT_FILE_ID)),
+        expectedError);
+    ExpectPetEditTotal(PET_EDIT_FILE_ID, 0, 0);
+    EXPECT_EQ(QueryPetEditFaceCount(PET_EDIT_FILE_ID), 1);
+}
+
+/*
+ * @tc.name: Vision_DeletePetFaceAfterEdit_Test_010
+ * @tc.desc: Positive pet states greater than one also satisfy the cleanup predicate.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaLibraryVisionTest, Vision_DeletePetFaceAfterEdit_Test_010, TestSize.Level1)
+{
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_FILE_ID, 2, 2));
+    EXPECT_EQ(AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(to_string(PET_EDIT_FILE_ID)), E_OK);
+    ExpectPetEditTotal(PET_EDIT_FILE_ID, 0, 0);
+    EXPECT_EQ(QueryPetEditFaceCount(PET_EDIT_FILE_ID), 0);
+}
+
+/*
+ * @tc.name: Vision_DeleteVisionDataAfterEdit_Pet_Test_001
+ * @tc.desc: Common edit cleanup includes pet data when album refresh is disabled.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaLibraryVisionTest, Vision_DeleteVisionDataAfterEdit_Pet_Test_001, TestSize.Level1)
+{
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_FILE_ID, 1, 2));
+    AnalysisData::AnalysisDataVisionDao::DeleteVisionDataAfterEdit(to_string(PET_EDIT_FILE_ID), false);
+    ExpectPetEditTotal(PET_EDIT_FILE_ID, 0, 0);
+    EXPECT_EQ(QueryPetEditFaceCount(PET_EDIT_FILE_ID), 0);
+}
+
+/*
+ * @tc.name: Vision_EditCommitOperation_Pet_Test_001
+ * @tc.desc: Async edit commit eventually resets pet status and deletes pet face records.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaLibraryVisionTest, Vision_EditCommitOperation_Pet_Test_001, TestSize.Level1)
+{
+    ASSERT_NO_FATAL_FAILURE(InsertPetEditData(PET_EDIT_FILE_ID, 1, 2));
+    MediaLibraryCommand editCmd { Uri(URI_TOTAL) };
+    editCmd.SetOprnObject(OperationObject::FILESYSTEM_PHOTO);
+    NativeRdb::ValuesBucket editValues;
+    editValues.PutInt(FILE_ID, PET_EDIT_FILE_ID);
+    editCmd.SetValueBucket(editValues);
+    ASSERT_EQ(MediaLibraryVisionOperations::EditCommitOperation(editCmd), E_SUCCESS);
+    bool cleaned = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(SLEEP_FIVE_SECONDS);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (QueryPetEditValue("SELECT pet FROM tab_analysis_total WHERE file_id = " +
+            to_string(PET_EDIT_FILE_ID)) == 0 && QueryPetEditFaceCount(PET_EDIT_FILE_ID) == 0) {
+            cleaned = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    EXPECT_TRUE(cleaned);
+    if (cleaned) {
+        ExpectPetEditTotal(PET_EDIT_FILE_ID, 0, 0);
+    }
 }
 } // namespace Media
 } // namespace OHOS

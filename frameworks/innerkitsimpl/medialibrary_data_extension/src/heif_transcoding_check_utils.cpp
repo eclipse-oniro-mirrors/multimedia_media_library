@@ -24,6 +24,7 @@
 #include <sys/stat.h>
 
 #include "heif_bundle_info_cache.h"
+#include "live_photo_4d_bundle_info_cache.h"
 #include "media_string_utils.h"
 #include "media_log.h"
 #include "medialibrary_errno.h"
@@ -65,10 +66,19 @@ const string PIXEL_200_WHITELIST = "200-whiteList";
 const string PIXEL_200_DENYLIST = "200-denyList";
 const string JSON_VERSION = "version";
 
+// 子弹时间 4D 配置节键名
+const string LIVE_PHOTO_4D_STRATEGY = "4d-LivePhoto-Strategy";
+const string LIVE_PHOTO_4D_GLOBAL = "4d-LivePhoto-Global";
+const string LIVE_PHOTO_4D_WHITELIST = "4d-LivePhoto-whiteList";
+const string LIVE_PHOTO_4D_DENYLIST = "4d-LivePhoto-denyList";
+const string LIVE_PHOTO_4D_GLOBAL_TRUE = "true";
+
 const int CONFIG_EVENT_SUBSCRIBE_DELAY_TIME = 300;
 
 using WhiteList = std::unordered_map<std::string, std::string>;
 using DenyList = std::unordered_set<std::string>;
+// key: bundleName, value: 开始支持 4D 的版本号
+using VersionList = std::unordered_map<std::string, std::string>;
 
 // Forward declaration for version comparison
 bool CompareVersion(const std::string& v1, const std::string& v2);
@@ -76,6 +86,12 @@ bool CompareVersion(const std::string& v1, const std::string& v2);
 WhiteList HeifTranscodingCheckUtils::whiteList_;
 DenyList HeifTranscodingCheckUtils::denyList_;
 bool HeifTranscodingCheckUtils::isUseWhiteList_ = false;
+
+// 子弹时间 4D 配置默认值：4d-LivePhoto-Global=false、Strategy=denyList、denyList 为空
+bool HeifTranscodingCheckUtils::isLivePhoto4dGlobalActive_ = false;
+bool HeifTranscodingCheckUtils::isUseLivePhoto4dWhiteList_ = false;
+VersionList HeifTranscodingCheckUtils::livePhoto4dWhiteList_;
+VersionList HeifTranscodingCheckUtils::livePhoto4dDenyList_;
 
 WhiteList HeifTranscodingCheckUtils::whiteList50_;
 WhiteList HeifTranscodingCheckUtils::denyList50_;
@@ -273,44 +289,50 @@ int32_t HeifTranscodingCheckUtils::ParsePixelWhiteListFromFile()
     return E_FAIL;
 }
 
+// 选择生效的检查单路径：DUE 安装目录版本更高时优先使用 DUE 配置
+static std::string GetCheckListPath()
+{
+    if (IsFileExists(DUE_INSTALL_DIR + HEIF_TRANSCODING_CHECKLIST_NAME) &&
+        HeifTranscodingCheckUtils::IsDUEVersionHigher()) {
+        MEDIA_INFO_LOG("Using DUE checklist (higher version)");
+        return DUE_INSTALL_DIR + HEIF_TRANSCODING_CHECKLIST_NAME;
+    }
+    MEDIA_INFO_LOG("Using local checklist");
+    return HEIF_TRANSCODING_CHECK_LIST_JSON_LOCAL_PATH;
+}
+
+// 读取并解析检查单 JSON，失败返回 false
+static bool LoadCheckListJson(const std::string &checkListPath, nlohmann::json &checkListJson)
+{
+    string realPath;
+    CHECK_AND_RETURN_RET_LOG(PathToRealPath(checkListPath, realPath), false, "check path failed");
+    std::ifstream jFile(checkListPath);
+    if (!jFile.is_open()) {
+        MEDIA_ERR_LOG("Failed to open file, Error: %{public}s", std::strerror(errno));
+        return false;
+    }
+    std::stringstream buffer;
+    buffer << jFile.rdbuf();
+    jFile.close();
+    std::string jStr = buffer.str();
+    if (jStr.empty() || !nlohmann::json::accept(jStr)) {
+        MEDIA_ERR_LOG("Failed to get json, Error: %{public}s", std::strerror(errno));
+        return false;
+    }
+    checkListJson = nlohmann::json::parse(jStr, nullptr, false);
+    if (checkListJson.is_discarded()) {
+        MEDIA_ERR_LOG("JSON parse error");
+        return false;
+    }
+    return true;
+}
+
 int32_t HeifTranscodingCheckUtils::ReadCheckList()
 {
     ParsePixelWhiteListFromFile();
-
-    // Determine which file to use for standard lists based on version comparison
-    std::string checkListPath;
-    if (IsFileExists(DUE_INSTALL_DIR + HEIF_TRANSCODING_CHECKLIST_NAME) && IsDUEVersionHigher()) {
-        checkListPath = DUE_INSTALL_DIR + HEIF_TRANSCODING_CHECKLIST_NAME;
-        MEDIA_INFO_LOG("Using DUE checklist (higher version)");
-    } else {
-        checkListPath = HEIF_TRANSCODING_CHECK_LIST_JSON_LOCAL_PATH;
-        MEDIA_INFO_LOG("Using local checklist");
-    }
-
-    std::ifstream jFile;
-    string realPath;
-    CHECK_AND_RETURN_RET_LOG(PathToRealPath(checkListPath, realPath), E_ERR, "check path failed");
-    jFile.open(checkListPath);
-    if (!jFile.is_open()) {
-        MEDIA_ERR_LOG("Failed to open file, Error: %{public}s", std::strerror(errno));
-        return E_FAIL;
-    }
-
-    std::stringstream buffer;
-    buffer << jFile.rdbuf();
-    std::string jStr = buffer.str();
     nlohmann::json checkListJson;
-    jFile.close();
-    if (!jStr.empty() && nlohmann::json::accept(jStr)) {
-        checkListJson = nlohmann::json::parse(jStr, nullptr, false);
-        if (checkListJson.is_discarded()) {
-            MEDIA_ERR_LOG("JSON parse error");
-            return E_FAIL;
-        }
-    } else {
-        MEDIA_ERR_LOG("Failed to get json, Error: %{public}s", std::strerror(errno));
-        return E_FAIL;
-    }
+    CHECK_AND_RETURN_RET_LOG(LoadCheckListJson(GetCheckListPath(), checkListJson), E_FAIL,
+        "load checklist failed");
 
     ClearCheckList();
     ClearBundleInfoInCache();
@@ -321,10 +343,18 @@ int32_t HeifTranscodingCheckUtils::ReadCheckList()
     }
     string listStrategy = checkListJson[LIST_STRATEGY].get<std::string>();
     isUseWhiteList_ = (listStrategy == LIST_STRATEGY_WHITELIST);
+    int32_t ret = E_OK;
     if (isUseWhiteList_) {
-        return ParseWhiteList(checkListJson);
+        ret = ParseWhiteList(checkListJson);
+    } else {
+        ret = ParseDenyList(checkListJson);
     }
-    return ParseDenyList(checkListJson);
+    // 解析子弹时间 4D 配置节，失败不阻塞主流程
+    int32_t ret4d = ParseLivePhoto4dCheckList(checkListJson);
+    if (ret != E_OK) {
+        return ret;
+    }
+    return ret4d;
 }
 
 void HeifTranscodingCheckUtils::ClearCheckList()
@@ -333,6 +363,10 @@ void HeifTranscodingCheckUtils::ClearCheckList()
     whiteList_.clear();
     denyList_.clear();
     isUseWhiteList_ = false;
+    isLivePhoto4dGlobalActive_ = false;
+    isUseLivePhoto4dWhiteList_ = false;
+    livePhoto4dWhiteList_.clear();
+    livePhoto4dDenyList_.clear();
 }
 
 int32_t HeifTranscodingCheckUtils::SubscribeCotaUpdatedEvent()
@@ -458,6 +492,111 @@ int32_t HeifTranscodingCheckUtils::ParseDenyList(const nlohmann::json &checkList
     return E_OK;
 }
 
+// 子弹时间 4D 配置解析：默认 4d-LivePhoto-Global=false、Strategy=denyList、denyList 为空
+// 解析 4D 名单：条目格式 bundleName@version，同包名保留更高版本
+static void ParseLivePhoto4dVersionList(const nlohmann::json &checkListJson, const std::string &key,
+    std::unordered_map<std::string, std::string> &list)
+{
+    if (!checkListJson.contains(key) || !checkListJson[key].is_array()) {
+        return;
+    }
+    for (const auto &item : checkListJson[key]) {
+        if (!item.is_string()) {
+            continue;
+        }
+        std::string str = item.get<std::string>();
+        size_t atPos = str.find('@');
+        std::string bundleName = (atPos == std::string::npos) ? str : str.substr(0, atPos);
+        std::string version = (atPos == std::string::npos) ? "0" : str.substr(atPos + 1);
+        auto it = list.find(bundleName);
+        if (it == list.end()) {
+            list[bundleName] = version;
+        } else if (CompareVersion(version, it->second)) {
+            it->second = version;
+        }
+    }
+}
+
+int32_t HeifTranscodingCheckUtils::ParseLivePhoto4dCheckList(const nlohmann::json &checkListJson)
+{
+    std::unique_lock<std::shared_mutex> lock(checkListMutex_);
+    isLivePhoto4dGlobalActive_ = false;
+    isUseLivePhoto4dWhiteList_ = false;
+    livePhoto4dWhiteList_.clear();
+    livePhoto4dDenyList_.clear();
+
+    if (checkListJson.contains(LIVE_PHOTO_4D_GLOBAL) && checkListJson[LIVE_PHOTO_4D_GLOBAL].is_string()) {
+        isLivePhoto4dGlobalActive_ =
+            (checkListJson[LIVE_PHOTO_4D_GLOBAL].get<std::string>() == LIVE_PHOTO_4D_GLOBAL_TRUE);
+    }
+    if (checkListJson.contains(LIVE_PHOTO_4D_STRATEGY) && checkListJson[LIVE_PHOTO_4D_STRATEGY].is_string()) {
+        isUseLivePhoto4dWhiteList_ =
+            (checkListJson[LIVE_PHOTO_4D_STRATEGY].get<std::string>() == LIST_STRATEGY_WHITELIST);
+    }
+    ParseLivePhoto4dVersionList(checkListJson, LIVE_PHOTO_4D_WHITELIST, livePhoto4dWhiteList_);
+    ParseLivePhoto4dVersionList(checkListJson, LIVE_PHOTO_4D_DENYLIST, livePhoto4dDenyList_);
+    MEDIA_INFO_LOG("ParseLivePhoto4dCheckList done, global=%{public}d, useWhite=%{public}d",
+        isLivePhoto4dGlobalActive_, isUseLivePhoto4dWhiteList_);
+    return E_OK;
+}
+
+bool HeifTranscodingCheckUtils::IsLivePhoto4dGlobalActive()
+{
+    std::shared_lock<std::shared_mutex> lock(checkListMutex_);
+    return isLivePhoto4dGlobalActive_;
+}
+
+bool HeifTranscodingCheckUtils::IsBundleVersionAtLeast(const std::string &bundleName,
+    const std::string &minVersion)
+{
+    bool isVersionAtLeast = false;
+    if (LivePhoto4dBundleInfoCache::GetBundleCacheInfo(bundleName, isVersionAtLeast)) {
+        MEDIA_INFO_LOG("[cache] %{public}s version >= %{public}s [%{public}d]", bundleName.c_str(),
+            minVersion.c_str(), isVersionAtLeast);
+        return isVersionAtLeast;
+    }
+    AppExecFwk::BundleInfo bundleInfo;
+    CHECK_AND_RETURN_RET_LOG(GetSysBundleManager() != nullptr, false, "bundleMgr is null");
+    ErrCode state = GetSysBundleManager()->GetBundleInfoV9(
+        bundleName, static_cast<int32_t>(AppExecFwk::GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_APPLICATION),
+        bundleInfo, OHOS::AppExecFwk::Constants::START_USERID);
+    if (state != 0) {
+        MEDIA_ERR_LOG("Failed to get bundle info for %{public}s, Error: %{public}d", bundleName.c_str(), state);
+        return false;
+    }
+    isVersionAtLeast = CompareVersion(bundleInfo.versionName, minVersion);
+    LivePhoto4dBundleInfoCache::InsertBundleCacheInfo(bundleName, isVersionAtLeast);
+    MEDIA_INFO_LOG("%{public}s version %{public}s >= %{public}s [%{public}d]", bundleName.c_str(),
+        bundleInfo.versionName.c_str(), minVersion.c_str(), isVersionAtLeast);
+    return isVersionAtLeast;
+}
+
+bool HeifTranscodingCheckUtils::CanSupportedLivePhoto4d(const std::string &bundleName)
+{
+    if (bundleName.empty()) {
+        return false;
+    }
+    std::shared_lock<std::shared_mutex> lock(checkListMutex_);
+    if (isUseLivePhoto4dWhiteList_) {
+        // 白名单模式：白名单=支持 4D 的应用名单，命中且应用版本不低于配置版本才视为支持（无需兜底）
+        auto it = livePhoto4dWhiteList_.find(bundleName);
+        if (it == livePhoto4dWhiteList_.end()) {
+            return false;
+        }
+        return IsBundleVersionAtLeast(bundleName, it->second);
+    }
+    // 黑名单模式（默认）：黑名单=不支持 4D 的应用名单，未命中即支持（无需兜底）
+    auto it = livePhoto4dDenyList_.find(bundleName);
+    if (it == livePhoto4dDenyList_.end()) {
+        return true;
+    }
+    // 命中黑名单：未配置版本（"0"）表示全版本不支持；配置版本表示应用从该版本起支持 4D
+    if (it->second == "0") {
+        return false;
+    }
+    return IsBundleVersionAtLeast(bundleName, it->second);
+}
+
 static void ParseHighPixelList(const nlohmann::json &checkListJson,
     const string &listStr, std::unordered_map<std::string, std::string> &list)
 {
@@ -553,6 +692,7 @@ void HeifTranscodingCheckUtils::ClearBundleInfoInCache()
 {
     HeifBundleInfoCache::ClearBundleInfoInCache();
     HighPixelBundleInfoCache::ClearBundleInfoInCache();
+    LivePhoto4dBundleInfoCache::ClearBundleInfoInCache();
 }
 
 bool HeifTranscodingCheckUtils::CanSupportedCompatibleDuplicate(const std::string &bundleName)

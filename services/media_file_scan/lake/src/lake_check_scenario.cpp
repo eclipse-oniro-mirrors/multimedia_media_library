@@ -12,12 +12,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#define MLOG_TAG "LakeCheckScenario"
+
 #include "lake_check_scenario.h"
 
 #include "global_scanner.h"
+#include "lake_repair_executor.h"
 #include "lake_scan_rule_config.h"
 #include "media_lake_check.h"
 #include "media_log.h"
+#include "medialibrary_errno.h"
+#include "medialibrary_rdb_utils.h"
+#include "medialibrary_unistore_manager.h"
 
 namespace OHOS::Media {
 bool LakeCheckScenario::IsConditionSatisfied(const ConsistencyCheck::DeviceStatus &deviceStatus)
@@ -38,7 +44,13 @@ void LakeCheckScenario::Execute(std::atomic<bool> &isInterrupted)
     ConsistencyCheck::ScenarioProgress progress;
     ScenarioContext context = {isInterrupted, dfxCollector, progress};
 
-    int32_t runningStatus = RunForward(context);
+    int32_t runningStatus = RunRepairPhoto(context);
+    if (runningStatus == RunningStatus::INTERRUPTED) {
+        MEDIA_WARN_LOG("RunRepairPhoto interrupted");
+        return;
+    }
+
+    runningStatus = RunForward(context);
     if (runningStatus != RunningStatus::FINISHED) {
         MEDIA_ERR_LOG("RunForward not finished, end executing. RunningStatus: %{public}d", runningStatus);
         return;
@@ -53,6 +65,39 @@ void LakeCheckScenario::Execute(std::atomic<bool> &isInterrupted)
     dfxCollector.OnCheckEnd();
     dfxCollector.Report();
     SaveFinishedStatus();
+}
+
+int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
+{
+    MEDIA_INFO_LOG("Start RunRepairPhoto");
+    CHECK_AND_RETURN_RET(!context.isInterrupted.load(), RunningStatus::INTERRUPTED);
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, RunningStatus::NOT_STARTED, "rdbStore is nullptr");
+    auto rawStore = MediaLibraryRdbStore::GetRawChecked();
+    CHECK_AND_RETURN_RET_LOG(rawStore != nullptr, RunningStatus::NOT_STARTED, "rawStore is nullptr");
+    LakeRepairExecutor executor;
+    constexpr int32_t BATCH_SIZE = 1000;
+    std::vector<ConsistencyCheck::PhotoRecord> photoRecords;
+    std::vector<ConsistencyCheck::PhotoRecord> allRepairedRecords;
+
+    do {
+        photoRecords = GetLakePhotoRecords(context.progress.lastFileId, BATCH_SIZE);
+        CHECK_AND_BREAK_INFO_LOG(!context.isInterrupted.load(),
+            "RunRepairPhoto interrupted, lastFileId: %{public}d", context.progress.lastFileId);
+        auto result = executor.RepairBatch(rawStore, photoRecords, true);
+        context.dfxCollector.OnPhotoUpdate(result.repairedCount);
+        allRepairedRecords.insert(allRepairedRecords.end(),
+            result.repairedRecords.begin(), result.repairedRecords.end());
+        context.progress.lastFileId = !photoRecords.empty() ? photoRecords.back().fileId : context.progress.lastFileId;
+    } while (!context.isInterrupted.load() && photoRecords.size() == BATCH_SIZE);
+
+    // End-of-run full album refresh
+    if (!context.isInterrupted.load() && !allRepairedRecords.empty()) {
+        auto uris = BuildUrisFromRecords(allRepairedRecords);
+        MediaLibraryRdbUtils::UpdateAllAlbums(rdbStore, uris);
+    }
+
+    return context.isInterrupted.load() ? RunningStatus::INTERRUPTED : RunningStatus::FINISHED;
 }
 
 int32_t LakeCheckScenario::RunForward(ScenarioContext &context)

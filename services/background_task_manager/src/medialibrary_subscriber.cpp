@@ -159,10 +159,10 @@ const int32_t NET_CONN_STATE_CONNECTED = 3;
 // The net bearer type is in net_all_capabilities.h
 const int32_t BEARER_CELLULAR = 0;
 const int32_t THUMB_ASTC_ENOUGH = 20000;
-bool MedialibrarySubscriber::isCellularNetConnected_ = false;
-bool MedialibrarySubscriber::isWifiConnected_ = false;
-bool MedialibrarySubscriber::currentStatus_ = false;
-bool MedialibrarySubscriber::checkCriticalTypeStatus_ = false;
+std::atomic<bool> MedialibrarySubscriber::isCellularNetConnected_ {false};
+std::atomic<bool> MedialibrarySubscriber::isWifiConnected_ {false};
+std::atomic_bool MedialibrarySubscriber::currentStatus_ = false;
+std::atomic<bool> MedialibrarySubscriber::checkCriticalTypeStatus_ {false};
 // BetaVersion will upload the DB
 const std::string KEY_HIVIEW_VERSION_TYPE = "const.logsystem.versiontype";
 std::mutex uploadDBMutex;
@@ -233,11 +233,12 @@ MedialibrarySubscriber::MedialibrarySubscriber(const EventFwk::CommonEventSubscr
 #endif
     isWifiConnected_ = MedialibraryRelatedSystemStateManager::GetInstance()->IsWifiConnectedAtRealTime();
     isCellularNetConnected_ = MedialibraryRelatedSystemStateManager::GetInstance()->IsCellularNetConnectedAtRealTime();
+    isBackgroundTaskAllowed_ = IsBackgroundTaskAllowed();
     MediaLibraryAllAlbumRefreshProcessor::GetInstance()->OnCurrentStatusChanged(
         isScreenOff_ && isCharging_ && batteryCapacity_ >= PROPER_DEVICE_BATTERY_CAPACITY
-        && isDeviceTemperatureProper_);
+        && isDeviceTemperatureProper_ && isBackgroundTaskAllowed_);
     MEDIA_DEBUG_LOG("MedialibrarySubscriber current status:%{public}d, %{public}d, %{public}d, %{public}d, %{public}d",
-        isScreenOff_, isCharging_, batteryCapacity_, newTemperatureLevel_, isWifiConnected_);
+        isScreenOff_, isCharging_, batteryCapacity_, newTemperatureLevel_, isWifiConnected_.load());
 }
 
 MedialibrarySubscriber::~MedialibrarySubscriber()
@@ -495,10 +496,37 @@ bool MedialibrarySubscriber::UpdateGlobalStatusForBgTask()
 
 bool MedialibrarySubscriber::IsBackgroundTaskAllowed()
 {
-    // Skip background operations during restore for clone or upgrade
+    // Skip background operations during restore for clone, upgrade, or database rebuild
     bool isCloneInProcess = system::GetParameter(CLONE_STATE, "0") != "0";
     bool isCloneFlagInEffect = system::GetParameter(CLONE_FLAG, "0") != "0";
+#ifdef META_RECOVERY_SUPPORT
+    if (MediaLibraryMetaRecovery::GetInstance().IsForceRebuildBlockingTasks()) {
+        return false;
+    }
+#endif
     return !isCloneInProcess && !isCloneFlagInEffect;
+}
+
+void MedialibrarySubscriber::RefreshBackgroundTaskStatus()
+{
+    std::shared_ptr<MedialibrarySubscriber> subscriber;
+    {
+        std::lock_guard<std::mutex> lock(subscribeLock_);
+        subscriber = subscriber_;
+    }
+    if (subscriber == nullptr) {
+        return;
+    }
+    subscriber->PreProcessForUpdateStatus();
+    subscriber->UpdateCurrentStatus();
+#ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
+    subscriber->UpdateCheckCriticalTypeStatus();
+#endif
+    subscriber->UpdateThumbnailBgGenerationStatus();
+#ifdef MEDIALIBRARY_FEATURE_CLOUD_DOWNLOAD
+    subscriber->UpdateBackgroundTimer();
+#endif
+    subscriber->UpdateConsistencyCheckStatus();
 }
 
 void MedialibrarySubscriber::UpdateCurrentStatus()
@@ -517,20 +545,21 @@ void MedialibrarySubscriber::UpdateCurrentStatus()
     }
 
     newStatus = newStatus && isBackgroundTaskAllowed_;
-    if (currentStatus_ == newStatus) {
+    bool currentStatus = currentStatus_.load();
+    if (currentStatus == newStatus) {
         return;
     }
 
     MEDIA_INFO_LOG("update status current:%{public}d, new:%{public}d, %{public}d, %{public}d, %{public}d, %{public}d",
-        currentStatus_, newStatus, isScreenOff_, isCharging_, isPowerSufficient, newTemperatureLevel_);
-    currentStatus_ = newStatus;
+        currentStatus, newStatus, isScreenOff_, isCharging_, isPowerSufficient, newTemperatureLevel_);
+    currentStatus_.store(newStatus);
     backgroundDelayTask_.EndBackgroundOperationThread();
-    if (currentStatus_) {
+    if (newStatus) {
         backgroundDelayTask_.SetOperationThread([this] { this->DoBackgroundOperation(); });
     } else {
         StopBackgroundOperation();
     }
-    MediaLibraryAllAlbumRefreshProcessor::GetInstance()->OnCurrentStatusChanged(currentStatus_);
+    MediaLibraryAllAlbumRefreshProcessor::GetInstance()->OnCurrentStatusChanged(newStatus);
 }
 
 void MedialibrarySubscriber::WalCheckPointAsync()
@@ -556,40 +585,35 @@ bool MedialibrarySubscriber::GetPowerConnected()
 void MedialibrarySubscriber::UpdateBackgroundOperationStatus(
     const AAFwk::Want &want, const StatusEventType statusEventType)
 {
-    switch (statusEventType) {
-        case StatusEventType::SCREEN_OFF:
-            isScreenOff_ = true;
-            break;
-        case StatusEventType::SCREEN_ON:
-            isScreenOff_ = false;
-            break;
-        case StatusEventType::CHARGING:
-            isCharging_ = true;
-            break;
-        case StatusEventType::DISCHARGING:
-            isCharging_ = false;
-            break;
-        case StatusEventType::POWER_CONNECTED:
-            isCharging_ = true;
-            break;
-        case StatusEventType::POWER_DISCONNECTED:
-            isCharging_ = false;
-            break;
-        case StatusEventType::BATTERY_CHANGED:
-            batteryCapacity_ = want.GetIntParam(COMMON_EVENT_KEY_BATTERY_CAPACITY,
-                COMMON_EVENT_KEY_GET_DEFAULT_PARAM);
-            break;
-        case StatusEventType::THERMAL_LEVEL_CHANGED: {
-            newTemperatureLevel_ = want.GetIntParam(COMMON_EVENT_KEY_DEVICE_TEMPERATURE,
-                COMMON_EVENT_KEY_GET_DEFAULT_PARAM);
-            isDeviceTemperatureProper_ = newTemperatureLevel_ <= PROPER_DEVICE_TEMPERATURE_LEVEL_37;
-            break;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        switch (statusEventType) {
+            case StatusEventType::SCREEN_OFF:
+            case StatusEventType::SCREEN_ON:
+                isScreenOff_ = statusEventType == StatusEventType::SCREEN_OFF;
+                break;
+            case StatusEventType::CHARGING:
+            case StatusEventType::DISCHARGING:
+            case StatusEventType::POWER_CONNECTED:
+            case StatusEventType::POWER_DISCONNECTED:
+                isCharging_ = statusEventType == StatusEventType::CHARGING ||
+                    statusEventType == StatusEventType::POWER_CONNECTED;
+                break;
+            case StatusEventType::BATTERY_CHANGED:
+                batteryCapacity_ = want.GetIntParam(COMMON_EVENT_KEY_BATTERY_CAPACITY,
+                    COMMON_EVENT_KEY_GET_DEFAULT_PARAM);
+                break;
+            case StatusEventType::THERMAL_LEVEL_CHANGED:
+                newTemperatureLevel_ = want.GetIntParam(COMMON_EVENT_KEY_DEVICE_TEMPERATURE,
+                    COMMON_EVENT_KEY_GET_DEFAULT_PARAM);
+                isDeviceTemperatureProper_ = newTemperatureLevel_ <= PROPER_DEVICE_TEMPERATURE_LEVEL_37;
+                break;
+            case StatusEventType::TIME_TICK:
+                break;
+            default:
+                MEDIA_WARN_LOG("StatusEventType:%{public}d is not invalid", statusEventType);
+                return;
         }
-        case StatusEventType::TIME_TICK:
-            break;
-        default:
-            MEDIA_WARN_LOG("StatusEventType:%{public}d is not invalid", statusEventType);
-            return;
     }
 
     bool backgroundResumed = PreProcessForUpdateStatus();
@@ -623,7 +647,8 @@ void MedialibrarySubscriber::UpdateCloudMediaAssetDownloadStatus(const AAFwk::Wa
         CloudMediaAssetManager::GetInstance().PauseDownloadCloudAsset(CloudMediaTaskPauseCause::TEMPERATURE_LIMIT);
         return;
     }
-    if (foregroundTemperature && taskStatus == static_cast<int32_t>(CloudMediaAssetTaskStatus::PAUSED)) {
+    if (foregroundTemperature && taskStatus == static_cast<int32_t>(CloudMediaAssetTaskStatus::PAUSED) &&
+        IsBackgroundTaskAllowed()) {
         CloudMediaAssetManager::GetInstance().RecoverDownloadCloudAsset(
             CloudMediaTaskRecoverCause::FOREGROUND_TEMPERATURE_PROPER);
     }
@@ -631,7 +656,7 @@ void MedialibrarySubscriber::UpdateCloudMediaAssetDownloadStatus(const AAFwk::Wa
 
 bool MedialibrarySubscriber::IsCurrentStatusOn()
 {
-    return currentStatus_;
+    return currentStatus_.load();
 }
 
 bool MedialibrarySubscriber::IsMainUser()
@@ -654,6 +679,21 @@ bool MedialibrarySubscriber::IsCriticalTypeStatusOn()
 bool MedialibrarySubscriber::IsCharging()
 {
     return subscriber_ != nullptr ? subscriber_->isCharging_ : false;
+}
+
+void MedialibrarySubscriber::HandleConnectivityChange(const EventFwk::CommonEventData &eventData)
+{
+    const int netType = eventData.GetWant().GetIntParam("NetType", -1);
+    const bool connected = eventData.GetCode() == NET_CONN_STATE_CONNECTED;
+    MEDIA_INFO_LOG("netType: %{public}d, isConnected: %{public}d.", netType, static_cast<int32_t>(connected));
+    if (netType == BEARER_CELLULAR) {
+        isCellularNetConnected_ = connected;
+    }
+#ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
+    if (connected) {
+        WatchSystemHandler::UpdateAllowNetworkSwitch();
+    }
+#endif
 }
 
 void MedialibrarySubscriber::OnReceiveEvent(const EventFwk::CommonEventData &eventData)
@@ -681,15 +721,7 @@ void MedialibrarySubscriber::OnReceiveEvent(const EventFwk::CommonEventData &eve
         UpdateBackgroundTimer();
 #endif
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_CONNECTIVITY_CHANGE) {
-        int netType = want.GetIntParam("NetType", -1);
-        bool isNetConnected = eventData.GetCode() == NET_CONN_STATE_CONNECTED;
-        MEDIA_INFO_LOG("netType: %{public}d, isConnected: %{public}d.", netType, static_cast<int32_t>(isNetConnected));
-        isCellularNetConnected_ = netType == BEARER_CELLULAR ? isNetConnected : isCellularNetConnected_;
-        #ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
-            if (isNetConnected) {
-                WatchSystemHandler::UpdateAllowNetworkSwitch();
-            }
-        #endif
+        HandleConnectivityChange(eventData);
     } else if (BACKGROUND_OPERATION_STATUS_MAP.count(action) != 0) {
         UpdateBackgroundOperationStatus(want, BACKGROUND_OPERATION_STATUS_MAP.at(action));
         UpdateCloudMediaAssetDownloadStatus(want, BACKGROUND_OPERATION_STATUS_MAP.at(action));
@@ -716,7 +748,8 @@ void MedialibrarySubscriber::OnReceiveEvent(const EventFwk::CommonEventData &eve
 void MedialibrarySubscriber::OnReceiveEventSubAction(const std::string &action)
 {
     if (action == EventFwk::CommonEventSupport::COMMON_EVENT_BATTERY_CHANGED &&
-        isScreenOff_ && isCharging_ && IsBetaVersion() && batteryCapacity_ >= PROPER_DEVICE_BATTERY_CAPACITY) {
+        isScreenOff_ && isCharging_ && IsBetaVersion() && batteryCapacity_ >= PROPER_DEVICE_BATTERY_CAPACITY &&
+        IsBackgroundTaskAllowed()) {
         UploadDB();
     }
 #ifdef MEDIALIBRARY_FEATURE_CLOUD_ENHANCEMENT
@@ -1204,7 +1237,7 @@ void MedialibrarySubscriber::DoFillUUIDOfPhotoAndAlbums()
 void MedialibrarySubscriber::DoBackgroundOperation()
 {
     std::shared_lock<std::shared_mutex> sharedLock(MedialibrarySubscriber::backgroundTaskMutex_);
-    bool cond = (!backgroundDelayTask_.IsDelayTaskTimeOut() || !currentStatus_);
+    bool cond = (!backgroundDelayTask_.IsDelayTaskTimeOut() || !currentStatus_.load());
     CHECK_AND_RETURN_LOG(!cond, "The conditions for DoBackgroundOperation are not met, will return.");
     Background::MediaCloudDentryBatchTask::CheckDentryCreation();
     PeriodicAnalyzePhotosData();
@@ -1372,6 +1405,9 @@ void MedialibrarySubscriber::UpdateThumbnailBgGenerationStatus()
 void MedialibrarySubscriber::UpdateFileManagerThumbnailTaskStatus()
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!isBackgroundTaskAllowed_) {
+        return;
+    }
 
     MEDIA_DEBUG_LOG("Temperature or battery changed, check restore condition. "
         "Temperature: %{public}d, Battery: %{public}d%%",
@@ -1387,6 +1423,9 @@ void MedialibrarySubscriber::UpdateFileManagerThumbnailTaskStatus()
 void MedialibrarySubscriber::UpdateChargingOptimizedThumbnailTaskStatus()
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!isBackgroundTaskAllowed_) {
+        return;
+    }
     ThumbnailService::GetInstance()->RestoreChargingOptimizedThumbnailTasks();
 }
 #endif
@@ -1396,25 +1435,31 @@ bool MedialibrarySubscriber::UpdateCheckCriticalTypeStatus()
 {
     auto instance = MedialibraryRelatedSystemStateManager::GetInstance();
     bool isNetworkSufficient = instance->IsNetAvailableInOnlyWifiCondition();
-    bool isPowerSufficient = batteryCapacity_ >= PROPER_DEVICE_BATTERY_CRITICAL_LEVEL;
-    bool prevState = checkCriticalTypeStatus_;
-    checkCriticalTypeStatus_ = isNetworkSufficient && isCharging_ && isPowerSufficient &&
-            newTemperatureLevel_ <= PROPER_DEVICE_TEMPERATURE_LEVEL_37 && isScreenOff_;
+    bool prevState = false;
+    bool currentState = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        bool isPowerSufficient = batteryCapacity_ >= PROPER_DEVICE_BATTERY_CRITICAL_LEVEL;
+        prevState = checkCriticalTypeStatus_;
+        checkCriticalTypeStatus_ = isNetworkSufficient && isCharging_ && isPowerSufficient &&
+            newTemperatureLevel_ <= PROPER_DEVICE_TEMPERATURE_LEVEL_37 && isScreenOff_ &&
+            isBackgroundTaskAllowed_;
+        currentState = checkCriticalTypeStatus_;
+        MEDIA_DEBUG_LOG("update non-realtime status:%{public}d, %{public}d, %{public}d, %{public}d, %{public}d",
+            currentState, isScreenOff_, isCharging_, isPowerSufficient, newTemperatureLevel_);
+    }
 
-    MEDIA_DEBUG_LOG("update non-realtime status:%{public}d, %{public}d, %{public}d, %{public}d, %{public}d",
-        checkCriticalTypeStatus_, isScreenOff_, isCharging_, isPowerSufficient, newTemperatureLevel_);
-
-    if (prevState != checkCriticalTypeStatus_) {
+    if (prevState != currentState) {
         auto criticalLabelTaskQueue = TTLPriorityQueue::GetInstance();
         if (criticalLabelTaskQueue != nullptr) {
-            if (!prevState && checkCriticalTypeStatus_) {
+            if (!prevState && currentState) {
                 criticalLabelTaskQueue->StartNewCriticalSession();
             } else {
                 criticalLabelTaskQueue->NotifyThread();
             }
         }
     }
-    return checkCriticalTypeStatus_;
+    return currentState;
 }
 #endif
 
@@ -1468,9 +1513,12 @@ void MedialibrarySubscriber::RevertPendingByPackage(const std::string &bundleNam
 void MedialibrarySubscriber::UpdateBackgroundTimer()
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    BackgroundCloudBatchSelectedFileProcessor::TriggerAutoResumeBatchDownloadResourceCheck();
+    const bool bgAllowed = IsBackgroundTaskAllowed();
+    if (bgAllowed) {
+        BackgroundCloudBatchSelectedFileProcessor::TriggerAutoResumeBatchDownloadResourceCheck();
+    }
     MEDIA_DEBUG_LOG("UpdateBackgroundTimer TriggerBatchDownloadResource after");
-    if (BackgroundCloudBatchSelectedFileProcessor::IsBatchDownloadProcessRunningStatus()) {
+    if (bgAllowed && BackgroundCloudBatchSelectedFileProcessor::IsBatchDownloadProcessRunningStatus()) {
         // 触发了批量下载 后台下载可以暂不触发
         MEDIA_INFO_LOG("UpdateBackgroundTimer no allow download 30 day pic");
         return;
@@ -1479,10 +1527,11 @@ void MedialibrarySubscriber::UpdateBackgroundTimer()
     bool isPowerSufficient = batteryCapacity_ >= PROPER_DEVICE_BATTERY_CAPACITY;
     bool isMeteredHotspotConnected =
         MedialibraryRelatedSystemStateManager::GetInstance()->IsMeteredHotspotConnectedAtRealTime();
+    const bool wifiConnected = isWifiConnected_.load();
     bool newStatus = isScreenOff_ && isCharging_ && isPowerSufficient &&
-        isDeviceTemperatureProper_ && isWifiConnected_ && !isMeteredHotspotConnected;
+        isDeviceTemperatureProper_ && wifiConnected && !isMeteredHotspotConnected;
 
-    newStatus = newStatus && IsBackgroundTaskAllowed();
+    newStatus = newStatus && bgAllowed;
     if (timerStatus_ == newStatus) {
         return;
     }
@@ -1490,7 +1539,7 @@ void MedialibrarySubscriber::UpdateBackgroundTimer()
     MEDIA_INFO_LOG("update timer status current:%{public}d, new:%{public}d, %{public}d, %{public}d, %{public}d, "
         "%{public}d, %{public}d, isMeteredHotspotConnected:%{public}d",
         timerStatus_, newStatus, isScreenOff_, isCharging_, isPowerSufficient, isDeviceTemperatureProper_,
-        isWifiConnected_, isMeteredHotspotConnected);
+        wifiConnected, isMeteredHotspotConnected);
 
     timerStatus_ = newStatus;
     if (timerStatus_) {

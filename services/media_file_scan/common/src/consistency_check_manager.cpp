@@ -23,6 +23,7 @@
 #include "global_scanner.h"
 #include "media_log.h"
 #include "media_thread.h"
+#include "task_coordinator.h"
 #ifdef MEDIALIBRARY_FILE_MGR_SUPPORT
 #include "file_manager_check_scenario.h"
 #endif
@@ -77,6 +78,8 @@ void ConsistencyCheckManager::OnDeviceStatusChanged(const ConsistencyCheck::Devi
 
 void ConsistencyCheckManager::RequestRun(CheckScene scene)
 {
+    CHECK_AND_RETURN_LOG(Task::TaskCoordinator::GetInstance().CanStartTask(Task::TaskType::CONSISTENCY_CHECK),
+        "blocked by TaskCoordinator, scene: %{public}d", static_cast<int32_t>(scene));
     std::lock_guard<std::mutex> lock(mutex_);
 
     CHECK_AND_RETURN(checkEnabled_);
@@ -101,6 +104,12 @@ void ConsistencyCheckManager::EnableCheck()
     std::lock_guard<std::mutex> lock(mutex_);
     checkEnabled_ = true;
     MEDIA_INFO_LOG("checkEnabled_: %{public}d", checkEnabled_);
+}
+
+void ConsistencyCheckManager::Interrupt()
+{
+    MEDIA_INFO_LOG("Interrupt called");
+    StopScenesInternal(false, true);
 }
 
 bool ConsistencyCheckManager::IsCheckAllowed() const
@@ -229,9 +238,13 @@ void ConsistencyCheckManager::ExecuteScene(CheckScene scene)
         "Condition of %{public}d no longer statisfied, %{public}s",
         static_cast<int32_t>(scene), deviceStatus.ToString().c_str());
 
+    Task::TaskId taskId = 0;
+    CHECK_AND_RETURN_LOG(Task::TaskCoordinator::GetInstance().TryStartTask(Task::TaskType::CONSISTENCY_CHECK,
+        taskId), "blocked by TaskCoordinator, scene: %{public}d", static_cast<int32_t>(scene));
     MEDIA_INFO_LOG("Execute scene: %{public}d", static_cast<int32_t>(scene));
     CpuUtils::SetSelfThreadAffinity(CpuAffinityType::CPU_IDX_9);
     checkScenario->Execute(isInterrupted_);
+    Task::TaskCoordinator::GetInstance().FinishTask(taskId);
 }
 
 std::unique_ptr<ICheckScenario> ConsistencyCheckManager::CreateCheckScenario(CheckScene scene) const

@@ -92,6 +92,21 @@ const std::string CREATE_ANALYSIS_ALBUM_UPDATE_SEARCH_TRIGGER = "CREATE TRIGGER 
     " WHERE (old." + ALBUM_ID + " = " + ANALYSIS_PHOTO_MAP_TABLE + "." + MAP_ALBUM + ")" +
     ")); END;";
 
+const std::string CREATE_ANALYSIS_ALBUM_UPDATE_SEARCH_TRIGGER_V2 = "CREATE TRIGGER IF NOT EXISTS " +
+    ANALYSIS_ALBUM_UPDATE_SEARCH_TRIGGER +
+    " AFTER UPDATE OF " + ALBUM_NAME + ", " + IS_ME + ", " + ALBUM_RELATIONSHIP +
+    " ON " + ANALYSIS_ALBUM_TABLE +
+    " FOR EACH ROW WHEN (NEW." + ALBUM_SUBTYPE + " IN (" + std::to_string(PORTRAIT) + ", " + std::to_string(PET) +
+    "))" +
+    " BEGIN " +
+    " UPDATE " + "tab_analysis_search_index" +
+    " SET " + "cv_status" + " = 0 " +
+    " WHERE (" + FILE_ID + " IN( " +
+    " SELECT " + MAP_ASSET +
+    " FROM " + ANALYSIS_PHOTO_MAP_TABLE +
+    " WHERE (old." + ALBUM_ID + " = " + ANALYSIS_PHOTO_MAP_TABLE + "." + MAP_ALBUM + ")" +
+    ")); END;";
+
 const std::string ANALYSIS_ALBUM_UPDATE_ALBUM_STATUS_TRIGGER = "analysis_album_update_album_status_trigger";
 const std::string CREATE_ANALYSIS_ALBUM_UPDATE_ALBUM_STATUS_TRIGGER =
     "CREATE TRIGGER IF NOT EXISTS " + ANALYSIS_ALBUM_UPDATE_ALBUM_STATUS_TRIGGER +
@@ -99,6 +114,23 @@ const std::string CREATE_ANALYSIS_ALBUM_UPDATE_ALBUM_STATUS_TRIGGER =
     ", " + TAG_ID + ", " + USER_OPERATION + ", " + GROUP_TAG + ", " + USER_DISPLAY_LEVEL +
     " ON " + ANALYSIS_ALBUM_TABLE +
     " FOR EACH ROW WHEN (NEW." + ALBUM_SUBTYPE + " = " + std::to_string(PORTRAIT) + ")" +
+    " BEGIN " +
+    " UPDATE " + "tab_analysis_search_index" +
+    " SET " + "album_status" + " = CASE WHEN " + "album_status" + " != 0 THEN 2 ELSE " + "album_status" +
+    " END " +
+    " WHERE (" + FILE_ID + " IN( " +
+    " SELECT " + MAP_ASSET +
+    " FROM " + ANALYSIS_PHOTO_MAP_TABLE +
+    " WHERE (old." + ALBUM_ID + " = " + ANALYSIS_PHOTO_MAP_TABLE + "." + MAP_ALBUM + ")" +
+    ")); END;";
+
+const std::string CREATE_ANALYSIS_ALBUM_UPDATE_ALBUM_STATUS_TRIGGER_V2 =
+    "CREATE TRIGGER IF NOT EXISTS " + ANALYSIS_ALBUM_UPDATE_ALBUM_STATUS_TRIGGER +
+    " AFTER UPDATE OF " + ALBUM_NAME + ", " + IS_ME + ", " + ALBUM_RELATIONSHIP + ", " + COVER_URI + ", " + RANK +
+    ", " + TAG_ID + ", " + USER_OPERATION + ", " + GROUP_TAG + ", " + USER_DISPLAY_LEVEL +
+    " ON " + ANALYSIS_ALBUM_TABLE +
+    " FOR EACH ROW WHEN (NEW." + ALBUM_SUBTYPE + " IN (" + std::to_string(PORTRAIT) + ", " + std::to_string(PET) +
+    "))" +
     " BEGIN " +
     " UPDATE " + "tab_analysis_search_index" +
     " SET " + "album_status" + " = CASE WHEN " + "album_status" + " != 0 THEN 2 ELSE " + "album_status" +

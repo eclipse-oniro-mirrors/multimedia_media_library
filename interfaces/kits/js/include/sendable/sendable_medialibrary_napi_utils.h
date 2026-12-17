@@ -106,8 +106,9 @@ public:
     static napi_status GetProperty(napi_env env, const napi_value arg, const std::string &propName,
         std::string &propValue);
     static napi_status GetArrayProperty(napi_env env, napi_value arg, const std::string &propName,
-        std::vector<std::string> &array);
-    static napi_status GetStringArray(napi_env env, napi_value arg, std::vector<std::string> &array);
+        std::vector<std::string> &array, uint32_t maxCount = 0);
+    static napi_status GetStringArray(napi_env env, napi_value arg, std::vector<std::string> &array,
+        uint32_t maxCount = 0);
     template <class AsyncContext>
     static napi_status GetPredicate(napi_env env, const napi_value arg, const std::string &propName,
         AsyncContext &context, const FetchOptionType &fetchOptType,

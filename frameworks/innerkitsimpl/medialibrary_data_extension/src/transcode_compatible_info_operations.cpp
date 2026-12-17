@@ -257,7 +257,9 @@ int32_t TranscodeCompatibleInfoOperation::QueryCompatibleInfo(
         TabCompatibleInfoColumn::BUNDLE_NAME,
         TabCompatibleInfoColumn::HIGH_RESOLUTION,
         TabCompatibleInfoColumn::ENCODINGS,
-        TabCompatibleInfoColumn::PREFERRED_COMPATIBLE_MODE
+        TabCompatibleInfoColumn::PREFERRED_COMPATIBLE_MODE,
+        TabCompatibleInfoColumn::LIVE_PHOTO_4D_GLOBAL_ACTIVE,
+        TabCompatibleInfoColumn::SUPPORTED_LIVE_PHOTO_4D
     };
 
     auto resultSet = rdbStore->Query(predicates, columns);
@@ -276,6 +278,11 @@ int32_t TranscodeCompatibleInfoOperation::QueryCompatibleInfo(
     compatibleInfo.preferredCompatibleMode =
         static_cast<PreferredCompatibleMode>(GetInt32Val(TabCompatibleInfoColumn::PREFERRED_COMPATIBLE_MODE,
             resultSet));
+    // 子弹时间 4D 能力字段：首次上库默认 0（false）
+    compatibleInfo.isGlobalActive =
+        (GetInt32Val(TabCompatibleInfoColumn::LIVE_PHOTO_4D_GLOBAL_ACTIVE, resultSet) != 0);
+    compatibleInfo.supportedLivePhoto4d =
+        (GetInt32Val(TabCompatibleInfoColumn::SUPPORTED_LIVE_PHOTO_4D, resultSet) != 0);
     resultSet->Close();
     {
         lock_guard<mutex> lock(compatibleInfoCacheMutex_);

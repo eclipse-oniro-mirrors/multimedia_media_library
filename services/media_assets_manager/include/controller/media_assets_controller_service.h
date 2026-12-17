@@ -28,6 +28,9 @@ namespace OHOS::Media {
 #define EXPORT __attribute__ ((visibility ("default")))
 class EXPORT MediaAssetsControllerService : public IPC::IMediaControllerService {
 public:
+    EXPORT int32_t RebuildDatabase(MessageParcel &data, MessageParcel &reply);
+    EXPORT int32_t GetRebuildInfo(MessageParcel &data, MessageParcel &reply);
+    EXPORT int32_t ClearRebuildInfo(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t RemoveFormInfo(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t RemoveGalleryFormInfo(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t SaveFormInfo(MessageParcel &data, MessageParcel &reply);
@@ -156,9 +159,12 @@ public:
     EXPORT int32_t SetPreferredCompatibleMode(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t GetPreferredCompatibleMode(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t SetCompatibleInfo(MessageParcel &data, MessageParcel &reply);
+    EXPORT int32_t SetCompatibleInfoForPicker(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t GetCompatibleInfo(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t SetMovingPhotoVersion(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t GetTranscodeCheckInfo(MessageParcel &data, MessageParcel &reply);
+    /** 子弹时间 4D 能力查询入口（system api） */
+    EXPORT int32_t GetLivePhoto4dCapability(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t ConvertToAsset(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t CloneToAlbum(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t CloneToDir(MessageParcel &data, MessageParcel &reply);

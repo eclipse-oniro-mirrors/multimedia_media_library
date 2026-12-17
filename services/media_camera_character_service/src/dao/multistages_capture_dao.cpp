@@ -109,7 +109,6 @@ std::shared_ptr<FileAsset> MultiStagesCaptureDao::QueryForOnProcess(
     tracer.Start("MultiStagesCaptureDao::QueryForOnProcess");
     MEDIA_INFO_LOG("QueryForOnProcess begin");
 
-    // todo: 需要新增动态照片的状态修正?
     const std::vector<std::string> QUERY_COLUMNS_FOR_ON_PROCESS_IMAGE = {
         MediaColumn::MEDIA_ID,
         MediaColumn::MEDIA_FILE_PATH,       // 动图 covertime 刷新需要图片路径
@@ -119,6 +118,7 @@ std::shared_ptr<FileAsset> MultiStagesCaptureDao::QueryForOnProcess(
         PhotoColumn::PHOTO_EDIT_TIME,       // 一阶段编辑, 影响二阶段
         PhotoColumn::PHOTO_ORIENTATION,     // 旋转角度(YUV需要)
         PhotoColumn::C2PA_CONFIG_INFO,
+        PhotoColumn::MOVING_PHOTO_EFFECT_MODE,  // 效果模式切换, 影响二阶段(只替换source)
     };
 
     // 1.获取数据
@@ -134,6 +134,7 @@ std::shared_ptr<FileAsset> MultiStagesCaptureDao::QueryForOnProcess(
     }
 
     // 2.初始化一阶段影响
+    // 效果模式切换不改 modifyType 规格, 仅由落盘层按 effectMode 决定只替换 source
     bool isEdited = fileAsset->GetPhotoEditTime() > 0;
     bool isTrashed = fileAsset->GetIsTrash() > 0;
 

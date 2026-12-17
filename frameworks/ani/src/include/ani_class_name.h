@@ -50,6 +50,11 @@ static const std::string PAH_ANI_CLASS_SIZE = PAH_CLASS_SPACE + "SizeImpl";
 static const std::string PAH_ANI_CLASS_MOVING_PHOTO_HANDLE = PAH_CLASS_SPACE + "MovingPhotoHandle";
 static const std::string PAH_ANI_CLASS_CHANGE_DATA_HANDLE = PAH_CLASS_SPACE + "ChangeDataHandle";
 static const std::string PAH_ANI_CLASS_ASSET_COMPATIBLE_ABILITY = PAH_CLASS_SPACE + "AssetCompatibleCapabilityHandle";
+// 子弹时间 4D 能力配置 Handle（与 .ets 中 LivePhoto4dCapabilityHandle 对应）
+static const std::string PAH_ANI_CLASS_LIVE_PHOTO_4D_CAPABILITY = PAH_CLASS_SPACE + "LivePhoto4dCapabilityHandle";
+// 临时兼容性转码配置 Handle（与 .ets 中 TemporaryCompatibleConfigHandle 对应）
+static const std::string PAH_ANI_CLASS_TEMPORARY_COMPATIBLE_CONFIG =
+    PAH_CLASS_SPACE + "TemporaryCompatibleConfigHandle";
 static const std::string PAH_ANI_CLASS_ASSET_URI_RESULT_HANDLE =
     PAH_CLASS_SPACE + "AssetUriResultHandle";
 static const std::string PAH_ANI_CLASS_MEDIA_ALBUM_CHANGE_REQUEST = PAH_CLASS_SPACE + "MediaAlbumChangeRequest";
