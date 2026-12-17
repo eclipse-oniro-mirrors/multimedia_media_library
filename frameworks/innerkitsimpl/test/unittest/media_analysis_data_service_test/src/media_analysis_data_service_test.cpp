@@ -2172,8 +2172,8 @@ HWTEST_F(MediaAnalysisDataServiceTest, CreatePetAlbum_PreservesSubtypeAndIdentit
     ASSERT_EQ(row->GoToFirstRow(), E_OK);
     EXPECT_EQ(GetInt32Val(ALBUM_TYPE, row), SMART);
     EXPECT_EQ(GetInt32Val(ALBUM_SUBTYPE, row), PET);
-    EXPECT_FALSE(getStringVal(TAG_ID, row).empty());
-    EXPECT_EQ(getStringVal(TAG_ID, row), getStringVal(GROUP_TAG, row));
+    EXPECT_FALSE(GetStringVal(TAG_ID, row).empty());
+    EXPECT_EQ(GetStringVal(TAG_ID, row), GetStringVal(GROUP_TAG, row));
     EXPECT_EQ(GetInt32Val(COUNT, row), 0);
 }
 

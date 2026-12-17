@@ -568,9 +568,9 @@ void MediaLibraryRdbUtils::SetAnalysisDefaultCoverValues(int32_t subtype, const 
     values.PutString(PhotoAlbumColumns::ALBUM_COVER_URI, newCover);
     const auto albumSubtype = static_cast<PhotoAlbumSubType>(subtype);
     if (albumSubtype == PhotoAlbumSubType::PORTRAIT || albumSubtype == PhotoAlbumSubType::GROUP_PHOTO ||
-        albumSubtype == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO || albumSubtype == PhotoAlbumSubType::PET ||
+        albumSubtype == PhotoAlbumSubType::PET || albumSubtype == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO ||
         albumSubtype == PhotoAlbumSubType::PET_GROUP_PHOTO) {
-            values.PutInt(IS_COVER_SATISFIED, static_cast<uint8_t>(CoverSatisfiedType::DEFAULT_SETTING));
+        values.PutInt(IS_COVER_SATISFIED, static_cast<uint8_t>(CoverSatisfiedType::DEFAULT_SETTING));
     }
 }
 
@@ -1162,8 +1162,8 @@ static void SetAnalysisCoverPredicates(const string &albumId, const string &file
 
     const string membership = grouped ?
         "AnalysisAlbum.group_tag = (SELECT group_tag FROM AnalysisAlbum WHERE album_id = ?)" :
-        "Photo.file_id IN (SELECT map_asset FROM AnalysisPhotoMap WHERE map_album = ?)";
-    predicates.SetWhereClause("Photo.file_id = ? AND " + MediaLibraryRdbUtils::GetAnalysisPhotoCountClause() +
+        "Photos.file_id IN (SELECT map_asset FROM AnalysisPhotoMap WHERE map_album = ?)";
+    predicates.SetWhereClause("Photos.file_id = ? AND " + MediaLibraryRdbUtils::GetAnalysisPhotoCountClause() +
         " AND " + membership);
     predicates.SetWhereArgs({ fileId, albumId });
 }

@@ -78,11 +78,23 @@ int32_t PortraitNickNameRelationResolver::ResolveRelatedAlbumIds(const std::stri
         albumIds = { albumId };
         return E_OK;
     }
+    std::vector<std::string> subtypeBindArgs = {
+        albumId, std::to_string(static_cast<int32_t>(PhotoAlbumType::SMART))};
+    auto albumResultSet = rdbStore_->QuerySql(
+        "SELECT " + ALBUM_SUBTYPE + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " + ALBUM_ID + " = ? AND " +
+        ALBUM_TYPE + " = ? LIMIT 1", subtypeBindArgs);
+    CHECK_AND_RETURN_RET_LOG(albumResultSet != nullptr && albumResultSet->GoToFirstRow() == NativeRdb::E_OK,
+        E_HAS_DB_ERROR, "query album subtype failed, albumId: %{public}s", albumId.c_str());
+    int32_t albumSubtype = GetInt32Val(ALBUM_SUBTYPE, albumResultSet);
+    albumResultSet->Close();
+    CHECK_AND_RETURN_RET_LOG(albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT) ||
+        albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::PET), E_INVALID_VALUES,
+        "unsupported analysis album subtype: %{public}d", albumSubtype);
 
     RdbPredicates predicates(ANALYSIS_ALBUM_TABLE);
     predicates.In(GROUP_TAG, groupTags);
     predicates.EqualTo(ALBUM_TYPE, std::to_string(static_cast<int32_t>(PhotoAlbumType::SMART)));
-    predicates.EqualTo(ALBUM_SUBTYPE, std::to_string(static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT)));
+    predicates.EqualTo(ALBUM_SUBTYPE, std::to_string(albumSubtype));
     std::vector<std::string> columns = { ALBUM_ID };
     auto resultSet = rdbStore_->Query(predicates, columns);
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_HAS_DB_ERROR, "query related portrait albums failed");

@@ -1428,6 +1428,23 @@ int32_t MediaLibraryNapiUtils::GetPortraitAlbumPredicates(const int32_t albumId,
     return E_SUCCESS;
 }
 
+int32_t MediaLibraryNapiUtils::GetPetAlbumPredicates(const int32_t albumId, DataSharePredicates &predicates)
+{
+    string onClause = MediaColumn::MEDIA_ID + " = " + PhotoMap::ASSET_ID;
+    vector<string> clauses = { onClause };
+    predicates.InnerJoin(ANALYSIS_PHOTO_MAP_TABLE)->On(clauses);
+    onClause = ALBUM_ID + " = " + PhotoMap::ALBUM_ID;
+    clauses = { onClause };
+    predicates.InnerJoin(ANALYSIS_ALBUM_TABLE)->On(clauses);
+    string tempTable = "(SELECT " + GROUP_TAG + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " + ALBUM_ID + " = " +
+        to_string(albumId) + ") ag";
+    onClause = "ag." + GROUP_TAG + " = " + ANALYSIS_ALBUM_TABLE + "." + GROUP_TAG;
+    clauses = { onClause };
+    predicates.InnerJoin(tempTable)->On(clauses);
+    SetDefaultPredicatesCondition(predicates, {0, 0, 0, false, 0});
+    predicates.Distinct();
+    return E_SUCCESS;
+}
 int32_t MediaLibraryNapiUtils::GetAnalysisPhotoMapPredicates(const int32_t albumId, DataSharePredicates &predicates)
 {
     string onClause = MediaColumn::MEDIA_ID + " = " + PhotoMap::ASSET_ID;

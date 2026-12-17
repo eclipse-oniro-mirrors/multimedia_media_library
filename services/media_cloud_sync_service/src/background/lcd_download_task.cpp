@@ -40,7 +40,8 @@ const std::string SQL_QUERY_DOWNLOAD_FILE = "\
     WITH PortraitCoverFileId AS ( \
         SELECT DISTINCT CAST(SUBSTR(cover_uri, 20, INSTR(SUBSTR(cover_uri, 20), '/') - 1) AS INTEGER) AS file_id \
         FROM AnalysisAlbum \
-        WHERE (album_subtype = 4102 OR album_subtype = 4103) AND cover_uri IS NOT NULL AND cover_uri <> '' \
+        WHERE (album_subtype = 4102 OR album_subtype = 4103 OR album_subtype = 4106 \
+            OR album_subtype = 4112 OR album_subtype = 4113) \
     ), \
     HighlightCoverFileId AS ( \
         SELECT DISTINCT CAST( \

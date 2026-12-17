@@ -424,7 +424,7 @@ void CloneRestoreGroupPhoto::RestoreReverseCoverUris()
         const int32_t satisfied = album->isCoverSatisfied.value_or(INVALID_COVER_SATISFIED_STATUS);
         const int32_t albumSubtype = album->albumSubtype.value_or(static_cast<int32_t>(PhotoAlbumSubType::GROUP_PHOTO));
         updates.push_back({std::move(uri), satisfied, albumId, albumSubtype,
-            satisfied, userSetting, userSettingEdited, satisfied, userSettingEdited});
+            satisfied, userSetting, userSettingEdited, userSetting, userSettingEdited});
     }
     CHECK_AND_RETURN(!updates.empty());
 
@@ -453,7 +453,7 @@ int32_t CloneRestoreGroupPhoto::RestoreGroupPhotoAlbumInfo(bool isReverse)
     std::string querySql =  "SELECT count(1) AS count FROM " + ANALYSIS_ALBUM_TABLE + " WHERE ";
     std::string whereClause = "(" + ANALYSIS_COL_ALBUM_TYPE + " = " + std::to_string(SMART) + " AND " +
         ANALYSIS_COL_ALBUM_SUBTYPE + " IN (" + subtypeList_ + ") AND (" + ANALYSIS_COL_IS_REMOVED +
-        " != 1 OR " + ANALYSIS_COL_IS_REMOVED + " IS NULL)";
+        " != 1 OR " + ANALYSIS_COL_IS_REMOVED + " IS NULL))";
     AppendExtraWhereClause(whereClause);
     querySql += whereClause;
     int32_t totalNumber = BackupDatabaseUtils::QueryInt(mediaRdb_, querySql, CUSTOM_COUNT);

@@ -510,7 +510,12 @@ static int32_t NapiGetAnalysisAlbumPredicates(const shared_ptr<PhotoAlbum>& phot
     DataSharePredicates& predicates)
 {
     PhotoAlbumSubType subType = photoAlbum->GetPhotoAlbumSubType();
-    if (subType == PhotoAlbumSubType::PORTRAIT || subType == PhotoAlbumSubType::GROUP_PHOTO) {
+    if (subType == PhotoAlbumSubType::PET) {
+        SendableMediaLibraryNapiUtils::GetPetAlbumPredicates(photoAlbum->GetAlbumId(), predicates);
+        return E_SUCCESS;
+    }
+    if (subType == PhotoAlbumSubType::PORTRAIT || subType == PhotoAlbumSubType::GROUP_PHOTO ||
+        subType == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO || subType == PhotoAlbumSubType::PET_GROUP_PHOTO) {
         SendableMediaLibraryNapiUtils::GetPortraitAlbumPredicates(photoAlbum->GetAlbumId(), predicates);
         return E_SUCCESS;
     }
@@ -624,7 +629,10 @@ void ConvertColumnsForPortrait(SendablePhotoAlbumNapiAsyncContext *context)
     }
     auto photoAlbum = context->objectInfo->GetPhotoAlbumInstance();
     if (photoAlbum != nullptr && (photoAlbum->GetPhotoAlbumSubType() == PhotoAlbumSubType::PORTRAIT ||
-        photoAlbum->GetPhotoAlbumSubType() == PhotoAlbumSubType::GROUP_PHOTO)) {
+        photoAlbum->GetPhotoAlbumSubType() == PhotoAlbumSubType::PET ||
+        photoAlbum->GetPhotoAlbumSubType() == PhotoAlbumSubType::GROUP_PHOTO ||
+        photoAlbum->GetPhotoAlbumSubType() == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO ||
+        photoAlbum->GetPhotoAlbumSubType() == PhotoAlbumSubType::PET_GROUP_PHOTO)) {
         for (size_t i = 0; i < context->fetchColumn.size(); i++) {
             context->fetchColumn[i] = PhotoColumn::PHOTOS_TABLE + "." + context->fetchColumn[i];
         }
@@ -920,7 +928,9 @@ static void PhotoAccessHelperGetFaceIdExec(napi_env env, void *data)
     CHECK_NULL_PTR_RETURN_VOID(photoAlbumInstance, "photoAlbumInstance is null");
 
     PhotoAlbumSubType albumSubType = photoAlbumInstance->GetPhotoAlbumSubType();
-    if (albumSubType != PhotoAlbumSubType::PORTRAIT && albumSubType != PhotoAlbumSubType::GROUP_PHOTO) {
+    if (albumSubType != PhotoAlbumSubType::PORTRAIT && albumSubType != PhotoAlbumSubType::GROUP_PHOTO &&
+        albumSubType != PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO &&
+        albumSubType != PhotoAlbumSubType::PET_GROUP_PHOTO && albumSubType != PhotoAlbumSubType::PET) {
         NAPI_WARN_LOG("albumSubType: %{public}d, not support getFaceId", albumSubType);
         return;
     }

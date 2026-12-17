@@ -189,6 +189,7 @@ const size_t MAX_SET_ORDER_ARRAY_SIZE = 1000;
 const size_t MAX_TAB_OLD_PHOTOS_URI_COUNT = 100;
 const size_t MAX_TAB_OLD_ALBUMS_URI_COUNT = 100;
 const int32_t BETA_ISSUE_ID_LENGTH = 10;
+constexpr size_t PHOTO_ACCESS_QUERY_SQL_MAX_LEN = 16 * 1024;
 const int32_t MAX_FILE_FD = 1023;
 const std::string CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION = "ohos.permission.CONTROL_IMAGEVIDEO_ANALYSIS";
 const std::string TARGET_DIR = "/storage/media/local/files";
@@ -10013,8 +10014,6 @@ napi_value MediaLibraryNapi::CreateAnalysisTypeEnum(napi_env env)
         { "ANALYSIS_MAGIC_EMOJI", AnalysisType::ANALYSIS_MAGIC_EMOJI },
         { "ANALYSIS_AI_EDIT", AnalysisType::ANALYSIS_AI_EDIT },
         { "ANALYSIS_VIDEO_AESTHETICS", AnalysisType::ANALYSIS_VIDEO_AESTHETICS },
-        { "ANALYSIS_PET_FACE", AnalysisType::ANALYSIS_PET_FACE },
-        { "ANALYSIS_PET_TAG", AnalysisType::ANALYSIS_PET_TAG },
     };
 
     napi_value result = nullptr;
@@ -12537,11 +12536,15 @@ napi_value MediaLibraryNapi::PhotoAccessQuery(napi_env env, napi_callback_info i
     tracer.Start("PhotoAccessQuery");
     CHECK_COND_WITH_ERR_MESSAGE(env, MediaLibraryNapiUtils::IsSystemApp(), UFM_SYSCAP_BASE, "Not system app");
     unique_ptr<ResultSetAsyncContext> asyncContext = make_unique<ResultSetAsyncContext>();
-    CHECK_COND_WITH_ERR_MESSAGE(
-        env, MediaLibraryNapiUtils::ParseArgsStringCallback(env, info, asyncContext, asyncContext->uri) == napi_ok,
-        JS_E_PARAM_INVALID, "Failed to get resourceUrl from arguments or wrong param");
-    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "PhotoAccessQuery", PhotoAccessQueryExecute,
-                                                      PhotoAccessQueryCompleteCallback);
+    CHECK_COND_WITH_ERR_MESSAGE(env,
+        MediaLibraryNapiUtils::AsyncContextSetObjectInfo(env, info, asyncContext, ARGS_ONE, ARGS_TWO) == napi_ok,
+        JS_E_PARAM_INVALID, "Failed to get object info");
+    CHECK_COND_WITH_ERR_MESSAGE(env,
+        MediaLibraryNapiUtils::GetParamStringWithLength(env, asyncContext->argv[ARGS_ZERO],
+            PHOTO_ACCESS_QUERY_SQL_MAX_LEN, asyncContext->uri) == napi_ok,
+        JS_E_PARAM_INVALID, "sql is empty, not string or exceeds 16KB");
+    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "PhotoAccessQuery",
+        PhotoAccessQueryExecute, PhotoAccessQueryCompleteCallback);
 }
 
 static void PhotoAccessQueryExtExecute(napi_env env, void *data)

@@ -45,7 +45,6 @@
 #include "vision_image_face_column.h"
 #include "vision_object_column.h"
 #include "vision_ocr_column.h"
-#include "vision_pet_face_column.h"
 #include "vision_pose_column.h"
 #include "vision_recommendation_column.h"
 #include "vision_saliency_detect_column.h"
@@ -1341,10 +1340,6 @@ static DataShare::DataSharePredicates GetPredicatesHelper(unique_ptr<FileAssetCo
     if (context->analysisType == ANALYSIS_HUMAN_FACE_TAG) {
         string onClause = VISION_IMAGE_FACE_TABLE + "." + TAG_ID + " = " + VISION_FACE_TAG_TABLE + "." + TAG_ID;
         predicates.InnerJoin(VISION_IMAGE_FACE_TABLE)->On({ onClause });
-    }
-    if (context->analysisType == ANALYSIS_PET_TAG) {
-        string onClause = VISION_PET_FACE_TABLE + "." + PET_TAG_ID + " = " + VISION_PET_TAG_TABLE + "." + TAG_ID;
-        predicates.InnerJoin(VISION_PET_FACE_TABLE)->On({ onClause });
     }
     string fileId = to_string(context->objectPtr->GetId());
     if (context->analysisType == ANALYSIS_DETAIL_ADDRESS) {

@@ -15,6 +15,7 @@
 #define MLOG_TAG "PhotoAlbumAni"
 #include "photo_album_ani.h"
 
+#include <algorithm>
 #include "ani_class_name.h"
 #include "accesstoken_kit.h"
 #include "fetch_result_ani.h"
@@ -344,6 +345,32 @@ PhotoAlbumSubType PhotoAlbumAni::GetPhotoAlbumSubType() const
     return photoAlbumPtr->GetPhotoAlbumSubType();
 }
 
+static bool IsPortraitOrGroupPhotoSubType(PhotoAlbumSubType subType)
+{
+    return subType == PhotoAlbumSubType::PORTRAIT || subType == PhotoAlbumSubType::GROUP_PHOTO ||
+           subType == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO || subType == PhotoAlbumSubType::PET_GROUP_PHOTO;
+}
+
+static bool TryGetPetOrPortraitPredicates(PhotoAlbumType type, PhotoAlbumSubType subType,
+    int32_t albumId, DataSharePredicates &predicates, int32_t &ret)
+{
+    if (type != PhotoAlbumType::SMART) {
+        return false;
+    }
+
+    if (subType == PhotoAlbumSubType::PET) {
+        ret = MediaLibraryAniUtils::GetPetAlbumPredicates(albumId, predicates);
+        return true;
+    }
+
+    if (IsPortraitOrGroupPhotoSubType(subType)) {
+        ret = MediaLibraryAniUtils::GetPortraitAlbumPredicates(albumId, predicates);
+        return true;
+    }
+
+    return false;
+}
+
 static int32_t GetPredicatesByAlbumTypes(const shared_ptr<PhotoAlbum> &photoAlbum,
     DataSharePredicates &predicates, const bool hiddenOnly)
 {
@@ -363,8 +390,9 @@ static int32_t GetPredicatesByAlbumTypes(const shared_ptr<PhotoAlbum> &photoAlbu
         return E_INVALID_ARGUMENTS;
     }
 
-    if (type == PhotoAlbumType::SMART && subType == PhotoAlbumSubType::PORTRAIT) {
-        return MediaLibraryAniUtils::GetPortraitAlbumPredicates(photoAlbum->GetAlbumId(), predicates);
+    int32_t predRet = E_INVALID_ARGUMENTS;
+    if (TryGetPetOrPortraitPredicates(type, subType, photoAlbum->GetAlbumId(), predicates, predRet)) {
+        return predRet;
     }
 
     if (PhotoAlbum::IsUserPhotoAlbum(type, subType)) {
@@ -454,6 +482,10 @@ static void ConvertColumnsForPortrait(unique_ptr<PhotoAlbumAniContext> &context)
 
     shared_ptr<PhotoAlbum> photoAlbum = context->objectInfo->GetPhotoAlbumInstance();
     if (photoAlbum == nullptr || (photoAlbum->GetPhotoAlbumSubType() != PhotoAlbumSubType::PORTRAIT &&
+        photoAlbum->GetPhotoAlbumSubType() != PhotoAlbumSubType::PET &&
+        photoAlbum->GetPhotoAlbumSubType() != PhotoAlbumSubType::GROUP_PHOTO &&
+        photoAlbum->GetPhotoAlbumSubType() != PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO &&
+        photoAlbum->GetPhotoAlbumSubType() != PhotoAlbumSubType::PET_GROUP_PHOTO &&
         !IsFeaturedSinglePortraitAlbum(photoAlbum))) {
         return;
     }
@@ -1284,9 +1316,11 @@ static void PhotoAccessHelperGetFaceIdExec(ani_env *env, unique_ptr<PhotoAlbumAn
     auto photoAlbum = objectInfo->GetPhotoAlbumInstance();
     CHECK_NULL_PTR_RETURN_VOID(photoAlbum, "photoAlbumInstance is null");
     PhotoAlbumSubType albumSubType = photoAlbum->GetPhotoAlbumSubType();
-    if (albumSubType != PhotoAlbumSubType::PORTRAIT && albumSubType != PhotoAlbumSubType::GROUP_PHOTO) {
-        ANI_WARN_LOG("albumSubType: %{public}d, not support getFaceId", albumSubType);
-        return;
+    if (albumSubType != PhotoAlbumSubType::PORTRAIT && albumSubType != PhotoAlbumSubType::GROUP_PHOTO &&
+        albumSubType != PhotoAlbumSubType::PET && albumSubType != PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO &&
+        albumSubType != PhotoAlbumSubType::PET_GROUP_PHOTO) {
+            ANI_WARN_LOG("albumSubType: %{public}d, not support getFaceId", albumSubType);
+            return;
     }
 
     GetFaceIdReqBody reqBody;
@@ -1706,8 +1740,12 @@ ani_object PhotoAlbumAni::GetAttribute(ani_env *env, ani_object object, ani_obje
     auto photoAlbum = asyncContext->objectInfo->GetPhotoAlbumInstance();
     CHECK_ARGS_WITH_RET_MSG(env, photoAlbum != nullptr, JS_ERR_PARAMETER_INVALID,
         nullptr, "photoAlbum is null");
-    CHECK_ARGS_WITH_RET_MSG(env, IsPortraitAlbumAttributeTarget(photoAlbum), JS_E_PARAM_INVALID, nullptr,
-        "Only portrait album can operate attribute");
+    bool isPetFriendIdOnly = IsPetAlbumAttributeTarget(photoAlbum, ANALYSIS_ALBUM_ATTR_FRIEND_ID) &&
+        std::all_of(asyncContext->attributeArray.begin(), asyncContext->attributeArray.end(),
+        [](const std::string &attribute) { return attribute == ANALYSIS_ALBUM_ATTR_FRIEND_ID; });
+    CHECK_ARGS_WITH_RET_MSG(env, IsPortraitAlbumAttributeTarget(photoAlbum) || isPetFriendIdOnly,
+        JS_E_PARAM_INVALID, nullptr,
+        "Portrait album supports all attributes, pet album only supports friend_id");
     GetAttributeExecute(env, asyncContext);
     return GetAttributeComplete(env, asyncContext);
 }

@@ -31,8 +31,11 @@ int32_t PortraitFriendIdHandler::ValidateTarget(const std::shared_ptr<PhotoAlbum
 {
     CHECK_AND_RETURN_RET_LOG(photoAlbum != nullptr, E_INVALID_VALUES,
         "photoAlbum is nullptr");
-    CHECK_AND_RETURN_RET_LOG(IsPortraitAlbumAttributeTarget(photoAlbum), E_PARAM_CONVERT_FORMAT,
-        "only portrait album can operate friend_id, albumId: %{public}d", photoAlbum->GetAlbumId());
+    CHECK_AND_RETURN_RET_LOG(IsPortraitAlbumAttributeTarget(photoAlbum) ||
+        IsPetAlbumAttributeTarget(photoAlbum, ANALYSIS_ALBUM_ATTR_FRIEND_ID),
+        E_PARAM_CONVERT_FORMAT, "only portrait or pet album can operate friend_id, albumId: %{public}d",
+        photoAlbum->GetAlbumId());
+
     return E_OK;
 }
 

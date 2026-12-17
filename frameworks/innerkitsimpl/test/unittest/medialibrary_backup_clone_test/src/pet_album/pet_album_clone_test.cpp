@@ -300,7 +300,7 @@ static void AssertPetFullFlowRestored()
 
 HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_restore_pet_album_test_001, TestSize.Level2)
 {
-    MEDIA_INFO_LOG("Start medlalibrary_backup_clone_restore_pet_album_test_001");
+    MEDIA_INFO_LOG("Start medialibrary_backup_clone_restore_pet_album_test_001");
     PetAlbumSource petAlbumSource;
     vector<string> tableList = { ANALYSIS_ALBUM_TABLE, PhotoColumn::PHOTOS_TABLE, ANALYSIS_PHOTO_MAP_TABLE };
     Init(petAlbumSource, TEST_BACKUP_DB_PATH, tableList);
@@ -335,7 +335,7 @@ HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_restore_pet_album_test_001
 
 HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_restore_pet_clustering_test_001, TestSize.Level2)
 {
-    MEDIA_INFO_LOG("Start medailibrary_backup clone_restore_pet_clustering_test_001");
+    MEDIA_INFO_LOG("Start medialibrary_backup_clone_restore_pet_clustering_test_001");
     PetAlbumSource petAlbumSource;
     vector<string> tableList = { VISION_PET_TAG_TABLE, PhotoColumn::PHOTOS_TABLE,
         ANALYSIS_ALBUM_TABLE, ANALYSIS_PHOTO_MAP_TABLE };
@@ -362,6 +362,14 @@ HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_restore_pet_clustering_tes
     EXPECT_EQ(stringValue, "test_center_features");
 
     (void)resultSet->GetColumnIndex(PET_TAG_COL_TAG_VERSION, index);
+    resultSet->GetString(index, stringValue);
+    EXPECT_EQ(stringValue, "tag_version");
+
+    (void)resultSet->GetColumnIndex(PET_TAG_COL_ANALYSIS_VERSION, index);
+    resultSet->GetString(index, stringValue);
+    EXPECT_EQ(stringValue, "1.0");
+
+    (void)resultSet->GetColumnIndex(PET_TAG_COL_PET_LABEL, index);
     resultSet->GetInt(index, intValue);
     EXPECT_EQ(intValue, 9); // 9: cat
 
@@ -372,7 +380,7 @@ HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_restore_pet_clustering_tes
 
 HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_restore_pet_face_test_001, TestSize.Level2)
 {
-    MEDIA_INFO_LOG("Start medailibrary_backup_clone_restore_pet_face_test_001");
+    MEDIA_INFO_LOG("Start medialibrary_backup_clone_restore_pet_face_test_001");
     PetAlbumSource petAlbumSource;
     vector<string> tableList = { VISION_PET_FACE_TABLE };
     Init(petAlbumSource, TEST_BACKUP_DB_PATH, tableList);
@@ -424,7 +432,7 @@ HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_restore_pet_face_test_001,
 
 HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_restore_photo_map_test_001, TestSize.Level2)
 {
-    MEDIA_INFO_LOG("Start medailibrary_backup_clone_restore_photo_map_test_001");
+    MEDIA_INFO_LOG("Start medialibrary_backup_clone_restore_photo_map_test_001");
     PetAlbumSource petAlbumSource;
     vector<string> tableList = { ANALYSIS_ALBUM_TABLE, ANALYSIS_PHOTO_MAP_TABLE };
     Init(petAlbumSource, TEST_BACKUP_DB_PATH, tableList);

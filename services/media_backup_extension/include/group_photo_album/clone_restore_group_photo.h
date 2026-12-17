@@ -63,7 +63,7 @@ private:
     int32_t DeleteGroupPhotoAlbumInNewDb(const std::vector<std::string> &deletedAlbumIds);
     int32_t DeleteGroupPhotoMapInNewDb(const std::vector<std::string> &deletedAlbumIds);
     int32_t DeleteGroupPhotoAlbumInfoInNewDb(const std::vector<int32_t> &subtypes);
-    std::string BuildAlbumRowkey(const std::string &tagid, int32_t albumSubtype) const;
+    std::string BuildAlbumRowKey(const std::string &tagId, int32_t albumSubtype) const;
 
     NativeRdb::ValuesBucket GetMapInsertValue(int32_t albumId, int32_t fileId,
         std::optional<int32_t> &order);

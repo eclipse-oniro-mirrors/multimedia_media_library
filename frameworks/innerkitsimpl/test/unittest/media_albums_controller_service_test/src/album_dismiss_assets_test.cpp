@@ -37,6 +37,7 @@
 #include "result_set_utils.h"
 #include "media_file_uri.h"
 #include "vision_image_face_column.h"
+#include "vision_pet_face_column.h"
 #include "vision_photo_map_column.h"
 #include "medialibrary_data_manager.h"
 #include "media_upgrade.h"
@@ -60,6 +61,7 @@ static std::vector<std::string> createTableSqlLists = {
     PhotoUpgrade::CREATE_PHOTO_TABLE,
     PhotoAlbumColumns::CREATE_TABLE,
     CREATE_TAB_IMAGE_FACE,
+    CREATE_TAB_ANALYSIS_PET_FACE,
     CREATE_ANALYSIS_ALBUM_MAP,
     CREATE_ANALYSIS_ALBUM_FOR_ONCREATE,
 };
@@ -68,6 +70,7 @@ static std::vector<std::string> testTables = {
     PhotoColumn::PHOTOS_TABLE,
     PhotoAlbumColumns::TABLE,
     VISION_IMAGE_FACE_TABLE,
+    VISION_PET_FACE_TABLE,
     ANALYSIS_PHOTO_MAP_TABLE,
     ANALYSIS_ALBUM_TABLE,
 };
@@ -371,6 +374,51 @@ HWTEST_F(AlbumDismissAssetsTest, DismissHiddenAsset_CountUnchanged_001, TestSize
     ASSERT_TRUE(resp.Unmarshalling(reply));
     ASSERT_EQ(resp.GetErrCode(), 1);
     EXPECT_EQ(GetAnalysisAlbumCount(albumId), 10);
+}
+
+HWTEST_F(AlbumDismissAssetsTest, SmartMoveAssets_PetUpdatesTagAndMap, TestSize.Level0)
+{
+    const string sourceTag = "pet_move_source";
+    const string targetTag = "pet_move_target";
+    int32_t sourceId = CreateSmartAlbum(sourceTag, PhotoAlbumSubType::PET);
+    int32_t targetId = CreateSmartAlbum(targetTag, PhotoAlbumSubType::PET);
+    ASSERT_GT(sourceId, 0);
+    ASSERT_GT(targetId, 0);
+    auto asset = InsertPortraitToPhotos(1);
+    auto sharedAsset = InsertPortraitToPhotos(2);
+    InsertPortraitsToAlbum({asset, sharedAsset}, sourceId, 0, CoverSatisfiedType::DEFAULT_SETTING);
+    InsertPortraitsToAlbum({sharedAsset}, targetId, 0, CoverSatisfiedType::DEFAULT_SETTING);
+    NativeRdb::ValuesBucket face;
+    face.PutLong(FILE_ID, asset.fileId);
+    face.PutInt(PET_ID, 1);
+    face.PutString(PET_TAG_ID, sourceTag);
+    int64_t rowId = -1;
+    ASSERT_EQ(g_rdbStore->Insert(rowId, VISION_PET_FACE_TABLE, face), E_OK);
+    face.PutLong(FILE_ID, sharedAsset.fileId);
+    ASSERT_EQ(g_rdbStore->Insert(rowId, VISION_PET_FACE_TABLE, face), E_OK);
+
+    MessageParcel data;
+    MessageParcel reply;
+    ChangeRequestMoveAssetsReqBody reqBody;
+    reqBody.albumId = sourceId;
+    reqBody.targetAlbumId = targetId;
+    reqBody.assets = {PhotoColumn::PHOTO_URI_PREFIX + to_string(asset.fileId),
+        PhotoColumn::PHOTO_URI_PREFIX + to_string(sharedAsset.fileId)};
+    ASSERT_TRUE(reqBody.Marshalling(data));
+    auto service = make_shared<MediaAlbumsControllerService>();
+    service->SmartMoveAssets(data, reply);
+    IPC::MediaRespVo<ChangeRequestMoveAssetsRespBody> resp;
+    ASSERT_TRUE(resp.Unmarshalling(reply));
+    ASSERT_EQ(resp.GetErrCode(), E_OK);
+
+    EXPECT_EQ(GetGroupPhotoAssetsCount(sourceId), 0);
+    EXPECT_EQ(GetGroupPhotoAssetsCount(targetId), 2);
+    auto result = g_rdbStore->QuerySql("SELECT pet_tag_id FROM tab_analysis_pet_face WHERE file_id = " +
+        to_string(asset.fileId));
+    ASSERT_NE(result, nullptr);
+    ASSERT_EQ(result->GoToFirstRow(), E_OK);
+    EXPECT_EQ(GetStringVal(PET_TAG_ID, result), targetTag);
+    result->Close();
 }
 
 HWTEST_F(AlbumDismissAssetsTest, MoveAsstes_Test_003, TestSize.Level0)

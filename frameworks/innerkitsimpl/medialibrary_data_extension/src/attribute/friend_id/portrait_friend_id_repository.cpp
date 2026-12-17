@@ -90,11 +90,12 @@ bool PortraitFriendIdRepository::Exists(const std::string &albumId) const
 {
     CHECK_AND_RETURN_RET_LOG(rdbStore_ != nullptr, false, "rdbStore is nullptr");
     const std::string sql =
-        "SELECT album_id FROM AnalysisAlbum WHERE album_id = ? AND album_type = ? AND album_subtype = ? LIMIT 1";
+        "SELECT album_id FROM AnalysisAlbum WHERE album_id = ? AND album_type = ? AND album_subtype IN (?, ?) LIMIT 1";
     std::vector<std::string> bindArgs = {
         albumId,
         std::to_string(static_cast<int32_t>(PhotoAlbumType::SMART)),
         std::to_string(static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT)),
+        std::to_string(static_cast<int32_t>(PhotoAlbumSubType::PET)),
     };
     auto resultSet = rdbStore_->QuerySql(sql, bindArgs);
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, false, "query portrait album failed");
@@ -110,12 +111,23 @@ static int32_t GetPortraitAlbumIds(const std::string &albumId,
     CHECK_AND_RETURN_RET_LOG(uniStore != nullptr, E_INNER_FAIL, "uniStore is nullptr! failed query album order");
     CHECK_AND_RETURN_RET_LOG(MediaStringUtils::IsValidInteger(albumId), E_INVALID_VALUES,
         "invalid albumId: %{public}s", albumId.c_str());
+    std::vector<std::string> subtypeBindArgs = {
+        albumId, std::to_string(static_cast<int32_t>(PhotoAlbumType::SMART))};
+    auto subtypeResultSet = uniStore->QuerySql("SELECT " + ALBUM_SUBTYPE + " FROM " + ANALYSIS_ALBUM_TABLE +
+        " WHERE " + ALBUM_ID + " = ? AND " + ALBUM_TYPE + " = ? LIMIT 1", subtypeBindArgs);
+    CHECK_AND_RETURN_RET_LOG(subtypeResultSet != nullptr && subtypeResultSet->GoToFirstRow() == NativeRdb::E_OK,
+        E_INVALID_VALUES, "failed to query album subtype for albumId: %{public}s", albumId.c_str());
+    int32_t albumSubType = GetInt32Val(ALBUM_SUBTYPE, subtypeResultSet);
+    subtypeResultSet->Close();
+    CHECK_AND_RETURN_RET_LOG(albumSubType == static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT) ||
+        albumSubType == static_cast<int32_t>(PhotoAlbumSubType::PET), E_INVALID_VALUES,
+        "unsupported analysis album subtype: %{public}d", albumSubType);
     const std::string queryPortraitAlbumIds = "SELECT " + ALBUM_ID + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " +
         GROUP_TAG + " IN(SELECT " + GROUP_TAG + " FROM " + ANALYSIS_ALBUM_TABLE +
         " WHERE " + ALBUM_ID + " = ?" + " AND " + ALBUM_SUBTYPE + " = ?" +");";
     std::vector<std::string> bindArgs = {
         albumId,
-        std::to_string(static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT)),
+        std::to_string(albumSubType),
     };
     auto resultSet = uniStore->QuerySql(queryPortraitAlbumIds, bindArgs);
     CHECK_AND_RETURN_RET(resultSet != nullptr, E_INNER_FAIL);

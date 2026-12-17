@@ -749,7 +749,9 @@ bool MediaAssetRdbStore::IsQueryGroupPhotoAlbumAssets(const shared_ptr<NativeRdb
     int32_t albumType = GetInt32Val(PhotoAlbumColumns::ALBUM_TYPE, resultSet);
     int32_t albumSubtype = GetInt32Val(PhotoAlbumColumns::ALBUM_SUBTYPE, resultSet);
     resultSet->Close();
-    return albumType == PhotoAlbumType::SMART && albumSubtype == PhotoAlbumSubType::GROUP_PHOTO;
+    return albumType == PhotoAlbumType::SMART && (albumSubtype == PhotoAlbumSubType::GROUP_PHOTO ||
+        albumSubtype == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO ||
+        albumSubtype == PhotoAlbumSubType::PET_GROUP_PHOTO);
 }
 
 bool MediaAssetRdbStore::IsQueryAccessibleViaSandBox(Uri& uri, OperationObject& object,

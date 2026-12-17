@@ -897,10 +897,15 @@ int32_t MediaLibraryAnalysisAlbumOperations::SetPortraitAlbumIsRemoved(const str
         to_string(static_cast<int32_t>(subtype));
 
     AccurateRefresh::AnalysisAlbumAccurateRefresh albumRefresh;
-    std::vector<NativeRdb::ValueObject> bindArgs;
-    int32_t ret = albumRefresh.Init(queryPortraitAlbumsSql, bindArgs);
+    std::vector<NativeRdb::ValueObject> queryBindArgs = { NativeRdb::ValueObject(albumId) };
+    int32_t ret = albumRefresh.Init(queryPortraitAlbumsSql, queryBindArgs);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "SetPortraitAlbumIsRemoved init failed");
-    ret = albumRefresh.ExecuteSql(updatePortraitAlbumIsRemoved, AccurateRefresh::RdbOperation::RDB_OPERATION_UPDATE);
+    std::vector<NativeRdb::ValueObject> updateBindArgs = {
+        NativeRdb::ValueObject(value),
+        NativeRdb::ValueObject(albumId)
+    };
+    ret = albumRefresh.ExecuteSql(updatePortraitAlbumIsRemoved, updateBindArgs,
+        AccurateRefresh::RdbOperation::RDB_OPERATION_UPDATE);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "SetPortraitAlbumIsRemoved execute sql failed");
     albumRefresh.Notify();
     auto watch = MediaLibraryNotify::GetInstance();
