@@ -77,6 +77,7 @@
 #include "media_string_utils.h"
 #include "media_share_assets_service.h"
 #include "media_path_utils.h"
+#include "medialibrary_object_utils.h"
 
 using namespace std;
 using namespace OHOS::AppExecFwk;
@@ -1059,6 +1060,50 @@ static bool CheckCloudSyncPermission()
     return true;
 }
 
+static string GetPhysicalFileIdFromOwnerCheck(MediaLibraryCommand &cmd, const DataShareValuesBucket &value)
+{
+    NativeRdb::ValuesBucket values = RdbDataShareAdapter::RdbUtils::ToValuesBucket(value);
+    ValueObject valueObject;
+    int32_t fileIdInValue = -1;
+    if (values.GetObject(CONST_MEDIA_DATA_DB_ID, valueObject) &&
+        valueObject.GetInt(fileIdInValue) == NativeRdb::E_OK && fileIdInValue != -1) {
+        return to_string(fileIdInValue);
+    }
+    string uriInValue;
+    if (values.GetObject(CONST_MEDIA_DATA_DB_URI, valueObject) &&
+        valueObject.GetString(uriInValue) == NativeRdb::E_OK && !uriInValue.empty()) {
+#ifdef MEDIALIBRARY_COMPATIBILITY
+        uriInValue = MediaFileUtils::GetRealUriFromVirtualUri(uriInValue);
+#endif
+        string idFromValueUri = MediaFileUtils::GetIdFromUri(uriInValue);
+        return MediaLibraryDataManagerUtils::IsNumber(idFromValueUri) ? idFromValueUri : "";
+    }
+    string idFromUri = MediaFileUtils::GetIdFromUri(cmd.GetUriStringWithoutSegment());
+    return MediaLibraryDataManagerUtils::IsNumber(idFromUri) ? idFromUri : "";
+}
+
+static bool CheckAssetOwnerOrReject(MediaLibraryCommand &cmd, const DataShareValuesBucket &value)
+{
+    string fileId = GetPhysicalFileIdFromOwnerCheck(cmd, value);
+    if (fileId.empty()) {
+        return true;
+    }
+    string clientAppId = GetClientAppId();
+    if (clientAppId.empty()) {
+        MEDIA_ERR_LOG("GetClientAppId failed, deny for safety");
+        return false;
+    }
+    string ownerAppid = "";
+    if (!fileId.empty() && MediaLibraryDataManagerUtils::IsNumber(fileId)) {
+        ownerAppid = MediaLibraryObjectUtils::GetStringColumnByIdFromDb(fileId, CONST_MEDIA_DATA_DB_OWNER_APPID);
+    }
+    if (ownerAppid.empty()) {
+        MEDIA_INFO_LOG("asset owner is not caller's, deny, file id: %{public}s", fileId.c_str());
+        return false;
+    }
+    return ownerAppid == clientAppId;
+}
+
 int MediaDataShareExtAbility::Update(const Uri &uri, const DataSharePredicates &predicates,
     const DataShareValuesBucket &value)
 {
@@ -1089,6 +1134,10 @@ int MediaDataShareExtAbility::Update(const Uri &uri, const DataSharePredicates &
         if (isMediatoolOperation) {
             MEDIA_INFO_LOG("permission deny: {%{public}d, %{public}d, %{public}d}", type, object, err);
             return err;
+        }
+        if (!CheckAssetOwnerOrReject(cmd, value)) {
+            MEDIA_INFO_LOG("owner check deny: {%{public}d, %{public}d, %{public}d}", type, object, err);
+            return E_PERMISSION_DENIED;
         }
         if (!AddOwnerCheck(cmd, appidPredicates)) {
             MEDIA_INFO_LOG("permission deny: {%{public}d, %{public}d, %{public}d}", type, object, err);

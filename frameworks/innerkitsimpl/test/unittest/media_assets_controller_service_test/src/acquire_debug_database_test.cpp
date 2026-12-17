@@ -33,6 +33,9 @@
 #include "medialibrary_rdbstore.h"
 #include "medialibrary_unittest_utils.h"
 #include "medialibrary_unistore_manager.h"
+#include "medialibrary_object_utils.h"
+#include "media_file_uri.h"
+#include "userfilemgr_uri.h"
 
 namespace OHOS::Media {
 using namespace std;
@@ -111,5 +114,48 @@ HWTEST_F(AcquireDebugDatabaseTest, AcquireDebugDatabase_Test_002, TestSize.Level
     EXPECT_EQ(isValid, true);
     int32_t ret = controllerService->AcquireDebugDatabase(data, reply);
     EXPECT_EQ(ret, E_SUCCESS);
+}
+
+HWTEST_F(AcquireDebugDatabaseTest, AcquireDebugDatabase_OpenFileCleanUri_001, TestSize.Level0)
+{
+    string mode = "r";
+    string uriString = string(CONST_ML_FILE_URI_PREFIX) + "/" + CONST_MEDIA_FILEOPRN_OPEN_DEBUG_DB +
+        "/" + "1234567890";
+    Uri uri(uriString);
+    MediaLibraryCommand cmd(uri, OperationType::OPEN);
+    int32_t ret = MediaLibraryObjectUtils::OpenFile(cmd, mode);
+    EXPECT_EQ(ret, E_CHECK_SYSTEMAPP_FAIL);
+}
+
+HWTEST_F(AcquireDebugDatabaseTest, AcquireDebugDatabase_OpenFileSuffixedUri_001, TestSize.Level0)
+{
+    string mode = "r";
+    string uriString = string(CONST_ML_FILE_URI_PREFIX) + "/" + CONST_MEDIA_FILEOPRN_OPEN_DEBUG_DB +
+        "/" + "1234567890" + "?caller=medialibrary";
+    Uri uri(uriString);
+    MediaLibraryCommand cmd(uri, OperationType::OPEN);
+    int32_t ret = MediaLibraryObjectUtils::OpenFile(cmd, mode);
+    EXPECT_NE(ret, E_INVALID_URI);
+    EXPECT_EQ(ret, E_CHECK_SYSTEMAPP_FAIL);
+}
+
+HWTEST_F(AcquireDebugDatabaseTest, AcquireDebugDatabase_OpenFileInvalidId_001, TestSize.Level0)
+{
+    string mode = "r";
+    string uriString = string(CONST_ML_FILE_URI_PREFIX) + "/" + CONST_MEDIA_FILEOPRN_OPEN_DEBUG_DB +
+        "/" + "123456789";
+    Uri uriTooShort(uriString);
+    MediaLibraryCommand cmdTooShort(uriTooShort, OperationType::OPEN);
+    int32_t ret = MediaLibraryObjectUtils::OpenFile(cmdTooShort, mode);
+    EXPECT_NE(ret, E_INVALID_URI);
+    EXPECT_EQ(ret, E_CHECK_SYSTEMAPP_FAIL);
+
+    uriString = string(CONST_ML_FILE_URI_PREFIX) + "/" + CONST_MEDIA_FILEOPRN_OPEN_DEBUG_DB +
+        "/" + "abc4567890";
+    Uri uriNonNumberic(uriString);
+    MediaLibraryCommand cmdNonNumberic(uriNonNumberic, OperationType::OPEN);
+    ret = MediaLibraryObjectUtils::OpenFile(cmdNonNumberic, mode);
+    EXPECT_NE(ret, E_INVALID_URI);
+    EXPECT_EQ(ret, E_CHECK_SYSTEMAPP_FAIL);
 }
 }  // namespace OHOS::Media
