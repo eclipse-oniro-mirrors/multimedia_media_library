@@ -918,7 +918,8 @@ int32_t EnhancementManager::DoChangeDisplayModeFile(int32_t fileId, const string
     CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::IsFileExists(filePath), E_ERR, "Can not get photo file");
     CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::IsFileExists(editDataSourceBackPath), E_ERR,
         "Can not get source_back file");
-    MEDIA_INFO_LOG("do change display mode file begin, filePath: %{private}s", filePath);
+    MEDIA_INFO_LOG("do change display mode file begin, filePath: %{public}s", 
+        FileScanUtils::GarbleFilePath(filePath).c_str());
 
     bool isSourceExists = MediaPureFileUtils::IsFileExists(editDataSourcePath);
     string primarySourcePath = (isSourceExists ? editDataSourcePath : filePath);
