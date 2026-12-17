@@ -40,6 +40,9 @@ bool IsSupportedAnalysisSubtype(int32_t subtype)
         case PhotoAlbumSubType::GEOGRAPHY_CITY:
         case PhotoAlbumSubType::SHOOTING_MODE:
         case PhotoAlbumSubType::PORTRAIT:
+        case PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO:
+        case PhotoAlbumSubType::PET_GROUP_PHOTO:
+        case PhotoAlbumSubType::PET:
         case PhotoAlbumSubType::GROUP_PHOTO:
         case PhotoAlbumSubType::HIGHLIGHT:
         case PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS:

@@ -84,11 +84,13 @@ struct CloneRestoreConfigInfo {
 struct DstDeviceBackupInfo {
     bool hdcEnabled = false;
     bool shareEnabled = false;
+    bool petEnabled = false;
 };
 
 struct TempDbBackupOptions {
     bool needInvalidateHdcData = false;
     bool needInvalidateShareData = false;
+    bool needInvalidatePetData = false;
 };
 
 class CloneRestore : public BaseRestore {
@@ -248,6 +250,7 @@ protected:
     void RestorePortraitNickNameData();
     void RestoreAnalysisClassify();
     void RestoreAnalysisPortrait();
+    void RestoreAnalysisPet();
     void RestoreAnalysisGeo();
     void PopulateAnalysisAlbumIdMap(const std::vector<int32_t>& subtypes);
     std::string BuildSourceQuerySql(const std::vector<int32_t>& subtypes) const;
@@ -319,6 +322,7 @@ protected:
     void ParseDstDevFileTransferConfig();
     bool InvalidateHdcCloudData(std::shared_ptr<NativeRdb::RdbStore> &rdbStore);
     bool MarkShareAssetsInvalid(std::shared_ptr<NativeRdb::RdbStore> &rdbStore);
+    bool InvalidatePetAlbumData(std::shared_ptr<NativeRdb::RdbStore> &rdbStore);
     CloneRestoreConfigInfo GetCurrentDeviceCloneConfigInfo();
     CloneRestoreConfigInfo GetCloneConfigInfoFromOriginDB();
     bool CheckSouthDeviceTypeMatchSwitchStatus(SwitchStatus switchStatus);

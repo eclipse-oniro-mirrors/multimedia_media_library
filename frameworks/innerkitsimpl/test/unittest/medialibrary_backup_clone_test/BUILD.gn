@@ -176,6 +176,7 @@ ohos_unittest("medialibrary_backup_clone_test") {
     "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore_map_code_utils.cpp",
     "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/src/operation/photo_map_code_operation.cpp",
     "./src/pet_album/pet_album_clone_test.cpp",
+    "./src/pet_album/pet_album_utils.cpp",
     "./src/pet_album/pet_album_source.cpp",
     "./src/analysis_data/clone_restore_analysis_data_test.cpp",
     "./src/analysis_data/clone_restore_analysis_total_test.cpp",

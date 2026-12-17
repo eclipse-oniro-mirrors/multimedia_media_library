@@ -1,5 +1,5 @@
 /*
-* Copyright (C) 2025 Huawei Device Co., Ltd.
+* Copyright (C) 2026 Huawei Device Co., Ltd.
 * Licensed under the Apache License, Version 2.0 (the "License");
 * you may not use this file except in compliance with the License.
 * You may obtain a copy of the License at
@@ -12,6 +12,7 @@
 * See the License for the specific language governing permissions and
 * limitations under the License.
 */
+
 #define MLOG_TAG "CloneRestorePetBase"
 
 #include "clone_restore_pet_base.h"
@@ -36,6 +37,8 @@
 
 
 namespace OHOS::Media {
+static const std::string ANALYSIS_COL_EDIT_OPERATION = "edit_operation";
+
 void CloneRestorePetBase::GetMaxAlbumId()
 {
     maxAnalysisAlbumId_ = BackupDatabaseUtils::QueryMaxId(mediaLibraryRdb_, ANALYSIS_ALBUM_TABLE, "album_id");
@@ -56,7 +59,8 @@ void CloneRestorePetBase::GetAnalysisAlbumInsertValue(NativeRdb::ValuesBucket &v
     BackupDatabaseUtils::PutIfPresent(value, ANALYSIS_COL_IS_REMOVED, info.isRemoved);
     BackupDatabaseUtils::PutIfPresent(value, ANALYSIS_COL_RENAME_OPERATION, info.renameOperation);
     BackupDatabaseUtils::PutIfPresent(value, ANALYSIS_COL_IS_LOCAL, info.isLocal);
-    BackupDatabaseUtils::PutIfPresent<std::string>(value, "relationship", info.relationship);
+    BackupDatabaseUtils::PutIfPresent(value, ANALYSIS_COL_EDIT_OPERATION, info.editOperation);
+    BackupDatabaseUtils::PutIfPresent<std::string>(value, ANALYSIS_COL_FRIEND_ID, info.friendId);
 }
 
 void CloneRestorePetBase::ParseAlbumResultSet(const std::shared_ptr<NativeRdb::ResultSet> &resultSet,
@@ -82,6 +86,10 @@ void CloneRestorePetBase::ParseAlbumResultSet(const std::shared_ptr<NativeRdb::R
     analysisAlbumTbl.isLocal = BackupDatabaseUtils::GetOptionalValue<int32_t>(resultSet, ANALYSIS_COL_IS_LOCAL);
     analysisAlbumTbl.isCoverSatisfied = BackupDatabaseUtils::GetOptionalValue<int32_t>(resultSet,
         ANALYSIS_COL_IS_COVER_SATISFIED);
+    analysisAlbumTbl.editOperation = BackupDatabaseUtils::GetOptionalValue<int32_t>(resultSet,
+        ANALYSIS_COL_EDIT_OPERATION);
+    analysisAlbumTbl.friendId = BackupDatabaseUtils::GetOptionalValue<std::string>(resultSet,
+        ANALYSIS_COL_FRIEND_ID);
 }
 
 int32_t CloneRestorePetBase::BatchInsertWithRetry(const std::string &tableName,
@@ -94,7 +102,7 @@ int32_t CloneRestorePetBase::BatchInsertWithRetry(const std::string &tableName,
     std::function<int(void)> func = [&]()->int {
         errCode = trans.BatchInsert(rowNum, tableName, values);
         CHECK_AND_PRINT_LOG(errCode == E_OK,
-            "InsertSql failed, errCode: %{public}d, rowNum: %{public}" PRId64, errCode, rowNum);
+            "InsertSql failed, errCode: %{public}d, rowNum: %{public}" PRIId64, errCode, rowNum);
         return errCode;
     };
     errCode = trans.RetryTrans(func, true);
@@ -110,18 +118,21 @@ void CloneRestorePetBase::AppendExtraWhereClause(std::string& whereClause)
     } else {
         photoQueryWhereClause = PhotoColumn::PHOTO_POSITION + " IN (1, 3) AND ";
     }
-    photoQueryWhereClause += PhotoColumn::PHOTO_SYNC_STATUS + " = " +
+    photoQueryWhereClause += " " + PhotoColumn::PHOTO_SYNC_STATUS + " = " +
         std::to_string(static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE)) +
-        " AND " + PhotoColumn::PHOTO_CLEAN_FLAG + " = " + to_string(static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN)) +
+        " AND " + PhotoColumn::PHOTO_CLEAN_FLAG + " = " +
+        to_string(static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN)) +
         " AND " + MediaColumn::MEDIA_TIME_PENDING + " = 0" +
         " AND " + PhotoColumn::PHOTO_IS_TEMP + " = 0";
-    std::string albumQueryWhereClause = "EXISTS (SELECT " + PhotoMap::ASSET_ID + " FROM " + ANALYSIS_PHOTO_MAP_TABLE +
+
+    std::string albumQueryWhereClause = " EXISTS (SELECT " + PhotoMap::ASSET_ID + " FROM " +
+        ANALYSIS_PHOTO_MAP_TABLE +
         " WHERE " + PhotoMap::ALBUM_ID + " = " + PhotoAlbumColumns::ALBUM_ID + " AND EXISTS (SELECT " +
-        MediaColumn::MEDIA_ID + " FROM " + PhotoColumn::PHOTOS_TABLE + " WHERE " + MediaColumn::MEDIA_ID + " = " +
-        PhotoMap::ASSET_ID;
+        MediaColumn::MEDIA_ID + " FROM " + PhotoColumn::PHOTOS_TABLE + " WHERE " + MediaColumn::MEDIA_ID +
+        " = " + PhotoMap::ASSET_ID;
     albumQueryWhereClause += " AND " + photoQueryWhereClause + "))";
 
-    whereClause += whereClause.empty() ? "" : " AND ";
+    whereClause += whereClause.empty() ? " " : " AND ";
     whereClause += albumQueryWhereClause;
 }
 
@@ -135,14 +146,20 @@ void CloneRestorePetBase::GenNewCoverUris(const std::vector<CoverUriInfo>& cover
     for (const auto& [tagId, coverInfo] : coverUriInfo) {
         tagIdToCoverInfo[tagId] = coverInfo;
     }
+
     auto fileIdPairs = CollectFileIdPairs(photoInfoMap_);
     std::unordered_map<std::string, int32_t> oldToNewFileId;
     for (const auto& [oldId, newId] : fileIdPairs) {
         oldToNewFileId[std::to_string(oldId)] = newId;
     }
 
+    std::unordered_map<int32_t, const PhotoInfo*> fileIdNewToInfo;
+    for (const auto& [fileIdOld, photoInfo] : photoInfoMap_) {
+        fileIdNewToInfo[photoInfo.fileIdNew] = &photoInfo;
+    }
+
     std::vector<std::string> tagIds;
-    std::string updateSql = GenCoverUriUpdateSql(tagIdToCoverInfo, oldToNewFileId, photoInfoMap_, tagIds);
+    std::string updateSql = GenCoverUriUpdateSql(tagIdToCoverInfo, oldToNewFileId, fileIdNewToInfo, tagIds);
     if (updateSql.empty()) {
         MEDIA_INFO_LOG("updateSql is empty");
         return;
@@ -152,8 +169,9 @@ void CloneRestorePetBase::GenNewCoverUris(const std::vector<CoverUriInfo>& cover
 }
 
 std::string CloneRestorePetBase::GenCoverUriUpdateSql(const std::unordered_map<std::string,
-    std::pair<std::string, int32_t>>& tagIdToCoverInfo, const std::unordered_map<std::string, int32_t>& oldToNewFileId,
-    const std::unordered_map<int32_t, PhotoInfo> &photoInfoMap, std::vector<std::string>& tagIds)
+    std::pair<std::string, int32_t>>& tagIdToCoverInfo, const std::unordered_map<std::string, int32_t>&
+    oldToNewFileId, const std::unordered_map<int32_t, const PhotoInfo*> &fileIdNewToInfo,
+    std::vector<std::string>& tagIds)
 {
     MEDIA_INFO_LOG("GenCoverUriUpdateSql");
     std::unordered_map<std::string, std::string> coverUriUpdates;
@@ -161,7 +179,7 @@ std::string CloneRestorePetBase::GenCoverUriUpdateSql(const std::unordered_map<s
 
     for (const auto& [tagId, coverInfo] : tagIdToCoverInfo) {
         const auto& [oldCoverUri, isCoverSatisfied] = coverInfo;
-        std::string newUri = ProcessUriAndGenNew(tagId, oldCoverUri, oldToNewFileId, photoInfoMap);
+        std::string newUri = ProcessUriAndGenNew(tagId, oldCoverUri, oldToNewFileId, fileIdNewToInfo);
         if (!newUri.empty()) {
             coverUriUpdates[tagId] = newUri;
             isCoverSatisfiedUpdates[tagId] = isCoverSatisfied;
@@ -174,25 +192,25 @@ std::string CloneRestorePetBase::GenCoverUriUpdateSql(const std::unordered_map<s
 
     std::string updateSql = "UPDATE AnalysisAlbum SET ";
 
-    updateSql += "cover_uri = CASE ";
+    updateSql += " cover_uri = CASE ";
     for (const auto& [tagId, newUri] : coverUriUpdates) {
-        updateSql += "WHEN tag_id = '" + tagId + "' THEN '" + newUri + "' ";
+        updateSql += " WHEN tag_id = '" + tagId + "' THEN '" + newUri + "' ";
     }
-    updateSql += "ELSE cover_uri END";
+    updateSql += " ELSE cover_uri END";
 
     bool hasValidIsCoverSatisfied = false;
     std::string isCoverSatisfiedSql = ", is_cover_satisfied = CASE ";
     for (const auto& [tagId, isCoverSatisfied] : isCoverSatisfiedUpdates) {
         if (isCoverSatisfied != PET_INVALID_COVER_SATISFIED_STATUS) {
             hasValidIsCoverSatisfied = true;
-            isCoverSatisfiedSql += "WHEN tag_id = '" + tagId + "' THEN " + std::to_string(isCoverSatisfied) + " ";
+            isCoverSatisfiedSql += " WHEN tag_id = '" + tagId + "' THEN " + std::to_string(isCoverSatisfied) + " ";
         }
     }
 
     isCoverSatisfiedSql += "ELSE is_cover_satisfied END ";
     CHECK_AND_EXECUTE(!hasValidIsCoverSatisfied, updateSql += isCoverSatisfiedSql);
 
-    updateSql += "WHERE tag_id IN ('" +
+    updateSql += " WHERE album_subtype = 4106 AND tag_id IN ('" +
         BackupDatabaseUtils::JoinValues(tagIds, "','") + "')";
 
     return updateSql;
@@ -200,7 +218,7 @@ std::string CloneRestorePetBase::GenCoverUriUpdateSql(const std::unordered_map<s
 
 std::string CloneRestorePetBase::ProcessUriAndGenNew(const std::string& tagId, const std::string& oldCoverUri,
     const std::unordered_map<std::string, int32_t>& oldToNewFileId,
-    const std::unordered_map<int32_t, PhotoInfo> &photoInfoMap)
+    const std::unordered_map<int32_t, const PhotoInfo*> &fileIdNewToInfo)
 {
     auto uriParts = BackupDatabaseUtils::SplitString(oldCoverUri, '/');
     if (uriParts.size() >= COVER_URI_NUM) {
@@ -209,7 +227,7 @@ std::string CloneRestorePetBase::ProcessUriAndGenNew(const std::string& tagId, c
         if (it != oldToNewFileId.end()) {
             int32_t fileIdNew = it->second;
             PhotoInfo photoInfo {};
-            if (GetFileInfoByFileId(fileIdNew, photoInfoMap, photoInfo)) {
+            if (GetFileInfoByFileId(fileIdNew, fileIdNewToInfo, photoInfo)) {
                 std::string extraUri = MediaFileUtils::GetExtraUri(photoInfo.displayName, photoInfo.cloudPath);
                 return MediaFileUtils::GetUriByExtrConditions(PhotoColumn::PHOTO_URI_PREFIX,
                     std::to_string(fileIdNew), extraUri);
@@ -220,17 +238,14 @@ std::string CloneRestorePetBase::ProcessUriAndGenNew(const std::string& tagId, c
 }
 
 bool CloneRestorePetBase::GetFileInfoByFileId(int32_t fileId,
-    const std::unordered_map<int32_t, PhotoInfo> &photoInfoMap, PhotoInfo& outPhotoInfo)
+    const std::unordered_map<int32_t, const PhotoInfo*> &fileIdNewToInfo, PhotoInfo& outPhotoInfo)
 {
-    auto it = std::find_if(photoInfoMap.begin(), photoInfoMap.end(),
-        [fileId](const auto& entry) {
-            return entry.second.fileIdNew == fileId;
-        });
-    if (it != photoInfoMap.end()) {
-        outPhotoInfo = it->second;
+    auto it = fileIdNewToInfo.find(fileId);
+    if (it != fileIdNewToInfo.end()) {
+        outPhotoInfo = *it->second;
         return true;
     }
-    
+
     return false;
 }
 
@@ -239,10 +254,9 @@ std::vector<FileIdPair> CloneRestorePetBase::CollectFileIdPairs(
 {
     std::set<FileIdPair> uniquePairs;
 
-    for (const auto& [fileIdOld, photoInfo] : photoInfoMap) {
+    for (const auto &[fileIdOld, photoInfo] : photoInfoMap) {
         uniquePairs.emplace(fileIdOld, photoInfo.fileIdNew);
     }
-
     return std::vector<FileIdPair>(uniquePairs.begin(), uniquePairs.end());
 }
 

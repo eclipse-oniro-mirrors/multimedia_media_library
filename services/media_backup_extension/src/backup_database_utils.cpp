@@ -421,6 +421,16 @@ void BackupDatabaseUtils::UpdateAnalysisTotalStatus(std::shared_ptr<NativeRdb::R
     CHECK_AND_PRINT_LOG(errCode >= 0, "execute update analysis total failed, ret=%{public}d", errCode);
 }
 
+void BackupDatabaseUtils::UpdateAnalysisPetTagStatus(std::shared_ptr<NativeRdb::RdbStore> rdbStore)
+{
+    std::string updateSql = "UPDATE " + ANALYSIS_PET_TAG_TABLE + " SET " + PET_TAG_COL_COUNT +
+        " = (SELECT count(1) FROM " + ANALYSIS_PET_FACE_TABLE + " WHERE " + ANALYSIS_PET_FACE_TABLE + "." +
+        PET_FACE_COL_PET_TAG_ID + " = " + ANALYSIS_PET_TAG_TABLE + "." + PET_TAG_COL_TAG_ID + " AND " +
+        ANALYSIS_PET_FACE_TABLE + "." + PET_FACE_COL_PET_TAG_ID + " LIKE 'pet_%')";
+    int32_t errCode = BackupDatabaseUtils::ExecuteSQL(rdbStore, updateSql);
+    CHECK_AND_PRINT_LOG(errCode >= 0, "execute update analysis pet tag count failed, ret=%{public}d", errCode);
+}
+
 void BackupDatabaseUtils::UpdateAnalysisFaceTagStatus(std::shared_ptr<NativeRdb::RdbStore> rdbStore)
 {
     std::string updateSql = "UPDATE tab_analysis_face_tag SET count = (SELECT count(1) from tab_analysis_image_face \
@@ -904,6 +914,38 @@ void BackupDatabaseUtils::DeleteExistingImageFaceData(std::shared_ptr<NativeRdb:
     CHECK_AND_RETURN_LOG(totalRet >= 0, "Failed to update VISION_TOTAL_TABLE face field to 0");
 }
 
+void BackupDatabaseUtils::DeleteExistingPetFaceData(std::shared_ptr<NativeRdb::RdbStore> mediaLibraryRdb,
+    const std::vector<FileIdPair>& fileIdPair)
+{
+    auto [oldFileIds, newFileIds] = BackupDatabaseUtils::UnzipFileIdPairs(fileIdPair);
+    std::vector<int> realNewFileIds;
+    for (auto fileId : newFileIds) {
+        CHECK_AND_EXECUTE(fileId == -1, realNewFileIds.emplace_back(fileId));
+    }
+    CHECK_AND_RETURN_LOG(!realNewFileIds.empty(), "no new file ids to clean pet face data");
+    std::string fileIdNewFilterClause = "(" + BackupDatabaseUtils::JoinValues<int>(realNewFileIds, ",") + ")";
+
+    std::string deleteAnalysisPhotoMapSql =
+        "DELETE FROM AnalysisPhotoMap WHERE " +
+        "map_album IN (SELECT album_id FROM AnalysisAlbum WHERE album_type = " + std::to_string(SMART) +
+        " AND album_subtype = " + std::to_string(PET) + ")" +
+        " AND map_asset IN (" +
+        "SELECT " + PET_FACE_COL_FILE_ID + " FROM " + ANALYSIS_PET_FACE_TABLE +
+        " WHERE " + PET_FACE_COL_FILE_ID + " IN " + fileIdNewFilterClause + ")";
+    BackupDatabaseUtils::ExecuteSQL(mediaLibraryRdb, deleteAnalysisPhotoMapSql);
+
+    std::string deleteFaceSql = "DELETE FROM " + ANALYSIS_PET_FACE_TABLE +
+        " WHERE " + PET_FACE_COL_FILE_ID + " IN " + fileIdNewFilterClause;
+    BackupDatabaseUtils::ExecuteSQL(mediaLibraryRdb, deleteFaceSql);
+
+    const std::string updateTotalSql =
+        "UPDATE " + VISION_TOTAL_TABLE +
+        " SET pet = 0, status = CASE WHEN status = 1 THEN 0 ELSE status END " +
+        " WHERE " + PET_FACE_COL_FILE_ID + " IN " + fileIdNewFilterClause;
+    int32_t totalRet = BackupDatabaseUtils::ExecuteSQL(mediaLibraryRdb, updateTotalSql);
+    CHECK_AND_RETURN_LOG(totalRet >= 0, "Failed to update VISION_TOTAL_TABLE pet field to 0");
+}
+
 void BackupDatabaseUtils::ParseFaceTagResultSet(const std::shared_ptr<NativeRdb::ResultSet>& resultSet,
     TagPairOpt& tagPair)
 {
@@ -926,9 +968,10 @@ std::vector<TagPairOpt> BackupDatabaseUtils::QueryTagInfo(std::shared_ptr<Native
     std::string querySql = "SELECT " + ANALYSIS_COL_TAG_ID + ", " + ANALYSIS_COL_GROUP_TAG +
         " FROM " + ANALYSIS_ALBUM_TABLE +
         " WHERE " + ANALYSIS_COL_TAG_ID + " IS NOT NULL AND " +
-        ANALYSIS_COL_TAG_ID + " != '' AND " + ANALYSIS_COL_ALBUM_SUBTYPE + " != " +
-        std::to_string(PhotoAlbumSubType::GROUP_PHOTO);
-
+        ANALYSIS_COL_TAG_ID + " != '' AND " + ANALYSIS_COL_ALBUM_SUBTYPE + " NOT IN (" +
+        std::to_string(PhotoAlbumSubType::GROUP_PHOTO) + ", " +
+        std::to_string(PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO) + ", " +
+        std::to_string(PhotoAlbumSubType::PET_GROUP_PHOTO) + ")";
     auto resultSet = BackupDatabaseUtils::GetQueryResultSet(mediaLibraryRdb, querySql);
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, result, "Query resultSet is null.");
 
@@ -1032,7 +1075,9 @@ void BackupDatabaseUtils::UpdateFaceTagsUnion(std::shared_ptr<NativeRdb::RdbStor
     std::vector<AlbumTagInfo> updateAlbumTagInfo;
     std::vector<std::string> allTagIds;
     for (const auto& info : albumTagInfos) {
-        CHECK_AND_EXECUTE(!(info.tagPair.first.has_value() && (info.albumSubtype == PhotoAlbumSubType::PORTRAIT)),
+        bool isMemberTagAlbum = info.albumSubtype == PhotoAlbumSubType::PORTRAIT ||
+            info.albumSubtype == PhotoAlbumSubType::PET;
+        CHECK_AND_EXECUTE(!(info.tagPair.first.has_value() && isMemberTagAlbum),
             allTagIds.emplace_back(info.tagPair.first.value()));
     }
     MEDIA_INFO_LOG("get all TagId  %{public}zu", allTagIds.size());

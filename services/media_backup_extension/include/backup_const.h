@@ -380,6 +380,7 @@ enum RestoreError {
     ANCO_TRANSFER_FAILED,
     PHOTOS_CLOUD_ID_EMPTY,
     BACKUP_INVALIDATE_SHARE_DATA_FAILED,
+    BACKUP_INVALIDATE_PET_DATA_FAILED,
 };
 
 enum class PhotoRelatedType {
@@ -443,6 +444,7 @@ const std::unordered_map<int32_t, std::string> RESTORE_ERROR_MAP = {
     { RestoreError::ANCO_TRANSFER_FAILED, "ANCO_TRANSFER_FAILED" },  
     { RestoreError::PHOTOS_CLOUD_ID_EMPTY, "PHOTOS_CLOUD_ID_EMPTY" },
     { RestoreError::BACKUP_INVALIDATE_SHARE_DATA_FAILED, "BACKUP_INVALIDATE_SHARE_DATA_FAILED" },
+    {RestoreError::BACKUP_INVALIDATE_PET_DATA_FAILED, "BACKUP_INVALIDATE_PET_DATA_FAILED" }
 };
 
 const std::unordered_map<PrefixType, std::string> PREFIX_MAP = {
@@ -784,6 +786,57 @@ struct GroupPhotoAlbumDfx {
     std::optional<int32_t> count;
 };
 
+struct PetFaceTbl {
+    std::optional<int32_t> id;
+    std::optional<int32_t> fileId;
+    std::optional<int32_t> petId;
+    std::optional<double> prob;
+    std::optional<int32_t> petLabel;
+    std::optional<int32_t> petTotalFaces;
+    std::optional<std::string> features;
+    std::optional<std::string> petTagId;
+    std::optional<double> scaleX;
+    std::optional<double> scaleY;
+    std::optional<double> scaleWidth;
+    std::optional<double> scaleHeight;
+    std::optional<std::string> headVersion;
+    std::optional<std::string> petFeaturesVersion;
+    std::optional<std::string> tagVersion;
+    std::optional<std::string> analysisVersion;
+    std::optional<double> beautyBounderX;
+    std::optional<double> beautyBounderY;
+    std::optional<double> beautyBounderWidth;
+    std::optional<double> beautyBounderHeight;
+    std::optional<std::string> beautyBounderVersion;
+    std::optional<double> jointBeautyBounderX;
+    std::optional<double> jointBeautyBounderY;
+    std::optional<double> jointBeautyBounderWidth;
+    std::optional<double> jointBeautyBounderHeight;
+    std::optional<std::string> groupVersion;
+    std::optional<int32_t> categoryId;
+    std::optional<double> categoryProb;
+    std::optional<std::string> faceLandmarks;
+    std::optional<double> faceScore;
+    std::optional<std::string> faceScoreVersion;
+    std::optional<int32_t> isExcluded;
+    std::optional<double> faceClarity;
+    std::optional<double> faceLuminance;
+    std::optional<double> faceSaturation;
+    std::optional<int64_t> dateModified;
+};
+
+struct PetTagTbl {
+    std::optional<int32_t> id;
+    std::optional<std::string> tagId;
+    std::optional<int32_t> petLabel;
+    std::optional<std::string> centerFeatures;
+    std::optional<std::string> tagVersion;
+    std::optional<int32_t> count;
+    std::optional<int64_t> dateModified;
+    std::optional<std::string> analysisVersion;
+    std::optional<double> self;
+};
+
 struct FaceTagTbl {
     std::optional<int32_t> id;
     std::optional<std::string> tagId;
@@ -972,10 +1025,13 @@ const std::string QUERY_DUAL_CLONE_AUDIO_COUNT = "SELECT count(1) as count FROM 
 const std::vector<std::string> EXCLUDED_ANALYSIS_SEARCH_IDX_COLS = {"photo_status", "cv_status", "geo_status"};
 const std::vector<std::string> EXCLUDED_PORTRAIT_COLUMNS = {"count"};
 const std::vector<std::string> EXCLUDED_GROUP_PHOTO_COLUMNS = {"count", "rank"};
+const std::vector<std::string> EXCLUDED_PET_ALBUM_COLUMNS = {"count"};
 const std::vector<std::string> EXCLUDED_FACE_TAG_COLUMNS = {"id", "user_operation", "rename_operation", "group_tag",
     "user_display_level", "tag_order", "is_me", "cover_uri", "count", "date_modify", "album_type", "is_removed"};
 const std::vector<std::string> EXCLUDED_IMAGE_FACE_COLUMNS = {"id"};
 const std::vector<std::string> EXCLUDED_VIDEO_FACE_COLUMNS = {"id"};
+const std::vector<std::string> EXCLUDED_PET_FACE_COLUMNS = {"id"};
+const std::vector<std::string> EXCLUDED_PET_TAG_COLUMNS = {"id"};
 const std::vector<std::string> EXCLUDED_BEAUTY_SCORE_COLUMNS = {"id"};
 const std::string SQL_SELECT_ERROR_BURST_PHOTOS  = "COALESCE(burst_key, '') <> '' and NOT EXISTS ( \
         SELECT 1 FROM Photos p1 WHERE p1.burst_key = photos.burst_key AND p1.burst_cover_level = 1)";
@@ -988,6 +1044,7 @@ const std::string CONFIG_INFO_CLONE_PHOTO_SYNC_OPTION_KEY = "photo_sync_status";
 const std::string CONFIG_INFO_CLONE_HDC_DEVICE_ID_KEY = "hdc_device_id";
 const std::string BACKUP_DST_DEVICE_HDC_ENABLE_KEY = "backupHdcEnable";
 const std::string BACKUP_DST_DEVICE_SHARE_KEY = "share";
+const std::string BACKUP_DST_DEVICE_PET_KEY = "pet";
 const std::string BACKUP_SRC_DEV_ANCO_FILE_LIST_CLONE_KEY = "anco_file_list_clone";
 const std::string BACKUP_SRC_DEV_FILE_MANAGER_FILE_LIST_CLONE_KEY = "file_manager_file_list_clone";
 const std::string BACKUP_DST_DEV_ANCO_FILE_TRANSFER_KEY = "anco_file_transfer";
