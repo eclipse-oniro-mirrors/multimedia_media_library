@@ -771,10 +771,15 @@ int32_t MediaAnalysisDataService::ChangeRequestDismiss(int32_t albumId, PhotoAlb
     DataShare::DataSharePredicates predicates;
     predicates.EqualTo(PhotoAlbumColumns::ALBUM_ID, to_string(albumId));
     CHECK_AND_RETURN_RET_LOG(albumSubtype == PhotoAlbumSubType::GROUP_PHOTO ||
-        albumSubtype == PhotoAlbumSubType::PORTRAIT, E_INVALID_VALUES, "album subtype is invalid");
-    return albumSubtype == PhotoAlbumSubType::GROUP_PHOTO ?
+        albumSubtype == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO ||
+        albumSubtype == PhotoAlbumSubType::PET_GROUP_PHOTO ||
+        albumSubtype == PhotoAlbumSubType::PORTRAIT || albumSubtype == PhotoAlbumSubType::PET,
+        E_INVALID_VALUES, "album subtype is invalid");
+    return (albumSubtype == PhotoAlbumSubType::GROUP_PHOTO ||
+        albumSubtype == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO ||
+        albumSubtype == PhotoAlbumSubType::PET_GROUP_PHOTO) ?
         MediaLibraryAnalysisAlbumOperations::DismissGroupPhotoAlbum(values, predicates) :
-        MediaLibraryAnalysisAlbumOperations::SetPortraitAlbumIsRemoved(to_string(albumId), "1");
+        MediaLibraryAnalysisAlbumOperations::SetPortraitAlbumIsRemoved(to_string(albumId), "1", albumSubtype);
 }
 
 int32_t MediaAnalysisDataService::ChangeRequestSetDefaultCoverUri(const ChangeRequestSetDefaultCoverUriDto& dto)
@@ -790,7 +795,8 @@ int32_t MediaAnalysisDataService::CreateAnalysisAlbum(CreateAnalysisAlbumDto &dt
     CreateAnalysisAlbumRespBody &respBody)
 {
     std::string albumName = dto.albumName;
-    auto rowId = MediaLibraryAnalysisAlbumOperations::CreatePortraitAlbum(albumName);
+    auto rowId = MediaLibraryAnalysisAlbumOperations::CreateAnalysisAlbum(albumName,
+        static_cast<PhotoAlbumSubType>(dto.subType));
     CHECK_AND_RETURN_RET_LOG(rowId > 0, E_INNER_FAIL, "Failed to createportraitalbum");
     respBody.albumId = rowId;
     return E_OK;

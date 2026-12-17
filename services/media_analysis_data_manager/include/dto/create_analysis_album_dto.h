@@ -19,11 +19,13 @@
 #include <string>
 
 #include "create_analysis_album_vo.h"
+#include "userfile_manager_types.h"
 
 namespace OHOS::Media {
 class CreateAnalysisAlbumDto {
 public:
     std::string albumName;
+    int32_t subType = PhotoAlbumSubType::PORTRAIT;
 public:
     void FromVo(const CreateAnalysisAlbumReqBody &reqBody);
 };

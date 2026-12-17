@@ -36,6 +36,7 @@
 #include "vision_image_face_column.h"
 #include "vision_label_column.h"
 #include "vision_photo_map_column.h"
+#include "vision_pet_face_column.h"
 #include "vision_recommendation_column.h"
 #include "vision_total_column.h"
 #include "highlight_column.h"
@@ -239,6 +240,8 @@ static const std::unordered_set<std::string> FILE_KEY_WHITE_LIST {
     HEAD,
     POSE,
     PET_STATUS,
+    PET_ID,
+    PET_TAG_ID,
     SCALE_X,
     SCALE_Y,
     SCALE_HEIGHT,

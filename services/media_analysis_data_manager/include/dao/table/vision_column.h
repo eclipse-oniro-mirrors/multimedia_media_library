@@ -110,6 +110,8 @@ const std::string URI_PROFILE = MEDIALIBRARY_DATA_URI + "/" + CONST_PAH_ANA_PROF
 #define CONST_URI_WATERMARK "datashare:///media/phaccess_ana_watermark_operation"
 #define CONST_URI_CAPTION "datashare:///media/phaccess_ana_caption_operation"
 #define CONST_URI_PHOTO_BEHAVIOR "datashare:///media/phaccess_ana_photo_behavior_operation"
+#define CONST_URI_PET_FACE "datashare:///media/phaccess_ana_pet_operation"
+#define CONST_URI_PET_TAG "datashare:///media/phaccess_ana_pet_tag_operation"
 
 constexpr int32_t ANALYSIS_ALBUM_OFFSET = 100000000;
 } // namespace Media

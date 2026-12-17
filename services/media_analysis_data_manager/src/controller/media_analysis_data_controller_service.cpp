@@ -367,7 +367,9 @@ int32_t MediaAnalysisDataControllerService::GetFaceId(MessageParcel &data, Messa
         return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
     }
 
-    if (reqBody.albumSubType != PhotoAlbumSubType::PORTRAIT && reqBody.albumSubType != PhotoAlbumSubType::GROUP_PHOTO) {
+    if (reqBody.albumSubType != PhotoAlbumSubType::PORTRAIT && reqBody.albumSubType != PhotoAlbumSubType::GROUP_PHOTO &&
+        reqBody.albumSubType != PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO &&
+        reqBody.albumSubType != PhotoAlbumSubType::PET_GROUP_PHOTO && reqBody.albumSubType != PhotoAlbumSubType::PET) {
         MEDIA_WARN_LOG("albumSubType: %{public}d, not support getFaceId", reqBody.albumSubType);
         return IPC::UserDefineIPC().WriteResponseBody(reply, E_INVALID_VALUES);
     }
@@ -641,7 +643,8 @@ int32_t MediaAnalysisDataControllerService::ChangeRequestDismiss(MessageParcel &
     PhotoAlbumSubType albumSubtype = GetPhotoAlbumSubType(reqBody.albumSubType);
     int32_t albumId = atoi(reqBody.albumId.c_str());
     bool cond = PhotoAlbum::IsSmartGroupPhotoAlbum(albumType, albumSubtype) ||
-        PhotoAlbum::IsSmartPortraitPhotoAlbum(albumType, albumSubtype);
+        PhotoAlbum::IsSmartPortraitPhotoAlbum(albumType, albumSubtype)
+        || PhotoAlbum::IsPetAlbum(albumType, albumSubtype);
     CHECK_AND_RETURN_RET_LOG(cond, IPC::UserDefineIPC().WriteResponseBody(reply, E_INVALID_VALUES),
         "params is invalid");
 
@@ -661,7 +664,8 @@ int32_t MediaAnalysisDataControllerService::ChangeRequestSetDefaultCoverUri(Mess
     }
     PhotoAlbumType albumType = GetPhotoAlbumType(reqBody.albumType);
     PhotoAlbumSubType albumSubtype = GetPhotoAlbumSubType(reqBody.albumSubType);
-    bool cond = PhotoAlbum::IsSmartPortraitPhotoAlbum(albumType, albumSubtype) &&
+    bool cond = (PhotoAlbum::IsSmartPortraitPhotoAlbum(albumType, albumSubtype) ||
+        PhotoAlbum::IsPetAlbum(albumType, albumSubtype)) &&
         !reqBody.coverUri.empty() && !reqBody.albumId.empty() &&
         MediaLibraryDataManagerUtils::IsNumber(reqBody.albumId);
     if (!cond) {
@@ -689,7 +693,9 @@ int32_t MediaAnalysisDataControllerService::CreateAnalysisAlbum(MessageParcel &d
         MEDIA_ERR_LOG("CreateAnalysisAlbum Read Request Error: %{public}d", ret);
         return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
     }
-    CHECK_AND_RETURN_RET_LOG(reqBody.subType == static_cast<int32_t>(PORTRAIT), E_INNER_FAIL, "subtype failed");
+    CHECK_AND_RETURN_RET_LOG(reqBody.subType == static_cast<int32_t>(PORTRAIT) ||
+        reqBody.subType == static_cast<int32_t>(PET),
+        IPC::UserDefineIPC().WriteResponseBody(reply, E_INVALID_VALUES), "subtype failed");
     CreateAnalysisAlbumDto dto;
     dto.FromVo(reqBody);
     ret = MediaAnalysisDataService::GetInstance().CreateAnalysisAlbum(dto, respBody);

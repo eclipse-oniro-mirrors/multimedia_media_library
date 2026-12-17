@@ -20,6 +20,7 @@
 #include "analysis_data_video_dao.h"
 #include "analysis_data_watermark_dao.h"
 #include "analysis_data_caption_dao.h"
+#include "analysis_data_pet_dao.h"
 #include "medialibrary_unistore_manager.h"
 #include "medialibrary_rdb_utils.h"
 
@@ -45,12 +46,13 @@ void AnalysisDataVisionDao::DeleteVisionDataAfterEdit(const std::string &fileId,
     AnalysisData::AnalysisDataVisionDao::DeleteFromVisionProfileByFileId(fileId);
     AnalysisData::AnalysisDataCaptionDao::FixCaptionAnalysisDataAfterEdit(fileId);
     AnalysisData::AnalysisDataWatermarkDao::DeleteAnalysisWatermark(fileId);
+    AnalysisData::AnalysisDataPetDao::FixPetAnalysisDataAfterEdit(fileId);
 
     CHECK_AND_RETURN(needRefresh);
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_LOG(rdbStore != nullptr, "Can not get rdbStore");
     vector<int32_t> NEED_UPDATE_TYPE = {
-        PhotoAlbumSubType::CLASSIFY, PhotoAlbumSubType::PORTRAIT
+        PhotoAlbumSubType::CLASSIFY, PhotoAlbumSubType::PORTRAIT, PhotoAlbumSubType::PET
     };
     MediaLibraryRdbUtils::UpdateAnalysisAlbumByFile(rdbStore, {fileId}, NEED_UPDATE_TYPE);
     MediaLibraryRdbUtils::UpdateAnalysisAlbumByCoverUri(rdbStore, fileId);

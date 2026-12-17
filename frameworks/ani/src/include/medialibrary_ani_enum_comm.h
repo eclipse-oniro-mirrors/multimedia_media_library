@@ -87,7 +87,7 @@ const std::vector<std::string> systemAlbumSubType {
 
 const std::vector<std::string> analysisAlbumSubType {
     "GEOGRAPHY_LOCATION", "GEOGRAPHY_CITY", "SHOOTING_MODE", "PORTRAIT", "GROUP_PHOTO",
-    "HIGHLIGHT", "HIGHLIGHT_SUGGESTIONS"
+    "HIGHLIGHT", "HIGHLIGHT_SUGGESTIONS", "PET", "HUMAN_PET_GROUP_PHOTO", "PET_GROUP_PHOTO"
 };
 
 const std::vector<std::string> positionTypeEnum {

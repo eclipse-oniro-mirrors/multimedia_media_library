@@ -155,6 +155,9 @@ public:
     static void GetAnalysisPhotoMapPredicates(const int32_t albumId, NativeRdb::RdbPredicates &predicates,
         const bool hiddenState);
     static void GetPortraitAlbumPredicates(const int32_t albumId, NativeRdb::RdbPredicates &predicates);
+    static void GetPetAlbumPredicates(const int32_t albumid, NativeRdb::RdbPredicates &predicates);
+    static void GetPetAlbumPredicates(const int32_t albumId, NativeRdb::RdbPredicates &predicates,
+        const bool hiddenState);
     static void GetSourceAlbumPredicates(const int32_t albumId, NativeRdb::RdbPredicates &predicates,
         const bool hiddenState);
     // 共享相册全量刷新 predicates
