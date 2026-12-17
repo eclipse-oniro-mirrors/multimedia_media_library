@@ -75,7 +75,7 @@ private:
     void UpdateMapInsertValues(std::vector<NativeRdb::ValuesBucket> &values);
     void UpdateMapInsertValuesByAlbumId(std::vector<NativeRdb::ValuesBucket> &values,
         std::shared_ptr<NativeRdb::ResultSet> resultSet);
-    NativeRdb::ValuesBucket GetMapInsertValue(int32_t albumId, int32_t fileId, std::optional<int32_t> &rder);
+    NativeRdb::ValuesBucket GetMapInsertValue(int32_t albumId, int32_t fileId, std::optional<int32_t> &order);
     void InsertAnalysisPhotoMap(std::vector<NativeRdb::ValuesBucket> &values);
     void RestoreAnalysisTotalPetStatus();
 

@@ -17,6 +17,7 @@
 
 #include "clone_restore_pet_base.h"
 
+#include <cinttypes>
 #include <vector>
 #include <algorithm>
 #include "backup_const.h"
@@ -102,7 +103,7 @@ int32_t CloneRestorePetBase::BatchInsertWithRetry(const std::string &tableName,
     std::function<int(void)> func = [&]()->int {
         errCode = trans.BatchInsert(rowNum, tableName, values);
         CHECK_AND_PRINT_LOG(errCode == E_OK,
-            "InsertSql failed, errCode: %{public}d, rowNum: %{public}" PRIId64, errCode, rowNum);
+            "InsertSql failed, errCode: %{public}d, rowNum: %{public}" PRId64, errCode, rowNum);
         return errCode;
     };
     errCode = trans.RetryTrans(func, true);

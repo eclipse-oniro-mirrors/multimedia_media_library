@@ -156,7 +156,7 @@ void PetAlbumSource::InsertByType(InsertType insertType, std::shared_ptr<NativeR
 
 void PetAlbumSource::InsertPhoto(std::shared_ptr<NativeRdb::RdbStore> rdbPtr)
 {
-    auto ret = rdbPtr->ExecuteSql(INSERT_PHOTO + VALUES_BEGIN +
+    auto ret = rdbPtr->ExecuteSql(INSERT_PHOTO + VALUES_BEGIN + "1, " +
         "'/storage/cloud/files/Photo/16/test.jpg', 175258, 'test', 'test.jpg', 1, " +
         "'com.ohos.camera', '相机', 1501924205218, 1501924205423, 1501924205, 0, 0, 0, 0, " +
         "1280, 960, 0, 1" + VALUES_END);

@@ -66,7 +66,7 @@ void PetAlbumUtilsTest::SetUpTestCase(void)
 {
     MEDIA_INFO_LOG("Start PetAlbumUtilsTest::Init");
     MediaLibraryUnitTestUtils::Init();
-    newRdbStore = MediaLibraryUnistoreManager::GetInstance()->GetRdbStore();
+    newRdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     ASSERT_NE(newRdbStore, nullptr);
     MediaLibraryUnitTestUtils::CreateTestTables(newRdbStore, createTableSqlLists);
 }

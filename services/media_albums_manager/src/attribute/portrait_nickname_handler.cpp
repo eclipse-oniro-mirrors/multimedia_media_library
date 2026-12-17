@@ -30,8 +30,11 @@ const AnalysisAlbumAttributeSpec &PortraitNickNameHandler::GetSpec()
 int32_t PortraitNickNameHandler::ValidateTarget(const std::shared_ptr<PhotoAlbum> &photoAlbum)
 {
     CHECK_AND_RETURN_RET_LOG(photoAlbum != nullptr, E_INVALID_VALUES, "photoAlbum is nullptr");
-    CHECK_AND_RETURN_RET_LOG(IsPortraitAlbumAttributeTarget(photoAlbum), E_OPERATION_NOT_SUPPORT,
-        "only portrait album can operate nickname, albumId: %{public}d", photoAlbum->GetAlbumId());
+    CHECK_AND_RETURN_RET_LOG(IsPortraitAlbumAttributeTarget(photoAlbum) ||
+        IsPetAlbumAttributeTarget(photoAlbum, ANALYSIS_ALBUM_ATTR_NICK_NAME),
+        E_OPERATION_NOT_SUPPORT, "only portrait or pet album can operate nickname, albumId: %{public}d",
+        photoAlbum->GetAlbumId());
+
     return E_OK;
 }
 

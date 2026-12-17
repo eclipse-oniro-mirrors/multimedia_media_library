@@ -203,6 +203,15 @@ int32_t MediaAlbumsService::SetPortraitAlbumName(const ChangeRequestSetAlbumName
     return MediaLibraryAlbumOperations::SetAlbumName(values, predicates);
 }
 
+int32_t MediaAlbumsService::SetPetAlbumName(const ChangeRequestSetAlbumNameDto& dto)
+{
+    NativeRdb::ValuesBucket values;
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(PhotoAlbumColumns::ALBUM_ID, dto.albumId);
+    values.Put(PhotoAlbumColumns::ALBUM_NAME, dto.albumName);
+    return MediaLibraryAlbumOperations::SetPetAlbumName(values, predicates);
+}
+
 int32_t MediaAlbumsService::SetGroupAlbumName(const ChangeRequestSetAlbumNameDto& dto)
 {
 #ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
@@ -239,9 +248,12 @@ int32_t MediaAlbumsService::ChangeRequestSetAlbumName(const ChangeRequestSetAlbu
 {
     switch (dto.albumSubtype) {
         case PhotoAlbumSubType::PORTRAIT:
-        case PhotoAlbumSubType::PET:
             return SetPortraitAlbumName(dto);
+        case PhotoAlbumSubType::PET:
+            return SetPetAlbumName(dto);
         case PhotoAlbumSubType::GROUP_PHOTO:
+        case PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO:
+        case PhotoAlbumSubType::PET_GROUP_PHOTO:
             return SetGroupAlbumName(dto);
         case PhotoAlbumSubType::HIGHLIGHT:
         case PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS:
@@ -283,6 +295,15 @@ int32_t MediaAlbumsService::SetPortraitCoverUri(const ChangeRequestSetCoverUriDt
     predicates.EqualTo(PhotoAlbumColumns::ALBUM_ID, dto.albumId);
     values.Put(PhotoAlbumColumns::ALBUM_COVER_URI, dto.coverUri);
     return MediaLibraryAlbumOperations::SetCoverUri(values, predicates);
+}
+
+int32_t MediaAlbumsService::SetPetCoverUri(const ChangeRequestSetCoverUriDto& dto)
+{
+    NativeRdb::ValuesBucket values;
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(PhotoAlbumColumns::ALBUM_ID, dto.albumId);
+    values.Put(PhotoAlbumColumns::ALBUM_COVER_URI, dto.coverUri);
+    return MediaLibraryAlbumOperations::SetPetCoverUri(values, predicates);
 }
 
 int32_t MediaAlbumsService::SetGroupAlbumCoverUri(const ChangeRequestSetCoverUriDto& dto)
@@ -342,9 +363,12 @@ int32_t MediaAlbumsService::ChangeRequestSetCoverUri(const ChangeRequestSetCover
 {
     switch (dto.albumSubtype) {
         case PhotoAlbumSubType::PORTRAIT:
-        case PhotoAlbumSubType::PET:
             return SetPortraitCoverUri(dto);
+        case PhotoAlbumSubType::PET:
+            return SetPetCoverUri(dto);
         case PhotoAlbumSubType::GROUP_PHOTO:
+        case PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO:
+        case PhotoAlbumSubType::PET_GROUP_PHOTO:
             return SetGroupAlbumCoverUri(dto);
         case PhotoAlbumSubType::HIGHLIGHT:
         case PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS:

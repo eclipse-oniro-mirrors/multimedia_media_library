@@ -103,6 +103,9 @@ static int32_t GetPredicatesByAlbumTypes(const shared_ptr<PhotoAlbum> &photoAlbu
         return E_INVALID_ARGUMENTS;
     }
 
+    if (type == PhotoAlbumType::SMART && subType == PhotoAlbumSubType::PET) {
+        return MediaLibraryNapiUtils::GetPetAlbumPredicates(photoAlbum->GetAlbumId(), predicates);
+    }
     if (type == PhotoAlbumType::SMART && subType == PhotoAlbumSubType::PORTRAIT) {
         return MediaLibraryNapiUtils::GetPortraitAlbumPredicates(photoAlbum->GetAlbumId(), predicates);
     }
@@ -179,6 +182,9 @@ static void ConvertColumnsForPortrait(const shared_ptr<PhotoAlbum>& photoAlbumPt
 {
     if (photoAlbumPtr == nullptr || (photoAlbumPtr->GetPhotoAlbumSubType() != PhotoAlbumSubType::PORTRAIT &&
         photoAlbumPtr->GetPhotoAlbumSubType() != PhotoAlbumSubType::GROUP_PHOTO &&
+        photoAlbumPtr->GetPhotoAlbumSubType() != PhotoAlbumSubType::PET &&
+        photoAlbumPtr->GetPhotoAlbumSubType() != PhotoAlbumSubType::PET_GROUP_PHOTO &&
+        photoAlbumPtr->GetPhotoAlbumSubType() != PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO &&
         !IsFeaturedSinglePortraitAlbum(photoAlbumPtr))) {
         return;
     }

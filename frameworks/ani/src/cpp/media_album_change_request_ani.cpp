@@ -54,6 +54,7 @@
 #include "change_request_merge_album_vo.h"
 #include "change_request_place_before_vo.h"
 #include "change_request_set_order_position_vo.h"
+#include "create_analysis_album_vo.h"
 #include "album_change_set_hidden_attribute_vo.h"
 #include "album_change_set_album_name_by_file_vo.h"
 
@@ -162,6 +163,16 @@ ani_status MediaAlbumChangeRequestAni::MediaAnalysisAlbumChangeRequestInit(ani_e
     status = env->Class_BindNativeMethods(cls, methods.data(), methods.size());
     if (status != ANI_OK) {
         ANI_ERR_LOG("Failed to bind native methods to: %{public}s", className);
+        return status;
+    }
+
+    std::array staticMethods = {
+        ani_native_function {"createAnalysisAlbumRequest", nullptr,
+            reinterpret_cast<void *>(CreateAnalysisAlbumRequest)},
+    };
+    status = env->Class_BindStaticNativeMethods(cls, staticMethods.data(), staticMethods.size());
+    if (status != ANI_OK) {
+        ANI_ERR_LOG("Failed to bind static native methods to: %{public}s", className);
         return status;
     }
     return ANI_OK;
@@ -302,6 +313,54 @@ ani_object MediaAlbumChangeRequestAni::CreateAlbumRequest(ani_env *env, ani_obje
     return instance;
 }
 
+static ani_object ParseArgsCreateAnalysisAlbum(ani_env *env, ani_object aniContext,
+    ani_string aniName, ani_enum_item aniSubtype, unique_ptr<MediaAlbumChangeRequestContext>& context)
+{
+    CHECK_COND(env, MediaAlbumChangeRequestAni::InitUserFileClient(env, aniContext), JS_E_PARAM_INVALID);
+
+    string albumName;
+    CHECK_COND(env,
+        MediaLibraryAniUtils::GetParamStringPathMax(env, aniName, albumName) == ANI_OK, JS_E_PARAM_INVALID);
+    CHECK_COND(env, MediaFileUtils::CheckAlbumName(albumName) == E_OK, JS_E_PARAM_INVALID);
+    CHECK_COND(env, context != nullptr, JS_E_PARAM_INVALID);
+    context->valuesBucket.Put(PhotoAlbumColumns::ALBUM_NAME, albumName);
+    CHECK_COND(env, MediaLibraryAniUtils::GetInt32(env, aniSubtype, context->photoAlbumSubType) == ANI_OK,
+        ANI_INVALID_ARGS);
+    CHECK_COND(env, context->photoAlbumSubType == static_cast<int32_t>(PORTRAIT) ||
+        context->photoAlbumSubType == static_cast<int32_t>(PET), JS_E_PARAM_INVALID);
+    ani_object ret;
+    MediaLibraryAniUtils::ToAniBooleanObject(env, true, ret);
+    return ret;
+}
+
+ani_object MediaAlbumChangeRequestAni::CreateAnalysisAlbumRequest(ani_env *env, ani_object object,
+    ani_object aniContext, ani_string aniName, ani_enum_item aniSubtype)
+{
+    auto asyncContext = make_unique<MediaAlbumChangeRequestContext>();
+    CHECK_COND(env, asyncContext != nullptr, JS_E_PARAM_INVALID);
+    CHECK_COND_WITH_MESSAGE(env,
+        ParseArgsCreateAnalysisAlbum(env, aniContext, aniName, aniSubtype, asyncContext) != nullptr,
+        "Failed to parse args");
+
+    bool isValid = false;
+    string albumName = asyncContext->valuesBucket.Get(PhotoAlbumColumns::ALBUM_NAME, isValid);
+    auto photoAlbum = make_unique<PhotoAlbum>();
+    CHECK_COND(env, photoAlbum != nullptr, JS_E_PARAM_INVALID);
+    photoAlbum->SetAlbumName(albumName);
+    photoAlbum->SetPhotoAlbumType(SMART);
+    photoAlbum->SetPhotoAlbumSubType(static_cast<PhotoAlbumSubType>(asyncContext->photoAlbumSubType));
+    photoAlbum->SetResultNapiType(ResultNapiType::TYPE_PHOTOACCESS_HELPER);
+    ani_object photoAlbumAni = PhotoAlbumAni::CreatePhotoAlbumAni(env, photoAlbum);
+    CHECK_COND(env, photoAlbumAni != nullptr, JS_E_INNER_FAIL);
+    ani_object instance = CreateMediaAlbumChangeRequestAni(env, photoAlbumAni);
+    CHECK_COND(env, instance != nullptr, JS_E_INNER_FAIL);
+
+    MediaAlbumChangeRequestAni* changeRequest = Unwrap(env, instance);
+    CHECK_COND(env, changeRequest != nullptr, JS_E_INNER_FAIL);
+    changeRequest->albumChangeOperations_.push_back(AlbumChangeOperation::CREATE_ANALYSIS_ALBUM);
+    return instance;
+}
+
 ani_status MediaAlbumChangeRequestAni::PlaceBefore([[maybe_unused]] ani_env *env, [[maybe_unused]] ani_object object,
     [[maybe_unused]] ani_object albumHandle)
 {
@@ -415,8 +474,9 @@ ani_status MediaAlbumChangeRequestAni::SetDefaultCoverUri(ani_env *env, ani_obje
         "Failed to get coverUri");
     CHECK_COND_WITH_RET_MESSAGE(env, photoAlbum != nullptr, ANI_INVALID_ARGS, "photoAlbum is null");
     CHECK_COND_WITH_RET_MESSAGE(env,
-        PhotoAlbum::IsSmartPortraitPhotoAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()),
-        ANI_INVALID_ARGS, "only smart portrait photo album can be changed");
+        PhotoAlbum::IsSmartPortraitPhotoAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()) ||
+        PhotoAlbum::IsPetAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()),
+        ANI_INVALID_ARGS, "only portrait or pet album can be changed");
     
     photoAlbum->SetCoverUri(coverUriStr);
     aniContext->objectInfo->albumChangeOperations_.push_back(AlbumChangeOperation::SET_DEFAULT_COVER_URI);
@@ -501,12 +561,6 @@ static ani_status ApplyOperateAttribute(ani_env *env,
     return ANI_OK;
 }
 
-static inline bool IsValidAttributeTarget(const std::shared_ptr<PhotoAlbum> &photoAlbum)
-{
-    CHECK_COND_RET(photoAlbum != nullptr, false, "photoAlbum is null");
-    return IsPortraitAlbumAttributeTarget(photoAlbum) || IsUserPhotoAlbumAttributeTarget(photoAlbum);
-}
-
 ani_status MediaAlbumChangeRequestAni::OperateAttribute(ani_env *env, ani_object object, ani_object operation)
 {
     CHECK_COND_RET(env != nullptr, ANI_ERROR, "env is null");
@@ -524,11 +578,6 @@ ani_status MediaAlbumChangeRequestAni::OperateAttribute(ani_env *env, ani_object
         AniError::ThrowError(env, JS_E_PARAM_INVALID, "This operation is not supported for this album type");
         return ANI_ERROR;
     }
-    if (!IsValidAttributeTarget(photoAlbum)) {
-        AniError::ThrowError(env, JS_E_OPR_TYPE_NOT_SUPPORT, "Only portrait or user album can operate attribute");
-        return ANI_ERROR;
-    }
-
     AnalysisAlbumOperation analysisOperation;
     auto parseStringProperty = [env, operation](const string &propertyName, string &propertyValue) {
         return MediaLibraryAniUtils::GetProperty(env, operation, propertyName, propertyValue) == ANI_OK;
@@ -538,6 +587,12 @@ ani_status MediaAlbumChangeRequestAni::OperateAttribute(ani_env *env, ani_object
     };
     CHECK_ARGS_WITH_RET_MSG(env, ParseAnalysisAlbumOperation(parseStringProperty, parseArrayProperty,
         analysisOperation), JS_E_PARAM_INVALID, ANI_ERROR, "Invalid analysis album operation");
+    if (!IsPortraitAlbumAttributeTarget(photoAlbum) && !IsUserPhotoAlbumAttributeTarget(photoAlbum) &&
+        !IsPetAlbumAttributeTarget(photoAlbum, analysisOperation.attr)) {
+        AniError::ThrowError(env, JS_E_OPR_TYPE_NOT_SUPPORT,
+            "Only portrait, user or pet album can operate attribute");
+        return ANI_ERROR;
+    }
     if (!CheckAnalysisAlbumOperationOrThrow(analysisOperation,
         [env]() {
             AniError::ThrowError(env, JS_E_PARAM_INVALID, "Invalid analysis album operation");
@@ -777,7 +832,9 @@ ani_status MediaAlbumChangeRequestAni::MoveAssets(ani_env *env, ani_object objec
     vector<string> assetUriArray;
     CHECK_COND_WITH_RET_MESSAGE(env,
         PhotoAlbum::IsUserPhotoAlbum(targetPhotoAlbum->GetPhotoAlbumType(), targetPhotoAlbum->GetPhotoAlbumSubType()) ||
-        PhotoAlbum::IsSourceAlbum(targetPhotoAlbum->GetPhotoAlbumType(), targetPhotoAlbum->GetPhotoAlbumSubType()),
+        PhotoAlbum::IsSourceAlbum(targetPhotoAlbum->GetPhotoAlbumType(), targetPhotoAlbum->GetPhotoAlbumSubType()) ||
+        (PhotoAlbum::IsPetAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()) &&
+        PhotoAlbum::IsPetAlbum(targetPhotoAlbum->GetPhotoAlbumType(), targetPhotoAlbum->GetPhotoAlbumSubType())),
         ANI_INVALID_ARGS, "Only user and source albums can be set as target album.");
     CHECK_COND_WITH_RET_MESSAGE(env,
         MediaLibraryAniUtils::GetUriArrayFromAssets(env, arrayPhotoAsset, assetUriArray) == ANI_OK, ANI_INVALID_ARGS,
@@ -855,11 +912,14 @@ ani_status MediaAlbumChangeRequestAni::MoveAssetsWithUri(ani_env *env, ani_objec
     CHECK_COND_WITH_RET_MESSAGE(env, photoAlbum->GetAlbumId() != targetPhotoAlbum->GetAlbumId(),
         ANI_INVALID_ARGS, "targetAlbum cannot be self");
     vector<std::string> assetUriArray;
-    CHECK_COND_WITH_RET_MESSAGE(env,
-        PhotoAlbum::IsUserPhotoAlbum(targetPhotoAlbum->GetPhotoAlbumType(),
-        targetPhotoAlbum->GetPhotoAlbumSubType()) || PhotoAlbum::IsSourceAlbum(targetPhotoAlbum->GetPhotoAlbumType(),
-        targetPhotoAlbum->GetPhotoAlbumSubType()), ANI_INVALID_ARGS,
-        "Only user and source albums can be set as target album.");
+    const auto targetType = targetPhotoAlbum->GetPhotoAlbumType();
+    const auto targetSubtype = targetPhotoAlbum->GetPhotoAlbumSubType();
+    const bool isPetSource = PhotoAlbum::IsPetAlbum(
+        photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType());
+    CHECK_COND_WITH_RET_MESSAGE(env, PhotoAlbum::IsUserPhotoAlbum(targetType, targetSubtype) ||
+        PhotoAlbum::IsSourceAlbum(targetType, targetSubtype) ||
+        (isPetSource && PhotoAlbum::IsPetAlbum(targetType, targetSubtype)),
+        ANI_INVALID_ARGS, "Invalid target album for moveAssets");
     CHECK_COND_WITH_RET_MESSAGE(env, GetUriArray(env, arrayUris, assetUriArray) == ANI_OK,
         ANI_INVALID_ARGS, "Failed to get assetUriArray");
     auto moveMap = changeRequest->GetMoveMap();
@@ -878,7 +938,8 @@ ani_status MediaAlbumChangeRequestAni::MoveAssetsWithUri(ani_env *env, ani_objec
         return ANI_INVALID_ARGS;
     }
     changeRequest->RecordMoveAssets(assetUriArray, targetPhotoAlbum);
-    changeRequest->albumChangeOperations_.push_back(AlbumChangeOperation::MOVE_ASSETS_WITH_URI);
+    changeRequest->albumChangeOperations_.push_back(isPetSource ?
+        AlbumChangeOperation::MOVE_ASSETS : AlbumChangeOperation::MOVE_ASSETS_WITH_URI);
     return ANI_OK;
 }
 
@@ -1002,8 +1063,10 @@ ani_status MediaAlbumChangeRequestAni::Dismiss(ani_env *env, ani_object object)
     auto photoAlbum = asyncContext->objectInfo->GetPhotoAlbumInstance();
     CHECK_COND_RET(photoAlbum != nullptr, ANI_ERROR, "photoAlbum is null");
     CHECK_COND_WITH_RET_MESSAGE(env,
-        PhotoAlbum::IsSmartGroupPhotoAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()),
-        ANI_INVALID_ARGS, "Only group photo can be dismissed");
+        PhotoAlbum::IsSmartGroupPhotoAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()) ||
+        PhotoAlbum::IsSmartPortraitPhotoAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()) ||
+        PhotoAlbum::IsPetAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()),
+        ANI_INVALID_ARGS, "Only group photo, portrait and pet albums can be dismissed");
     asyncContext->objectInfo->albumChangeOperations_.push_back(AlbumChangeOperation::DISMISS);
     return ANI_OK;
 }
@@ -1477,6 +1540,56 @@ static bool RemoveAssetsExecute(MediaAlbumChangeRequestContext& context)
     return true;
 }
 
+
+static bool MoveAssetsExecute(MediaAlbumChangeRequestContext& context)
+{
+    auto changeRequest = context.objectInfo;
+    CHECK_COND_RET(changeRequest != nullptr, false, "changeRequest is null");
+    auto photoAlbum = changeRequest->GetPhotoAlbumInstance();
+    CHECK_COND_RET(photoAlbum != nullptr, false, "photoAlbum is null");
+    int32_t albumId = photoAlbum->GetAlbumId();
+    auto moveMap = changeRequest->GetMoveMap();
+    changeRequest->ClearMoveMap();
+    ChangeRequestMoveAssetsReqBody reqBody;
+    ChangeRequestMoveAssetsRespBody respBody;
+    for (const auto &[targetPhotoAlbum, assets] : moveMap) {
+        CHECK_COND_RET(targetPhotoAlbum != nullptr, false, "targetPhotoAlbum is nullptr");
+        const auto type = targetPhotoAlbum->GetPhotoAlbumType();
+        const auto subtype = targetPhotoAlbum->GetPhotoAlbumSubType();
+        const bool smartMove = PhotoAlbum::IsPetAlbum(type, subtype);
+        const auto businessCode = smartMove ? MediaLibraryBusinessCode::CHANGE_REQUEST_SMART_MOVE_ASSETS :
+            MediaLibraryBusinessCode::CHANGE_REQUEST_MOVE_ASSETS;
+        bool isTargetHiddenOnly = targetPhotoAlbum->GetHiddenOnly();
+        int32_t targetAlbumId = targetPhotoAlbum->GetAlbumId();
+        reqBody.albumId = albumId;
+        reqBody.targetAlbumId = targetAlbumId;
+        reqBody.assets = assets;
+        int32_t ret = IPC::UserDefineIPCClient().Call(static_cast<uint32_t>(businessCode), reqBody, respBody);
+        if (ret < 0) {
+            context.SaveError(ret);
+            ANI_ERR_LOG("Failed to move assets into album %{public}d, err: %{public}d", targetAlbumId, ret);
+            return false;
+        }
+        ANI_INFO_LOG("Move %{public}d asset(s) into album %{public}d", ret, targetAlbumId);
+        if (respBody.targetAlbumCount < 0) {
+            continue;
+        }
+        targetPhotoAlbum->SetVideoCount(isTargetHiddenOnly ? -1 : respBody.targetAlbumVideoCount);
+        targetPhotoAlbum->SetImageCount(isTargetHiddenOnly ? -1 : respBody.targetAlbumImageCount);
+        targetPhotoAlbum->SetCount(respBody.targetAlbumCount);
+    }
+    if (respBody.albumCount < 0) {
+        return true;
+    }
+    bool isHiddenOnly = photoAlbum->GetHiddenOnly();
+    photoAlbum->SetVideoCount(isHiddenOnly ? -1 : respBody.albumVideoCount);
+    photoAlbum->SetImageCount(isHiddenOnly ? -1 : respBody.albumImageCount);
+    photoAlbum->SetCount(respBody.albumCount);
+    ANI_INFO_LOG("origin album video count: %{public}d, image count: %{public}d, count: %{public}d",
+        respBody.albumVideoCount, respBody.albumImageCount, respBody.albumCount);
+    return true;
+}
+
 static bool MoveAssetsExecuteWithUri(MediaAlbumChangeRequestContext& context)
 {
     auto changeRequest = context.objectInfo;
@@ -1514,49 +1627,6 @@ static bool MoveAssetsExecuteWithUri(MediaAlbumChangeRequestContext& context)
         FetchNewCount(context, targetPhotoAlbum);
     }
     FetchNewCount(context, photoAlbum);
-    return true;
-}
-
-static bool MoveAssetsExecute(MediaAlbumChangeRequestContext& context)
-{
-    auto changeRequest = context.objectInfo;
-    CHECK_COND_RET(changeRequest != nullptr, false, "changeRequest is null");
-    auto photoAlbum = changeRequest->GetPhotoAlbumInstance();
-    CHECK_COND_RET(photoAlbum != nullptr, false, "photoAlbum is null");
-    int32_t albumId = photoAlbum->GetAlbumId();
-    auto moveMap = changeRequest->GetMoveMap();
-    changeRequest->ClearMoveMap();
-    ChangeRequestMoveAssetsReqBody reqBody;
-    ChangeRequestMoveAssetsRespBody respBody;
-    uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::CHANGE_REQUEST_MOVE_ASSETS);
-    for (auto iter = moveMap.begin(); iter != moveMap.end(); iter++) {
-        auto targetPhotoAlbum = iter->first;
-        CHECK_COND_RET(targetPhotoAlbum != nullptr, false, "targetPhotoAlbum is nullptr");
-        bool isTargetHiddenOnly = targetPhotoAlbum->GetHiddenOnly();
-        int32_t targetAlbumId = targetPhotoAlbum->GetAlbumId();
-        vector<string> moveAssetArray = iter->second;
-        reqBody.albumId = albumId;
-        reqBody.targetAlbumId = targetAlbumId;
-        for (const auto& asset : moveAssetArray) {
-            reqBody.assets.push_back(asset);
-        }
-        int32_t ret = IPC::UserDefineIPCClient().Call(businessCode, reqBody, respBody);
-        if (ret < 0) {
-            context.SaveError(ret);
-            ANI_ERR_LOG("Failed to move assets into album %{public}d, err: %{public}d", targetAlbumId, ret);
-            return false;
-        }
-        ANI_INFO_LOG("Move %{public}d asset(s) into album %{public}d", ret, targetAlbumId);
-        targetPhotoAlbum->SetVideoCount(isTargetHiddenOnly ? -1 : respBody.targetAlbumVideoCount);
-        targetPhotoAlbum->SetImageCount(isTargetHiddenOnly ? -1 : respBody.targetAlbumImageCount);
-        targetPhotoAlbum->SetCount(respBody.targetAlbumCount);
-    }
-    bool isHiddenOnly = photoAlbum->GetHiddenOnly();
-    photoAlbum->SetVideoCount(isHiddenOnly ? -1 : respBody.albumVideoCount);
-    photoAlbum->SetImageCount(isHiddenOnly ? -1 : respBody.albumImageCount);
-    photoAlbum->SetCount(respBody.albumCount);
-    ANI_INFO_LOG("origin album video count: %{public}d, image count: %{public}d, count: %{public}d",
-        respBody.albumVideoCount, respBody.albumImageCount, respBody.albumCount);
     return true;
 }
 
@@ -1807,6 +1877,42 @@ static bool SetOrderPositionExecute(MediaAlbumChangeRequestContext &context)
 }
 
 
+static bool CreateAnalysisAlbumExecute(MediaAlbumChangeRequestContext& context)
+{
+    auto changeRequest = context.objectInfo;
+    CHECK_COND_RET(changeRequest != nullptr, false, "changeRequest is nullptr");
+    auto photoAlbum = changeRequest->GetPhotoAlbumInstance();
+    CHECK_COND_RET(photoAlbum != nullptr, false, "photoAlbum is nullptr");
+
+    CreateAnalysisAlbumReqBody reqBody;
+    CreateAnalysisAlbumRespBody respBody;
+    reqBody.albumName = photoAlbum->GetAlbumName();
+    reqBody.subType = photoAlbum->GetPhotoAlbumSubType();
+    uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_CREATE_ANALYSIS_ALBUM);
+    int ret = IPC::UserDefineIPCClient().Call(businessCode, reqBody, respBody);
+    if (ret < 0) {
+        context.SaveError(ret);
+        ANI_ERR_LOG("Failed to create album, ret: %{public}d", ret);
+        return false;
+    }
+
+    if (respBody.albumId == -1) {
+        context.SaveError(-EEXIST);
+        ANI_ERR_LOG("Album exists");
+        return false;
+    }
+
+    if (respBody.albumId < 0) {
+        context.SaveError(ret);
+        ANI_ERR_LOG("Failed to create album, ret: %{public}d", ret);
+        return false;
+    }
+    photoAlbum->SetAlbumId(respBody.albumId);
+    photoAlbum->SetAlbumUri(PhotoAlbumColumns::ANALYSIS_ALBUM_URI_PREFIX + to_string(respBody.albumId));
+
+    return true;
+}
+
 static bool SetHiddenAttributeExecute(MediaAlbumChangeRequestContext& context)
 {
     auto changeRequest = context.objectInfo;
@@ -1873,6 +1979,7 @@ static const unordered_map<AlbumChangeOperation, bool (*)(MediaAlbumChangeReques
     { AlbumChangeOperation::ABSORB_ALBUM, AbsorbAlbumExecute },
     { AlbumChangeOperation::DISMISS_ASSET, DismissAssetExecute },
     { AlbumChangeOperation::SET_ORDER_POSITION, SetOrderPositionExecute },
+    { AlbumChangeOperation::CREATE_ANALYSIS_ALBUM, CreateAnalysisAlbumExecute },
     { AlbumChangeOperation::SET_HIDDEN_ATTRIBUTE, SetHiddenAttributeExecute },
     { AlbumChangeOperation::SET_ALBUM_NAME_BY_FILE, SetAlbumNameByFileExecute },
 };
@@ -2015,7 +2122,8 @@ static bool SetDisplayLevelExecute(MediaAlbumChangeRequestContext& context)
     uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::CHANGE_REQUEST_SET_DISPLAY_LEVEL);
     int32_t changedRows = IPC::UserDefineIPCClient().Call(businessCode, reqBody);
     if (changedRows < 0) {
-        ANI_ERR_LOG("Failed to set album name, err: %{public}d", changedRows);
+        ANI_ERR_LOG("Failed to set display level, err: %{public}d", changedRows);
+        context.SaveError(changedRows);
         return false;
     }
     return true;
@@ -2241,6 +2349,11 @@ ani_status MediaAlbumChangeRequestAni::ApplyChanges(ani_env *env)
     return ANI_OK;
 }
 
+const std::unordered_set<AlbumChangeOperation> VALID_CREATE_OPERATIONS = {
+    AlbumChangeOperation::CREATE_ALBUM,
+    AlbumChangeOperation::CREATE_ANALYSIS_ALBUM
+};
+
 bool MediaAlbumChangeRequestAni::CheckChangeOperations(ani_env *env)
 {
     CHECK_COND_RET(env != nullptr, false, "env is null");
@@ -2255,7 +2368,8 @@ bool MediaAlbumChangeRequestAni::CheckChangeOperations(ani_env *env)
         return false;
     }
 
-    if (albumChangeOperations_.front() != AlbumChangeOperation::CREATE_ALBUM && photoAlbum->GetAlbumId() <= 0) {
+    if (VALID_CREATE_OPERATIONS.find(albumChangeOperations_.front()) == VALID_CREATE_OPERATIONS.end() &&
+        photoAlbum->GetAlbumId() <= 0) {
         AniError::ThrowError(env, OHOS_INVALID_PARAM_CODE, "Invalid album change request");
         return false;
     }

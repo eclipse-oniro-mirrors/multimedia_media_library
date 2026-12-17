@@ -15,6 +15,7 @@
 
 #define MLOG_TAG "MediaLibraryCloneRestorePet"
 
+#include <cinttypes>
 #include "media_log.h"
 #include "clone_restore_pet_album.h"
 #include "media_smart_album_column.h"
@@ -663,7 +664,7 @@ void CloneRestorePet::RestoreMapsBatch()
     int64_t startInsertTime = MediaFileUtils::UTCTimeMilliSeconds();
     InsertAnalysisPhotoMap(values);
     int64_t endTime = MediaFileUtils::UTCTimeMilliSeconds();
-    MEDIA_INFO_LOG("TimeCost: UpdateMapInsertValues: %{public}" PRIId64 ", InsertAnalysisPhotoMap: %{public}" PRIId64,
+    MEDIA_INFO_LOG("TimeCost: UpdateMapInsertValues: %{public}" PRId64 ", InsertAnalysisPhotoMap: %{public}" PRId64,
         startInsertTime - startUpdateTime, endTime - startInsertTime);
 }
 

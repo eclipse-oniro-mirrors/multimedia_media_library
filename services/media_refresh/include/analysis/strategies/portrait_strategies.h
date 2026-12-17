@@ -47,6 +47,18 @@ public:
     bool PickCover(const UpdateAlbumData &baseInfo, AnalysisAlbumRefreshInfo &info) override;
 };
 
+// 人宠合影封面挑选器：人脸候选优先，宠物脸候选次之、可见资产兜底
+class HumanPetGroupPhotoCoverPickerStrategy : public CoverPickerStrategyBase {
+public:
+  bool PickCover(const UpdateAlbumData &baseInfo, AnalysisAlbumRefreshInfo &info) override;
+};
+
+// 宠物封面挑选器：宠物脸候选按标签命中/未排除/评分/单宠排序；人宠合影复用
+class PetCoverPickerStrategy : public CoverPickerStrategyBase {
+public:
+  bool PickCover(const UpdateAlbumData &baseInfo, AnalysisAlbumRefreshInfo &info) override;
+};
+
 } // namespace AccurateRefresh
 } // namespace Media
 } // namespace OHOS

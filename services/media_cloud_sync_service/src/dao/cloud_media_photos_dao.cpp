@@ -2090,7 +2090,10 @@ void CloudMediaPhotosDao::UpdateMediaAnalysisHdcData()
         UPDATE AnalysisAlbum \
             SET analysis_status = 1 \
         WHERE (album_subtype = 4102 \
-            OR album_subtype = 4103) \
+            OR album_subtype = 4103 \
+            OR album_subtype = 4106 \
+            OR album_subtype = 4112 \
+            OR album_subtype = 4113) \
             AND user_display_level < 0 ";
     int32_t portraitRet = rdbStore->ExecuteSql(updatePortraitSql);
     if (portraitRet != NativeRdb::E_OK) {

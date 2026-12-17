@@ -5976,6 +5976,14 @@ static int32_t UpdateEditData(const int32_t &fileId, const int32_t existEditData
     return E_OK;
 }
 
+#ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
+static void UpdateCoverSatisfied(int32_t fileId)
+{
+    MediaLibraryAnalysisAlbumOperations::UpdatePortraitAlbumCoverSatisfied(fileId);
+    MediaLibraryAnalysisAlbumOperations::UpdatePetAlbumCoverSatisfied(fileId);
+}
+#endif
+
 int32_t MediaLibraryPhotoOperations::SlowMotionMove(int32_t id)
 {
     vector<string> columns = { PhotoColumn::MEDIA_ID, PhotoColumn::MEDIA_FILE_PATH, PhotoColumn::MEDIA_NAME,
@@ -6028,7 +6036,9 @@ int32_t MediaLibraryPhotoOperations::SubmitSlowMotionExecute(const shared_ptr<Fi
     EnhancementManager::GetInstance().CancelTasksInternal(fileIds, photoIds, CloudEnhancementAvailableType::EDIT);
 #endif
     ScanFile(assetPath, false, true, true);
-    MediaLibraryAnalysisAlbumOperations::UpdatePortraitAlbumCoverSatisfied(id);
+#ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
+    UpdateCoverSatisfied(id);
+#endif
     string fileIdStr = to_string(fileAsset->GetId());
     AccurateRefresh::AlbumAccurateRefresh albumRefresh;
     albumRefresh.IsCoverContentChange({fileIdStr});
@@ -6068,7 +6078,6 @@ int32_t MediaLibraryPhotoOperations::SubmitEditCacheExecute(MediaLibraryCommand&
     if (isWriteGpsAdvanced) {
         MultiStagesPhotoCaptureManager::UpdateLocation(cmd.GetValueBucket(), true, assetPath, id);
     }
-
     // delete cloud enhacement task
 #ifdef MEDIALIBRARY_FEATURE_CLOUD_ENHANCEMENT
     vector<string> fileId = { to_string(fileAsset->GetId()) };
@@ -6077,7 +6086,7 @@ int32_t MediaLibraryPhotoOperations::SubmitEditCacheExecute(MediaLibraryCommand&
 #endif
     ScanFile(assetPath, false, true, true);
 #ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
-    MediaLibraryAnalysisAlbumOperations::UpdatePortraitAlbumCoverSatisfied(id);
+    UpdateCoverSatisfied(id);
 #endif
     if (addMovingPhotoGraffiti) {
         UpdateAndNotifyMovingPhotoAlbum();

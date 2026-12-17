@@ -175,10 +175,10 @@ public:
         const std::shared_ptr<MediaLibraryRdbStore>& rdbStore, const std::string &albumId);
     // HUMAN_PET_GROUP_PHOTO: face candidates first, pet-face candidates next, visible assets last.
     EXPORT static std::shared_ptr<NativeRdb::ResultSet> QueryHumanPetGroupPhotoAlbumCover(
-        const std::shared_ptr<MediaLibraryRdbStore> &rdStore, const std::string &albumId);
+        const std::shared_ptr<MediaLibraryRdbStore> &rdbStore, const std::string &albumId);
     // PET and PET_GROUP_PHOTO share the same query, as portrait and GROUP_PHOTO share theirs.
     EXPORT static std::shared_ptr<NativeRdb::ResultSet> QueryPetAlbumCover(
-        const std::shared_ptr<MediaLibraryRdbStore> &rdStore, const std::string &albumId);
+        const std::shared_ptr<MediaLibraryRdbStore> &rdbStore, const std::string &albumId);
     // Includes the visibility filters normally added by PhotosTableStrategy.
     EXPORT static std::string GetAnalysisPhotoCountClause(bool hiddenState = false);
     EXPORT static void GetPortraitAlbumCoverPredicates(const std::string &albumId,

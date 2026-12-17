@@ -276,7 +276,7 @@
     " BEGIN " \
     " UPDATE tab_analysis_search_index" \
     " SET album_status = CASE WHEN album_status != 0 THEN 2 ELSE album_status END " \
-    " WHERE (file_id IN (" \
+    " WHERE (file_id IN( " \
     " SELECT map_asset" \
     " FROM AnalysisPhotoMap" \
     " WHERE (old.album_id = AnalysisPhotoMap.map_album)" \

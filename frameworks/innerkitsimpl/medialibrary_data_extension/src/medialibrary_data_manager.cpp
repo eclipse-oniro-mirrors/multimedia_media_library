@@ -2773,7 +2773,7 @@ shared_ptr<NativeRdb::ResultSet> MediaLibraryDataManager::QueryAnalysisAlbum(Med
         return MediaLibraryAnalysisAlbumOperations::QueryGroupPhotoAlbum(cmd, columns);
     }
 #endif
-    if (CheckIsPortraitAlbum(cmd)) {
+    if (albumSubtype != PhotoAlbumSubType::PET && CheckIsPortraitAlbum(cmd)) {
         return MediaLibraryAlbumOperations::QueryPortraitAlbum(cmd, columns);
     }
     return MediaLibraryRdbStore::QueryWithFilter(rdbPredicates, columns);

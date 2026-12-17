@@ -59,7 +59,10 @@ static const FieldRule COVER_SATISFIED_RULE = {
     IS_COVER_SATISFIED,
     [](const BatchUpdateItem &item) {
         return item.shouldUpdateCover &&
-            (item.albumSubType == PhotoAlbumSubType::PORTRAIT || item.albumSubType == PhotoAlbumSubType::GROUP_PHOTO);
+            (item.albumSubType == PhotoAlbumSubType::PORTRAIT || item.albumSubType == PhotoAlbumSubType::GROUP_PHOTO ||
+                item.albumSubType == PhotoAlbumSubType::PET ||
+                item.albumSubType == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO ||
+                item.albumSubType == PhotoAlbumSubType::PET_GROUP_PHOTO);
     },
     [](const BatchUpdateItem &item, std::string &sql, std::vector<NativeRdb::ValueObject> &bindArgs) {
         sql += "WHEN " + std::to_string(item.albumId) +

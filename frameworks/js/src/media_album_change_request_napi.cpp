@@ -815,7 +815,9 @@ napi_value CheckPhotoAlbumType(napi_env env, shared_ptr<PhotoAlbum> photoAlbum,
         photoAlbum->GetPhotoAlbumSubType()) &&
         PhotoAlbum::IsSmartPortraitPhotoAlbum(targetAlbum->GetPhotoAlbumType(),
         targetAlbum->GetPhotoAlbumSubType());
-    if (!isUserOrSourceAlbum && !isSmartPortrait) {
+    bool isPet = PhotoAlbum::IsPetAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()) &&
+        PhotoAlbum::IsPetAlbum(targetAlbum->GetPhotoAlbumType(), targetAlbum->GetPhotoAlbumSubType());
+    if (!isUserOrSourceAlbum && !isSmartPortrait && !isPet) {
         return nullptr;
     }
     RETURN_NAPI_TRUE(env);
@@ -899,14 +901,14 @@ napi_value MediaAlbumChangeRequestNapi::JSMoveAssetsImplement(napi_env env, napi
         return nullptr;
     }
     changeRequest->RecordMoveAssets(assetUriArray, targetAlbum);
-
-    if (PhotoAlbum::IsSmartPortraitPhotoAlbum(targetAlbum->GetPhotoAlbumType(),
-        targetAlbum->GetPhotoAlbumSubType())) {
+    if (PhotoAlbum::IsSmartPortraitPhotoAlbum(targetAlbum->GetPhotoAlbumType(), targetAlbum->GetPhotoAlbumSubType()) ||
+        PhotoAlbum::IsPetAlbum(targetAlbum->GetPhotoAlbumType(), targetAlbum->GetPhotoAlbumSubType())) {
         changeRequest->albumChangeOperations_.push_back(AlbumChangeOperation::SMART_MOVE_ASSETS);
         RETURN_NAPI_UNDEFINED(env);
     }
 
-    if (parameterType == ParameterType::ASSET_URI) {
+    if (parameterType == ParameterType::ASSET_URI &&
+        !PhotoAlbum::IsPetAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType())) {
         changeRequest->albumChangeOperations_.push_back(AlbumChangeOperation::MOVE_ASSETS_WITH_URI);
     } else {
         changeRequest->albumChangeOperations_.push_back(AlbumChangeOperation::MOVE_ASSETS);
@@ -1392,8 +1394,9 @@ napi_value MediaAlbumChangeRequestNapi::JSDismiss(napi_env env, napi_callback_in
     auto photoAlbum = asyncContext->objectInfo->GetPhotoAlbumInstance();
     CHECK_COND_WITH_MESSAGE(env,
         PhotoAlbum::IsSmartGroupPhotoAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()) ||
-        PhotoAlbum::IsSmartPortraitPhotoAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()),
-        "Only group photo and portrait album can be dismissed");
+        PhotoAlbum::IsSmartPortraitPhotoAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()) ||
+        PhotoAlbum::IsPetAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()),
+        "Only group photo, portrait and pet albums can be dismissed");
     asyncContext->objectInfo->albumChangeOperations_.push_back(AlbumChangeOperation::DISMISS);
     napi_value result = nullptr;
     CHECK_ARGS(env, napi_get_boolean(env, true, &result), JS_INNER_FAIL);
@@ -1502,10 +1505,28 @@ static bool ParseAnalysisAlbumOperation(napi_env env, napi_value arg, AnalysisAl
     return ParseAnalysisAlbumOperation(parseStringProperty, parseArrayProperty, operation);
 }
 
-static inline bool IsValidAttributeTarget(const std::shared_ptr<PhotoAlbum> &photoAlbum)
+static napi_value ApplyOperateAttribute(napi_env env, MediaAlbumChangeRequestNapi* changeRequest,
+    const shared_ptr<PhotoAlbum>& photoAlbum, AnalysisAlbumOperation& operation)
 {
-    CHECK_COND_RET(photoAlbum != nullptr, false, "photoAlbum is null");
-    return IsPortraitAlbumAttributeTarget(photoAlbum) || IsUserPhotoAlbumAttributeTarget(photoAlbum);
+    if (operation.attr == ANALYSIS_ALBUM_ATTR_NICK_NAME) {
+        CHECK_COND_WITH_ERR_MESSAGE(env,
+            changeRequest->SetNickNameOperationData(operation.type, operation.values),
+            JS_E_PARAM_INVALID, "The total number of pending nickname values exceeds the limit");
+    } else if (operation.attr == ANALYSIS_ALBUM_ATTR_IS_REMOVED) {
+        changeRequest->SetIsRemovedOperationData(operation);
+    } else if (operation.attr == ANALYSIS_ALBUM_ATTR_EXTRA_INFO) {
+        changeRequest->SetExtraInfoOperationData(operation);
+    } else if (operation.attr == ANALYSIS_ALBUM_ATTR_FRIEND_ID) {
+        changeRequest->SetFriendIdOperationData(operation);
+    } else if (operation.attr == ANALYSIS_ALBUM_ATTR_CONTACT_INFO) {
+        changeRequest->SetContactInfoOperationData(operation);
+    } else if (operation.attr == ALBUM_ATTR_HIDDEN) {
+        CHECK_COND_WITH_ERR_MESSAGE(env, changeRequest->SetHiddenOperationData(operation, photoAlbum),
+            JS_E_PARAM_INVALID, "Invalid hidden value");
+    } else {
+        NAPI_WARN_LOG("Unknown operation attr.");
+    }
+    RETURN_NAPI_UNDEFINED(env);
 }
 
 napi_value MediaAlbumChangeRequestNapi::JSOperateAttribute(napi_env env, napi_callback_info info)
@@ -1523,12 +1544,14 @@ napi_value MediaAlbumChangeRequestNapi::JSOperateAttribute(napi_env env, napi_ca
         NapiError::ThrowError(env, JS_E_PARAM_INVALID, "This operation is not supported for this album type");
         return nullptr;
     }
-    CHECK_COND_WITH_ERR_MESSAGE(env, IsValidAttributeTarget(photoAlbum), JS_E_OPR_TYPE_NOT_SUPPORT,
-        "Only portrait or user album can operate attribute");
 
     AnalysisAlbumOperation operation;
     CHECK_COND_WITH_ERR_MESSAGE(env, ParseAnalysisAlbumOperation(env, asyncContext->argv[ARGS_ZERO], operation),
         JS_E_PARAM_INVALID, "Failed to parse analysis album operation");
+    CHECK_COND_WITH_ERR_MESSAGE(env,
+        IsPortraitAlbumAttributeTarget(photoAlbum) || IsUserPhotoAlbumAttributeTarget(photoAlbum) ||
+        IsPetAlbumAttributeTarget(photoAlbum, operation.attr),
+        JS_E_OPR_TYPE_NOT_SUPPORT, "Only portrait, user or pet album can operate attribute");
     if (!CheckAnalysisAlbumOperationOrThrow(operation,
         [env]() {
             NapiError::ThrowError(env, JS_E_PARAM_INVALID, "Invalid analysis album operation");
@@ -1542,25 +1565,7 @@ napi_value MediaAlbumChangeRequestNapi::JSOperateAttribute(napi_env env, napi_ca
         RETURN_NAPI_UNDEFINED(env);
     }
 
-    if (operation.attr == ANALYSIS_ALBUM_ATTR_NICK_NAME) {
-        CHECK_COND_WITH_ERR_MESSAGE(env,
-            asyncContext->objectInfo->SetNickNameOperationData(operation.type, operation.values),
-            JS_E_PARAM_INVALID, "The total number of pending nickname values exceeds the limit");
-    } else if (operation.attr == ANALYSIS_ALBUM_ATTR_IS_REMOVED) {
-        asyncContext->objectInfo->SetIsRemovedOperationData(operation);
-    } else if (operation.attr == ANALYSIS_ALBUM_ATTR_EXTRA_INFO) {
-        asyncContext->objectInfo->SetExtraInfoOperationData(operation);
-    } else if (operation.attr == ANALYSIS_ALBUM_ATTR_FRIEND_ID) {
-        asyncContext->objectInfo->SetFriendIdOperationData(operation);
-    } else if (operation.attr == ANALYSIS_ALBUM_ATTR_CONTACT_INFO) {
-        asyncContext->objectInfo->SetContactInfoOperationData(operation);
-    } else if (operation.attr == ALBUM_ATTR_HIDDEN) {
-        CHECK_COND_WITH_ERR_MESSAGE(env, asyncContext->objectInfo->SetHiddenOperationData(operation, photoAlbum),
-            JS_E_PARAM_INVALID, "Invalid hidden value");
-    } else {
-        NAPI_WARN_LOG("Unknown operation attr.");
-    }
-    RETURN_NAPI_UNDEFINED(env);
+    return ApplyOperateAttribute(env, asyncContext->objectInfo, photoAlbum, operation);
 }
 
 napi_value MediaAlbumChangeRequestNapi::JSSetCoverUri(napi_env env, napi_callback_info info)
@@ -1610,13 +1615,14 @@ napi_value MediaAlbumChangeRequestNapi::JSSetDefaultCoverUri(napi_env env, napi_
         MediaLibraryNapiUtils::ParseArgsStringCallback(env, info, asyncContext, coverUri) == napi_ok,
         JS_E_PARAM_INVALID, "Failed to parse value arg");
     CHECK_ARGS_WITH_MEG(env, asyncContext->argc == ARGS_ONE, JS_E_PARAM_INVALID, "Number of args is invalid");
-    
+
     CHECK_ARGS_WITH_MEG(env, asyncContext->objectInfo != nullptr, JS_E_PARAM_INVALID, "objectInfo is invalid");
     auto photoAlbum = asyncContext->objectInfo->GetPhotoAlbumInstance();
     CHECK_ARGS_WITH_MEG(env, photoAlbum != nullptr, JS_E_PARAM_INVALID, "photoAlbum is null");
     CHECK_ARGS_WITH_MEG(env,
-        PhotoAlbum::IsSmartPortraitPhotoAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()),
-        JS_E_PARAM_INVALID, "only smart portrait photo album can be changed");
+        PhotoAlbum::IsSmartPortraitPhotoAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()) ||
+        PhotoAlbum::IsPetAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType()),
+        JS_E_PARAM_INVALID, "only portrait or pet album can be changed");
     photoAlbum->SetCoverUri(coverUri);
     asyncContext->objectInfo->albumChangeOperations_.push_back(AlbumChangeOperation::SET_DEFAULT_COVER_URI);
     RETURN_NAPI_UNDEFINED(env);
@@ -2040,28 +2046,35 @@ static bool MoveAssetsExecute(MediaAlbumChangeRequestAsyncContext& context)
     changeRequest->ClearMoveMap();
     ChangeRequestMoveAssetsReqBody reqBody;
     ChangeRequestMoveAssetsRespBody respBody;
-    uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::CHANGE_REQUEST_MOVE_ASSETS);
-    for (auto iter = moveMap.begin(); iter != moveMap.end(); iter++) {
-        auto targetPhotoAlbum = iter->first;
+    for (const auto &[targetPhotoAlbum, assets] : moveMap) {
+        CHECK_COND_RET(targetPhotoAlbum != nullptr, false, "targetPhotoAlbum is nullptr");
+        const auto type = targetPhotoAlbum->GetPhotoAlbumType();
+        const auto subtype = targetPhotoAlbum->GetPhotoAlbumSubType();
+        const bool smartMove = PhotoAlbum::IsPetAlbum(type, subtype) ||
+            PhotoAlbum::IsSmartPortraitPhotoAlbum(type, subtype);
+        const auto businessCode = smartMove ? MediaLibraryBusinessCode::CHANGE_REQUEST_SMART_MOVE_ASSETS :
+            MediaLibraryBusinessCode::CHANGE_REQUEST_MOVE_ASSETS;
         bool isTargetHiddenOnly = targetPhotoAlbum->GetHiddenOnly();
         int32_t targetAlbumId = targetPhotoAlbum->GetAlbumId();
-        vector<string> moveAssetArray = iter->second;
-        // Move into target album.
         reqBody.albumId = albumId;
         reqBody.targetAlbumId = targetAlbumId;
-        for (const auto& asset : moveAssetArray) {
-            reqBody.assets.push_back(asset);
-        }
-        int32_t ret = IPC::UserDefineIPCClient().Call(businessCode, reqBody, respBody);
+        reqBody.assets = assets;
+        int32_t ret = IPC::UserDefineIPCClient().Call(static_cast<uint32_t>(businessCode), reqBody, respBody);
         if (ret < 0) {
             context.SaveError(ret);
             NAPI_ERR_LOG("Failed to move assets into album %{public}d, err: %{public}d", targetAlbumId, ret);
             return false;
         }
         NAPI_INFO_LOG("Move %{public}d asset(s) into album %{public}d", ret, targetAlbumId);
+        if (respBody.targetAlbumCount < 0) {
+            continue;
+        }
         targetPhotoAlbum->SetVideoCount(isTargetHiddenOnly ? -1 : respBody.targetAlbumVideoCount);
         targetPhotoAlbum->SetImageCount(isTargetHiddenOnly ? -1 : respBody.targetAlbumImageCount);
         targetPhotoAlbum->SetCount(respBody.targetAlbumCount);
+    }
+    if (respBody.albumCount < 0) {
+        return true;
     }
     bool isHiddenOnly = photoAlbum->GetHiddenOnly();
     photoAlbum->SetVideoCount(isHiddenOnly ? -1 : respBody.albumVideoCount);
@@ -2071,51 +2084,6 @@ static bool MoveAssetsExecute(MediaAlbumChangeRequestAsyncContext& context)
         respBody.albumVideoCount, respBody.albumImageCount, respBody.albumCount);
     return true;
 }
-
-static bool SmartMoveAssetsExecute(MediaAlbumChangeRequestAsyncContext& context)
-{
-    NAPI_INFO_LOG("MediaAlbumChangeRequestNapi::SmartMoveAssetsExecute start ");
-    auto changeRequest = context.objectInfo;
-    CHECK_COND_RET(changeRequest != nullptr, false, "changeRequest is null");
-    auto photoAlbum = changeRequest->GetPhotoAlbumInstance();
-    CHECK_COND_RET(photoAlbum != nullptr, false, "photoAlbum is null");
-    int32_t albumId = photoAlbum->GetAlbumId();
-    auto moveMap = changeRequest->GetMoveMap();
-    changeRequest->ClearMoveMap();
-    ChangeRequestMoveAssetsReqBody reqBody;
-    ChangeRequestMoveAssetsRespBody respBody;
-    uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::CHANGE_REQUEST_SMART_MOVE_ASSETS);
-    for (auto iter = moveMap.begin(); iter != moveMap.end(); iter++) {
-        auto targetPhotoAlbum = iter->first;
-        CHECK_COND_RET(targetPhotoAlbum != nullptr, false, "targetPhotoAlbum is nullptr");
-        bool isTargetHiddenOnly = targetPhotoAlbum->GetHiddenOnly();
-        int32_t targetAlbumId = targetPhotoAlbum->GetAlbumId();
-        vector<string> moveAssetArray = iter->second;
-        reqBody.albumId = albumId;
-        reqBody.targetAlbumId = targetAlbumId;
-        for (const auto& asset : moveAssetArray) {
-            reqBody.assets.push_back(asset);
-        }
-        int32_t ret = IPC::UserDefineIPCClient().Call(businessCode, reqBody, respBody);
-        if (ret < 0) {
-            context.SaveError(ret);
-            NAPI_ERR_LOG("Failed to move assets into album %{public}d, err: %{public}d", targetAlbumId, ret);
-            return false;
-        }
-        NAPI_ERR_LOG("Move %{public}d asset(s) into album %{public}d", ret, targetAlbumId);
-        targetPhotoAlbum->SetVideoCount(isTargetHiddenOnly ? -1 : respBody.targetAlbumVideoCount);
-        targetPhotoAlbum->SetImageCount(isTargetHiddenOnly ? -1 : respBody.targetAlbumImageCount);
-        targetPhotoAlbum->SetCount(respBody.targetAlbumCount);
-    }
-    bool isHiddenOnly = photoAlbum->GetHiddenOnly();
-    photoAlbum->SetVideoCount(isHiddenOnly ? -1 : respBody.albumVideoCount);
-    photoAlbum->SetImageCount(isHiddenOnly ? -1 : respBody.albumImageCount);
-    photoAlbum->SetCount(respBody.albumCount);
-    NAPI_ERR_LOG("origin album video count: %{public}d, image count: %{public}d, count: %{public}d",
-        respBody.albumVideoCount, respBody.albumImageCount, respBody.albumCount);
-    return true;
-}
-
 
 static bool RecoverAssetsExecuteWithUri(MediaAlbumChangeRequestAsyncContext& context)
 {
@@ -2866,7 +2834,7 @@ static const unordered_map<AlbumChangeOperation, bool (*)(MediaAlbumChangeReques
     { AlbumChangeOperation::SET_ORDER_POSITION, SetOrderPositionExecute },
     { AlbumChangeOperation::SET_RELATIONSHIP, SetRelationshipExecute },
     { AlbumChangeOperation::SET_HIGHLIGHT_ATTRIBUTE, SetHighlightAttributeExecute },
-    { AlbumChangeOperation::SMART_MOVE_ASSETS, SmartMoveAssetsExecute },
+    { AlbumChangeOperation::SMART_MOVE_ASSETS, MoveAssetsExecute },
     { AlbumChangeOperation::CREATE_ANALYSIS_ALBUM, CreateAnalysisAlbumExecute },
     { AlbumChangeOperation::SET_HIDDEN_ATTRIBUTE, SetHiddenAttributeExecute },
     { AlbumChangeOperation::SET_ALBUM_NAME_BY_FILE, SetAlbumNameByFileExecute },
@@ -3040,9 +3008,9 @@ static napi_value ParseArgsCreateAnalysisAlbum(
         JS_E_PARAM_INVALID, "Invalid album name");
     CHECK_COND_WITH_ERR_MESSAGE(env, MediaLibraryNapiUtils::GetInt32(env, context->argv[PARAM2],
         context->photoAlbumSubType) == napi_ok, JS_E_PARAM_INVALID, "Failed to get subtype");
-    CHECK_COND_WITH_ERR_MESSAGE(env, context->photoAlbumSubType == static_cast<int32_t>(PORTRAIT), JS_E_PARAM_INVALID,
+    CHECK_COND_WITH_ERR_MESSAGE(env, context->photoAlbumSubType == PORTRAIT || context->photoAlbumSubType == PET,
+        JS_E_PARAM_INVALID,
         "Invalid subtype");
-
     context->valuesBucket.Put(PhotoAlbumColumns::ALBUM_NAME, albumName);
     RETURN_NAPI_TRUE(env);
 }

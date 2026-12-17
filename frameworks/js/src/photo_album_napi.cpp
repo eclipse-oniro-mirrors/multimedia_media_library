@@ -16,6 +16,7 @@
 
 #include "photo_album_napi.h"
 #include <nlohmann/json.hpp>
+#include <algorithm>
 
 #include "fetch_file_result_napi.h"
 #include "file_asset_napi.h"
@@ -1282,7 +1283,12 @@ static int32_t NapiGetAnalysisAlbumPredicates(const shared_ptr<PhotoAlbum>& phot
     DataSharePredicates& predicates)
 {
     PhotoAlbumSubType subType = photoAlbum->GetPhotoAlbumSubType();
-    if (subType == PhotoAlbumSubType::PORTRAIT || subType == PhotoAlbumSubType::GROUP_PHOTO) {
+    if (subType == PhotoAlbumSubType::PET) {
+        MediaLibraryNapiUtils::GetPetAlbumPredicates(photoAlbum->GetAlbumId(), predicates);
+        return E_SUCCESS;
+    }
+    if (subType == PhotoAlbumSubType::PORTRAIT || subType == PhotoAlbumSubType::GROUP_PHOTO ||
+        subType == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO || subType == PhotoAlbumSubType::PET_GROUP_PHOTO) {
         MediaLibraryNapiUtils::GetPortraitAlbumPredicates(photoAlbum->GetAlbumId(), predicates);
         return E_SUCCESS;
     }
@@ -1434,6 +1440,9 @@ static void ConvertColumnsForPortrait(PhotoAlbumNapiAsyncContext *context)
     shared_ptr<PhotoAlbum> photoAlbum = context->objectInfo->GetPhotoAlbumInstance();
     if (photoAlbum == nullptr || (photoAlbum->GetPhotoAlbumSubType() != PhotoAlbumSubType::PORTRAIT &&
         photoAlbum->GetPhotoAlbumSubType() != PhotoAlbumSubType::GROUP_PHOTO &&
+        photoAlbum->GetPhotoAlbumSubType() != PhotoAlbumSubType::PET &&
+        photoAlbum->GetPhotoAlbumSubType() != PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO &&
+        photoAlbum->GetPhotoAlbumSubType() != PhotoAlbumSubType::PET_GROUP_PHOTO &&
         !IsFeaturedSinglePortraitAlbum(photoAlbum))) {
         return;
     }
@@ -1952,7 +1961,9 @@ static void PhotoAccessHelperGetFaceIdExec(napi_env env, void *data)
     CHECK_NULL_PTR_RETURN_VOID(photoAlbumInstance, "photoAlbumInstance is null");
 
     PhotoAlbumSubType albumSubType = photoAlbumInstance->GetPhotoAlbumSubType();
-    if (albumSubType != PhotoAlbumSubType::PORTRAIT && albumSubType != PhotoAlbumSubType::GROUP_PHOTO) {
+    if (albumSubType != PhotoAlbumSubType::PORTRAIT && albumSubType != PhotoAlbumSubType::GROUP_PHOTO &&
+        albumSubType != PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO &&
+        albumSubType != PhotoAlbumSubType::PET_GROUP_PHOTO && albumSubType != PhotoAlbumSubType::PET) {
         NAPI_WARN_LOG("albumSubType: %{public}d, not support getFaceId", albumSubType);
         return;
     }
@@ -2497,9 +2508,11 @@ napi_value PhotoAlbumNapi::JSAnalysisAlbumGetAttribute(napi_env env, napi_callba
     auto photoAlbum = asyncContext->objectInfo->GetPhotoAlbumInstance();
     CHECK_COND_WITH_ERR_MESSAGE(env, photoAlbum != nullptr,
         MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR, "photoAlbum is null");
-    CHECK_COND_WITH_ERR_MESSAGE(env, IsPortraitAlbumAttributeTarget(photoAlbum), JS_E_PARAM_INVALID,
-        "Only portrait album can operate attribute");
-
+    bool isPetFriendIdOnly = IsPetAlbumAttributeTarget(photoAlbum, ANALYSIS_ALBUM_ATTR_FRIEND_ID) &&
+        std::all_of(asyncContext->attributeArray.begin(), asyncContext->attributeArray.end(),
+        [](const std::string &attribute) { return attribute == ANALYSIS_ALBUM_ATTR_FRIEND_ID; });
+    CHECK_COND_WITH_ERR_MESSAGE(env, IsPortraitAlbumAttributeTarget(photoAlbum) || isPetFriendIdOnly,
+        JS_E_PARAM_INVALID, "Portrait album supports all attributes, pet album only supports friend_id");
     return MediaLibraryNapiUtils::NapiCreateAsyncWork(
         env, asyncContext, "JSGetAttribute", JSGetAttributeExecute, JSGetAttributeCompleteCallback);
 }

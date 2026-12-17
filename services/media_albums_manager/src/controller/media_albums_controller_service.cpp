@@ -612,7 +612,7 @@ int32_t MediaAlbumsControllerService::SmartMoveAssets(MessageParcel &data, Messa
     }
     ChangeRequestMoveAssetsDto dto;
     dto.FromVo(reqBody);
-    ret = MediaAlbumsService::GetInstance().MoveAssets(dto);
+    ret = MediaAlbumsService::GetInstance().SmartMoveAssets(dto);
     ChangeRequestMoveAssetsRespBody respBody;
     respBody.albumCount = dto.albumCount;
     respBody.albumImageCount = dto.albumImageCount;
