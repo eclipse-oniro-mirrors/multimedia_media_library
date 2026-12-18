@@ -200,7 +200,7 @@ void ThumbnailGenerateHelper::SilentUpgradeAstcTask(std::shared_ptr<ThumbnailTas
     CHECK_AND_RETURN_LOG(data != nullptr, "Data is null");
     auto &thumbnailData = data->thumbnailData_;
 
-    thumbnailData.loaderOpts.loadingStates = SourceLoader::LOCAL_THUMB_SOURCE_LOADING_STATES;
+    thumbnailData.loaderOpts.loadingStates = SourceLoader::ASTC_6X6_SILENT_UPGRADE_SOURCE_LOADING_STATES;
     thumbnailData.genThumbScene = GenThumbScene::ASTC_SILENT_UPGRADE_BACKGROUND;
     (void)IThumbnailHelper::DoSilentUpgradeAstc(data->opts_, thumbnailData);
 }
