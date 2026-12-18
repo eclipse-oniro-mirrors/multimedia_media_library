@@ -30,10 +30,11 @@ bool ThumbnailUtils::LoadSourceImage(ThumbnailData &data)
     return true;
 }
 
-void ThumbnailUtils::QueryThumbnailDataFromFileId(ThumbRdbOpt &opts, const std::string &id,
+bool ThumbnailUtils::QueryThumbnailDataFromFileId(ThumbRdbOpt &opts, const std::string &id,
     ThumbnailData &data, int &err)
 {
     GTEST_LOG_(INFO) << "QueryThumbnailDataFromFileId start";
+    return true;
 }
 } // namespace Media
 } // namespace OHOS

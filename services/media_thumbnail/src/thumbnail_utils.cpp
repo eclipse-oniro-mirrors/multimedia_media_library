@@ -1702,12 +1702,12 @@ bool ThumbnailUtils::CheckDateTaken(ThumbRdbOpt &opts, ThumbnailData &data)
     return true;
 }
 
-void ThumbnailUtils::QueryThumbnailDataFromFileId(ThumbRdbOpt &opts, const std::string &id,
+bool ThumbnailUtils::QueryThumbnailDataFromFileId(ThumbRdbOpt &opts, const std::string &id,
     ThumbnailData &data, int &err)
 {
     if (opts.table.empty()) {
         MEDIA_ERR_LOG("Table is empty");
-        return;
+        return false;
     }
     RdbPredicates predicates(opts.table);
     predicates.EqualTo(MediaColumn::MEDIA_ID, id);
@@ -1734,14 +1734,15 @@ void ThumbnailUtils::QueryThumbnailDataFromFileId(ThumbRdbOpt &opts, const std::
         std::string label = "QueryThumbnailDataFromFileId.QueryThumbnailDataInfo table:" + opts.table +
             " id:" + id + " columns:" + std::to_string(columns.size());
         tracer.Start(label);
-        CHECK_AND_RETURN_LOG(ThumbnailRdbUtils::QueryThumbnailDataInfo(opts.store, predicates, columns, data, err),
-            "QueryThumbnailDataInfo failed, err:%{public}d", err);
+        CHECK_AND_RETURN_RET_LOG(ThumbnailRdbUtils::QueryThumbnailDataInfo(opts.store, predicates, columns, data, err),
+            false, "QueryThumbnailDataInfo failed, err:%{public}d", err);
         tracer.Finish();
     }
 
-    CHECK_AND_RETURN_LOG(err == NativeRdb::E_OK && !data.path.empty(),
+    CHECK_AND_RETURN_RET_LOG(err == NativeRdb::E_OK && !data.path.empty(), false,
         "Fail to query thumbnail data using id: %{public}s, err: %{public}d", id.c_str(), err);
     data.stats.uri = data.path;
+    return true;
 }
 
 bool ThumbnailUtils::UpdateAstcDateTakenFromKvStore(ThumbRdbOpt &opts, const ThumbnailData &data)

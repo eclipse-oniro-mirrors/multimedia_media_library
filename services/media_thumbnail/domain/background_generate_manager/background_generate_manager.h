@@ -24,6 +24,7 @@
 namespace OHOS {
 namespace Media {
 class MediaLibraryRdbStore;
+class ThumbRetryRecord;
 
 // Background thumbnail generation orchestrator.
 // Not a singleton: owned and initialized by ThumbnailService.
@@ -37,7 +38,7 @@ public:
     BackgroundGenerateManager();
     ~BackgroundGenerateManager();
 
-    void Init(std::shared_ptr<MediaLibraryRdbStore> rdbStore);
+    void Init(std::shared_ptr<MediaLibraryRdbStore> rdbStore, std::shared_ptr<ThumbRetryRecord> retryRecord);
 
     // Idempotent. Returns E_OK. Spawns the producer thread if not already running.
     int32_t Start();
@@ -50,6 +51,7 @@ private:
     void ProducerRun();
 
     std::shared_ptr<MediaLibraryRdbStore> rdbStore_;
+    std::shared_ptr<ThumbRetryRecord> retryRecord_;
     std::atomic<bool> running_{false};
     std::thread producerThread_;
     std::mutex startMtx_;

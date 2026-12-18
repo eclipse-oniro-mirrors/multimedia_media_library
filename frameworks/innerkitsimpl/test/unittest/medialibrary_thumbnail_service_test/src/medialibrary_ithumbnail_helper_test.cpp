@@ -15,6 +15,8 @@
 
 #include "medialibrary_ithumbnail_helper_test.h"
 
+#include <cstdlib>
+#include <memory>
 #include <thread>
 
 #include <gmock/gmock.h>
@@ -39,6 +41,7 @@
 #include "thumbnail_file_utils.h"
 #include "thumbnail_source_loading.h"
 #include "thumbnail_utils.h"
+#include "thumb_retry_record.h"
 #include "vision_db_sqls.h"
 #include "media_upgrade.h"
 
@@ -421,6 +424,80 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, DoCreateLcd_test_001, TestSize.Level0
     int64_t val;
     vo.GetLong(val);
     EXPECT_EQ(val, static_cast<int64_t>(LcdReady::GENERATE_LCD_FAILED));
+}
+
+HWTEST_F(MediaLibraryIthumbnailHelperTest, DoCreateLcdRetryRecord_test_001, TestSize.Level0)
+{
+    const string retryFile = "/data/test/thumb_retry_record_itest_lcd.xml";
+    (void)system(("rm -f " + retryFile).c_str());
+    auto retryRecord = make_shared<ThumbRetryRecord>(retryFile);
+    ASSERT_TRUE(IThumbnailHelper::SetRetryRecord(retryRecord));
+
+    ThumbRdbOpt opts;
+    opts.store = g_rdbStore;
+    opts.table = PhotoColumn::PHOTOS_TABLE;
+    opts.row = "9001";
+
+    ThumbnailData data;
+    data.id = "9001";
+    data.path = "/nonexistent/fail.jpg";
+
+    bool ret = IThumbnailHelper::DoCreateLcd(opts, data);
+    EXPECT_EQ(ret, false);
+
+    // 默认策略失败时应入重试队列
+    EXPECT_EQ(retryRecord->Size(), 1);
+    auto records = retryRecord->GetRecords(0);
+    ASSERT_EQ(records.size(), 1);
+    EXPECT_EQ(records[0].id, "9001");
+    EXPECT_EQ(records[0].type, RetryType::LCD);
+
+    retryRecord->Remove("9001", RetryType::LCD);
+    EXPECT_EQ(retryRecord->Size(), 0);
+
+    // 恢复全局注入，避免影响后续用例
+    IThumbnailHelper::SetRetryRecord(make_shared<ThumbRetryRecord>(retryFile));
+    (void)system(("rm -f " + retryFile).c_str());
+}
+
+HWTEST_F(MediaLibraryIthumbnailHelperTest, DoCreateThumbnailRetryRecord_test_001, TestSize.Level0)
+{
+    const string retryFile = "/data/test/thumb_retry_record_itest_thumb.xml";
+    (void)system(("rm -f " + retryFile).c_str());
+    auto retryRecord = make_shared<ThumbRetryRecord>(retryFile);
+    ASSERT_TRUE(IThumbnailHelper::SetRetryRecord(retryRecord));
+
+    ThumbRdbOpt opts;
+    opts.store = g_rdbStore;
+    opts.table = PhotoColumn::PHOTOS_TABLE;
+    opts.row = "9002";
+
+    ThumbnailData data;
+    data.id = "9002";
+    data.path = "/nonexistent/fail.jpg";
+
+    bool ret = IThumbnailHelper::DoCreateThumbnail(opts, data);
+    EXPECT_EQ(ret, false);
+
+    // 失败态写 cache 且入重试队列
+    ValueObject vo;
+    bool has = data.rdbUpdateCache.GetObject(PhotoColumn::PHOTO_THUMBNAIL_READY, vo);
+    EXPECT_EQ(has, true);
+    int64_t val;
+    vo.GetLong(val);
+    EXPECT_EQ(val, static_cast<int64_t>(ThumbnailReady::GENERATE_THUMB_RETRY));
+
+    EXPECT_EQ(retryRecord->Size(), 1);
+    auto records = retryRecord->GetRecords(0);
+    ASSERT_EQ(records.size(), 1);
+    EXPECT_EQ(records[0].id, "9002");
+    EXPECT_EQ(records[0].type, RetryType::THUMB);
+
+    retryRecord->Remove("9002", RetryType::THUMB);
+    EXPECT_EQ(retryRecord->Size(), 0);
+
+    IThumbnailHelper::SetRetryRecord(make_shared<ThumbRetryRecord>(retryFile));
+    (void)system(("rm -f " + retryFile).c_str());
 }
 
 HWTEST_F(MediaLibraryIthumbnailHelperTest, CacheLcdInfo_test_001, TestSize.Level0)

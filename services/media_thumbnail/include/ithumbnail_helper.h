@@ -16,6 +16,7 @@
 #ifndef FRAMEWORKS_SERVICES_THUMBNAIL_SERVICE_INCLUDE_ITHUMBNAIL_HELPER_H_
 #define FRAMEWORKS_SERVICES_THUMBNAIL_SERVICE_INCLUDE_ITHUMBNAIL_HELPER_H_
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <shared_mutex>
@@ -35,6 +36,7 @@ namespace Media {
 
 class ThumbnailHelperEncoder;
 class ThumbnailEncoderContract;
+class ThumbRetryRecord;
 enum WaitStatus {
     INSERT,
     WAIT_SUCCESS,
@@ -72,6 +74,13 @@ public:
 };
 
 using ThumbnailMap = std::map<std::string, std::shared_ptr<ThumbnailSyncStatus>>;
+
+// 生成结果处置策略：DoCreate* 只负责生成机制（取源/解码/存文件）并报告结果，
+// 落库/通知/入重试队列等动作由注入的策略决定。默认策略等价于历史行为。
+struct GenPolicy {
+    std::function<void(ThumbRdbOpt &opts, ThumbnailData &data)> onSuccess;
+    std::function<void(ThumbRdbOpt &opts, ThumbnailData &data)> onFailure;
+};
 class ThumbnailWait {
 public:
     EXPORT ThumbnailWait(bool release);
@@ -107,15 +116,23 @@ public:
     EXPORT static void CreateThumbnail(std::shared_ptr<ThumbnailTaskData> &data);
     EXPORT static void CreateAstc(std::shared_ptr<ThumbnailTaskData> &data);
     EXPORT static void CreateAstcEx(std::shared_ptr<ThumbnailTaskData> &data);
-    EXPORT static void CloudSyncOnGenerationComplete(std::shared_ptr<ThumbnailTaskData> &data);
     EXPORT static void AddThumbnailGenerateTask(ThumbnailGenerateExecute executor,
         const ThumbnailTaskType &taskType, const ThumbnailTaskPriority &priority);
     EXPORT static void AddThumbnailGenerateTask(ThumbnailGenerateExecute executor, ThumbRdbOpt &opts,
         ThumbnailData &thumbData, const ThumbnailTaskType &taskType, const ThumbnailTaskPriority &priority,
         std::shared_ptr<ExecuteParamBuilder> param = nullptr);
     EXPORT static std::unique_ptr<PixelMap> GetPixelMap(const std::vector<uint8_t> &image, Size &size);
-    EXPORT static bool DoCreateLcd(ThumbRdbOpt &opts, ThumbnailData &data);
-    EXPORT static bool DoCreateThumbnail(ThumbRdbOpt &opts, ThumbnailData &data);
+    // 注入重试记录组件，失败入队点在默认策略内部读取当前值（延迟绑定，注入先后不限）
+    EXPORT static bool SetRetryRecord(const std::shared_ptr<ThumbRetryRecord> &record);
+    EXPORT static std::shared_ptr<ThumbRetryRecord> GetRetryRecord();
+    // thumb 默认策略：成功 CacheThumbnailState(true)，失败 CacheThumbnailState(false) 并入重试队列
+    EXPORT static const GenPolicy &DefaultThumbPolicy();
+    // lcd 默认策略：失败写 GENERATE_LCD_FAILED 并入重试队列；成功态由生成流程内部回写
+    EXPORT static const GenPolicy &DefaultLcdPolicy();
+    EXPORT static bool DoCreateLcd(ThumbRdbOpt &opts, ThumbnailData &data,
+        const GenPolicy &policy = DefaultLcdPolicy());
+    EXPORT static bool DoCreateThumbnail(ThumbRdbOpt &opts, ThumbnailData &data,
+        const GenPolicy &policy = DefaultThumbPolicy());
     EXPORT static bool DoCreateAstcEx(ThumbRdbOpt &opts, ThumbnailData &data);
     EXPORT static bool DoCreateAstcMthAndYear(ThumbRdbOpt &opts, ThumbnailData &data);
     EXPORT static bool DoRotateThumbnail(ThumbRdbOpt &opts, ThumbnailData &data);
@@ -130,6 +147,7 @@ public:
     EXPORT static bool SetEncoder(const std::shared_ptr<ThumbnailEncoderContract> &encoder);
 private:
     static std::shared_ptr<ThumbnailHelperEncoder> encoder_;
+    static std::shared_ptr<ThumbRetryRecord> retryRecord_;
     EXPORT static bool EncodeDayViewAstc6x6(ThumbRdbOpt &opts, ThumbnailData &data);
     EXPORT static bool TrySavePixelMap(ThumbnailData &data, ThumbnailType type);
     EXPORT static bool TrySavePicture(ThumbnailData &data, const bool isSourceEx, const std::string &tempOutputPath);
