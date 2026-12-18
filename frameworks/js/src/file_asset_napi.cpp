@@ -2252,10 +2252,6 @@ static DataShare::DataSharePredicates GetPredicatesHelper(FileAssetAsyncContext 
         string onClause = VISION_IMAGE_FACE_TABLE + "." + TAG_ID + " = " + VISION_FACE_TAG_TABLE + "." + TAG_ID;
         predicates.InnerJoin(VISION_IMAGE_FACE_TABLE)->On({ onClause });
     }
-    if (context->analysisType == ANALYSIS_PET_TAG) {
-        string onClause = VISION_PET_FACE_TABLE + "." + PET_TAG_ID + " = " + VISION_PET_TAG_TABLE + "." + TAG_ID;
-        predicates.InnerJoin(VISION_PET_FACE_TABLE)->On({ onClause });
-    }
     string fileId = to_string(context->objectPtr->GetId());
     if (context->analysisType == ANALYSIS_DETAIL_ADDRESS) {
         string language = Global::I18n::LocaleConfig::GetSystemLanguage();
@@ -2274,6 +2270,10 @@ static DataShare::DataSharePredicates GetPredicatesHelper(FileAssetAsyncContext 
 static std::shared_ptr<DataShare::DataShareResultSet> CallQueryAnalysisData(
     FileAssetAsyncContext *context, const AnalysisSourceInfo &analysisInfo, bool analysisTotal)
 {
+    if (context->objectPtr == nullptr) {
+        NAPI_INFO_LOG("objectPtr is nullptr.");
+        return nullptr;
+    }
     int32_t userId = context->objectPtr != nullptr ? context->objectPtr->GetUserId() : -1;
     if (context->businessCode != 0) {
         GetAssetAnalysisDataReqBody reqBody;
