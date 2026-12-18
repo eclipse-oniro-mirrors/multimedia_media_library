@@ -82,7 +82,7 @@ struct MovingPhotoProgressHandler {
             }
             delete p;
         }
-    }
+    };
 
     static std::shared_ptr<MovingPhotoProgressHandler> Create()
     {
