@@ -432,6 +432,7 @@ shared_ptr<ResultSet> ThumbnailUtils::QueryThumbnailSet(ThumbRdbOpt &opts)
         CONST_MEDIA_DATA_DB_FILE_PATH,
         CONST_MEDIA_DATA_DB_MEDIA_TYPE,
         CONST_MEDIA_DATA_DB_DATE_MODIFIED,
+        PhotoColumn::PHOTO_IS_SHARED,
     };
 
     vector<string> selectionArgs;

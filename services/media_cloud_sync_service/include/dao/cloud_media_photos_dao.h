@@ -142,6 +142,8 @@ public:
         const std::string &sourcePath, std::optional<PhotoAlbumPo> &photoAlbumPoOp);
     int32_t FindPhotoInfo(PhotosDto &record);
     void UpdateAnalysisAlbumsCountForCloud();
+    int32_t MarkSharePhotoRiskBlocked(int32_t fileId,
+        std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh);
 
 private:
     void HandleWatchRelatedFields(const CloudMediaPullDataDto &pullData, NativeRdb::ValuesBucket &values);
@@ -227,6 +229,7 @@ private:
                 time_pending = 0 AND \
                 COALESCE(is_temp, 0) = 0 AND \
                 is_shared = {2} AND \
+                (position = 1 OR share_risk_status != 2) AND \
                 file_id NOT IN ({0}) \
             ORDER BY size ASC \
         ) \
@@ -257,6 +260,7 @@ private:
                 (1 = {1} OR hidden = 0) AND \
                 time_pending = 0 AND \
                 COALESCE(is_temp, 0) = 0 AND \
+                (position = 1 OR share_risk_status != 2) AND \
                 is_shared = {2} AND \
                 file_id NOT IN ({0}) \
             ORDER BY size ASC \
@@ -279,6 +283,7 @@ private:
             SELECT * \
             FROM Photos \
             WHERE dirty = 7 AND \
+                (position = 1 OR share_risk_status != 2) AND \
                 file_id NOT IN ({0}) \
             ORDER BY size ASC \
             LIMIT ? \
@@ -300,6 +305,7 @@ private:
                 cloud_id <> '' AND \
                 cloud_id IS NOT NULL AND \
                 is_shared = {1} AND \
+                (position = 1 OR share_risk_status != 2) AND \
                 cloud_id NOT IN ({0}) \
             ORDER BY size ASC \
             LIMIT ? \
@@ -345,6 +351,7 @@ private:
                 cloud_id <> '' AND \
                 cloud_id IS NOT NULL AND \
                 is_shared = {1} AND \
+                (position = 1 OR share_risk_status != 2) AND \
                 cloud_id NOT IN ({0}) \
             ORDER BY size ASC \
             LIMIT ? \
@@ -391,6 +398,9 @@ private:
     const int32_t ALBUM_ID_NEED_REBUILD = -1;
     const int32_t ALBUM_ID_RECYCLE = -3;
     const int32_t ALBUM_ID_HIDDEN = -4;
+
+    // share_risk_status: 2=封禁
+    static constexpr int32_t RISK_RESULT_BLOCKED = 2;
 };
 }  // namespace OHOS::Media::CloudSync
 #endif  // OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_PHOTOS_DAO_H
