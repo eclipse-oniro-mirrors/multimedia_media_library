@@ -63,6 +63,16 @@ inline bool IsSourcePhotoAlbumAttributeTarget(const std::shared_ptr<PhotoAlbum> 
         PhotoAlbum::IsSourceAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType());
 }
 
+inline bool IsPetAlbumAttributeTarget(const std::shared_ptr<PhotoAlbum> &photoAlbum, const std::string &attr)
+{
+    if (photoAlbum == nullptr ||
+        !PhotoAlbum::IsPetAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType())) {
+        return false;
+    }
+    return attr == ANALYSIS_ALBUM_ATTR_IS_REMOVED || attr == ANALYSIS_ALBUM_ATTR_NICK_NAME ||
+        attr == ANALYSIS_ALBUM_ATTR_FRIEND_ID;
+}
+
 template<typename RequestBody>
 inline bool PrepareAnalysisAlbumOperationReqBody(const std::shared_ptr<PhotoAlbum> &photoAlbum,
     const AnalysisAlbumOperation &operation, RequestBody &reqBody)

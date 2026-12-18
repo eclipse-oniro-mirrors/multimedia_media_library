@@ -1211,6 +1211,7 @@ function setPickerOptionParams(params, option) {
   params.showDateOnScrollbar = option.showDateOnScrollbar;
   params.isSelectionNumberVisible = option.isSelectionNumberVisible;
   params.isSelectionOrderAdjustable = option.isSelectionOrderAdjustable;
+  params.sortType = option.sortType;
 }
 
 function parsePhotoPickerSelectOption(args) {
@@ -1698,6 +1699,7 @@ export default {
   AppLinkState: photoAccessHelper.AppLinkState,
   LivePhoto4dStatus: photoAccessHelper.LivePhoto4dStatus,
   AvailabilityStatus: photoAccessHelper.AvailabilityStatus,
+  RebuildState: photoAccessHelper.RebuildState,
   MediaAssetPermissionState: photoAccessHelper.MediaAssetPermissionState,
   TaskSignal: photoAccessHelper.TaskSignal,
   DeepOptimizeState: photoAccessHelper.DeepOptimizeState,
@@ -1706,4 +1708,5 @@ export default {
   ShareAlbumRiskStatus: photoAccessHelper.ShareAlbumRiskStatus,
   MemberInfo: photoAccessHelper.MemberInfo,
   ShareAlbumMemberInfo: photoAccessHelper.ShareAlbumMemberInfo,
+  SortType: photoAccessHelper.SortType,
 };

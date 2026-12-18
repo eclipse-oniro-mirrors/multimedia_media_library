@@ -90,6 +90,7 @@ enum ExifType {
 class MediaLibraryAssetOperations {
 public:
     static int32_t HandleInsertOperation(MediaLibraryCommand &cmd);
+    static void SanitizeOwnerColumnsForNonTrustedCmd(MediaLibraryCommand &cmd);
     static int32_t HandleInsertOperationExt(MediaLibraryCommand& cmd);
     static int32_t DeleteOperation(MediaLibraryCommand &cmd);
     static std::shared_ptr<NativeRdb::ResultSet> QueryOperation(MediaLibraryCommand &cmd,

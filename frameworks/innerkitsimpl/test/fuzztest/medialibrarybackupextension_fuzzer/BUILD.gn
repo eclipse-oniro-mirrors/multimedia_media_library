@@ -36,6 +36,7 @@ ohos_fuzztest("MediaLibraryBackupExtensionFuzzTest") {
     "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/include/analysis_data",
     "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/include/analysis_album",
     "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/include/portrait_album",
+    "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/include/pet_album",
     "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/include/selection",
     "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/include/dup_sim",
     "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/include/group_photo_album",
@@ -65,6 +66,9 @@ ohos_fuzztest("MediaLibraryBackupExtensionFuzzTest") {
     "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/src/others_clone_restore.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/src/base_restore.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/src/cloud_backup_restore.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/src/pet_album/clone_restore_pet_album.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/src/pet_album/clone_restore_pet_base.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/src/pet_album/pet_album_utils.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/src/portrait_album/clone_restore_portrait_album.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/src/group_photo_album/clone_restore_group_photo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_backup_extension/src/group_photo_album/group_photo_album_restore.cpp",
@@ -195,6 +199,7 @@ ohos_fuzztest("MediaLibraryBackupExtensionFuzzTest") {
     ]
     sources += [
       "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/dao/analysis_data_vision_dao.cpp",
+      "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/dao/analysis_data_pet_dao.cpp",
       "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/src/dao/analysis_data_video_dao.cpp",
     ]
   }

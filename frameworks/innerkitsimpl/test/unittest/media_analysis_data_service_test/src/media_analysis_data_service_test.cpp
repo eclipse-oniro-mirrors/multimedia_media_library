@@ -40,10 +40,15 @@
 #include "vision_face_tag_column.h"
 #include "vision_photo_map_column.h"
 #include "vision_db_sqls_more.h"
+#include "vision_db_sqls.h"
 #include "photo_album_column.h"
 #include "media_analysis_data_service.h"
 #include "analysis_net_connect_observer.h"
 #include "media_upgrade.h"
+#include "analysis_data_pet_dao.h"
+#include "create_analysis_album_dto.h"
+#include "medialibrary_analysis_album_operations.h"
+#include "analysis_album_attribute_request_utils.h"
 
 namespace OHOS {
 namespace Media {
@@ -254,6 +259,19 @@ static void CleanAnalysisPhotoMap()
     if (ret != NativeRdb::E_OK) {
         MEDIA_ERR_LOG("Execute sql %{public}s failed", deleteSql.c_str());
     }
+}
+
+// 辅助函数：查询首行首列整型值，查询失败返回-1
+static int32_t QueryFirstIntBySql(const std::string &sql)
+{
+    auto resultSet = g_rdbStore->QuerySql(sql);
+    if (resultSet == nullptr || resultSet->GoToFirstRow() != NativeRdb::E_OK) {
+        return -1;
+    }
+    int32_t value = 0;
+    resultSet->GetInt(0, value);
+    resultSet->Close();
+    return value;
 }
 
 // 辅助函数：查询最大file_id
@@ -2135,6 +2153,170 @@ HWTEST_F(MediaAnalysisDataServiceTest, RemoveCloudLcd_Test_001, TestSize.Level1)
     EXPECT_TRUE(ret == E_OK || ret == E_ERR);
     
     MEDIA_INFO_LOG("end RemoveCloudLcd_Test_001, ret=%{public}d", ret);
+}
+
+HWTEST_F(MediaAnalysisDataServiceTest, CreatePetAlbum_PreservesSubtypeAndIdentity, TestSize.Level1)
+{
+    CreateAnalysisAlbumReqBody request;
+    request.albumName = "pet_album_creation";
+    request.subType = PET;
+    CreateAnalysisAlbumDto dto;
+    dto.FromVo(request);
+    CreateAnalysisAlbumRespBody response;
+    ASSERT_EQ(MediaAnalysisDataService::GetInstance().CreateAnalysisAlbum(dto, response), E_OK);
+    ASSERT_GT(response.albumId, 0);
+    RdbPredicates predicates(ANALYSIS_ALBUM_TABLE);
+    predicates.EqualTo(ALBUM_ID, to_string(response.albumId));
+    auto row = g_rdbStore->Query(predicates, {ALBUM_TYPE, ALBUM_SUBTYPE, TAG_ID, GROUP_TAG, COUNT});
+    ASSERT_NE(row, nullptr);
+    ASSERT_EQ(row->GoToFirstRow(), E_OK);
+    EXPECT_EQ(GetInt32Val(ALBUM_TYPE, row), SMART);
+    EXPECT_EQ(GetInt32Val(ALBUM_SUBTYPE, row), PET);
+    EXPECT_FALSE(GetStringVal(TAG_ID, row).empty());
+    EXPECT_EQ(GetStringVal(TAG_ID, row), GetStringVal(GROUP_TAG, row));
+    EXPECT_EQ(GetInt32Val(COUNT, row), 0);
+}
+
+HWTEST_F(MediaAnalysisDataServiceTest, CreateAnalysisAlbum_RejectsGroupSubtype, TestSize.Level1)
+{
+    CreateAnalysisAlbumDto dto;
+    dto.albumName = "invalid_analysis_creation";
+    dto.subType = GROUP_PHOTO;
+    CreateAnalysisAlbumRespBody response;
+    // service 层把 operations 的 E_INVALID_VALUES 包成 E_INNER_FAIL (media_analysis_data_service.cpp:730)
+    EXPECT_EQ(MediaAnalysisDataService::GetInstance().CreateAnalysisAlbum(dto, response), E_INNER_FAIL);
+    EXPECT_EQ(QueryAlbumIdByAlbumName(dto.albumName), -1);
+}
+
+HWTEST_F(MediaAnalysisDataServiceTest, DismissPetAlbum_OnlyChangesPetSiblingsAndCanRestore, TestSize.Level1)
+{
+    InsertAnalysisAlbum("pet_a", PET, "shared_identity");
+    InsertAnalysisAlbum("pet_b", PET, "shared_identity");
+    InsertAnalysisAlbum("person", PORTRAIT, "shared_identity");
+    int32_t petA = QueryAlbumIdByAlbumName("pet_a");
+    int32_t petB = QueryAlbumIdByAlbumName("pet_b");
+    int32_t person = QueryAlbumIdByAlbumName("person");
+    ASSERT_GT(petA, 0);
+    ASSERT_EQ(g_rdbStore->ExecuteSql("UPDATE AnalysisAlbum SET album_type=" + to_string(SMART) +
+        " WHERE album_subtype=" + to_string(PET)), E_OK);
+    ASSERT_EQ(MediaAnalysisDataService::GetInstance().ChangeRequestDismiss(petA, PET), E_OK);
+    EXPECT_EQ(QueryIsRemovedByAlbumId(petA), 1);
+    EXPECT_EQ(QueryIsRemovedByAlbumId(petB), 1);
+    EXPECT_EQ(QueryIsRemovedByAlbumId(person), 0);
+    EXPECT_EQ(MediaLibraryAnalysisAlbumOperations::SetPortraitAlbumIsRemoved(to_string(petA), "0", PET), E_OK);
+    EXPECT_EQ(QueryIsRemovedByAlbumId(petB), 0);
+}
+
+HWTEST_F(MediaAnalysisDataServiceTest, PetAttributes_AllowIdentityFields, TestSize.Level1)
+{
+    auto album = make_shared<PhotoAlbum>();
+    album->SetPhotoAlbumType(SMART);
+    album->SetPhotoAlbumSubType(PET);
+    EXPECT_TRUE(IsPetAlbumAttributeTarget(album, ANALYSIS_ALBUM_ATTR_IS_REMOVED));
+    EXPECT_TRUE(IsPetAlbumAttributeTarget(album, ANALYSIS_ALBUM_ATTR_NICK_NAME));
+    EXPECT_TRUE(IsPetAlbumAttributeTarget(album, ANALYSIS_ALBUM_ATTR_FRIEND_ID));
+    EXPECT_FALSE(IsPetAlbumAttributeTarget(album, ANALYSIS_ALBUM_ATTR_CONTACT_INFO));
+    EXPECT_FALSE(IsPetAlbumAttributeTarget(album, ANALYSIS_ALBUM_ATTR_EXTRA_INFO));
+}
+
+HWTEST_F(MediaAnalysisDataServiceTest, DismissPetAssets_OnlyMappedSourceInstancesChange, TestSize.Level1)
+{
+    CleanAnalysisPhotoMap();
+    ASSERT_EQ(g_rdbStore->ExecuteSql(CREATE_TAB_ANALYSIS_PET_FACE), E_OK);
+    InsertPhotos("/storage/cloud/files/Photo/1/pet_a.jpg", MEDIA_TYPE_IMAGE, 0, 0);
+    InsertPhotos("/storage/cloud/files/Photo/1/pet_b.jpg", MEDIA_TYPE_IMAGE, 0, 0);
+    auto photos = g_rdbStore->QuerySql("SELECT file_id FROM Photos ORDER BY file_id");
+    ASSERT_NE(photos, nullptr);
+    ASSERT_EQ(photos->GoToFirstRow(), E_OK);
+    const int32_t mappedId = GetInt32Val(MediaColumn::MEDIA_ID, photos);
+    ASSERT_EQ(photos->GoToNextRow(), E_OK);
+    const int32_t unmappedId = GetInt32Val(MediaColumn::MEDIA_ID, photos);
+    photos->Close();
+    const int32_t source = MediaLibraryAnalysisAlbumOperations::CreateAnalysisAlbum("correction_source", PET);
+    ASSERT_GT(source, 0);
+    auto album = g_rdbStore->QuerySql("SELECT tag_id FROM AnalysisAlbum WHERE album_id=" + to_string(source));
+    ASSERT_NE(album, nullptr);
+    ASSERT_EQ(album->GoToFirstRow(), E_OK);
+    const string sourceTag = GetStringVal(TAG_ID, album);
+    album->Close();
+    ASSERT_EQ(g_rdbStore->ExecuteSql("DELETE FROM tab_analysis_pet_face WHERE file_id IN (?, ?)",
+        {ValueObject(mappedId), ValueObject(unmappedId)}), E_OK);
+    const string insertFace = "INSERT INTO tab_analysis_pet_face(file_id,pet_id,pet_tag_id) VALUES (?, ?, ?)";
+    ASSERT_EQ(g_rdbStore->ExecuteSql(insertFace, {ValueObject(mappedId), ValueObject(1), ValueObject(sourceTag)}),
+    E_OK);
+    ASSERT_EQ(g_rdbStore->ExecuteSql(insertFace,
+        {ValueObject(mappedId), ValueObject(2), ValueObject(string("unrelated_pet"))}), E_OK);
+    ASSERT_EQ(g_rdbStore->ExecuteSql(insertFace, {ValueObject(unmappedId), ValueObject(1), ValueObject(sourceTag)}),
+        E_OK);
+    InsertAnalysisPhotoMap(source, mappedId);
+    ASSERT_EQ(g_rdbStore->ExecuteSql("UPDATE AnalysisAlbum SET count=1 WHERE album_id=" + to_string(source)), E_OK);
+    ChangeRequestDismissAssetsDto dto;
+    dto.albumId = source;
+    dto.photoAlbumSubType = PET;
+    dto.assets = {to_string(mappedId), to_string(unmappedId)};
+    ASSERT_GE(MediaAnalysisDataService::GetInstance().DismissAssets(dto), 0);
+    const std::vector<NativeRdb::ValueObject> faceArgs = { ValueObject(mappedId), ValueObject(unmappedId) };
+    auto faces = g_rdbStore->QuerySql("SELECT pet_tag_id FROM tab_analysis_pet_face WHERE file_id IN (?, ?) "
+        "ORDER BY file_id, pet_id", faceArgs);
+    ASSERT_NE(faces, nullptr);
+    ASSERT_EQ(faces->GoToFirstRow(), E_OK);
+    EXPECT_EQ(GetStringVal(PET_TAG_ID, faces), "-3");
+    ASSERT_EQ(faces->GoToNextRow(), E_OK);
+    EXPECT_EQ(GetStringVal(PET_TAG_ID, faces), "unrelated_pet");
+    ASSERT_EQ(faces->GoToNextRow(), E_OK);
+    EXPECT_EQ(GetStringVal(PET_TAG_ID, faces), sourceTag);
+    faces->Close();
+    EXPECT_EQ(g_rdbStore->ExecuteSql("DELETE FROM tab_analysis_pet_face WHERE file_id IN (?, ?)",
+        {ValueObject(mappedId), ValueObject(unmappedId)}), E_OK);
+}
+
+// 宠物相册新增用例：service 未适配 ANALYSIS_PET_TAG 查询，负例锁定"不支持"规格
+// - 覆盖场景: GetAssetAnalysisData 传入 ANALYSIS_PET_TAG 时 ANALYSIS_CONFIG_MAP 无对应条目
+// - 覆盖分支点: ANALYSIS_CONFIG_MAP.find() 失败分支 (172行)
+// - 业务验证：函数应返回 -EINVAL 错误码
+HWTEST_F(MediaAnalysisDataServiceTest, GetAssetAnalysisData_AnalysisPetTagType, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("start GetAssetAnalysisData_AnalysisPetTagType");
+    GetAssetAnalysisDataDto dto;
+    dto.fileId = 1;
+    dto.analysisType = ANALYSIS_PET_TAG;
+    dto.language = "en";
+    dto.analysisTotal = false;
+    int32_t ret = MediaAnalysisDataService::GetInstance().GetAssetAnalysisData(dto);
+    EXPECT_EQ(ret, -EINVAL);
+    MEDIA_INFO_LOG("end GetAssetAnalysisData_AnalysisPetTagType");
+}
+
+// 宠物相册新增用例：编辑后修复宠物分析数据，仅影响匹配 file_id 的行
+HWTEST_F(MediaAnalysisDataServiceTest, FixPetAnalysisDataAfterEdit_Test_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("start FixPetAnalysisDataAfterEdit_Test_001");
+    ASSERT_EQ(g_rdbStore->ExecuteSql(CREATE_TAB_ANALYSIS_TOTAL_FOR_ONCREATE), E_OK);
+    ASSERT_EQ(g_rdbStore->ExecuteSql(CREATE_TAB_ANALYSIS_PET_FACE), E_OK);
+    const string insertTotal = "INSERT INTO " + VISION_TOTAL_TABLE +
+        " (file_id, status, pet) VALUES (?, ?, 1)";
+    ASSERT_EQ(g_rdbStore->ExecuteSql(insertTotal, {ValueObject(301), ValueObject(1)}), E_OK);
+    ASSERT_EQ(g_rdbStore->ExecuteSql(insertTotal, {ValueObject(302), ValueObject(1)}), E_OK);
+    const string insertFace = "INSERT INTO " + VISION_PET_FACE_TABLE +
+        " (file_id, pet_id, pet_tag_id) VALUES (?, 1, 'fix_pet_tag')";
+    ASSERT_EQ(g_rdbStore->ExecuteSql(insertFace, {ValueObject(301)}), E_OK);
+    ASSERT_EQ(g_rdbStore->ExecuteSql(insertFace, {ValueObject(302)}), E_OK);
+    ASSERT_EQ(AnalysisDataPetDao::FixPetAnalysisDataAfterEdit("301"), E_OK);
+    EXPECT_EQ(QueryFirstIntBySql("SELECT pet FROM tab_analysis_total WHERE file_id = 301"), 0);
+    EXPECT_EQ(QueryFirstIntBySql("SELECT status FROM tab_analysis_total WHERE file_id = 301"), 0);
+    EXPECT_EQ(QueryFirstIntBySql("SELECT pet FROM tab_analysis_total WHERE file_id = 302"), 1);
+    EXPECT_EQ(QueryFirstIntBySql(
+        "SELECT count(1) FROM tab_analysis_pet_face WHERE file_id = 301"), 0);
+    EXPECT_EQ(QueryFirstIntBySql(
+        "SELECT count(1) FROM tab_analysis_pet_face WHERE file_id = 302"), 1);
+    EXPECT_EQ(AnalysisDataPetDao::FixPetAnalysisDataAfterEdit("999"), E_OK);
+    EXPECT_EQ(QueryFirstIntBySql(
+        "SELECT count(1) FROM tab_analysis_pet_face WHERE file_id = 302"), 1);
+    const string cleanFace = "DELETE FROM " + VISION_PET_FACE_TABLE + " WHERE file_id IN (301, 302)";
+    ASSERT_EQ(g_rdbStore->ExecuteSql(cleanFace), E_OK);
+    const string cleanTotal = "DELETE FROM " + VISION_TOTAL_TABLE + " WHERE file_id IN (301, 302)";
+    ASSERT_EQ(g_rdbStore->ExecuteSql(cleanTotal), E_OK);
+    MEDIA_INFO_LOG("end FixPetAnalysisDataAfterEdit_Test_001");
 }
 } // namespace Media
 } // namespace OHOS

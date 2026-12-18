@@ -80,7 +80,7 @@ enum class ThumbnailQuality : uint8_t {
     MID = 70,
     GOOD = 80,
     DEFAULT = 90,
-    ASTC_6_6_QUALITY = 92,
+    ASTC_6_6_QUALITY = 85,
     HIGH = 100,
 };
 

@@ -28,6 +28,7 @@ static constexpr int32_t CONFIRM_CODE_USER_DENY = -1;
 static const std::string CONFIRM_BOX_DES_FILE_URIS = "desFileUris";
 static const std::string RESULT_PARAM = "result";
 static const std::string DATA_PARAM = "data";
+static const std::string ERR_RESULT_SENTINEL_PREFIX = "__MEDIA_LIBRARY_ERROR__:";
 }
 #ifdef HAS_ACE_ENGINE_PART
 ConfirmCallback::ConfirmCallback(ani_env *env, Ace::UIContent *uiContent)
@@ -133,7 +134,18 @@ void ConfirmCallback::SendMessageBack(const std::vector<std::string> &desFileUri
     }
     if (this->resultCode_ != 0) {
         ANI_ERR_LOG("resultCode_ = %{public}d", this->resultCode_);
-        AniError::ThrowError(etsEnv, this->resultCode_, __FUNCTION__, __LINE__);
+        std::vector<std::string> errResult = { ERR_RESULT_SENTINEL_PREFIX + std::to_string(this->resultCode_) };
+        ani_object errArg = nullptr;
+        if (MediaLibraryAniUtils::ToAniStringArray(etsEnv, errResult, errArg) != ANI_OK || errArg == nullptr) {
+            ANI_ERR_LOG("Failed to build error sentinel array");
+            return;
+        }
+        ani_fn_object errCallback = static_cast<ani_fn_object>(this->callbackRef);
+        std::vector<ani_ref> errArgs = {reinterpret_cast<ani_ref>(errArg)};
+        ani_ref errRetVal;
+        if (etsEnv->FunctionalObject_Call(errCallback, errArgs.size(), errArgs.data(), &errRetVal) != ANI_OK) {
+            ANI_ERR_LOG("Failed to invoke result callback with error sentinel");
+        }
         return;
     }
     ani_object arg = nullptr;

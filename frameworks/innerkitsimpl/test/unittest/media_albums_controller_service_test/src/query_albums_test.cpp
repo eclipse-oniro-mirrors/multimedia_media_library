@@ -291,7 +291,6 @@ HWTEST_F(QueryAlbumsTest, QueryAlbums_Test_004, TestSize.Level0)
     ASSERT_EQ(GetAlbumsCount(PhotoAlbumType::SMART, PhotoAlbumSubType::GEOGRAPHY_CITY), 0);
     ASSERT_EQ(GetAlbumsCount(PhotoAlbumType::SMART, PhotoAlbumSubType::SHOOTING_MODE), 0);
     ASSERT_EQ(GetAlbumsCount(PhotoAlbumType::SMART, PhotoAlbumSubType::PORTRAIT), 0);
-    ASSERT_EQ(GetAlbumsCount(PhotoAlbumType::SMART, PhotoAlbumSubType::GROUP_PHOTO), 0);
     ASSERT_EQ(GetAlbumsCount(PhotoAlbumType::SMART, PhotoAlbumSubType::HIGHLIGHT), 0);
     ASSERT_EQ(GetAlbumsCount(PhotoAlbumType::SMART, PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS), 0);
 }

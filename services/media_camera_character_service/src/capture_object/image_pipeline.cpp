@@ -307,9 +307,13 @@ int32_t ImagePipeline::ProcessMultistagesPhotoInternal(const std::shared_ptr<Fil
     CameraPathUtils::GetCameraPath(CameraPathType::EDIT_DATA_SOURCE_PATH, path, editDataSourcePath);
 
     bool isEdited = fileAsset->GetPhotoEditTime() > 0;
+    bool isEffectModeSwitched = fileAsset->GetMovingPhotoEffectMode() != 0;
     ImageFileMapper sourceImage = image_.file;
-    if (isEdited) {
-        // 图片编辑过了只替换低质量裸图, 此时不存在一、二阶段并发问题, 不用设置 OnProcessPackerStatus
+    if (isEdited || isEffectModeSwitched) {
+        // 图片编辑过或动态照片切换过效果模式, 只替换低质量裸图, 此时不存在一、二阶段并发问题,
+        // 不用设置 OnProcessPackerStatus; 避免覆盖效果模式产物
+        MEDIA_INFO_LOG("Photo is edited or effect mode switched, save source only, isEdited: %{public}d, "
+            "isEffectModeSwitched: %{public}d.", isEdited, isEffectModeSwitched);
         return FileUtils::SaveImage(editDataSourcePath, sourceImage.addr, sourceImage.bytes);
     }
 

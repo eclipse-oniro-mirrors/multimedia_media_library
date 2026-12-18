@@ -12,7 +12,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 import { Component, Row, Column, Builder, SecurityUIExtensionComponent } from '@ohos.arkui.component';
 import photoAccessHelper from '@ohos.file.photoAccessHelper';
 import { BaseItemInfo, PickerColorMode, PickerError, ErrorCallback } from '@ohos.file.PhotoPickerComponent';

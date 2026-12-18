@@ -17,6 +17,7 @@
 #define ABILITY_WANT_PARAMS_UIEXTENSIONTARGETTYPE "ability.want.params.uiExtensionTargetType"
 
 #include "media_library_napi.h"
+#include "rebuild/media_rebuild_notify_info.h"
 #include "media_log.h"
 
 #include <sys/sendfile.h>
@@ -135,6 +136,7 @@
 #include "report_event.h"
 #include "media_audio_column.h"
 #include "media_library_error_code.h"
+#include "media_visitor_rebuild_client.h"
 #include "media_upgrade.h"
 #include "media_result_type_map_utils.h"
 #include "media_string_utils.h"
@@ -154,6 +156,8 @@
 #include "query_deep_optimize_space_vo.h"
 #include "query_deep_optimizable_space_vo.h"
 #include "media_empty_obj_vo.h"
+#include "rebuild_vo.h"
+#include <nlohmann/json.hpp>
 
 using namespace std;
 using namespace OHOS::AppExecFwk;
@@ -185,6 +189,7 @@ const size_t MAX_SET_ORDER_ARRAY_SIZE = 1000;
 const size_t MAX_TAB_OLD_PHOTOS_URI_COUNT = 100;
 const size_t MAX_TAB_OLD_ALBUMS_URI_COUNT = 100;
 const int32_t BETA_ISSUE_ID_LENGTH = 10;
+constexpr size_t PHOTO_ACCESS_QUERY_SQL_MAX_LEN = 16 * 1024;
 const int32_t MAX_FILE_FD = 1023;
 const std::string CONTROL_IMAGEVIDEO_ANALYSIS_PERMISSION = "ohos.permission.CONTROL_IMAGEVIDEO_ANALYSIS";
 const std::string TARGET_DIR = "/storage/media/local/files";
@@ -552,6 +557,11 @@ napi_value MediaLibraryNapi::PhotoAccessHelperInit(napi_env env, napi_value expo
         MediaLibraryNapiConstructor,
         {
             DECLARE_NAPI_FUNCTION("getAssets", PhotoAccessGetPhotoAssets),
+            DECLARE_NAPI_FUNCTION("rebuild", PhotoAccessRebuild),
+            DECLARE_NAPI_FUNCTION("getRebuildInfo", PhotoAccessGetRebuildInfo),
+            DECLARE_NAPI_FUNCTION("clearRebuildInfo", PhotoAccessClearRebuildInfo),
+            DECLARE_NAPI_FUNCTION("onRebuildProgress", RebuildRegisterCallback),
+            DECLARE_NAPI_FUNCTION("offRebuildProgress", RebuildUnregisterCallback),
             DECLARE_NAPI_FUNCTION("getBurstAssets", PhotoAccessGetBurstAssets),
             DECLARE_WRITABLE_NAPI_FUNCTION("createAsset", PhotoAccessHelperCreatePhotoAsset),
             DECLARE_WRITABLE_NAPI_FUNCTION("createPhotoAsset", PhotoAccessCreatePhotoAsset),
@@ -608,6 +618,7 @@ napi_value MediaLibraryNapi::PhotoAccessHelperInit(napi_env env, napi_value expo
             DECLARE_NAPI_FUNCTION("invokeAnalysisTool", PhotoAccessInvokeAnalysisTool),
             DECLARE_NAPI_FUNCTION("cancelAnalysisTool", PhotoAccessCancelAnalysisTool),
             DECLARE_NAPI_FUNCTION("query", PhotoAccessQuery),
+            DECLARE_NAPI_FUNCTION("queryExt", PhotoAccessQueryExt),
             DECLARE_NAPI_FUNCTION("getPhotoAssets", PhotoAccessGetPhotoAssetsForQuery),
             DECLARE_NAPI_FUNCTION("on", PhotoAccessRegisterCallback),
             DECLARE_NAPI_FUNCTION("off", PhotoAccessUnregisterCallback),
@@ -716,6 +727,7 @@ napi_value MediaLibraryNapi::PhotoAccessHelperInit(napi_env env, napi_value expo
         DECLARE_NAPI_PROPERTY("VideoMode", CreateVideoModeEnum(env)),
         DECLARE_NAPI_PROPERTY("DynamicRangeType", CreateDynamicRangeTypeEnum(env)),
         DECLARE_NAPI_PROPERTY("AvailabilityStatus", CreateAvailabilityStatusEnum(env)),
+        DECLARE_NAPI_PROPERTY("RebuildState", CreateRebuildStateEnum(env)),
         DECLARE_NAPI_PROPERTY("ShareMemberStatus", CreateShareMemberStatusEnum(env)),
         DECLARE_NAPI_PROPERTY("ShareAlbumRiskStatus", CreateShareAlbumRiskStatusEnum(env)),
     };
@@ -7050,7 +7062,7 @@ static napi_value ParseArgsArray(napi_env env, napi_callback_info info,
     napi_value jsArray = nullptr;
     napi_create_array(env, &jsArray);
 
-    for (int i = 0; i < length; i++) {
+    for (uint32_t i = 0; i < length; i++) {
         napi_value result;
         napi_get_element(env, args[0], i, &result);
 
@@ -7065,7 +7077,7 @@ static bool ParseArgsValueBucket(napi_env env, napi_value vbarray, unique_ptr<Me
 {
     context->valuesBucketvector.resize(context->length);
     NAPI_INFO_LOG("vector length is %{public}zu", context->valuesBucketvector.size());
-    for (int i = 0; i < context->valuesBucketvector.size(); i++) {
+    for (size_t i = 0; i < context->valuesBucketvector.size(); i++) {
         napi_value result;
         napi_get_element(env, vbarray, i, &result);
 
@@ -7083,7 +7095,7 @@ static napi_value WrapPhotoAssetArray(napi_env env,
     napi_value jsArray = nullptr;
     napi_create_array(env, &jsArray);
    
-    for (int i = 0; i < valuesBucket.size(); i++) {
+    for (size_t i = 0; i < valuesBucket.size(); i++) {
         std::variant<int32_t, int64_t, std::string, double> fileId =  valuesBucket[i].at("file_id");
         std::variant<int32_t, int64_t, std::string, double> displayName = valuesBucket[i].at("display_name");
         std::variant<int32_t, int64_t, std::string, double> path = valuesBucket[i].at("data");
@@ -10002,8 +10014,6 @@ napi_value MediaLibraryNapi::CreateAnalysisTypeEnum(napi_env env)
         { "ANALYSIS_MAGIC_EMOJI", AnalysisType::ANALYSIS_MAGIC_EMOJI },
         { "ANALYSIS_AI_EDIT", AnalysisType::ANALYSIS_AI_EDIT },
         { "ANALYSIS_VIDEO_AESTHETICS", AnalysisType::ANALYSIS_VIDEO_AESTHETICS },
-        { "ANALYSIS_PET_FACE", AnalysisType::ANALYSIS_PET_FACE },
-        { "ANALYSIS_PET_TAG", AnalysisType::ANALYSIS_PET_TAG },
     };
 
     napi_value result = nullptr;
@@ -12526,11 +12536,74 @@ napi_value MediaLibraryNapi::PhotoAccessQuery(napi_env env, napi_callback_info i
     tracer.Start("PhotoAccessQuery");
     CHECK_COND_WITH_ERR_MESSAGE(env, MediaLibraryNapiUtils::IsSystemApp(), UFM_SYSCAP_BASE, "Not system app");
     unique_ptr<ResultSetAsyncContext> asyncContext = make_unique<ResultSetAsyncContext>();
-    CHECK_COND_WITH_ERR_MESSAGE(
-        env, MediaLibraryNapiUtils::ParseArgsStringCallback(env, info, asyncContext, asyncContext->uri) == napi_ok,
-        JS_E_PARAM_INVALID, "Failed to get resourceUrl from arguments or wrong param");
-    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "PhotoAccessQuery", PhotoAccessQueryExecute,
-                                                      PhotoAccessQueryCompleteCallback);
+    CHECK_COND_WITH_ERR_MESSAGE(env,
+        MediaLibraryNapiUtils::AsyncContextSetObjectInfo(env, info, asyncContext, ARGS_ONE, ARGS_TWO) == napi_ok,
+        JS_E_PARAM_INVALID, "Failed to get object info");
+    CHECK_COND_WITH_ERR_MESSAGE(env,
+        MediaLibraryNapiUtils::GetParamStringWithLength(env, asyncContext->argv[ARGS_ZERO],
+            PHOTO_ACCESS_QUERY_SQL_MAX_LEN, asyncContext->uri) == napi_ok,
+        JS_E_PARAM_INVALID, "sql is empty, not string or exceeds 16KB");
+    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "PhotoAccessQuery",
+        PhotoAccessQueryExecute, PhotoAccessQueryCompleteCallback);
+}
+
+static void PhotoAccessQueryExtExecute(napi_env env, void *data)
+{
+    (void)env;
+    auto *context = static_cast<ResultSetAsyncContext *>(data);
+    if (AccessTokenKit::VerifyAccessToken(IPCSkeleton::GetSelfTokenID(),
+        PERM_ACCESS_MEDIALIB_THUMB_DB) != PermissionState::PERMISSION_GRANTED) {
+        context->error = OHOS_PERMISSION_DENIED_CODE;
+        context->errorMsg = "Permission denied";
+        return;
+    }
+    int32_t error = NativeRdb::E_OK;
+    context->queryRet = QueryVisitorByStepWithErr(context->uri, error);
+    if (context->queryRet == nullptr) {
+        context->error = error;
+        context->errorMsg = "Media library query failed";
+    }
+}
+
+static void PhotoAccessQueryExtComplete(napi_env env, napi_status status, void *data)
+{
+    auto *context = static_cast<ResultSetAsyncContext *>(data);
+    JSAsyncContextOutput result {};
+    napi_get_undefined(env, &result.error);
+    if (status == napi_ok && context->queryRet != nullptr) {
+        result.data = ResultSetNapi::CreateResultSetNapi(env, context->queryRet, result);
+        result.status = result.data != nullptr;
+    }
+    if (!result.status) {
+        napi_get_undefined(env, &result.data);
+        const int32_t error = status == napi_ok && context->queryRet == nullptr ?
+            context->error : MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR;
+        MediaLibraryNapiUtils::CreateNapiErrorObject(env, result.error, error, context->errorMsg, true);
+    }
+    MediaLibraryNapiUtils::InvokeJSAsyncMethod(env, context->deferred, context->callbackRef, context->work, result);
+    delete context;
+}
+
+napi_value MediaLibraryNapi::PhotoAccessQueryExt(napi_env env, napi_callback_info info)
+{
+    if (!MediaLibraryNapiUtils::IsSystemApp()) {
+        NapiError::ThrowErrorWithIntCode(env, E_CHECK_SYSTEMAPP_FAIL,
+            "This interface can be called only by system apps");
+        return nullptr;
+    }
+    size_t argc = ARGS_TWO;
+    napi_value argv[ARGS_TWO] = {nullptr};
+    auto context = make_unique<ResultSetAsyncContext>();
+    size_t sqlLength = 0;
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc != ARGS_ONE ||
+        napi_get_value_string_utf8(env, argv[0], nullptr, 0, &sqlLength) != napi_ok ||
+        MediaLibraryNapiUtils::GetParamStringStrict(env, argv[0], PATH_MAX, context->uri) != napi_ok ||
+        context->uri.empty() || context->uri.size() != sqlLength) {
+        NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "Invalid SQL argument");
+        return nullptr;
+    }
+    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, context, "PhotoAccessQueryExt",
+        PhotoAccessQueryExtExecute, PhotoAccessQueryExtComplete);
 }
 
 napi_value MediaLibraryNapi::PhotoAccessHelperAgentCreateAssets(napi_env env, napi_callback_info info)
@@ -17105,18 +17178,18 @@ static napi_value ParseArgsGetLivePhoto4dCapability(napi_env env, napi_callback_
 
     constexpr size_t minArgs = ARGS_ONE;
     constexpr size_t maxArgs = ARGS_ONE;
-    CHECK_ARGS(env, MediaLibraryNapiUtils::AsyncContextSetObjectInfo(env, info, context, minArgs, maxArgs),
-        JS_E_PARAM_INVALID);
+    CHECK_ARGS_WITH_INT(env,
+        MediaLibraryNapiUtils::AsyncContextSetObjectInfo(env, info, context, minArgs, maxArgs), JS_E_PARAM_INVALID);
 
     string bundleName;
-    CHECK_ARGS(env, MediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[ARGS_ZERO], bundleName),
-            JS_E_PARAM_INVALID);
-    CHECK_COND(env, !bundleName.empty(), JS_E_PARAM_INVALID);
+    CHECK_ARGS_WITH_INT(env,
+        MediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[ARGS_ZERO], bundleName), JS_E_PARAM_INVALID);
+    CHECK_COND_WITH_INT_CODE(env, !bundleName.empty(), JS_E_PARAM_INVALID);
 
     context->bundleName = bundleName;
 
     napi_value result = nullptr;
-    CHECK_ARGS(env, napi_get_boolean(env, true, &result), JS_INNER_FAIL);
+    CHECK_ARGS_WITH_INT(env, napi_get_boolean(env, true, &result), JS_INNER_FAIL);
     return result;
 }
 
@@ -17170,7 +17243,8 @@ static void JSGetLivePhoto4dCapabilityCompleteCallback(napi_env env, napi_status
         jsContext->data = capabilityObj;
     } else {
         napi_get_undefined(env, &jsContext->data);
-        context->HandleError(env, jsContext->error);
+        // 新增接口统一抛数字类型错误码
+        context->HandleError(env, jsContext->error, true);
     }
 
     if (context->work != nullptr) {
@@ -19494,5 +19568,314 @@ napi_value MediaLibraryNapi::PhotoAccessGetShareAlbums(napi_env env, napi_callba
     return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "PhotoAccessGetShareAlbums", JSPahGetAlbumsExecute,
         JSGetShareAlbumsCompleteCallback);
 }
+namespace {
+constexpr int32_t REBUILD_PARAMETER_ERROR = 23800151;
+constexpr int32_t REBUILD_INTERNAL_ERROR = 23800310;
+constexpr const char *REBUILD_EVENT_TYPE = "rebuildProgress";
+
+static napi_value RebuildUndefined(napi_env env)
+{
+    napi_value result = nullptr;
+    napi_get_undefined(env, &result);
+    return result;
+}
+
+static bool ReadRebuildArgs(napi_env env, napi_callback_info info, MediaLibraryBusinessCode businessCode,
+    unique_ptr<MediaLibraryAsyncContext> &context)
+{
+    size_t argc = ARGS_TWO;
+    napi_value argv[ARGS_TWO] = {nullptr};
+    napi_value self = nullptr;
+    napi_get_cb_info(env, info, &argc, argv, &self, nullptr);
+    bool valid = argc <= (businessCode == MediaLibraryBusinessCode::PAH_REBUILD ? ARGS_ONE : ARGS_ZERO);
+    if (valid && argc == ARGS_ONE) {
+        napi_valuetype type = napi_undefined;
+        bool array = false;
+        napi_value nullValue = nullptr;
+        bool isNull = false;
+        napi_get_null(env, &nullValue);
+        napi_strict_equals(env, argv[0], nullValue, &isNull);
+        napi_is_array(env, argv[0], &array);
+        napi_typeof(env, argv[0], &type);
+        valid = type == napi_undefined || (type == napi_object && !array && !isNull);
+        if (valid && type == napi_object) {
+            napi_value names = nullptr;
+            uint32_t count = 0;
+            valid = napi_get_property_names(env, argv[0], &names) == napi_ok &&
+                napi_get_array_length(env, names, &count) == napi_ok && count == 0;
+        }
+    }
+    MediaLibraryNapi *object = nullptr;
+    valid = valid && napi_unwrap(env, self, reinterpret_cast<void **>(&object)) == napi_ok && object != nullptr;
+    if (!valid) {
+        NapiError::ThrowErrorWithIntCode(env, REBUILD_PARAMETER_ERROR, "Invalid rebuild arguments");
+        return false;
+    }
+    context->userId = object->GetUserId();
+    context->error = E_OK;
+    context->businessCode = static_cast<uint32_t>(businessCode);
+    return true;
+}
+
+static int32_t NormalizeRebuildIpcError(int32_t result)
+{
+    if (result == -E_CHECK_SYSTEMAPP_FAIL) {
+        return E_CHECK_SYSTEMAPP_FAIL;
+    }
+    if (result == E_PERMISSION_DENIED || result == E_IPC_PERMISSION_DENIED) {
+        return OHOS_PERMISSION_DENIED_CODE;
+    }
+    return result < 0 ? REBUILD_INTERNAL_ERROR : result;
+}
+
+static void RebuildExecute(napi_env env, void *data)
+{
+    (void)env;
+    auto *context = static_cast<MediaLibraryAsyncContext *>(data);
+    IPC::MediaEmptyObjVo request;
+    IPC::UserDefineIPCClient client;
+    client.SetUserId(context->userId);
+    if (context->businessCode == static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_GET_REBUILD_INFO)) {
+        RebuildProgressRespBody response;
+        context->error = client.Call(context->businessCode, request, response);
+        context->indexProgress = response.progressJson;
+    } else {
+        context->error = client.Call(context->businessCode, request);
+    }
+    context->error = NormalizeRebuildIpcError(context->error);
+}
+
+static void RebuildComplete(napi_env env, napi_status status, void *data)
+{
+    auto *context = static_cast<MediaLibraryAsyncContext *>(data);
+    JSAsyncContextOutput output;
+    output.status = status == napi_ok && context->error == E_OK;
+    napi_get_undefined(env, &output.data);
+    napi_get_undefined(env, &output.error);
+    if (output.status && context->businessCode ==
+        static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_GET_REBUILD_INFO)) {
+        output.data = MediaLibraryNapi::CreateRebuildProgressInfo(env, context->indexProgress);
+        output.status = output.data != nullptr;
+        if (!output.status) { context->error = REBUILD_INTERNAL_ERROR; }
+    }
+    if (!output.status) {
+        const int32_t error = context->error == E_OK ? REBUILD_INTERNAL_ERROR : context->error;
+        MediaLibraryNapiUtils::CreateNapiErrorObject(env, output.error, error, "Media database rebuild failed", true);
+    }
+    MediaLibraryNapiUtils::InvokeJSAsyncMethod(env, context->deferred, context->callbackRef, context->work, output);
+    delete context;
+}
+
+static int32_t CheckRebuildObserverPermission(napi_env env, napi_value self)
+{
+    MediaLibraryNapi *object = nullptr;
+    if (napi_unwrap(env, self, reinterpret_cast<void **>(&object)) != napi_ok || object == nullptr) {
+        return REBUILD_PARAMETER_ERROR;
+    }
+    IPC::MediaEmptyObjVo request;
+    RebuildProgressRespBody response;
+    return IPC::UserDefineIPCClient().SetUserId(object->GetUserId()).Call(
+        static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_GET_REBUILD_INFO), request, response);
+}
+
+static int32_t NormalizeRebuildObserverError(int32_t result)
+{
+    result = NormalizeRebuildIpcError(result);
+    switch (result) {
+        case E_OK:
+        case OHOS_PERMISSION_DENIED_CODE:
+        case E_CHECK_SYSTEMAPP_FAIL:
+        case REBUILD_PARAMETER_ERROR:
+            return result;
+        default:
+            return REBUILD_INTERNAL_ERROR;
+    }
+}
+
+static int32_t RegisterRebuildObserver(napi_env env, napi_value callback)
+{
+    const auto type = Notification::REBUILD_PROGRESS_URI;
+    const string uri = REBUILD_EVENT_TYPE;
+    napi_ref ref = nullptr;
+    if (napi_create_reference(env, callback, 1, &ref) != napi_ok) { return REBUILD_INTERNAL_ERROR; }
+    {
+        lock_guard<mutex> lock(ChangeListenerNapi::trashMutex_);
+        for (const auto &observer : g_listObj->newObservers_) {
+            if (observer->uriType_ != type) { continue; }
+            for (const auto &client : observer->clientObservers_[type]) {
+                napi_value registered = nullptr;
+                bool equal = false;
+                napi_get_reference_value(env, client->ref_, &registered);
+                napi_strict_equals(env, callback, registered, &equal);
+                if (equal) { napi_delete_reference(env, ref); return E_OK; }
+            }
+            observer->clientObservers_[type].push_back(make_shared<ClientObserver>(type, ref));
+            return E_OK;
+        }
+    }
+    auto mutableType = type;
+    string mutableUri = uri;
+    auto observer = make_shared<MediaOnNotifyNewObserver>(mutableType, mutableUri, env);
+    observer->clientObservers_[type].push_back(make_shared<ClientObserver>(type, ref));
+    const int32_t result = UserFileClient::RegisterObserverExtProvider(Uri(uri), observer, false);
+    if (result != E_OK) { napi_delete_reference(env, ref); return result; }
+    lock_guard<mutex> lock(ChangeListenerNapi::trashMutex_);
+    g_listObj->newObservers_.push_back(observer);
+    return E_OK;
+}
+
+static bool MatchesRebuildCallback(napi_env env, napi_value callback, const shared_ptr<ClientObserver> &client)
+{
+    if (callback == nullptr) { return true; }
+    napi_value registered = nullptr;
+    bool equal = false;
+    napi_get_reference_value(env, client->ref_, &registered);
+    napi_strict_equals(env, callback, registered, &equal);
+    return equal;
+}
+
+static void EraseRebuildCallbacksLocked(napi_env env, napi_value callback,
+    const shared_ptr<MediaOnNotifyNewObserver> &observer)
+{
+    auto &callbacks = observer->clientObservers_[Notification::REBUILD_PROGRESS_URI];
+    for (auto it = callbacks.begin(); it != callbacks.end();) {
+        if (!MatchesRebuildCallback(env, callback, *it)) { ++it; continue; }
+        napi_delete_reference(env, (*it)->ref_);
+        (*it)->ref_ = nullptr;
+        it = callbacks.erase(it);
+    }
+}
+
+static shared_ptr<MediaOnNotifyNewObserver> DetachRebuildObserver(napi_env env, napi_value callback)
+{
+    const auto type = Notification::REBUILD_PROGRESS_URI;
+    lock_guard<mutex> lock(ChangeListenerNapi::trashMutex_);
+    auto &observers = g_listObj->newObservers_;
+    auto item = find_if(observers.begin(), observers.end(), [type](const auto &observer) {
+        return observer->uriType_ == type;
+    });
+    if (item == observers.end()) {
+        return nullptr;
+    }
+    auto target = *item;
+    EraseRebuildCallbacksLocked(env, callback, target);
+    if (!target->clientObservers_[type].empty()) { return nullptr; }
+    target->clientObservers_.erase(type);
+    observers.erase(item);
+    return target;
+}
+
+static bool ReadRebuildObserverArgs(napi_env env, napi_callback_info info, bool remove,
+    napi_value &callback, napi_value &self)
+{
+    size_t argc = ARGS_TWO;
+    napi_value argv[ARGS_TWO] = {nullptr};
+    bool valid = napi_get_cb_info(env, info, &argc, argv, &self, nullptr) == napi_ok &&
+        (argc == ARGS_ONE || (remove && argc == 0));
+    callback = argc == ARGS_ONE ? argv[PARAM0] : nullptr;
+    if (valid && argc == ARGS_ONE) {
+        napi_valuetype type = napi_undefined;
+        valid = napi_typeof(env, callback, &type) == napi_ok;
+        if (valid && remove && type == napi_undefined) { callback = nullptr; }
+        else { valid = valid && type == napi_function; }
+    }
+    if (!valid) {
+        NapiError::ThrowErrorWithIntCode(env, REBUILD_PARAMETER_ERROR, "Invalid rebuildProgress callback");
+    }
+    return valid;
+}
+} // namespace
+
+napi_value MediaLibraryNapi::CreateRebuildStateEnum(napi_env env)
+{
+    const vector<pair<const char *, int32_t>> states = {
+        {"IDLE", static_cast<int32_t>(Notification::RebuildState::IDLE)},
+        {"REBUILDING", static_cast<int32_t>(Notification::RebuildState::REBUILDING)},
+        {"CHECKING", static_cast<int32_t>(Notification::RebuildState::CHECKING)},
+        {"IMPORTING", static_cast<int32_t>(Notification::RebuildState::IMPORTING)},
+        {"COMPLETED", static_cast<int32_t>(Notification::RebuildState::COMPLETED)},
+        {"FAILED", static_cast<int32_t>(Notification::RebuildState::FAILED)}
+    };
+    napi_value result = nullptr;
+    napi_create_object(env, &result);
+    for (const auto &[name, state] : states) {
+        napi_value value = nullptr;
+        napi_create_int32(env, state, &value);
+        napi_set_named_property(env, result, name, value);
+    }
+    return result;
+}
+
+napi_value MediaLibraryNapi::PhotoAccessRebuild(napi_env env, napi_callback_info info)
+{
+    auto context = make_unique<MediaLibraryAsyncContext>();
+    if (!ReadRebuildArgs(env, info, MediaLibraryBusinessCode::PAH_REBUILD, context)) {
+        return nullptr;
+    }
+    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, context, "PhotoAccessRebuild",
+        RebuildExecute, RebuildComplete);
+}
+
+napi_value MediaLibraryNapi::PhotoAccessGetRebuildInfo(napi_env env, napi_callback_info info)
+{
+    auto context = make_unique<MediaLibraryAsyncContext>();
+    if (!ReadRebuildArgs(env, info, MediaLibraryBusinessCode::PAH_GET_REBUILD_INFO, context)) {
+        return nullptr;
+    }
+    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, context, "PhotoAccessGetRebuildInfo",
+        RebuildExecute, RebuildComplete);
+}
+
+napi_value MediaLibraryNapi::PhotoAccessClearRebuildInfo(napi_env env, napi_callback_info info)
+{
+    auto context = make_unique<MediaLibraryAsyncContext>();
+    if (!ReadRebuildArgs(env, info, MediaLibraryBusinessCode::PAH_CLEAR_REBUILD_INFO, context)) {
+        return nullptr;
+    }
+    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, context, "PhotoAccessClearRebuildInfo",
+        RebuildExecute, RebuildComplete);
+}
+
+napi_value MediaLibraryNapi::RebuildRegisterCallback(napi_env env, napi_callback_info info)
+{
+    napi_value callback = nullptr;
+    napi_value self = nullptr;
+    if (!ReadRebuildObserverArgs(env, info, false, callback, self)) { return nullptr; }
+    int32_t result = CheckRebuildObserverPermission(env, self);
+    if (result == E_OK && g_listObj != nullptr) { result = RegisterRebuildObserver(env, callback); }
+    else if (result == E_OK) { result = REBUILD_INTERNAL_ERROR; }
+    result = NormalizeRebuildObserverError(result);
+    if (result != E_OK) {
+        NapiError::ThrowErrorWithIntCode(env, result,
+            "Rebuild progress subscription failed");
+    }
+    return RebuildUndefined(env);
+}
+
+napi_value MediaLibraryNapi::RebuildUnregisterCallback(napi_env env, napi_callback_info info)
+{
+    napi_value callback = nullptr;
+    napi_value self = nullptr;
+    if (!ReadRebuildObserverArgs(env, info, true, callback, self)) {
+        return nullptr;
+    }
+    MediaLibraryNapi *object = nullptr;
+    if (napi_unwrap(env, self, reinterpret_cast<void **>(&object)) != napi_ok || object == nullptr) {
+        NapiError::ThrowErrorWithIntCode(env, REBUILD_PARAMETER_ERROR, "Rebuild progress subscription failed");
+        return RebuildUndefined(env);
+    }
+    auto target = g_listObj != nullptr ? DetachRebuildObserver(env, callback) : nullptr;
+    int32_t unregResult = E_OK;
+    if (target != nullptr) {
+        unregResult = UserFileClient::UnregisterObserverExtProvider(Uri(REBUILD_EVENT_TYPE), target);
+    }
+    int32_t permResult = CheckRebuildObserverPermission(env, self);
+    int32_t result = NormalizeRebuildObserverError(permResult != E_OK ? permResult : unregResult);
+    if (result != E_OK) {
+        NapiError::ThrowErrorWithIntCode(env, result, "Rebuild progress subscription failed");
+    }
+    return RebuildUndefined(env);
+}
+
 } // namespace Media
 } // namespace OHOS

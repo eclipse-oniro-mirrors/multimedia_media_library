@@ -225,9 +225,9 @@ int64_t LivePhoto4dTranscodeOperations::QueryDuplicateFileSize(const std::string
         return 0;
     }
     // 按 config 转码组合决定三部分（图片/extraData/视频）各取原文件还是兜底文件。
-    // config 语义：字段表示调用方是否支持该能力，false=不支持 → 转码 → 取兜底文件：
-    // - assetCompatible=false：图片部分取 HEIF 兜底 transcode.jpg，否则取原照片文件
-    // - supportedLivePhoto4d=false：视频部分取 4D 兜底视频，否则取原视频文件
+    // config 语义：字段表示是否需要转码，true=需要转码：
+    // - assetCompatible=true：图片部分取 HEIF 兜底 transcode.jpg，否则取原照片文件
+    // - supportedLivePhoto4d=true：视频部分取 4D 兜底视频，否则取原视频文件
     // - extraData 均保留原文件
     std::string dir = BuildDuplicateDir(photoPath, userId);
     std::string duplicateVideoPath = dir + "/" + DUPLICATE_VIDEO_NAME;
@@ -235,8 +235,8 @@ int64_t LivePhoto4dTranscodeOperations::QueryDuplicateFileSize(const std::string
     std::string extraDataPath = MovingPhotoFileUtils::GetMovingPhotoExtraDataPath(photoPath, userId);
     std::string sourceVideoPath = MovingPhotoFileUtils::GetMovingPhotoVideoPath(photoPath, userId);
 
-    int64_t imageSize = !config.assetCompatible ? GetFileSize(transCodeImagePath) : GetFileSize(photoPath);
-    int64_t videoSize = !config.supportedLivePhoto4d ? GetFileSize(duplicateVideoPath)
+    int64_t imageSize = config.assetCompatible ? GetFileSize(transCodeImagePath) : GetFileSize(photoPath);
+    int64_t videoSize = config.supportedLivePhoto4d ? GetFileSize(duplicateVideoPath)
         : GetFileSize(sourceVideoPath);
     int64_t extraDataSize = GetFileSize(extraDataPath);
     return imageSize + videoSize + extraDataSize;

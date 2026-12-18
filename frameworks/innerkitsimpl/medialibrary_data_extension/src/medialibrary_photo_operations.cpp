@@ -2238,15 +2238,17 @@ int32_t MediaLibraryPhotoOperations::SaveCameraPhoto(MediaLibraryCommand &cmd)
     MultiStagesCaptureDfxCaptureTimes::GetInstance().AddCaptureTimes(CaptureMessageType::SAVE_ASSET);
     string fileId = cmd.GetQuerySetParam(PhotoColumn::MEDIA_ID);
     string photoId;
-    if (!MediaLibraryDataManagerUtils::IsNumber(fileId)) {
+    int32_t fileIdNum = 0;
+    if (!MediaLibraryDataManagerUtils::IsNumber(fileId) ||
+        !MediaStringUtils::ConvertToInt(fileId, fileIdNum)) {
         MEDIA_ERR_LOG("MultistagesCapture, get fileId fail");
         return E_ERR;
     }
-    GetPhotoIdByFileId(stoi(fileId), photoId);
+    GetPhotoIdByFileId(fileIdNum, photoId);
     int32_t subType = 0;
     string subTypeStr = cmd.GetQuerySetParam(PhotoColumn::PHOTO_SUBTYPE);
-    if (MediaLibraryDataManagerUtils::IsNumber(subTypeStr)) {
-        subType = std::stoi(subTypeStr);
+    if (!MediaStringUtils::ConvertToInt(subTypeStr, subType)) {
+        subType = 0;
     }
 
     MultiStagesCaptureDfxSaveCameraPhoto::GetInstance().AddSaveTime(photoId, AddSaveTimeStat::START);
@@ -2261,14 +2263,14 @@ int32_t MediaLibraryPhotoOperations::SaveCameraPhoto(MediaLibraryCommand &cmd)
     }
 
     CameraPipelineType type = CameraPipelineType::UNDEFINED;
-    auto pipeline = MultistagesCameraCaptureManager::GetInstance().GetPipelineByFileId(stoi(fileId), type);
+    auto pipeline = MultistagesCameraCaptureManager::GetInstance().GetPipelineByFileId(fileIdNum, type);
     if (pipeline == nullptr) {
         MEDIA_WARN_LOG("pipeline not support, pipeline is nullptr, type: %{public}d.", static_cast<int32_t>(type));
         return ret;
     }
     // 尝试清理数据
     pipeline->SaveCameraPhotoFinished();
-    MultistagesCameraCaptureManager::GetInstance().DeletePipelineWithFileId(stoi(fileId), false);
+    MultistagesCameraCaptureManager::GetInstance().DeletePipelineWithFileId(fileIdNum, false);
     return ret;
 }
 
@@ -3776,6 +3778,7 @@ const static vector<string> EDITED_COLUMN_VECTOR = {
     PhotoColumn::PHOTO_STORAGE_PATH,
     PhotoColumn::LOCAL_ENHANCEMENT_ABILITY,
     PhotoColumn::LOCAL_ENHANCEMENT_STATUS,
+    PhotoColumn::PHOTO_EXIST_LIVEPHOTO_4D_COMPATIBLE_DUPLICATE,
 };
 
 static int32_t CheckFileAssetStatus(const shared_ptr<FileAsset>& fileAsset, bool checkMovingPhoto = false)
@@ -5973,6 +5976,14 @@ static int32_t UpdateEditData(const int32_t &fileId, const int32_t existEditData
     return E_OK;
 }
 
+#ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
+static void UpdateCoverSatisfied(int32_t fileId)
+{
+    MediaLibraryAnalysisAlbumOperations::UpdatePortraitAlbumCoverSatisfied(fileId);
+    MediaLibraryAnalysisAlbumOperations::UpdatePetAlbumCoverSatisfied(fileId);
+}
+#endif
+
 int32_t MediaLibraryPhotoOperations::SlowMotionMove(int32_t id)
 {
     vector<string> columns = { PhotoColumn::MEDIA_ID, PhotoColumn::MEDIA_FILE_PATH, PhotoColumn::MEDIA_NAME,
@@ -6025,7 +6036,9 @@ int32_t MediaLibraryPhotoOperations::SubmitSlowMotionExecute(const shared_ptr<Fi
     EnhancementManager::GetInstance().CancelTasksInternal(fileIds, photoIds, CloudEnhancementAvailableType::EDIT);
 #endif
     ScanFile(assetPath, false, true, true);
-    MediaLibraryAnalysisAlbumOperations::UpdatePortraitAlbumCoverSatisfied(id);
+#ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
+    UpdateCoverSatisfied(id);
+#endif
     string fileIdStr = to_string(fileAsset->GetId());
     AccurateRefresh::AlbumAccurateRefresh albumRefresh;
     albumRefresh.IsCoverContentChange({fileIdStr});
@@ -6065,7 +6078,6 @@ int32_t MediaLibraryPhotoOperations::SubmitEditCacheExecute(MediaLibraryCommand&
     if (isWriteGpsAdvanced) {
         MultiStagesPhotoCaptureManager::UpdateLocation(cmd.GetValueBucket(), true, assetPath, id);
     }
-
     // delete cloud enhacement task
 #ifdef MEDIALIBRARY_FEATURE_CLOUD_ENHANCEMENT
     vector<string> fileId = { to_string(fileAsset->GetId()) };
@@ -6074,7 +6086,7 @@ int32_t MediaLibraryPhotoOperations::SubmitEditCacheExecute(MediaLibraryCommand&
 #endif
     ScanFile(assetPath, false, true, true);
 #ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
-    MediaLibraryAnalysisAlbumOperations::UpdatePortraitAlbumCoverSatisfied(id);
+    UpdateCoverSatisfied(id);
 #endif
     if (addMovingPhotoGraffiti) {
         UpdateAndNotifyMovingPhotoAlbum();
@@ -6519,7 +6531,8 @@ int32_t MediaLibraryPhotoOperations::ProcessMultistagesPhoto(const std::shared_p
     string editDataSourcePath = MediaEditUtils::GetEditDataSourcePath(path);
     string editDataCameraPath = MediaEditUtils::GetEditDataCameraPath(path);
 
-    bool isEdited = fileAsset->GetPhotoEditTime() > 0;
+    // 图片编辑过或动态照片切换过效果模式, 只替换低质量裸图, 避免覆盖效果模式产物
+    bool isEdited = fileAsset->GetPhotoEditTime() > 0 || fileAsset->GetMovingPhotoEffectMode() != 0;
     if (isEdited) {
         // 图片编辑过了只替换低质量裸图
         return FileUtils::SaveImage(editDataSourcePath, (void*)addr, bytes);
@@ -6564,7 +6577,8 @@ int32_t MediaLibraryPhotoOperations::ProcessMultistagesPhotoForPicture(const std
     std::string editDataSourcePath = MediaEditUtils::GetEditDataSourcePath(path);
     std::string editDataCameraPath = MediaEditUtils::GetEditDataCameraPath(path);
 
-    bool isEdited = fileAsset->GetPhotoEditTime() > 0;
+    // 图片编辑过或动态照片切换过效果模式, 只替换低质量裸图, 避免覆盖效果模式产物
+    bool isEdited = fileAsset->GetPhotoEditTime() > 0 || fileAsset->GetMovingPhotoEffectMode() != 0;
     if (isEdited) {
         // 图片编辑过了只替换低质量裸图
         resultPicture = nullptr;

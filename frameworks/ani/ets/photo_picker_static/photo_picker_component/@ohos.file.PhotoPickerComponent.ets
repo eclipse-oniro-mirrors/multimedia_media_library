@@ -291,33 +291,33 @@ export class PickerController {
   private async getAppName(): Promise<string> {
     let appName: string = '';
     try {
-      let flags: int = bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_ABILITY | // for appName
-      bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_HAP_MODULE | // for appName
-      bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_SIGNATURE_INFO | // for appId
-      bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION; // for appInfo
-      let bundleInfo: bundleManager.BundleInfo = bundleManager.getBundleInfoForSelfSync(flags);
-      let labelId: long = bundleInfo.appInfo!.labelId;
-      let moduleName: string = '';
-      for (let hapInfo of bundleInfo.hapModulesInfo) {
-        if (labelId === hapInfo.labelId) {
-          moduleName = hapInfo.name;
-        }
+    let flags: int = bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_ABILITY | // for appName
+    bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_HAP_MODULE | // for appName
+    bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_SIGNATURE_INFO | // for appId
+    bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION; // for appInfo
+    let bundleInfo: bundleManager.BundleInfo = bundleManager.getBundleInfoForSelfSync(flags);
+    let labelId: long = bundleInfo.appInfo!.labelId;
+    let moduleName: string = '';
+    for (let hapInfo of bundleInfo.hapModulesInfo) {
+      if (labelId === hapInfo.labelId) {
+        moduleName = hapInfo.name;
       }
-      let uiContext: UIContext | undefined = UIContext.getCallingScopeUIContext();
-      if (!uiContext || !uiContext.isAvailable()) {
-        console.warn('UIContext is not available, using default instance');
-        const allContexts: UIContext[] = UIContext.getAllUIContexts();
-        if (allContexts.length > 0) {
-          uiContext = allContexts[0];
-        } else {
-          uiContext = new UIContext();
-        }
+    }
+    let uiContext: UIContext | undefined = UIContext.getCallingScopeUIContext();
+    if (!uiContext || !uiContext.isAvailable()) {
+      console.warn('UIContext is not available, using default instance');
+      const allContexts: UIContext[] = UIContext.getAllUIContexts();
+      if (allContexts.length > 0) {
+        uiContext = allContexts[0];
+      } else {
+        uiContext = new UIContext();
       }
-      let appContext: Context | undefined = uiContext?.getHostContext();
-      if (appContext != undefined) {
-        let moduleContext: Context = await application.createModuleContext(appContext!, moduleName);
-        appName = await moduleContext.resourceManager.getStringValue(labelId);
-      }
+    }
+    let appContext: Context | undefined = uiContext?.getHostContext();
+    if (appContext != undefined) {
+      let moduleContext: Context = await application.createModuleContext(appContext!, moduleName);
+      appName = await moduleContext.resourceManager.getStringValue(labelId);
+    }
     } catch (err) {
       console.error('PhotoPickerComponent getAppName failed: ' + (err && err.message ? err.message : err));
     }
@@ -662,6 +662,11 @@ export class PickerError {
   public message: string = '';
 }
 
+export class UnselectableItemInfo {
+  public mimeType?: string;
+  public photoSubType?: photoAccessHelper.PhotoSubtype;
+}
+
 export class CompletedResult {
   public photoUris: string[] = [];
   public contextRecoveryInfo?: photoAccessHelper.ContextRecoveryInfo;
@@ -706,6 +711,7 @@ export class UpdatablePickerConfigs {
   public backgroundOpacity?: double;
   public photoBrowserMargin?: Margin;
   public gridMargin?: Margin;
+  public sortType?: photoAccessHelper.SortType;
 }
 
 export enum DataType {
@@ -813,6 +819,7 @@ export type PinchGridSwitchedCallback = (gridLevel: photoAccessHelper.GridLevel)
 export type PhotoBrowserChangeStartCallback = (targetPhotoInfo: BaseItemInfo) => void;
 export type ErrorCallback = (pickerError: PickerError) => void;
 export type PhotoBrowserZoomCallback = (scale: double) => void;
+export type UnselectableItemClickedCallback = (unselectableItemInfo: UnselectableItemInfo) => void;
 export type RecommendedLabelClickedCallback = (recommendedLabel: RecommendedLabel) => void;
 export type PickerStateChangedCallback = (pickerState: PickerState) => void;
 
@@ -838,6 +845,7 @@ export struct PhotoPickerComponent {
   onPinchGridSwitched?: PinchGridSwitchedCallback;
   onError?: ErrorCallback;
   onPhotoBrowserZoom?: PhotoBrowserZoomCallback;
+  onUnselectableItemClicked?: UnselectableItemClickedCallback;
   onRecommendedLabelClicked?: RecommendedLabelClickedCallback;
   onPickerStateChanged?: PickerStateChangedCallback;
   @ObjectLink @Watch('onChanged') pickerController: PickerController = new PickerController();
@@ -1081,6 +1089,73 @@ export struct PhotoPickerComponent {
     return clickType;
   }
 
+  // Enum.fromValue does not exist on static-chain enum classes: at runtime it raises
+  // ClassCastError (std.core.Int cannot be cast to the enum class) and kills the host app.
+  // Map the int explicitly to the enum constants instead.
+  private getPhotoSubtypeFromValue(val: int): photoAccessHelper.PhotoSubtype {
+    if (val === 1) {
+      return photoAccessHelper.PhotoSubtype.SCREENSHOT;
+    } else if (val === 3) {
+      return photoAccessHelper.PhotoSubtype.MOVING_PHOTO;
+    } else if (val === 4) {
+      return photoAccessHelper.PhotoSubtype.BURST;
+    } else if (val === 5) {
+      return photoAccessHelper.PhotoSubtype.CINEMATIC_VIDEO;
+    } else if (val === 6) {
+      return photoAccessHelper.PhotoSubtype.SLOW_MOTION_VIDEO;
+    } else if (val === 7) {
+      return photoAccessHelper.PhotoSubtype.SPATIAL_3DGS;
+    } else if (val === 8) {
+      return photoAccessHelper.PhotoSubtype.CINEMATIC_VIDEO_V2;
+    }
+    return photoAccessHelper.PhotoSubtype.DEFAULT;
+  }
+
+  private getDynamicRangeTypeFromValue(val: int): photoAccessHelper.DynamicRangeType {
+    if (val === 1) {
+      return photoAccessHelper.DynamicRangeType.HDR;
+    }
+    return photoAccessHelper.DynamicRangeType.SDR;
+  }
+
+  private getMovingPhotoBadgeStateFromValue(val: int): photoAccessHelper.MovingPhotoBadgeStateType {
+    if (val === 1) {
+      return photoAccessHelper.MovingPhotoBadgeStateType.MOVING_PHOTO_ENABLED;
+    } else if (val === 2) {
+      return photoAccessHelper.MovingPhotoBadgeStateType.MOVING_PHOTO_DISABLED;
+    }
+    return photoAccessHelper.MovingPhotoBadgeStateType.NOT_MOVING_PHOTO;
+  }
+
+  private getMaxCountTypeFromValue(val: int): MaxCountType {
+    if (val === 1) {
+      return MaxCountType.PHOTO_MAX_COUNT;
+    } else if (val === 2) {
+      return MaxCountType.VIDEO_MAX_COUNT;
+    }
+    return MaxCountType.TOTAL_MAX_COUNT;
+  }
+
+  private getVideoPlayerStateFromValue(val: int): VideoPlayerState {
+    if (val === 1) {
+      return VideoPlayerState.PAUSED;
+    } else if (val === 2) {
+      return VideoPlayerState.STOPPED;
+    } else if (val === 3) {
+      return VideoPlayerState.SEEK_START;
+    } else if (val === 4) {
+      return VideoPlayerState.SEEK_FINISH;
+    }
+    return VideoPlayerState.PLAYING;
+  }
+
+  private getVideoModeFromValue(val: int): photoAccessHelper.VideoMode {
+    if (val === 1) {
+      return photoAccessHelper.VideoMode.LOG_VIDEO;
+    }
+    return photoAccessHelper.VideoMode.DEFAULT;
+  }
+
   private getItemInfo(wantParam: Record<string, RecordData>): ItemInfo {
     let itemInfo: ItemInfo = new ItemInfo();
     let itemType: string = wantParam['itemType'] as string;
@@ -1099,20 +1174,20 @@ export struct PhotoPickerComponent {
     itemInfo.duration = checkValueRetUndefined<int>(wantParam['duration']);
     let val = checkValueRetUndefined<int>(wantParam['subtype']);
     if (val !== undefined) {
-      itemInfo.photoSubType = photoAccessHelper.PhotoSubtype.fromValue(val);
+      itemInfo.photoSubType = this.getPhotoSubtypeFromValue(val);
     }
     let dynamicRangeVal = checkValueRetUndefined<int>(wantParam['dynamicRangeType']);
     if (dynamicRangeVal !== undefined) {
-      itemInfo.dynamicRangeType = photoAccessHelper.DynamicRangeType.fromValue(dynamicRangeVal);
+      itemInfo.dynamicRangeType = this.getDynamicRangeTypeFromValue(dynamicRangeVal);
     }
     itemInfo.orientation = checkValueRetUndefined<int>(wantParam['imageOrientation']);
     val = checkValueRetUndefined<int>(wantParam['movingPhotoBadgeState']);
     if (val !== undefined) {
-      itemInfo.movingPhotoBadgeState = photoAccessHelper.MovingPhotoBadgeStateType.fromValue(val);
+      itemInfo.movingPhotoBadgeState = this.getMovingPhotoBadgeStateFromValue(val);
     }
     let videoModeVal = checkValueRetUndefined<int>(wantParam['videoMode']);
     if (videoModeVal !== undefined) {
-      itemInfo.videoMode = photoAccessHelper.VideoMode.fromValue(videoModeVal);
+      itemInfo.videoMode = this.getVideoModeFromValue(videoModeVal);
     }
     return itemInfo;
   }
@@ -1170,7 +1245,9 @@ export struct PhotoPickerComponent {
     let dataType: string = wantParam['dataType'] as string;
     if (dataType === 'exceedMaxSelected') {
       if (this.onExceedMaxSelected) {
-        this.onExceedMaxSelected!(wantParam['maxCountType'] as MaxCountType);
+        // Enum cast from Int crashes on the static chain; map explicitly instead.
+        let maxCountVal = checkValueRetUndefined<int>(wantParam['maxCountType']);
+        this.onExceedMaxSelected!(this.getMaxCountTypeFromValue(maxCountVal === undefined ? 0 : maxCountVal));
       }
     } else if (dataType === 'selectedItemsDeleted') {
       if (this.onSelectedItemsDeleted) {
@@ -1250,7 +1327,7 @@ export struct PhotoPickerComponent {
     browserItemInfo.uri = wantParam['uri'] as string;
     let val = checkValueRetUndefined<int>(wantParam['photoSubType']);
     if (val !== undefined) {
-      browserItemInfo.photoSubType = photoAccessHelper.PhotoSubtype.fromValue(val);
+      browserItemInfo.photoSubType = this.getPhotoSubtypeFromValue(val);
     }
     browserItemInfo.mimeType = checkValueRetUndefined<string>(wantParam['mimeType']);
     if (this.onPhotoBrowserChanged) {
@@ -1262,7 +1339,9 @@ export struct PhotoPickerComponent {
 
   private handleVideoPlayStateChange(wantParam: Record<string, RecordData>): void {
     if (this.onVideoPlayStateChanged) {
-      this.onVideoPlayStateChanged!(wantParam['state'] as VideoPlayerState)
+      // Enum cast from Int crashes on the static chain; map explicitly instead.
+      let stateVal = checkValueRetUndefined<int>(wantParam['state']);
+      this.onVideoPlayStateChanged!(this.getVideoPlayerStateFromValue(stateVal === undefined ? 0 : stateVal));
     }
     console.info('PhotoPickerComponent onReceive: onVideoPlayStateChanged = ' + JSON.stringify(wantParam));
   }
@@ -1356,7 +1435,7 @@ export struct PhotoPickerComponent {
     let state: photoAccessHelper.MovingPhotoBadgeStateType | undefined = undefined;
     let stateVal = checkValueRetUndefined<int>(wantParam['enabledMovingPhotoBadge']);
     if (stateVal !== undefined) {
-      state = photoAccessHelper.MovingPhotoBadgeStateType.fromValue(stateVal);
+      state = this.getMovingPhotoBadgeStateFromValue(stateVal);
     }
     if (uri && state !== undefined  && this.onMovingPhotoBadgeStateChanged) {
       this.onMovingPhotoBadgeStateChanged!(uri, state);
@@ -1383,12 +1462,11 @@ export struct PhotoPickerComponent {
     targetPhotoInfo.uri = checkValueRetUndefined<string>(wantParam['uri']);
     let val = checkValueRetUndefined<int>(wantParam['photoSubType']);
     if (val !== undefined) {
-      targetPhotoInfo.photoSubType = photoAccessHelper.PhotoSubtype.fromValue(val);
+      targetPhotoInfo.photoSubType = this.getPhotoSubtypeFromValue(val);
     }
     val = checkValueRetUndefined<int>(wantParam['movingPhotoBadgeState']);
     if (val !== undefined) {
-      targetPhotoInfo.movingPhotoBadgeState =
-        photoAccessHelper.MovingPhotoBadgeStateType.fromValue(val);
+      targetPhotoInfo.movingPhotoBadgeState = this.getMovingPhotoBadgeStateFromValue(val);
     }
     if (this.onPhotoBrowserChangeStart) {
       this.onPhotoBrowserChangeStart!(targetPhotoInfo);
@@ -1406,6 +1484,31 @@ export struct PhotoPickerComponent {
       this.onError!(pickerError);
     }
     console.info('PhotoPickerComponent onReceive: onError = ' + pickerError.errorCode);
+  }
+
+  private handleUnselectableItemClicked(wantParam: Record<string, RecordData>): void {
+    // Payload contract matches the JS implementation (frameworks/js/src/photopickercomponent.js):
+    // thumbnail/browser items carry mimeType + photoSubType (fallback key: subtype);
+    // camera items carry neither.
+    let unselectableItemInfo: UnselectableItemInfo = new UnselectableItemInfo();
+    let itemType: string = checkValueRetUndefined<string>(wantParam['itemType']) ?? '';
+    if (itemType === 'thumbnail' || itemType === 'browser') {
+      unselectableItemInfo.mimeType = checkValueRetUndefined<string>(wantParam['mimeType']) ?? '';
+      let subTypeVal = checkValueRetUndefined<int>(wantParam['photoSubType']);
+      if (subTypeVal === undefined) {
+        subTypeVal = checkValueRetUndefined<int>(wantParam['subtype']);
+      }
+      if (subTypeVal !== undefined) {
+        // Enum.fromValue crashes on the static chain; map explicitly instead.
+        unselectableItemInfo.photoSubType = this.getPhotoSubtypeFromValue(subTypeVal);
+      }
+    } else {
+      unselectableItemInfo.mimeType = '';
+    }
+    if (this.onUnselectableItemClicked) {
+      this.onUnselectableItemClicked!(unselectableItemInfo);
+    }
+    console.info('PhotoPickerComponent onReceive: unSelectableItemClicked');
   }
 
   private handleOnReceive(wantParam: Record<string, RecordData>): void {
@@ -1451,6 +1554,8 @@ export struct PhotoPickerComponent {
       this.handlePhotoBrowserZoom(wantParam);
     } else if (dataType === 'onError') {
       this.handleOnError(wantParam);
+    } else if (dataType === 'unSelectableItemClicked') {
+      this.handleUnselectableItemClicked(wantParam);
     } else if (dataType === 'onBackground') {
       console.info('PhotoPickerComponent onReceive: onBackground');
       this.revokeIndex = 0;
@@ -1615,7 +1720,7 @@ export struct PhotoPickerComponent {
             'checkboxTextColor': this.pickerOptions?.checkboxTextColor,
             'photoBrowserBackgroundColorMode': this.pickerOptions?.photoBrowserBackgroundColorMode,
             'isRepeatSelectSupported': this.pickerOptions?.isRepeatSelectSupported,
-            'isDateGroupView': this.pickerOptions?.isDateGroupView,
+			      'isDateGroupView': this.pickerOptions?.isDateGroupView,
             'maxSelectedReminderMode': this.pickerOptions?.maxSelectedReminderMode,
             'orientation': this.pickerOptions?.orientation,
             'selectMode': this.pickerOptions?.selectMode,
@@ -1638,9 +1743,11 @@ export struct PhotoPickerComponent {
             'appAlbumFilters': this.parseAppAlbumFilters(this.pickerOptions?.appAlbumFilters),
             'backgroundOpacity': this.pickerOptions?.backgroundOpacity,
             'contextRecoveryInfo': this.pickerOptions?.contextRecoveryInfo,
+            'sortType': this.pickerOptions?.sortType,
             'isOnItemClickedNotifySet': this.onItemClickedNotify ? true : false,
             'isOnScrollStopAtStartSet': this.onScrollStopAtStart ? true : false,
             'isOnScrollStopAtEndSet': this.onScrollStopAtEnd ? true : false,
+            'isUnSelectableItemClickedSet': this.onUnselectableItemClicked ? true : false,
             'isOnRecommendedLabelClickedSet': this.onRecommendedLabelClicked ? true : false,
           } as Record<string, RecordData>
         })

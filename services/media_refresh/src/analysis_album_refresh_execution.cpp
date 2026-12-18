@@ -143,13 +143,14 @@ void AnalysisAlbumRefreshExecution::BuildContexts(const AlbumIdSet &affectedAlbu
 {
     vector<UpdateAlbumData> albumDatas;
     unordered_map<string, vector<int32_t>> portraitGroupMap;
+    unordered_map<string, vector<int32_t>> petGroupMap;
 
     std::vector<int32_t> vecAlbumIds(affectedAlbumIds.begin(), affectedAlbumIds.end());
-    CHECK_AND_RETURN_LOG(
-        MediaLibraryRdbUtils::QueryAnalysisAlbumsForAccurateRefresh(vecAlbumIds, albumDatas, portraitGroupMap) == E_OK,
+    CHECK_AND_RETURN_LOG(MediaLibraryRdbUtils::QueryAnalysisAlbumsForAccurateRefresh(
+        vecAlbumIds, albumDatas, portraitGroupMap, petGroupMap) == E_OK,
         "QueryAnalysisAlbumsForAccurateRefresh failed");
 
-    // 构造 albumContext
+// 构造 albumContext
     for (auto &data : albumDatas) {
         AlbumContext ctx;
         ctx.baseInfo = data;
@@ -157,27 +158,28 @@ void AnalysisAlbumRefreshExecution::BuildContexts(const AlbumIdSet &affectedAlbu
         albumCtxMap_.emplace(data.albumId, move(ctx));
     }
 
-    // 构造 Portrait group context
-    for (auto &kv : portraitGroupMap) {
-        const string &groupTag = kv.first;
-        const vector<int32_t> &albumIds = kv.second;
-        CHECK_AND_CONTINUE(!albumIds.empty());
+// 人像/PET 的 group key 已由查询层区分（PET 带 subtype 前缀），此处按 key 统一建 group context。
+    const vector<const unordered_map<string, vector<int32_t>> *> groupMaps = {&portraitGroupMap, &petGroupMap};
+    for (const auto *groupMap : groupMaps) {
+            for (auto &kv : *groupMap) {
+            const string &groupTag = kv.first;
+            const vector<int32_t> &albumIds = kv.second;
+            CHECK_AND_CONTINUE(!albumIds.empty());
 
-        GroupContext gctx;
-        gctx.groupTag = groupTag;
-        gctx.albumIds = albumIds;
+            GroupContext gctx;
+            gctx.groupTag = groupTag;
+            gctx.albumIds = albumIds;
 
-        // group 基线取该 group 中第一个相册的 baseInfo
-        if (auto it = albumCtxMap_.find(albumIds.front()); it != albumCtxMap_.end()) {
-            gctx.baseInfo = it->second.baseInfo;
-            gctx.analyzer = it->second.analyzer;
+            if (auto it = albumCtxMap_.find(albumIds.front()); it != albumCtxMap_.end()) {
+                gctx.baseInfo = it->second.baseInfo;
+                gctx.analyzer = it->second.analyzer;
+            }
+            groupCtxMap_.emplace(groupTag, move(gctx));
         }
-
-        groupCtxMap_.emplace(groupTag, move(gctx));
     }
 }
 
-void AnalysisAlbumRefreshExecution::CalculateAlbumChanges(const vector<PhotoAssetChangeData> &assetChangeDatas)
+void AnalysisAlbumRefreshExecution::CalculateAlbumChanges(const vector<PhotoAssetChangeData>& assetChangeDatas)
 {
     for (const auto &data : assetChangeDatas) {
         int32_t fileId = data.GetFileId();
@@ -206,8 +208,21 @@ void AnalysisAlbumRefreshExecution::CalculateAlbumChanges(const vector<PhotoAsse
                 InsertRefreshMapByDelta(fileId, gIt->second.albumIds, delta);
                 continue;
             }
+            if (subtype == PhotoAlbumSubType::PET && !actx.baseInfo.groupTag.empty()) {
+                // PET 组使用带 subtype 前缀的独立 key，避免与人像组互相覆盖。
+                const string groupTag = to_string(static_cast<int32_t>(PhotoAlbumSubType::PET)) + ":" +
+                    actx.baseInfo.groupTag;
+                CHECK_AND_CONTINUE(visitedGroups.insert(groupTag).second);
 
-            // 非 portrait
+                auto gIt = groupCtxMap_.find(groupTag);
+                CHECK_AND_CONTINUE(gIt != groupCtxMap_.end() && gIt->second.analyzer != nullptr);
+
+                int32_t delta = gIt->second.analyzer->CalcDataChange(data,
+                    gIt->second.baseInfo, gIt->second.refreshInfo);
+                InsertRefreshMapByDelta(fileId, gIt->second.albumIds, delta);
+                continue;
+            }
+            // 非 portrait / 非 PET 组
             int32_t delta = actx.analyzer->CalcDataChange(data, actx.baseInfo, actx.refreshInfo);
             InsertRefreshMapByDelta(fileId, {albumId}, delta);
         }
@@ -262,12 +277,13 @@ void AnalysisAlbumRefreshExecution::ProcessCoverChanges()
     // Step 6-2：其它相册计算封面
     for (auto &[albumId, actx] : albumCtxMap_) {
         CHECK_AND_CONTINUE_DEBUG_LOG(actx.refreshInfo.HasValidRefreshInfo(),
-            "No need to process cover albumId: %{public}d", actx.baseInfo.albumId);
+                                     "No need to process cover albumId: %{public}d", actx.baseInfo.albumId);
 
         bool isPortrait =
             actx.baseInfo.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT);
-
-        if (!isPortrait && actx.analyzer) {
+        bool isPetGroup = actx.baseInfo.albumSubtype == static_cast<int32_t>(PhotoAlbumSubType::PET)
+            && !actx.baseInfo.groupTag.empty();
+        if (!isPortrait && !isPetGroup && actx.analyzer) {
             actx.analyzer->ApplyCoverChange(actx.baseInfo, actx.refreshInfo);
         }
     }
@@ -532,7 +548,6 @@ AlbumChangeInfo AnalysisAlbumRefreshExecution::GenerateAlbumChangeInfoAfterChang
     return info;
 }
 
-
 bool AnalysisAlbumRefreshExecution::CheckAlbumNotifyStatus(int32_t albumId)
 {
     auto iter = albumCtxMap_.find(albumId);
@@ -597,7 +612,6 @@ void AnalysisAlbumRefreshExecution::ProcessAlbumForNotify(int32_t albumId, vecto
     albumChangeDatas.emplace_back(std::move(data));
     notifyMapIter->second.hasNotified = true;
 }
-
 } // namespace AccurateRefresh
 } // namespace Media
 } // namespace OHOS

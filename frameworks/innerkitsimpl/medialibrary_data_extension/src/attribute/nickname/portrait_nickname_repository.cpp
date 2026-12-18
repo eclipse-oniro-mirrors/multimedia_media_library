@@ -37,15 +37,19 @@ bool PortraitNickNameRepository::Exists(const std::string &albumId) const
 {
     CHECK_AND_RETURN_RET_LOG(rdbStore_ != nullptr, false, "rdbStore is nullptr");
     const std::string sql =
-        "SELECT album_id FROM AnalysisAlbum WHERE album_id = ? AND album_type = ? AND album_subtype = ? LIMIT 1";
+        "SELECT album_id FROM AnalysisAlbum WHERE album_id = ? AND album_type = ? AND album_subtype IN (?, ?) LIMIT 1";
+
     std::vector<std::string> bindArgs = {
         albumId,
         std::to_string(static_cast<int32_t>(PhotoAlbumType::SMART)),
         std::to_string(static_cast<int32_t>(PhotoAlbumSubType::PORTRAIT)),
+        std::to_string(static_cast<int32_t>(PhotoAlbumSubType::PET)),
     };
     auto resultSet = rdbStore_->QuerySql(sql, bindArgs);
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, false, "query portrait album failed");
-    return resultSet->GoToFirstRow() == NativeRdb::E_OK;
+    bool ret = resultSet->GoToFirstRow() == NativeRdb::E_OK;
+    resultSet->Close();
+    return ret;
 }
 
 int32_t PortraitNickNameRepository::QueryNickNameCount(const std::string &albumId, int32_t &count) const

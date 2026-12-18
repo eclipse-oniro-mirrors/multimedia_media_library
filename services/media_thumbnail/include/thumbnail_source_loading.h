@@ -40,6 +40,7 @@ EXPORT int32_t ParseDesiredMinSide(const ThumbnailSceneType &type);
 const std::unordered_map<SourceState, std::string> STATE_NAME_MAP = {
     { SourceState::BEGIN, "BEGIN" },
     { SourceState::LOCAL_THUMB, "LOCAL_THUMB" },
+    { SourceState::LOCAL_THUMB_ANY_SIZE, "LOCAL_THUMB_ANY_SIZE" },
     { SourceState::LOCAL_LCD, "LOCAL_LCD" },
     { SourceState::LOCAL_ORIGIN, "LOCAL_ORIGIN" },
     { SourceState::CLOUD_THUMB, "CLOUD_THUMB" },
@@ -57,6 +58,12 @@ public:
 };
 
 class LocalThumbSource {
+public:
+    EXPORT static std::string GetSourcePath(ThumbnailData &data, int32_t &error);
+    EXPORT static bool IsSizeLargeEnough(ThumbnailData &data, int32_t &minSize);
+};
+
+class LocalThumbAnySizeSource {
 public:
     EXPORT static std::string GetSourcePath(ThumbnailData &data, int32_t &error);
     EXPORT static bool IsSizeLargeEnough(ThumbnailData &data, int32_t &minSize);
@@ -106,23 +113,6 @@ public:
     EXPORT static bool IsSizeLargeEnough(ThumbnailData &data, int32_t &minSize) { return false; }
 };
 
-struct StateFunc {
-    std::string (*GetSourcePath)(ThumbnailData &data, int32_t &error);
-    bool (*IsSizeLargeEnough)(ThumbnailData &data, int32_t &minSize);
-};
-
-const std::unordered_map<SourceState, StateFunc> STATE_FUNC_MAP = {
-    { SourceState::BEGIN, { BeginSource::GetSourcePath, BeginSource::IsSizeLargeEnough } },
-    { SourceState::LOCAL_THUMB, { LocalThumbSource::GetSourcePath, LocalThumbSource::IsSizeLargeEnough } },
-    { SourceState::LOCAL_LCD, { LocalLcdSource::GetSourcePath, LocalLcdSource::IsSizeLargeEnough } },
-    { SourceState::LOCAL_ORIGIN, { LocalOriginSource::GetSourcePath, LocalOriginSource::IsSizeLargeEnough } },
-    { SourceState::CLOUD_THUMB, { CloudThumbSource::GetSourcePath, CloudThumbSource::IsSizeLargeEnough } },
-    { SourceState::CLOUD_LCD, { CloudLcdSource::GetSourcePath, CloudLcdSource::IsSizeLargeEnough } },
-    { SourceState::CLOUD_ORIGIN, { CloudOriginSource::GetSourcePath, CloudOriginSource::IsSizeLargeEnough } },
-    { SourceState::ERROR, { ErrorSource::GetSourcePath, ErrorSource::IsSizeLargeEnough } },
-    { SourceState::FINISH, { FinishSource::GetSourcePath, FinishSource::IsSizeLargeEnough } },
-};
-
 class EXPORT SourceLoader {
 public:
     /*
@@ -134,6 +124,11 @@ public:
      * Define source loading states sequence for creating year&month thumbnails from local thumbnails.
      */
     static const std::unordered_map<SourceState, SourceState> LOCAL_THUMB_SOURCE_LOADING_STATES;
+
+    /*
+     * Define source loading states sequence for astc 6x6 silent upgrade, local thumb size is not checked.
+     */
+    static const std::unordered_map<SourceState, SourceState> ASTC_6X6_SILENT_UPGRADE_SOURCE_LOADING_STATES;
 
     /*
      * Define source loading states sequence for creating thumbnails from cloud photo.

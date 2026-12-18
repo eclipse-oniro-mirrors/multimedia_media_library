@@ -49,7 +49,8 @@ HWTEST_F(AnalysisPreciseStateTest, SupportedSubtypesAndCoverParsing, TestSize.Le
 {
     for (auto type : {PhotoAlbumSubType::CLASSIFY, PhotoAlbumSubType::GEOGRAPHY_LOCATION,
         PhotoAlbumSubType::GEOGRAPHY_CITY, PhotoAlbumSubType::SHOOTING_MODE, PhotoAlbumSubType::PORTRAIT,
-        PhotoAlbumSubType::GROUP_PHOTO, PhotoAlbumSubType::HIGHLIGHT, PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS}) {
+        PhotoAlbumSubType::GROUP_PHOTO, PhotoAlbumSubType::PET, PhotoAlbumSubType::HIGHLIGHT,
+        PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS}) {
         EXPECT_TRUE(IsSupportedAnalysisSubtype(static_cast<int32_t>(type)));
     }
     EXPECT_FALSE(IsSupportedAnalysisSubtype(-1));

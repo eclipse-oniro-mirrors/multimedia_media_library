@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 Huawei Device Co., Ltd.
+ * Copyright (C) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -17,12 +17,14 @@
 #define PET_ALBUM_CLONE_H
 
 #include <string>
+#include "analysis_album_refresh.h"
+#include <functional>
 
 #include "backup_const.h"
 #include "backup_file_utils.h"
 #include "clone_restore_analysis_total.h"
 #include "rdb_store.h"
-#include "clone_restore_pet_base.h"
+#include "../../../../../services/media_backup_extension/include/pet_album/clone_restore_pet_base.h"
 
 namespace OHOS::Media {
 const int32_t PET_BATCH_SIZE = 200;
@@ -32,31 +34,27 @@ public:
         std::shared_ptr<NativeRdb::RdbStore> mediaRdb,
         const std::unordered_map<int32_t, PhotoInfo> &photoInfoMap, bool isCloudRestoreSatisfied);
     void Preprocess();
+    bool RefreshTotalAlbumNumber();
+    bool HasPetData() const;
     void Restore();
     void RestoreFromGalleryPetAlbum();
     void RestorePetClusteringInfo();
     void RestorePetFaceInfo();
     int32_t RestoreMaps();
-
-protected:
-    std::atomic<uint64_t> migratePetAlbumNumber_{0};
-    std::atomic<uint64_t> migratePetFaceNumber_{0};
-    std::atomic<uint64_t> migratePetPhotoNumber_{0};
-    std::atomic<uint64_t> migratePetFaceTagNumber_{0};
-    std::atomic<uint64_t> migratePetAnalysisPhotoMapNumber_{0};
-    std::atomic<uint64_t> migratePetTotalTimeCost_{0};
+    void SetAlbumRestoreObserver(AnalysisAlbumRestoreObserver observer)
+    {
+        albumRestoreObserver_ = std::move(observer);
+    }
 
 private:
-    void RecordOldPetAlbumDfx();
-    std::vector<PetAlbumDfx> QueryAllPetAlbum(int32_t& offset, int32_t& rowCount);
-    std::unordered_set<std::string> QueryAllPetAlbum();
     void DeleteExistingPetInfos();
     void DeleteExistingPetAlbums();
     void DeleteExistingPetInfo();
-    void LogPetCloneDfx();
-    std::vector<AnalysisAlbumTbl> QueryPetAlbumTbl(int32_t offset, const std::vector<std::string>& commonColumns);
+    std::vector<AnalysisAlbumTbl> QueryPetAlbumTbl(int32_t offset,
+        const std::vector<std::string>& commonColumns);
     void InsertPetAlbum(std::vector<AnalysisAlbumTbl> &PetAlbumTbl);
     int32_t InsertPetAlbumByTable(std::vector<AnalysisAlbumTbl> &PetAlbumTbl);
+    void UpdatePetTblAlbumId(std::vector<AnalysisAlbumTbl> &PetAlbumTbl, int32_t minId);
     std::vector<NativeRdb::ValuesBucket> GetInsertValues(std::vector<AnalysisAlbumTbl> &PetAlbumTbl);
     std::vector<PetTagTbl> QueryPetTagTbl(int32_t offset, const std::string &inClause);
     void ParsePetTagResultSet(const std::shared_ptr<NativeRdb::ResultSet>& resultSet, PetTagTbl& petTagTbl);
@@ -70,6 +68,7 @@ private:
     std::vector<PetFaceTbl> QueryPetFaceTbl(int32_t offset, std::string &fileIdClause,
         const std::vector<std::string> &commonColumns);
     void ParsePetFaceResultSet(const std::shared_ptr<NativeRdb::ResultSet>& resultSet, PetFaceTbl& petFaceTbl);
+    void ParsePetFaceExtraColumns(const std::shared_ptr<NativeRdb::ResultSet>& resultSet, PetFaceTbl& petFaceTbl);
     void BatchInsertPetFaces(const std::vector<PetFaceTbl>& petFaceTbls);
     NativeRdb::ValuesBucket CreateValuesBucketFromPetFaceTbl(const PetFaceTbl& petFaceTbl);
     void RestoreMapsBatch();
@@ -78,8 +77,7 @@ private:
         std::shared_ptr<NativeRdb::ResultSet> resultSet);
     NativeRdb::ValuesBucket GetMapInsertValue(int32_t albumId, int32_t fileId, std::optional<int32_t> &order);
     void InsertAnalysisPhotoMap(std::vector<NativeRdb::ValuesBucket> &values);
-    void ReportPetCloneStat(int32_t sceneCode);
-    void RestoreAnalysisTotalFaceStatus();
+    void RestoreAnalysisTotalPetStatus();
 
 public:
     std::vector<CoverUriInfo> coverUriInfo_;
@@ -87,9 +85,9 @@ public:
     std::unordered_map<std::string, int32_t> albumPhotoCounter_;
 
 private:
+    AnalysisAlbumRestoreObserver albumRestoreObserver_;
     std::string taskId_;
     std::string analysisAlbumExtraWhereClause_;
-    std::vector<PetAlbumDfx> PetAlbumDfx_;
     int32_t totalPetAlbumNumber_ = 0;
     int32_t lastIdOfMap_{0};
     bool isMapOrder_{false};

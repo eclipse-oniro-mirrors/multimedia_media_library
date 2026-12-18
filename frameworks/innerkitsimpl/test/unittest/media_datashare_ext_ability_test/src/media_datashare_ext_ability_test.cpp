@@ -22,6 +22,13 @@
 #include <thread>
 #include <unistd.h>
 
+#define private public
+#define protected public
+#include "permission_utils.h"
+#include "medialibrary_bundle_manager.h"
+#undef private
+#undef protected
+
 #include "ability_context_impl.h"
 #include "data_ability_observer_interface.h"
 #include "datashare_business_error.h"
@@ -410,6 +417,26 @@ string QueryPhotoName(int64_t fileId)
     string name;
     rs->GetString(0, name);
     return name;
+}
+
+static void SetupClientAppIdCache(const string &bundleName, const string &appId)
+{
+    int32_t uid = IPCSkeleton::GetCallingUid();
+    auto bundleMgr = MediaLibraryBundleManager::GetInstance();
+    bundleMgr->cacheList_.push_front(make_pair(uid, bundleName));
+    bundleMgr->cacheMap_[uid] = bundleMgr->cacheList_.begin();
+
+    BundleInfo info;
+    info.bundleName = bundleName;
+    info.appId = appId;
+    PermissionUtils::bundleInfoList_.push_front(make_pair(uid, info));
+    PermissionUtils::bundleInfoMap_[uid] = PermissionUtils::bundleInfoList_.begin();
+}
+
+static void ClearClientAppIdCache()
+{
+    MediaLibraryBundleManager::GetInstance()->Clear();
+    PermissionUtils::ClearBundleInfoInCache();
 }
 
 HWTEST_F(MediaDatashareExtAbilityTest, Extension_Insert_001, TestSize.Level1)
@@ -917,6 +944,7 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_Update_OwnerCheck_OrInjection_E
     g_mockToken = new MediaLibraryMockHapToken("com.attacker.e2e", perms, false);
     auto extension = Init();
     extension.InitPermissionHandler();
+    SetupClientAppIdCache(attackerAppid, attackerAppid);
 
     Uri updateUri(CONST_PAH_UPDATE_PHOTO);
     DataShare::DataShareValuesBucket valuesBucket;
@@ -929,8 +957,263 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_Update_OwnerCheck_OrInjection_E
     delete g_mockToken;
     g_mockToken = nullptr;
     SetSelfTokenID(g_shellToken);
+    ClearClientAppIdCache();
     EXPECT_EQ(QueryPhotoName(victimFileId), "E2E_Victim_001.jpg");
     MEDIA_INFO_LOG("Extension_Update_OwnerCheck_OrInjection_E2E_001::End ret=%{public}d", ret);
+}
+
+/**
+ * @tc.name: Extension_Update_OwnerCheck_OwnAsset_Allowed_001
+ * @tc.desc: Caller without write permission updates its own asset → CheckAssetOwnerOrReject
+ *           returns true (owner matches) → AddOwnerCheck wraps predicate → Update succeeds.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_Update_OwnerCheck_OwnAsset_Allowed_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Extension_Update_OwnerCheck_OwnAsset_Allowed_001::Start");
+    g_shellToken = IPCSkeleton::GetSelfTokenID();
+    MediaLibraryMockTokenUtils::RestoreShellToken(g_shellToken);
+
+    const string callerAppid = "com.owner.check.allowed";
+    int64_t fileId = -1;
+    InsertAssetWithOwner(fileId, "OwnerCheck_Allowed_001.jpg",
+        "Pictures/OwnerCheck_Allowed_001.jpg", callerAppid);
+    EXPECT_GT(fileId, 0);
+    EXPECT_EQ(QueryPhotoName(fileId), "OwnerCheck_Allowed_001.jpg");
+
+    vector<string> perms;
+    g_mockToken = new MediaLibraryMockHapToken(callerAppid, perms, false);
+    auto extension = Init();
+    extension.InitPermissionHandler();
+    SetupClientAppIdCache(callerAppid, callerAppid);
+
+    Uri updateUri(CONST_PAH_UPDATE_PHOTO);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(MediaColumn::MEDIA_NAME, "OwnerCheck_Allowed_Renamed_001.jpg");
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(MediaColumn::MEDIA_ID, fileId);
+    int ret = extension.Update(updateUri, predicates, valuesBucket);
+
+    delete g_mockToken;
+    g_mockToken = nullptr;
+    SetSelfTokenID(g_shellToken);
+    ClearClientAppIdCache();
+    EXPECT_EQ(QueryPhotoName(fileId), "OwnerCheck_Allowed_Renamed_001.jpg");
+    MEDIA_INFO_LOG("Extension_Update_OwnerCheck_OwnAsset_Allowed_001::End ret=%{public}d", ret);
+}
+
+/**
+ * @tc.name: Extension_Update_OwnerCheck_OtherAsset_Denied_001
+ * @tc.desc: Caller without write permission tries to update another user's asset →
+ *           CheckAssetOwnerOrReject returns false (owner mismatch) → Update denied.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_Update_OwnerCheck_OtherAsset_Denied_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Extension_Update_OwnerCheck_OtherAsset_Denied_001::Start");
+    g_shellToken = IPCSkeleton::GetSelfTokenID();
+    MediaLibraryMockTokenUtils::RestoreShellToken(g_shellToken);
+
+    const string victimAppid = "com.victim.other";
+    const string attackerAppid = "com.attacker.other";
+    int64_t victimFileId = -1;
+    InsertAssetWithOwner(victimFileId, "OwnerCheck_Denied_Victim_001.jpg",
+        "Pictures/OwnerCheck_Denied_Victim_001.jpg", victimAppid);
+    EXPECT_GT(victimFileId, 0);
+    EXPECT_EQ(QueryPhotoName(victimFileId), "OwnerCheck_Denied_Victim_001.jpg");
+
+    vector<string> perms;
+    g_mockToken = new MediaLibraryMockHapToken(attackerAppid, perms, false);
+    auto extension = Init();
+    extension.InitPermissionHandler();
+    SetupClientAppIdCache(attackerAppid, attackerAppid);
+
+    Uri updateUri(CONST_PAH_UPDATE_PHOTO);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(MediaColumn::MEDIA_NAME, "OwnerCheck_Denied_Hacked_001.jpg");
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(MediaColumn::MEDIA_ID, victimFileId);
+    int ret = extension.Update(updateUri, predicates, valuesBucket);
+
+    delete g_mockToken;
+    g_mockToken = nullptr;
+    SetSelfTokenID(g_shellToken);
+    ClearClientAppIdCache();
+    EXPECT_EQ(QueryPhotoName(victimFileId), "OwnerCheck_Denied_Victim_001.jpg");
+    EXPECT_NE(ret, E_OK);
+    MEDIA_INFO_LOG("Extension_Update_OwnerCheck_OtherAsset_Denied_001::End ret=%{public}d", ret);
+}
+
+/**
+ * @tc.name: Extension_Update_OwnerCheck_NoOwnerAsset_Denied_001
+ * @tc.desc: Caller without write permission tries to update an asset with empty owner_appid →
+ *           CheckAssetOwnerOrReject returns false (owner empty) → Update denied.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_Update_OwnerCheck_NoOwnerAsset_Denied_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Extension_Update_OwnerCheck_NoOwnerAsset_Denied_001::Start");
+    g_shellToken = IPCSkeleton::GetSelfTokenID();
+    MediaLibraryMockTokenUtils::RestoreShellToken(g_shellToken);
+
+    struct PhotoResult photoAsset = {-1, static_cast<int32_t>(MEDIA_TYPE_IMAGE),
+        "Pictures/OwnerCheck_NoOwner_001.jpg", "OwnerCheck_NoOwner_001.jpg"};
+    InsertAsset(photoAsset);
+    EXPECT_GT(photoAsset.fileId, 0);
+
+    vector<string> perms;
+    g_mockToken = new MediaLibraryMockHapToken("com.attacker.noowner", perms, false);
+    auto extension = Init();
+    extension.InitPermissionHandler();
+    SetupClientAppIdCache("com.attacker.noowner", "com.attacker.noowner");
+
+    Uri updateUri(CONST_PAH_UPDATE_PHOTO);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(MediaColumn::MEDIA_NAME, "OwnerCheck_NoOwner_Hacked_001.jpg");
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(MediaColumn::MEDIA_ID, photoAsset.fileId);
+    int ret = extension.Update(updateUri, predicates, valuesBucket);
+
+    delete g_mockToken;
+    g_mockToken = nullptr;
+    SetSelfTokenID(g_shellToken);
+    ClearClientAppIdCache();
+    EXPECT_EQ(QueryPhotoName(photoAsset.fileId), "OwnerCheck_NoOwner_001.jpg");
+    EXPECT_NE(ret, E_OK);
+    MEDIA_INFO_LOG("Extension_Update_OwnerCheck_NoOwnerAsset_Denied_001::End ret=%{public}d", ret);
+}
+
+/**
+ * @tc.name: Extension_Update_OwnerCheck_FileIdInValueBucket_001
+ * @tc.desc: Caller without write permission updates its own asset, but the fileId is provided
+ *           via the value bucket's MEDIA_DATA_DB_ID field → GetPhysicalFileIdFromOwnerCheck
+ *           resolves the fileId from the value bucket (priority: id > uri > uri segment).
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_Update_OwnerCheck_FileIdInValueBucket_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Extension_Update_OwnerCheck_FileIdInValueBucket_001::Start");
+    g_shellToken = IPCSkeleton::GetSelfTokenID();
+    MediaLibraryMockTokenUtils::RestoreShellToken(g_shellToken);
+
+    const string callerAppid = "com.owner.valuebucket";
+    int64_t fileId = -1;
+    InsertAssetWithOwner(fileId, "OwnerCheck_ValueBucket_001.jpg",
+        "Pictures/OwnerCheck_ValueBucket_001.jpg", callerAppid);
+    EXPECT_GT(fileId, 0);
+
+    vector<string> perms;
+    g_mockToken = new MediaLibraryMockHapToken(callerAppid, perms, false);
+    auto extension = Init();
+    extension.InitPermissionHandler();
+    SetupClientAppIdCache(callerAppid, callerAppid);
+
+    Uri updateUri(CONST_PAH_UPDATE_PHOTO);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(MediaColumn::MEDIA_NAME, "OwnerCheck_ValueBucket_Renamed_001.jpg");
+    valuesBucket.Put(MediaColumn::MEDIA_ID, static_cast<int32_t>(fileId));
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(MediaColumn::MEDIA_ID, fileId);
+    int ret = extension.Update(updateUri, predicates, valuesBucket);
+
+    delete g_mockToken;
+    g_mockToken = nullptr;
+    SetSelfTokenID(g_shellToken);
+    ClearClientAppIdCache();
+    EXPECT_NE(ret, E_OK);
+    EXPECT_EQ(QueryPhotoName(fileId), "OwnerCheck_ValueBucket_001.jpg");
+    MEDIA_INFO_LOG("Extension_Update_OwnerCheck_FileIdInValueBucket_001::End ret=%{public}d", ret);
+}
+
+/**
+ * @tc.name: Extension_Update_OwnerCheck_UriInValueBucket_001
+ * @tc.desc: Caller without write permission updates its own asset, but the fileId is provided
+ *           via the value bucket's MEDIA_DATA_DB_URI field → GetPhysicalFileIdFromOwnerCheck
+ *           resolves the fileId from the uri in the value bucket (priority: id > uri > uri segment).
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_Update_OwnerCheck_UriInValueBucket_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Extension_Update_OwnerCheck_UriInValueBucket_001::Start");
+    g_shellToken = IPCSkeleton::GetSelfTokenID();
+    MediaLibraryMockTokenUtils::RestoreShellToken(g_shellToken);
+
+    const string callerAppid = "com.owner.uriinvalue";
+    int64_t fileId = -1;
+    InsertAssetWithOwner(fileId, "OwnerCheck_UriInValue_001.jpg",
+        "Pictures/OwnerCheck_UriInValue_001.jpg", callerAppid);
+    EXPECT_GT(fileId, 0);
+
+    vector<string> perms;
+    g_mockToken = new MediaLibraryMockHapToken(callerAppid, perms, false);
+    auto extension = Init();
+    extension.InitPermissionHandler();
+    SetupClientAppIdCache(callerAppid, callerAppid);
+
+    Uri updateUri(CONST_PAH_UPDATE_PHOTO);
+    string assetUri = "file://media/Photo/" + to_string(fileId) +
+        "/IMG_ownercheck_uriinvalue/OwnerCheck_UriInValue_001.jpg";
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(MediaColumn::MEDIA_NAME, "OwnerCheck_UriInValue_Renamed_001.jpg");
+    valuesBucket.Put(CONST_MEDIA_DATA_DB_URI, assetUri);
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(MediaColumn::MEDIA_ID, fileId);
+    int ret = extension.Update(updateUri, predicates, valuesBucket);
+
+    delete g_mockToken;
+    g_mockToken = nullptr;
+    SetSelfTokenID(g_shellToken);
+    ClearClientAppIdCache();
+    EXPECT_NE(ret, E_OK);
+    EXPECT_EQ(QueryPhotoName(fileId), "OwnerCheck_UriInValue_001.jpg");
+    MEDIA_INFO_LOG("Extension_Update_OwnerCheck_UriInValueBucket_001::End ret=%{public}d", ret);
+}
+
+/**
+ * @tc.name: Extension_Update_OwnerCheck_OtherAsset_WithUriInValue_Denied_001
+ * @tc.desc: Caller without write permission provides another user's asset uri in the value bucket's
+ *           MEDIA_DATA_DB_URI field → GetPhysicalFileIdFromOwnerCheck resolves victim's fileId →
+ *           CheckAssetOwnerOrReject returns false (owner mismatch) → Update denied.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_Update_OwnerCheck_OtherAsset_WithUriInValue_Denied_001,
+    TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Extension_Update_OwnerCheck_OtherAsset_WithUriInValue_Denied_001::Start");
+    g_shellToken = IPCSkeleton::GetSelfTokenID();
+    MediaLibraryMockTokenUtils::RestoreShellToken(g_shellToken);
+
+    const string victimAppid = "com.victim.uriinvalue";
+    const string attackerAppid = "com.attacker.uriinvalue";
+    int64_t victimFileId = -1;
+    InsertAssetWithOwner(victimFileId, "OwnerCheck_UriValue_Victim_001.jpg",
+        "Pictures/OwnerCheck_UriValue_Victim_001.jpg", victimAppid);
+    EXPECT_GT(victimFileId, 0);
+    EXPECT_EQ(QueryPhotoName(victimFileId), "OwnerCheck_UriValue_Victim_001.jpg");
+
+    vector<string> perms;
+    g_mockToken = new MediaLibraryMockHapToken(attackerAppid, perms, false);
+    auto extension = Init();
+    extension.InitPermissionHandler();
+    SetupClientAppIdCache(attackerAppid, attackerAppid);
+
+    string victimUri = "file://media/Photo/" + to_string(victimFileId) +
+        "/IMG_ownercheck_urivalue/OwnerCheck_UriValue_Victim_001.jpg";
+    Uri updateUri(CONST_PAH_UPDATE_PHOTO);
+    DataShare::DataShareValuesBucket valuesBucket;
+    valuesBucket.Put(MediaColumn::MEDIA_NAME, "OwnerCheck_UriValue_Hacked_001.jpg");
+    valuesBucket.Put(CONST_MEDIA_DATA_DB_URI, victimUri);
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(MediaColumn::MEDIA_ID, victimFileId);
+    int ret = extension.Update(updateUri, predicates, valuesBucket);
+
+    delete g_mockToken;
+    g_mockToken = nullptr;
+    SetSelfTokenID(g_shellToken);
+    ClearClientAppIdCache();
+    EXPECT_EQ(QueryPhotoName(victimFileId), "OwnerCheck_UriValue_Victim_001.jpg");
+    EXPECT_NE(ret, E_OK);
+    MEDIA_INFO_LOG("Extension_Update_OwnerCheck_OtherAsset_WithUriInValue_Denied_001::End ret=%{public}d", ret);
 }
 } // namespace Media
 } // namespace OHOS

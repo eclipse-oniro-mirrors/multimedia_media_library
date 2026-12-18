@@ -14,12 +14,15 @@
  */
 
 #include "media_observer_manager.h"
+#include "rebuild/media_rebuild_notify_info.h"
 #include "notify_register_permission.h"
 #include "medialibrary_errno.h"
 #include "media_log.h"
 #include "media_notification_utils.h"
 #include "medialibrary_restore.h"
 #include "medialibrary_notify_new.h"
+#include "medialibrary_meta_recovery.h"
+#include "notification_distribution.h"
 #include "parameters.h"
 #include "ipc_skeleton.h"
 
@@ -75,7 +78,7 @@ int32_t MediaObserverManager::AddObserver(const NotifyUriType &uri,
     obsInfo.callingTokenId = IPCSkeleton::GetCallingTokenID();
     auto retVal = CheckSingleProcessSize(uri);
     CHECK_AND_RETURN_RET_LOG(retVal, E_MAX_ON_SINGLE_NUM, "Exceeds single register specification limit");
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::unique_lock<std::mutex> lock(mutex_);
     if (observers_.find(uri) == observers_.end()) {
         observers_[uri].push_back(obsInfo);
     } else {
@@ -101,8 +104,9 @@ int32_t MediaObserverManager::AddObserver(const NotifyUriType &uri,
         return E_OBSERVER_CALLBACK_RECIPIENT_ERROR;
     }
     obsCallbackPecipients_.emplace(dataObserver->AsObject(), observerCallbackRecipient);
+    lock.unlock();
     if (isReconnect) {
-        ExeForReconnect(uri, dataObserver);
+        ExeForReconnect(uri, obsInfo.observer);
     }
     return E_OK;
 }
@@ -250,14 +254,24 @@ void MediaObserverManager::ExeForReconnect(const NotifyUriType &registerUri,
     shared_ptr<MediaChangeInfo> recheckChangeInfo = make_shared<MediaChangeInfo>();
     recheckChangeInfo->notifyUri = registerUri;
     recheckChangeInfo->isForRecheck = true;
+    if (registerUri == REBUILD_PROGRESS_URI) {
+        if (MediaLibraryMetaRecovery::GetInstance().IsForceRebuilding()) {
+            NotificationDistribution::SendRebuildProgressNotification(dataObserver,
+                MediaLibraryMetaRecovery::GetInstance().GetForceRebuildInfo());
+        }
+        return;
+    }
     if (registerUri == NotifyUriType::AVAILABILITY_URI) {
+        bool isRebuilding = MediaLibraryMetaRecovery::GetInstance().IsForceRebuilding();
         bool isRestoring = MediaLibraryRestore::GetInstance().IsRestoring();
         std::string cloneFlagStr = OHOS::system::GetParameter("multimedia.medialibrary.cloneFlag", "0");
         bool isCloneOccupied = (cloneFlagStr != "0");
-        bool isUnavailable = isRestoring || isCloneOccupied;
+        bool isUnavailable = isRebuilding || isRestoring || isCloneOccupied;
         std::string status = isUnavailable ? "unavailable" : "available";
         std::string reason;
-        if (isRestoring) {
+        if (isRebuilding) {
+            reason = Notification::MediaLibraryNotifyNew::GetRebuildAvailabilityReason();
+        } else if (isRestoring) {
             reason = "Database corrupted";
         } else if (isCloneOccupied) {
             reason = "Database occupied by Clone application";

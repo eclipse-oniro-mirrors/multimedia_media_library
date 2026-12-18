@@ -294,7 +294,10 @@ bool PhotoAlbum::IsSmartPortraitPhotoAlbum(const PhotoAlbumType albumType, const
 
 bool PhotoAlbum::IsSmartGroupPhotoAlbum(const PhotoAlbumType albumType, const PhotoAlbumSubType albumSubType)
 {
-    return (albumType == PhotoAlbumType::SMART) && (albumSubType == PhotoAlbumSubType::GROUP_PHOTO);
+    return (albumType == PhotoAlbumType::SMART) &&
+        (albumSubType == PhotoAlbumSubType::GROUP_PHOTO ||
+        albumSubType == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO ||
+        albumSubType == PhotoAlbumSubType::PET_GROUP_PHOTO);
 }
 
 bool PhotoAlbum::IsSmartClassifyAlbum(const PhotoAlbumType albumType, const PhotoAlbumSubType albumSubType)

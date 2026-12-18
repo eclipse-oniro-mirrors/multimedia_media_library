@@ -27,5 +27,9 @@
     "compatibleDirMapping": [
         {"backupDir": "/storage/media/local/files/.backup/backup/media_temp_rdb/", "restoreDir": "/data/storage/el2/database/rdb/"}
     ],
+    "preBackupIncludes": [
+        "/storage/media/local/files/Photo/",
+        "/storage/media/local/files/.editData/"
+    ],
     "fullBackupOnly": true
 }

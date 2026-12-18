@@ -19,6 +19,7 @@
 #include <functional>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 
 #include "analysis_album_refresh.h"
 #include "backup_const.h"
@@ -33,10 +34,14 @@ public:
         std::shared_ptr<NativeRdb::RdbStore> mediaRdb, bool isCloudRestoreSatisfied);
     void Restore(const std::unordered_map<int32_t, PhotoInfo> &photoInfoMap, bool isReverse = false);
     bool IsExistPortraitDataInOldDb();
+    bool IsExistPetDataInOldDb();
     void SetAlbumRestoreObserver(AnalysisAlbumRestoreObserver observer)
     {
         albumRestoreObserver_ = std::move(observer);
     }
+
+    //限制吸收/恢复的合影subtype集合;不调用则默认全部合影家族(正向克隆行为不变)
+    void SetSubtypes(const std::vector<int32_t> &subtypes);
 
 private:
     AnalysisAlbumRestoreObserver albumRestoreObserver_;
@@ -57,7 +62,8 @@ private:
     void RestoreMapsBatch();
     int32_t DeleteGroupPhotoAlbumInNewDb(const std::vector<std::string> &deletedAlbumIds);
     int32_t DeleteGroupPhotoMapInNewDb(const std::vector<std::string> &deletedAlbumIds);
-    int32_t DeleteGroupPhotoAlbumInfoInNewDb();
+    int32_t DeleteGroupPhotoAlbumInfoInNewDb(const std::vector<int32_t> &subtypes);
+    std::string BuildAlbumRowKey(const std::string &tagId, int32_t albumSubtype) const;
 
     NativeRdb::ValuesBucket GetMapInsertValue(int32_t albumId, int32_t fileId,
         std::optional<int32_t> &order);
@@ -105,6 +111,7 @@ private:
     std::mutex counterMutex_;
     std::vector<CoverUriInfo> coverUriInfo_;
     std::vector<AnalysisAlbumTbl> groupPhotoAlbumInfos_;
+    std::string subtypeList_;
     int64_t migrateGroupPhotoTotalTimeCost_{0};
     std::unordered_map<std::string, int32_t> albumPhotoCounter_;
 };

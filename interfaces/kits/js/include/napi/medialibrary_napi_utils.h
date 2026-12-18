@@ -93,6 +93,14 @@
         }                                                                                     \
     } while (0)
 
+#define CHECK_COND_WITH_INT_ERR_MESSAGE(env, cond, err, msg)                                       \
+    do {                                                                                      \
+        if (!(cond)) {                                                                        \
+            NapiError::ThrowErrorWithIntCode(env, err, __FUNCTION__, __LINE__, msg); \
+            return nullptr;                                                                   \
+        }                                                                                     \
+    } while (0)
+
 #define CHECK_WITH_INT_ERR_MESSAGE(env, cond, err, msg)                                           \
     do {                                                                                      \
         if (!(cond)) {                                                                        \
@@ -677,6 +685,7 @@ public:
     EXPORT static int32_t GetFeaturedSinglePortraitAlbumPredicates(
         const int32_t albumId, DataShare::DataSharePredicates &predicates);
     EXPORT static int32_t GetPortraitAlbumPredicates(const int32_t albumId, DataShare::DataSharePredicates &predicates);
+    EXPORT static int32_t GetPetAlbumPredicates(const int32_t albumId, DataShare::DataSharePredicates &predicates);
     EXPORT static bool ClearAllRelationship();
     EXPORT static int32_t GetAllLocationPredicates(DataShare::DataSharePredicates &predicates);
     EXPORT static int32_t GetSourceAlbumPredicates(const int32_t albumId, DataShare::DataSharePredicates &predicates,

@@ -42,6 +42,14 @@ const std::string CREATE_ANALYSIS_NICK_NAME_DELETE_TRIGGER = "\
     BEGIN \
         DELETE FROM tab_analysis_nick_name WHERE album_id = OLD.album_id; \
     END;";
+
+const std::string CREATE_ANALYSIS_NICK_NAME_DELETE_TRIGGER_V2 = "\
+    CREATE TRIGGER IF NOT EXISTS portrait_nickname_delete_trigger \
+    AFTER DELETE ON AnalysisAlbum \
+    FOR EACH ROW WHEN OLD.album_subtype IN (4102, 4106) \
+    BEGIN \
+        DELETE FROM tab_analysis_nick_name WHERE album_id = OLD.album_id; \
+    END;";
 } // namespace Media
 } // namespace OHOS
 

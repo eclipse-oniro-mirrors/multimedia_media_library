@@ -102,6 +102,7 @@ int32_t AnalysisAlbumAccurateRefresh::CustomUpdateAlbumsWithDeltaCount(int32_t d
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, ACCURATE_REFRESH_RDB_NULL, "rdbStore null");
     vector<string> tempAlbumIds = updateAlbumIds;
     MediaLibraryRdbUtils::GetAlbumIdsForPortrait(rdbStore, tempAlbumIds);
+    MediaLibraryRdbUtils::GetAlbumIdsForPet(rdbStore, tempAlbumIds);
     predicates.In(PhotoAlbumColumns::ALBUM_ID, tempAlbumIds);
     if (InitBeforeUpdate(predicates) != E_OK) {
         MEDIA_ERR_LOG("InitBeforeUpdate failed");

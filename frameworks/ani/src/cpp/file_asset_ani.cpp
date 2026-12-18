@@ -45,7 +45,6 @@
 #include "vision_image_face_column.h"
 #include "vision_object_column.h"
 #include "vision_ocr_column.h"
-#include "vision_pet_face_column.h"
 #include "vision_pose_column.h"
 #include "vision_recommendation_column.h"
 #include "vision_saliency_detect_column.h"
@@ -1341,10 +1340,6 @@ static DataShare::DataSharePredicates GetPredicatesHelper(unique_ptr<FileAssetCo
     if (context->analysisType == ANALYSIS_HUMAN_FACE_TAG) {
         string onClause = VISION_IMAGE_FACE_TABLE + "." + TAG_ID + " = " + VISION_FACE_TAG_TABLE + "." + TAG_ID;
         predicates.InnerJoin(VISION_IMAGE_FACE_TABLE)->On({ onClause });
-    }
-    if (context->analysisType == ANALYSIS_PET_TAG) {
-        string onClause = VISION_PET_FACE_TABLE + "." + PET_TAG_ID + " = " + VISION_PET_TAG_TABLE + "." + TAG_ID;
-        predicates.InnerJoin(VISION_PET_FACE_TABLE)->On({ onClause });
     }
     string fileId = to_string(context->objectPtr->GetId());
     if (context->analysisType == ANALYSIS_DETAIL_ADDRESS) {
@@ -3113,33 +3108,6 @@ ani_string FileAssetAni::PhotoAccessHelperGenerateUniqueIdSync(ani_env *env, ani
 }
 
 // ===== 临时兼容性兜底 createTemporaryCompatibleDuplicateInner 实现 =====
-
-// 读取对象上的可选 boolean 属性，缺失或类型不符时返回默认值
-static bool GetAniBoolProperty(ani_env *env, ani_object obj, const char *name, bool defaultValue)
-{
-    ani_boolean value = defaultValue ? ANI_TRUE : ANI_FALSE;
-    if (env->Object_GetPropertyByName_Boolean(obj, name, &value) != ANI_OK) {
-        return defaultValue;
-    }
-    return value == ANI_TRUE;
-}
-
-// 临时兼容性转码配置（与 PhotoAccessHelperCreateTmpCompatibleDup 解析逻辑一致）：
-// 无参重载（compatibleConfig 为 undefined/null）：hasCompatibleConfig=false，服务端按原 assetCompatible 行为；
-// 带参重载：compatibleConfig 必选，config 语义=是否需要转码，true=需要转码，false=不需要
-static void ParseTemporaryCompatibleConfig(ani_env *env, ani_object compatibleConfig,
-    CreateTmpCompatibleDupReqBody &reqBody)
-{
-    if (compatibleConfig == nullptr) {
-        return;
-    }
-    reqBody.hasCompatibleConfig = true;
-    reqBody.compatibleConfig.assetCompatible =
-        GetAniBoolProperty(env, compatibleConfig, "assetCompatible", false);
-    reqBody.compatibleConfig.supportedLivePhoto4d =
-        GetAniBoolProperty(env, compatibleConfig, "supportedLivePhoto4d", true);
-}
-
 void FileAssetAni::PhotoAccessHelperCreateTemporaryCompatibleDuplicate(ani_env *env, ani_object object,
     ani_object compatibleConfig)
 {
@@ -3163,10 +3131,35 @@ void FileAssetAni::PhotoAccessHelperCreateTemporaryCompatibleDuplicate(ani_env *
         return;
     }
 
+    // 临时兼容性转码配置（与 PhotoAccessHelperCreateTmpCompatibleDup 解析逻辑一致）：
+    // 无参重载（compatibleConfig 为 undefined/null）：hasCompatibleConfig=false，服务端按原 assetCompatible 行为；
+    // 带参重载：compatibleConfig 必选，config 语义=是否需要转码，true=需要转码，false=不需要
+    // assetCompatible 与 supportedLivePhoto4d 均为必选字段，缺失或类型不是 boolean 时按无效参数处理
+    bool hasCompatibleConfig = false;
+    bool assetCompatible = false;
+    bool supportedLivePhoto4d = true;
+    if (compatibleConfig != nullptr) {
+        hasCompatibleConfig = true;
+        ani_boolean assetCompatibleVal = ANI_FALSE;
+        ani_boolean supportedLivePhoto4dVal = ANI_TRUE;
+        if (env->Object_GetPropertyByName_Boolean(compatibleConfig, "assetCompatible",
+            &assetCompatibleVal) != ANI_OK ||
+            env->Object_GetPropertyByName_Boolean(compatibleConfig, "supportedLivePhoto4d",
+            &supportedLivePhoto4dVal) != ANI_OK) {
+            AniError::ThrowError(env, JS_E_PARAM_INVALID,
+                "assetCompatible and supportedLivePhoto4d are required boolean parameters");
+            return;
+        }
+        assetCompatible = (assetCompatibleVal == ANI_TRUE);
+        supportedLivePhoto4d = (supportedLivePhoto4dVal == ANI_TRUE);
+    }
+
     CreateTmpCompatibleDupReqBody reqBody;
     reqBody.fileId = fileAssetPtr->GetId();
     reqBody.path = fileAssetPtr->GetPath();
-    ParseTemporaryCompatibleConfig(env, compatibleConfig, reqBody);
+    reqBody.hasCompatibleConfig = hasCompatibleConfig;
+    reqBody.compatibleConfig.assetCompatible = assetCompatible;
+    reqBody.compatibleConfig.supportedLivePhoto4d = supportedLivePhoto4d;
     uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::CREATE_TMP_DUPLICATE);
     IPC::UserDefineIPCClient client;
     std::unordered_map<std::string, std::string> headerMap = {

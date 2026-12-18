@@ -44,7 +44,6 @@
 #include "vision_image_face_column.h"
 #include "vision_object_column.h"
 #include "vision_ocr_column.h"
-#include "vision_pet_face_column.h"
 #include "vision_pose_column.h"
 #include "vision_recommendation_column.h"
 #include "vision_saliency_detect_column.h"
@@ -2242,11 +2241,6 @@ const map<int32_t, struct AnalysisSourceInfo>& GetAnalysisInfoMap()
             POSE_SCALE_WIDTH, POSE_SCALE_HEIGHT, PROB, POSE_TYPE, SCALE_X, SCALE_Y, SCALE_WIDTH, SCALE_HEIGHT } } },
         { ANALYSIS_MULTI_CROP, { RECOMMENDATION, CONST_PAH_QUERY_ANA_RECOMMENDATION,
             { MOVEMENT_CROP, MOVEMENT_VERSION } } },
-        { ANALYSIS_PET_FACE, { PET_STATUS, CONST_PAH_QUERY_ANA_PET, { PET_ID, PET_TAG_ID, PET_TOTAL_FACES, PET_LABEL,
-            FEATURES, PROB, SCALE_X, SCALE_Y, SCALE_WIDTH, SCALE_HEIGHT, BEAUTY_BOUNDER_X, BEAUTY_BOUNDER_Y,
-            BEAUTY_BOUNDER_WIDTH, BEAUTY_BOUNDER_HEIGHT, DATE_MODIFIED} } },
-        { ANALYSIS_PET_TAG, { PET_TAG, CONST_PAH_QUERY_ANA_PET_TAG, { VISION_PET_TAG_TABLE + "." + TAG_ID, PET_LABEL,
-            CENTER_FEATURES, COUNT } } },
     };
     return ANALYSIS_SOURCE_INFO_MAP;
 }
@@ -3074,6 +3068,67 @@ static void PhotoAccessHelperCreateTmpCompatibleDupComplete(napi_env env, napi_s
     delete context;
 }
 
+static void PhotoAccessHelperCreateTmpCompatibleDupExecuteWithConfig(napi_env env, void *data)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("CreateTempCompatibleDupExecute");
+
+    auto context = static_cast<FileAssetAsyncContext*>(data);
+    if (context == nullptr || context->objectPtr == nullptr) {
+        NapiError::ThrowErrorWithIntCode(env, E_INNER_FAIL, "The asset parameter is not a valid PhotoAsset object");
+        return;
+    }
+
+    CreateTmpCompatibleDupReqBody reqBody;
+    reqBody.fileId = context->objectPtr->GetId();
+    reqBody.path = context->objectPtr->GetPath();
+    // 传递可选 TemporaryCompatibleConfig 参数（向后兼容：不传时 hasCompatibleConfig=false）
+    reqBody.hasCompatibleConfig = context->hasCompatibleConfig;
+    reqBody.compatibleConfig.assetCompatible = context->assetCompatible;
+    reqBody.compatibleConfig.supportedLivePhoto4d = context->supportedLivePhoto4d;
+    uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::CREATE_TMP_DUPLICATE);
+    IPC::UserDefineIPCClient client;
+    std::unordered_map<std::string, std::string> headerMap = {
+        { MediaColumn::MEDIA_ID, std::to_string(reqBody.fileId) },
+        { URI_TYPE, TYPE_PHOTOS },
+    };
+
+    int32_t ret = client.SetHeader(headerMap).Call(businessCode, reqBody);
+    if (ret != E_OK) {
+        context->SaveError(ret);
+        NAPI_ERR_LOG("Failed to CreateTmpCompatibleDup, ret: %{public}d", ret);
+        return;
+    }
+    NAPI_INFO_LOG("CreateTmpCompatibleDup success");
+}
+
+static void PhotoAccessHelperCreateTmpCompatibleDupCompleteWithConfig(napi_env env, napi_status status, void *data)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("PhotoAccessHelperCreateTmpCompatibleDupComplete");
+    auto *context = static_cast<FileAssetAsyncContext *>(data);
+    CHECK_NULL_PTR_RETURN_VOID(context, "Async context is null");
+
+    unique_ptr<JSAsyncContextOutput> jsContext = make_unique<JSAsyncContextOutput>();
+    CHECK_NULL_PTR_RETURN_VOID(jsContext, "jsContext context is null");
+    jsContext->status = false;
+    CHECK_ARGS_RET_VOID(env, napi_get_undefined(env, &jsContext->data), JS_INNER_FAIL);
+    CHECK_ARGS_RET_VOID(env, napi_get_undefined(env, &jsContext->error), JS_INNER_FAIL);
+
+    if (context->error == ERR_DEFAULT) {
+        jsContext->status = true;
+    } else {
+        // 带参新重载统一抛数字类型错误码
+        context->HandleError(env, jsContext->error, true);
+    }
+
+    if (context->work != nullptr) {
+        MediaLibraryNapiUtils::InvokeJSAsyncMethod(env, context->deferred, context->callbackRef,
+                                                   context->work, *jsContext);
+    }
+    delete context;
+}
+
 // 读取对象上的可选 boolean 属性，缺失或类型不符时保持原值
 static bool GetBoolProperty(napi_env env, napi_value obj, const char *name, bool &value)
 {
@@ -3109,11 +3164,94 @@ static void ParseTemporaryCompatibleConfig(napi_env env, FileAssetAsyncContext *
         context->assetCompatible ? 1 : 0, context->supportedLivePhoto4d ? 1 : 0);
 }
 
+static napi_value PhotoAccessHelperCreateTmpCompatibleDupWithConfig(napi_env env, napi_callback_info info)
+{
+    if (!MediaLibraryNapiUtils::IsSystemApp()) {
+        NapiError::ThrowErrorWithIntCode(env, E_CHECK_SYSTEMAPP_FAIL,
+            "This interface can be called only by system apps");
+        return nullptr;
+    }
+    auto asyncContext = make_unique<FileAssetAsyncContext>();
+    CHECK_COND_WITH_INT_CODE(env, asyncContext != nullptr, JS_E_PARAM_INVALID);
+    asyncContext->resultNapiType = ResultNapiType::TYPE_PHOTOACCESS_HELPER;
+    CHECK_ARGS_WITH_INT_MESSAGE(env, MediaLibraryNapiUtils::ParseArgsOnlyCallBack(env, info, asyncContext) == napi_ok,
+        "Failed to parse js args");
+    auto changeRequest = asyncContext->objectInfo;
+    CHECK_COND_WITH_INT_CODE(env, changeRequest != nullptr, JS_E_PARAM_INVALID);
+
+    asyncContext->objectPtr = changeRequest->GetFileAssetInstance();
+    auto fileAsset = asyncContext->objectPtr;
+    CHECK_COND_WITH_INT_ERR_MESSAGE(env, fileAsset != nullptr, JS_E_PARAM_INVALID,
+        "The asset parameter is not a valid PhotoAsset object");
+    if (fileAsset->GetIsShared() == static_cast<int32_t>(PhotoSharedType::SHARED)) {
+        NapiError::ThrowErrorWithIntCode(env, JS_E_PARAM_INVALID,
+            "This operation is not supported for assets in shared albums");
+        return nullptr;
+    }
+
+    if (fileAsset->GetMediaType() != MediaType::MEDIA_TYPE_IMAGE) {
+        NapiError::ThrowErrorWithIntCode(env, JS_E_PARAM_INVALID, "Only image file type is supported");
+        return nullptr;
+    }
+    // 解析必选 TemporaryCompatibleConfig 参数（位于 argv[0]，回调在 argv[1]）
+    // assetCompatible 与 supportedLivePhoto4d 均为必选字段，缺失或类型不是 boolean 时按无效参数处理
+    if (asyncContext->argc >= 1 && asyncContext->argv[0] != nullptr) {
+        napi_valuetype valueType = napi_undefined;
+        napi_typeof(env, asyncContext->argv[0], &valueType);
+        if (valueType == napi_object) {
+            asyncContext->hasCompatibleConfig = true;
+            napi_value assetCompatibleVal = nullptr;
+            napi_status status = napi_get_named_property(env, asyncContext->argv[0], "assetCompatible",
+                &assetCompatibleVal);
+            napi_valuetype assetCompatibleType = napi_undefined;
+            if (status == napi_ok && assetCompatibleVal != nullptr) {
+                napi_typeof(env, assetCompatibleVal, &assetCompatibleType);
+            }
+            napi_value supportedLivePhoto4dVal = nullptr;
+            status = napi_get_named_property(env, asyncContext->argv[0], "supportedLivePhoto4d",
+                &supportedLivePhoto4dVal);
+            napi_valuetype supportedLivePhoto4dType = napi_undefined;
+            if (status == napi_ok && supportedLivePhoto4dVal != nullptr) {
+                napi_typeof(env, supportedLivePhoto4dVal, &supportedLivePhoto4dType);
+            }
+            if (assetCompatibleType != napi_boolean || supportedLivePhoto4dType != napi_boolean) {
+                NapiError::ThrowErrorWithIntCode(env, JS_E_PARAM_INVALID,
+                    "assetCompatible and supportedLivePhoto4d are required boolean parameters");
+                return nullptr;
+            }
+            napi_get_value_bool(env, assetCompatibleVal, &asyncContext->assetCompatible);
+            napi_get_value_bool(env, supportedLivePhoto4dVal, &asyncContext->supportedLivePhoto4d);
+            NAPI_INFO_LOG("CreateTmpCompatibleDup config: assetCompatible=%{public}d, supportedLivePhoto4d=%{public}d",
+                asyncContext->assetCompatible ? 1 : 0, asyncContext->supportedLivePhoto4d ? 1 : 0);
+        }
+    }
+    return MediaLibraryNapiUtils::NapiCreateAsyncWork(env, asyncContext, "PhotoAccessHelperCreateTmpCompatibleDup",
+        PhotoAccessHelperCreateTmpCompatibleDupExecuteWithConfig,
+        PhotoAccessHelperCreateTmpCompatibleDupCompleteWithConfig);
+}
+
 napi_value FileAssetNapi::PhotoAccessHelperCreateTmpCompatibleDup(napi_env env, napi_callback_info info)
 {
     MediaLibraryTracer tracer;
     tracer.Start("PhotoAccessHelperCreateTmpCompatibleDup");
     NAPI_INFO_LOG("enter PhotoAccessHelperCreateTmpCompatibleDup");
+
+    // 入口按参数个数分流：带可选 TemporaryCompatibleConfig 参数走新逻辑（数字错误码）
+    // 首参为 function 的是老接口 callback 形式，保持老逻辑（string 错误码）
+    size_t argc = ARGS_ONE;
+    napi_value argv[ARGS_ONE] = { nullptr };
+    napi_value thisVar = nullptr;
+    napi_status status = napi_get_cb_info(env, info, &argc, argv, &thisVar, nullptr);
+    bool hasConfigParam = false;
+    if (status == napi_ok && argc >= 1 && argv[0] != nullptr) {
+        napi_valuetype firstArgType = napi_undefined;
+        if (napi_typeof(env, argv[0], &firstArgType) == napi_ok && firstArgType == napi_object) {
+            hasConfigParam = true;
+        }
+    }
+    if (hasConfigParam) {
+        return PhotoAccessHelperCreateTmpCompatibleDupWithConfig(env, info);
+    }
 
     if (!MediaLibraryNapiUtils::IsSystemApp()) {
         NapiError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system apps");

@@ -47,6 +47,7 @@
 #include "vision_album_column.h"
 #include "vision_face_tag_column.h"
 #include "vision_image_face_column.h"
+#include "vision_pet_face_column.h"
 #include "vision_photo_map_column.h"
 #include "dfx_manager.h"
 #include "dfx_const.h"
@@ -160,10 +161,11 @@ static int32_t GetPortraitAlbumIds(const string &albumId, vector<string> &portra
 {
     auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(uniStore != nullptr, E_HAS_DB_ERROR, "uniStore is nullptr! failed query album order");
-    const std::string queryPortraitAlbumIds = "SELECT " + ALBUM_ID + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " +
-        GROUP_TAG + " IN(SELECT " + GROUP_TAG + " FROM " + ANALYSIS_ALBUM_TABLE +
-        " WHERE " + ALBUM_ID + " = " + albumId + " AND " + ALBUM_SUBTYPE + " = " + to_string(PORTRAIT) +")";
-
+    const std::string queryPortraitAlbumIds = "SELECT " + ALBUM_ID + " FROM " + ANALYSIS_ALBUM_TABLE +
+        " WHERE " + GROUP_TAG + " IN(SELECT " + GROUP_TAG + " FROM " + ANALYSIS_ALBUM_TABLE +
+        " WHERE " + ALBUM_ID + " = " + albumId + " AND " + ALBUM_SUBTYPE + " IN (" + to_string(PORTRAIT) +
+        "," + to_string(PET) + ")) AND " + ALBUM_SUBTYPE + " = (SELECT " + ALBUM_SUBTYPE + " FROM " +
+        ANALYSIS_ALBUM_TABLE + " WHERE " + ALBUM_ID + " = " + albumId + ")";
     auto resultSet = uniStore->QuerySql(queryPortraitAlbumIds);
     CHECK_AND_RETURN_RET(resultSet != nullptr, E_DB_FAIL);
     while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
@@ -267,16 +269,56 @@ int32_t PhotoMapOperations::AddAnaLysisPhotoAssets(const vector<DataShareValuesB
     return changedRows;
 }
 
+
 int32_t handleSqlParam(string &sqlParam, const vector<string> &assetsArray)
 {
     CHECK_AND_RETURN_RET_LOG(!assetsArray.empty(), E_ERR, "assetsArray is empty ! ");
     for (size_t i = 0; i < assetsArray.size(); i++) {
+        CHECK_AND_CONTINUE(MediaStringUtils::IsValidInteger(assetsArray[i]));
         sqlParam += assetsArray[i];
         if (i < assetsArray.size() - 1) {
             sqlParam +=",";
         }
     }
+    CHECK_AND_RETURN_RET_LOG(!sqlParam.empty(), E_ERR, "sqlParam is empty ! ");
     return E_OK;
+}
+
+static int32_t QueryTagID(vector<string> albumIds, vector<string> &tagId,
+    const string &targetAlbumId, bool isTargetAlbumId)
+{
+    MEDIA_INFO_LOG("QueryTagID begin ");
+    string sql;
+    if (isTargetAlbumId) {
+        sql = "SELECT " + TAG_ID + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " +
+        ALBUM_ID + " = " + targetAlbumId;
+    } else {
+        string albumIdParams;
+        CHECK_AND_RETURN_RET_LOG(handleSqlParam(albumIdParams, albumIds) == E_OK,
+            E_ERR, "handleSqlParam QueryTagID fail ! ");
+        sql = "SELECT " + TAG_ID + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " +
+        ALBUM_ID + " IN(" + albumIdParams + ")";
+    }
+
+    auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(uniStore != nullptr, E_HAS_DB_ERROR, "uniStore is nullptr!");
+    auto resultSet = uniStore->QuerySql(sql);
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_HAS_DB_ERROR, "resultSet is nullptr!");
+    while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
+        tagId.push_back(GetStringVal(TAG_ID, resultSet));
+    }
+    resultSet->Close();
+    CHECK_AND_RETURN_RET_LOG(!tagId.empty(), E_ERR, "QueryTagID fail. tagId is empty ! ");
+    return E_OK;
+}
+
+static int32_t GetSmartMoveSubtype(const string &albumId)
+{
+    RdbPredicates predicates(ANALYSIS_ALBUM_TABLE);
+    predicates.EqualTo(ALBUM_ID, albumId)->EqualTo(ALBUM_TYPE, to_string(SMART));
+    auto result = MediaLibraryRdbStore::QueryWithFilter(predicates, {ALBUM_SUBTYPE});
+    CHECK_AND_RETURN_RET(result != nullptr && result->GoToFirstRow() == E_OK, E_INVALID_VALUES);
+    return GetInt32Val(ALBUM_SUBTYPE, result);
 }
 
 static int32_t ClassfiyAssets(const vector<string> &assetsArray, MergedAlbumInfo &mergedAlbumInfo)
@@ -284,11 +326,11 @@ static int32_t ClassfiyAssets(const vector<string> &assetsArray, MergedAlbumInfo
     string allSourceAlbumIdsParam = "";
     string allTargetAlbumIdsParam = "";
     string allAssetParam = "";
-    CHECK_AND_RETURN_RET_LOG(handleSqlParam(allSourceAlbumIdsParam, mergedAlbumInfo.sourceAlbumIds),
+    CHECK_AND_RETURN_RET_LOG(handleSqlParam(allSourceAlbumIdsParam, mergedAlbumInfo.sourceAlbumIds) == E_OK,
         E_ERR, "handleSqlParam allSourceAlbumIdsParam fail ! ");
-    CHECK_AND_RETURN_RET_LOG(handleSqlParam(allTargetAlbumIdsParam, mergedAlbumInfo.targetAlbumIds),
+    CHECK_AND_RETURN_RET_LOG(handleSqlParam(allTargetAlbumIdsParam, mergedAlbumInfo.targetAlbumIds) == E_OK,
         E_ERR, "handleSqlParam allTargetAlbumIdsParam fail ! ");
-    CHECK_AND_RETURN_RET_LOG(handleSqlParam(allAssetParam, assetsArray),
+    CHECK_AND_RETURN_RET_LOG(handleSqlParam(allAssetParam, assetsArray) == E_OK,
         E_ERR, "handleSqlParam allAssetParam fail ! ");
 
     const std::string queryPortraitAlbumIds = "SELECT " + MAP_ASSET +
@@ -315,32 +357,6 @@ static int32_t ClassfiyAssets(const vector<string> &assetsArray, MergedAlbumInfo
     return E_OK;
 }
 
-static int32_t QueryTagID(vector<string> albumIds, vector<string> &tagId,
-    const string &targetAlbumeId, bool isTargetAlbumId)
-{
-    MEDIA_INFO_LOG("QueryTagID begin ");
-    string sql;
-    if (isTargetAlbumId) {
-        sql = "SELECT " + TAG_ID + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " +
-        ALBUM_ID + " = " + targetAlbumeId;
-    } else {
-        string albumIdParams;
-        handleSqlParam(albumIdParams, albumIds);
-        sql = "SELECT " + TAG_ID + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " +
-        ALBUM_ID + " IN(" + albumIdParams + ")";
-    }
-
-    auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-    CHECK_AND_RETURN_RET_LOG(uniStore != nullptr, E_HAS_DB_ERROR, "uniStore is nullptr!");
-    auto resultSet = uniStore->QuerySql(sql);
-    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_HAS_DB_ERROR, "resultSet is nullptr!");
-    while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
-        tagId.push_back(GetStringVal(TAG_ID, resultSet));
-    }
-    resultSet->Close();
-    CHECK_AND_RETURN_RET_LOG(!tagId.empty(), E_ERR, "QueryTagID fail. tagId is empty ! ");
-    return E_OK;
-}
 
 static int32_t HandleImageFaceMoveAsset(const string &albumId, const string &targetAlbumId,
     const vector<string> &assetIds, MergedAlbumInfo &mergedAlbumInfo)
@@ -365,6 +381,28 @@ static int32_t HandleImageFaceMoveAsset(const string &albumId, const string &tar
     return changedRows;
 }
 
+static int32_t HandlePetFaceMoveAsset(const string &albumId, const string &targetAlbumId,
+    const vector<string> &assetIds, MergedAlbumInfo &mergedAlbumInfo)
+{
+    MEDIA_INFO_LOG("HandlePetFaceMoveAsset start");
+    vector<string> targetTagId;
+    vector<string> tagId;
+    CHECK_AND_RETURN_RET_LOG(QueryTagID(mergedAlbumInfo.targetAlbumIds, targetTagId, targetAlbumId, true) == E_OK,
+        E_ERR, "QueryTagID TargetTagId fail ! ");
+    CHECK_AND_RETURN_RET_LOG(QueryTagID(mergedAlbumInfo.sourceAlbumIds, tagId, albumId, false) == E_OK,
+        E_ERR, "QueryTagID TagId fail ! ");
+    NativeRdb::RdbPredicates rdbPredicate { VISION_PET_FACE_TABLE };
+    rdbPredicate.In(PET_TAG_ID, tagId);
+    rdbPredicate.And()->In(FILE_ID, assetIds);
+    ValuesBucket values;
+    CHECK_AND_RETURN_RET_LOG(!targetTagId.empty(), E_ERR, "targetTagId is empty ! ");
+    values.PutString(PET_TAG_ID, targetTagId[0]);
+    int32_t changedRows = -1;
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_RDB_STORE_NULL, "HandlePetFace Failed to get rdbStore.");
+    rdbStore->Update(changedRows, values, rdbPredicate);
+    return changedRows;
+}
 static int32_t HandleAnalysisEditOperationMoveAsset(MergedAlbumInfo &mergedAlbumInfo)
 {
     ValuesBucket value;
@@ -548,6 +586,7 @@ static int32_t HandleAlbumMapMoveAsset(const string &targetAlbumId,
     }
     return E_OK;
 }
+
 static int32_t AccurateRefreshNotifyChangedAssets(const vector<string>& AddAssetsArray,
     const vector<string>& RemoveAssetsArray, const string &sourceAlbumId,
     const string &targetAlbumId)
@@ -586,6 +625,24 @@ static int32_t AccurateRefreshNotifyChangedAssets(const vector<string>& AddAsset
         RemoveAlbumRefresh.Notify();
     }
 
+    return E_OK;
+}
+
+static int32_t DoSmartMovePetAssets(const string &albumId, const string &targetAlbumId,
+    const vector<string> &assetIds, MergedAlbumInfo &mergedAlbumInfo)
+{
+    MEDIA_INFO_LOG("DoSmartMovePetAssets start albumId = %{public}s", targetAlbumId.c_str());
+    int32_t changedPetFaceRows = HandlePetFaceMoveAsset(albumId, targetAlbumId, assetIds, mergedAlbumInfo);
+    CHECK_AND_RETURN_RET_LOG(changedPetFaceRows >= 0, E_ERR, "HandlePetFaceMoveAsset fail ");
+
+    int32_t changedAlbumMapRet = HandleAlbumMapMoveAsset(targetAlbumId, assetIds, mergedAlbumInfo);
+    CHECK_AND_RETURN_RET_LOG(changedAlbumMapRet == E_OK, E_ERR, "HandleAlbumMapMoveAsset fail ");
+
+    int32_t changedAnalysisAlbumRows = HandleAnalysisEditOperationMoveAsset(mergedAlbumInfo);
+    CHECK_AND_RETURN_RET_LOG(changedAnalysisAlbumRows >= 0, E_ERR, "HandleAnalysisEditOperationMoveAsset fail ");
+    CHECK_AND_RETURN_RET_LOG(
+        AccurateRefreshNotifyChangedAssets(mergedAlbumInfo.unCommonAssets, assetIds, albumId, targetAlbumId) == E_OK,
+        E_ERR, "AccurateRefreshNotifyChangedAssets fail");
     return E_OK;
 }
 
@@ -633,13 +690,13 @@ int32_t NotifyChangedAssets(const vector<string> &AddAssetsArray, const vector<s
         CHECK_AND_CONTINUE(MediaStringUtils::IsValidInteger(AddAssetsArray[i]));
         std::string UpdateUri = PhotoColumn::PHOTO_URI_PREFIX + AddAssetsArray[i];
         watch->Notify(MediaFileUtils::Encode(UpdateUri),
-            NotifyType::NOTIFY_ALBUM_ADD_ASSET, std::stoi(sourceAlbumId));
+            NotifyType::NOTIFY_ALBUM_ADD_ASSET, std::stoi(targetAlbumId));
     }
     for (size_t i = 0; i < RemoveAssetsArray.size(); i++) {
         CHECK_AND_CONTINUE(MediaStringUtils::IsValidInteger(RemoveAssetsArray[i]));
         std::string UpdateUri = PhotoColumn::PHOTO_URI_PREFIX + RemoveAssetsArray[i];
         watch->Notify(MediaFileUtils::Encode(UpdateUri),
-            NotifyType::NOTIFY_ALBUM_DISMISS_ASSET, std::stoi(targetAlbumId));
+            NotifyType::NOTIFY_ALBUM_DISMISS_ASSET, std::stoi(sourceAlbumId));
     }
     return E_OK;
 }
@@ -650,12 +707,26 @@ int32_t PhotoMapOperations::SmartMoveAssets(const string &albumId,
     MEDIA_INFO_LOG("SmartMoveAssets start ");
     CHECK_AND_RETURN_RET_LOG(MediaStringUtils::IsValidInteger(albumId), E_ERR, "albumId is invail");
     CHECK_AND_RETURN_RET_LOG(MediaStringUtils::IsValidInteger(targetAlbumId), E_ERR, "targetAlbumId is invail");
+    CHECK_AND_RETURN_RET(!assetsArray.empty(), E_INVALID_VALUES);
+    for (const auto &asset : assetsArray) {
+        CHECK_AND_RETURN_RET(MediaStringUtils::IsValidInteger(asset) && stoi(asset) > 0, E_INVALID_VALUES);
+    }
+    int32_t subtype = GetSmartMoveSubtype(albumId);
+    CHECK_AND_RETURN_RET((subtype == PORTRAIT || subtype == PET) &&
+        subtype == GetSmartMoveSubtype(targetAlbumId), E_INVALID_VALUES);
     MergedAlbumInfo mergedAlbumInfo;
-    GetPortraitAlbumIds(albumId, mergedAlbumInfo.sourceAlbumIds);
-    GetPortraitAlbumIds(targetAlbumId, mergedAlbumInfo.targetAlbumIds);
-    ClassfiyAssets(assetsArray, mergedAlbumInfo);
+    CHECK_AND_RETURN_RET(GetPortraitAlbumIds(albumId, mergedAlbumInfo.sourceAlbumIds) == E_OK, E_ERR);
+    CHECK_AND_RETURN_RET(GetPortraitAlbumIds(targetAlbumId, mergedAlbumInfo.targetAlbumIds) == E_OK, E_ERR);
+    const auto &sourceIds = mergedAlbumInfo.sourceAlbumIds;
+    CHECK_AND_RETURN_RET(find(sourceIds.begin(), sourceIds.end(), targetAlbumId) == sourceIds.end(), E_INVALID_VALUES);
+    CHECK_AND_RETURN_RET(ClassfiyAssets(assetsArray, mergedAlbumInfo) == E_OK, E_ERR);
 
-    int32_t ret = DoSmartMoveAssets(albumId, targetAlbumId, assetsArray, mergedAlbumInfo);
+    int32_t ret;
+    if (subtype == PET) {
+        ret = DoSmartMovePetAssets(albumId, targetAlbumId, assetsArray, mergedAlbumInfo);
+    } else {
+        ret = DoSmartMoveAssets(albumId, targetAlbumId, assetsArray, mergedAlbumInfo);
+    }
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_ERR, "SmartMoveAssets Fail ");
     CHECK_AND_RETURN_RET_LOG(NotifyChangedAssets(mergedAlbumInfo.unCommonAssets, assetsArray,
         albumId, targetAlbumId) == E_OK, E_ERR, "NotifyChangedAssets Fail ");
@@ -665,7 +736,7 @@ int32_t PhotoMapOperations::SmartMoveAssets(const string &albumId,
 static void GetDismissAssetsPredicates(NativeRdb::RdbPredicates &rdbPredicate, vector<string> &updateAlbumIds,
     PhotoAlbumSubType subtype, const string &albumId, const vector<string> &assetsArray)
 {
-    if (subtype == PhotoAlbumSubType::PORTRAIT) {
+    if (subtype == PhotoAlbumSubType::PORTRAIT || subtype == PhotoAlbumSubType::PET) {
         GetPortraitAlbumIds(albumId, updateAlbumIds);
         rdbPredicate.In(MAP_ALBUM, updateAlbumIds);
         rdbPredicate.And()->In(MAP_ASSET, assetsArray);
@@ -698,6 +769,7 @@ static int32_t GetVisibleDismissAssetCount(const NativeRdb::RdbPredicates &mapPr
     photoPredicate.EqualTo(MediaColumn::MEDIA_HIDDEN, to_string(0));
     photoPredicate.EqualTo(MediaColumn::MEDIA_TIME_PENDING, to_string(0));
     photoPredicate.EqualTo(PhotoColumn::PHOTO_IS_TEMP, to_string(0));
+    photoPredicate.EqualTo(PhotoColumn::PHOTO_IS_SHARED, to_string(0));
     photoPredicate.EqualTo(PhotoColumn::PHOTO_BURST_COVER_LEVEL,
         to_string(static_cast<int32_t>(BurstCoverLevelType::COVER)));
 
@@ -710,7 +782,7 @@ static int32_t GetVisibleDismissAssetCount(const NativeRdb::RdbPredicates &mapPr
     return visibleAssetCount;
 }
 
-int32_t DoDismissAssets(int32_t subtype, const string &albumId, const vector<string> &assetIds)
+static int32_t DoDismissAssetsForGroupPhoto(const string &albumId, const vector<string> &assetIds)
 {
     int32_t deleteRow = 0;
     vector<int32_t> assetIdIntegers;
@@ -718,20 +790,98 @@ int32_t DoDismissAssets(int32_t subtype, const string &albumId, const vector<str
         CHECK_AND_CONTINUE(MediaLibraryDataManagerUtils::IsNumber(id));
         assetIdIntegers.emplace_back(stoi(id));
     }
-    if (subtype == PhotoAlbumSubType::GROUP_PHOTO) {
-        NativeRdb::RdbPredicates mapTablePredicate { ANALYSIS_PHOTO_MAP_TABLE };
-        mapTablePredicate.EqualTo(MAP_ALBUM, albumId);
-        mapTablePredicate.And()->In(MAP_ASSET, assetIds);
-        int32_t visibleDeleteCount = GetVisibleDismissAssetCount(mapTablePredicate);
-        deleteRow = MediaLibraryRdbStore::Delete(mapTablePredicate);
-        if (deleteRow != 0 && visibleDeleteCount > 0 && MediaLibraryDataManagerUtils::IsNumber(albumId)) {
-            AccurateRefresh::AnalysisAlbumAccurateRefresh albumRefresh;
-            albumRefresh.CustomUpdateAlbumsWithDeltaCount(0 - visibleDeleteCount, std::vector<string>{albumId},
-                assetIds);
-            albumRefresh.NotifyAnalysisAssetChange(assetIdIntegers, AccurateRefresh::RDB_OPERATION_REMOVE_ANALYSIS);
-            albumRefresh.Notify();
+    NativeRdb::RdbPredicates mapTablePredicate { ANALYSIS_PHOTO_MAP_TABLE };
+    mapTablePredicate.EqualTo(MAP_ALBUM, albumId);
+    mapTablePredicate.And()->In(MAP_ASSET, assetIds);
+    int32_t visibleDeleteCount = GetVisibleDismissAssetCount(mapTablePredicate);
+    deleteRow = MediaLibraryRdbStore::Delete(mapTablePredicate);
+    if (deleteRow != 0 && visibleDeleteCount > 0 && MediaLibraryDataManagerUtils::IsNumber(albumId)) {
+        AccurateRefresh::AnalysisAlbumAccurateRefresh albumRefresh;
+        albumRefresh.CustomUpdateAlbumsWithDeltaCount(0 - visibleDeleteCount, std::vector<string>{albumId}, assetIds);
+        albumRefresh.NotifyAnalysisAssetChange(assetIdIntegers, AccurateRefresh::RDB_OPERATION_REMOVE_ANALYSIS);
+        albumRefresh.Notify();
+    }
+    return deleteRow;
+}
+
+static int32_t DismissPetAssetsInTrans(const shared_ptr<TransactionOperations> &trans,
+    const RdbPredicates &mapPredicate, const vector<string> &tagIds, const vector<string> &mappedAssetIds)
+{
+    RdbPredicates facePredicate(VISION_PET_FACE_TABLE);
+    facePredicate.In(PET_TAG_ID, tagIds)->In(FILE_ID, mappedAssetIds);
+    ValuesBucket values;
+    values.PutString(PET_TAG_ID, "-3");
+    int32_t changedRows = 0;
+    int32_t ret = trans->Update(changedRows, values, facePredicate);
+    CHECK_AND_RETURN_RET(ret == E_OK, ret);
+    vector<NativeRdb::ValueObject> args;
+    for (const auto &arg : mapPredicate.GetWhereArgs()) {
+        args.emplace_back(arg);
+    }
+    ret = trans->ExecuteSql("DELETE FROM " + ANALYSIS_PHOTO_MAP_TABLE + " WHERE " +
+        mapPredicate.GetWhereClause(), args);
+    CHECK_AND_RETURN_RET(ret == E_OK, ret);
+    return E_OK;
+}
+static int32_t DismissPetAssets(const string &albumId, const vector<string> &assetIds)
+{
+    vector<string> albumIds;
+    CHECK_AND_RETURN_RET(GetPortraitAlbumIds(albumId, albumIds) == E_OK && !albumIds.empty(), E_INVALID_VALUES);
+    vector<string> tagIds;
+    CHECK_AND_RETURN_RET(QueryTagID(albumIds, tagIds, albumId, false) == E_OK && !tagIds.empty(),
+        E_HAS_DB_ERROR);
+    RdbPredicates mapPredicate(ANALYSIS_PHOTO_MAP_TABLE);
+    mapPredicate.In(MAP_ALBUM, albumIds)->In(MAP_ASSET, assetIds);
+    auto maps = MediaLibraryRdbStore::QueryWithFilter(mapPredicate, { MAP_ASSET });
+    CHECK_AND_RETURN_RET(maps != nullptr, E_HAS_DB_ERROR);
+    int32_t mappedRows = 0;
+    CHECK_AND_RETURN_RET(maps->GetRowCount(mappedRows) == E_OK, E_HAS_DB_ERROR);
+    vector<string> mappedAssetIds;
+    unordered_set<string> mappedAssetSet;
+    while (maps->GoToNextRow() == NativeRdb::E_OK) {
+        const string id = to_string(GetInt32Val(MAP_ASSET, maps));
+        if (mappedAssetSet.insert(id).second) {
+            mappedAssetIds.emplace_back(id);
         }
-        return deleteRow;
+    }
+    maps->Close();
+    CHECK_AND_RETURN_RET(mappedRows > 0, mappedRows);
+    int32_t visibleCount = GetVisibleDismissAssetCount(mapPredicate);
+
+    auto trans = make_shared<TransactionOperations>(__func__);
+    std::function<int32_t(void)> update = [&]() -> int32_t {
+        return DismissPetAssetsInTrans(trans, mapPredicate, tagIds, mappedAssetIds);
+    };
+    int32_t ret = trans->RetryTrans(update);
+    CHECK_AND_RETURN_RET(ret == E_OK, ret);
+    vector<int32_t> fileIds;
+    for (const auto &assetId : mappedAssetIds) {
+        fileIds.emplace_back(stoi(assetId));
+    }
+    AccurateRefresh::AnalysisAlbumAccurateRefresh refresh;
+    CHECK_AND_RETURN_RET(refresh.CustomUpdateAlbumsWithDeltaCount(-visibleCount, albumIds, mappedAssetIds) == E_OK,
+        E_HAS_DB_ERROR);
+    refresh.NotifyAnalysisAssetChange(fileIds, AccurateRefresh::RDB_OPERATION_REMOVE_ANALYSIS);
+    refresh.Notify();
+    return mappedRows;
+}
+int32_t DoDismissAssets(int32_t subtype, const string &albumId, const vector<string> &assetIds)
+{
+    if (subtype == PhotoAlbumSubType::PET) {
+        CHECK_AND_RETURN_RET(GetSmartMoveSubtype(albumId) == PET, E_INVALID_VALUES);
+        for (const auto &assetId : assetIds) {
+            CHECK_AND_RETURN_RET(MediaStringUtils::IsValidInteger(assetId) && stoi(assetId) > 0, E_INVALID_VALUES);
+        }
+        return DismissPetAssets(albumId, assetIds);
+    }
+    vector<int32_t> assetIdIntegers;
+    for (auto id : assetIds) {
+        CHECK_AND_CONTINUE(MediaLibraryDataManagerUtils::IsNumber(id));
+        assetIdIntegers.emplace_back(stoi(id));
+    }
+    if (subtype == PhotoAlbumSubType::GROUP_PHOTO || subtype == PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO ||
+        subtype == PhotoAlbumSubType::PET_GROUP_PHOTO) {
+        return DoDismissAssetsForGroupPhoto(albumId, assetIds);
     }
 
     if (subtype == PhotoAlbumSubType::HIGHLIGHT || subtype == PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS) {
@@ -748,7 +898,7 @@ int32_t DoDismissAssets(int32_t subtype, const string &albumId, const vector<str
     GetDismissAssetsPredicates(rdbPredicate, updateAlbumIds,
         static_cast<PhotoAlbumSubType>(subtype), albumId, assetIds);
     int32_t visibleDeleteCount = GetVisibleDismissAssetCount(rdbPredicate);
-    deleteRow = MediaLibraryRdbStore::Delete(rdbPredicate);
+    int32_t deleteRow = MediaLibraryRdbStore::Delete(rdbPredicate);
     if (deleteRow <= 0) {
         return deleteRow;
     }
@@ -786,7 +936,10 @@ int32_t PhotoMapOperations::DismissAssets(NativeRdb::RdbPredicates &predicates)
     int32_t subtype = atoi(strSubtype.c_str());
     if (subtype != PhotoAlbumSubType::CLASSIFY && subtype != PhotoAlbumSubType::PORTRAIT &&
         subtype != PhotoAlbumSubType::GROUP_PHOTO && subtype != PhotoAlbumSubType::HIGHLIGHT &&
-        subtype != PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS && subtype != PhotoAlbumSubType::GEOGRAPHY_CITY) {
+        subtype != PhotoAlbumSubType::HIGHLIGHT_SUGGESTIONS &&
+        subtype != PhotoAlbumSubType::GEOGRAPHY_CITY && subtype != PhotoAlbumSubType::PET &&
+        subtype != PhotoAlbumSubType::HUMAN_PET_GROUP_PHOTO &&
+        subtype != PhotoAlbumSubType::PET_GROUP_PHOTO) {
         MEDIA_ERR_LOG("Invalid album subtype: %{public}d", subtype);
         return E_INVALID_ARGUMENTS;
     }

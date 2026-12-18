@@ -58,6 +58,7 @@ enum class AlbumChangeOperation {
     DELETE_ASSETS_WITH_URI,
     RESET_COVER_URI,
     SMART_MOVE_ASSET,
+    CREATE_ANALYSIS_ALBUM,
     ADD_NICK_NAME,
     REMOVE_NICK_NAME,
     UPDATE_IS_REMOVED,
@@ -122,6 +123,8 @@ public:
     static ani_object GetAlbum(ani_env *env, ani_object object);
     static ani_object CreateAlbumRequest(ani_env *env, ani_object object, ani_object aniContext,
         ani_string aniName);
+    static ani_object CreateAnalysisAlbumRequest(ani_env *env, ani_object object, ani_object aniContext,
+        ani_string aniName, ani_enum_item aniSubtype);
     static ani_status PlaceBefore(ani_env *env, ani_object object, ani_object albumHandle);
     static ani_status DismissAssets(ani_env *env, ani_object object, ani_object arrayPhotoAssetStr);
     static ani_status MergeAlbum(ani_env *env, ani_object object, ani_object albumHandle);
@@ -181,6 +184,7 @@ struct MediaAlbumChangeRequestContext : public AniError {
     std::vector<std::string> deleteIds;
     std::vector<int32_t> photoAlbumTypes;
     std::vector<int32_t> photoAlbumSubtypes;
+    int32_t photoAlbumSubType = -1;
 };
 
 } // namespace Media

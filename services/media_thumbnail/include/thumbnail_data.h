@@ -46,6 +46,7 @@ struct ThumbRdbOpt {
 enum class SourceState : int32_t {
     BEGIN = -3,
     LOCAL_THUMB,
+    LOCAL_THUMB_ANY_SIZE,
     LOCAL_LCD,
     LOCAL_ORIGIN,
     CLOUD_THUMB,

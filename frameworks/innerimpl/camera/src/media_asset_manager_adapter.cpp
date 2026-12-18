@@ -36,6 +36,7 @@ namespace OHOS {
 namespace Media {
 static const std::string URI_TYPE = "uriType";
 static const std::string TYPE_PHOTOS = "1";
+static const int32_t SINGLE_CLOUD_ENHANCEMENT_PHOTO = 120;
 
 static MultiStagesCapturePhotoStatus QueryPhotoStatusViaSandBoxWithoutDfx(const IpcCallContext& param,
     std::string& photoId)
@@ -116,7 +117,8 @@ static MultiStagesCapturePhotoStatus QueryPhotoStatusViaIPCWithDfx(const IpcCall
     photoId = respBody.photoId;
     if (respBody.photoQuality == static_cast<int32_t>(MultiStagesPhotoQuality::LOW)) {
         return MultiStagesCapturePhotoStatus::LOW_QUALITY_STATUS;
-    } else if (respBody.photoQuality == static_cast<int32_t>(MultiStagesPhotoQuality::FULL)) {
+    } else if (respBody.photoQuality == static_cast<int32_t>(MultiStagesPhotoQuality::FULL)
+        || respBody.photoQuality == SINGLE_CLOUD_ENHANCEMENT_PHOTO) {
         return MultiStagesCapturePhotoStatus::HIGH_QUALITY_STATUS;
     } else {
         return MultiStagesCapturePhotoStatus::QUERY_INNER_FAIL;

@@ -34,6 +34,7 @@
 #include "media_string_utils.h"
 #include "medialibrary_photo_operations.h"
 #include "moving_photo_file_utils.h"
+#include "photo_file_utils.h"
 #include "photo_dao.h"
 
 using namespace OHOS::NativeRdb;
@@ -161,13 +162,12 @@ std::string FileParser::PrintInfo(const InnerFileInfo& info)
        << "shootingMode: " << info.shootingMode << ", "
        << "shootingModeTag: " << info.shootingModeTag << ", "
        << "title: " << FileScanUtils::GarbleFile(info.title) << ", "
-       << "userComment: " << info.userComment << ", "
+       << "hasUserComment: " << (info.userComment.empty() ? "false" : "true") << ", "
        << "dynamicRangeType: " << info.dynamicRangeType << ", "
        << "ownerAlbumId: " << info.ownerAlbumId << ", "
        << "strongAssociation: " << info.strongAssociation << ", "
        << "lastVisitTime: " << info.lastVisitTime << ", "
-       << "latitude: " << info.latitude << ", "
-       << "longitude: " << info.longitude << ", "
+       << "hasLocation: " << ((info.latitude != 0.0 || info.longitude != 0.0) ? "true" : "false") << ", "
        << "needInsert: " << (info.needInsert ? "true" : "false") << ", "
        << "hdrMode: " << info.hdrMode << ", "
        << "videoMode: " << info.videoMode << ", "
@@ -423,17 +423,23 @@ void FileParser::SetDateTakenFields(const PhotosRowData &rowData)
     fileInfo_.detailTime = rowData.detailTime;
 }
 
-NativeRdb::ValuesBucket FileParser::GetAssetInsertValues()
+NativeRdb::ValuesBucket FileParser::GetAssetInsertValues(bool forRecovery)
 {
     NativeRdb::ValuesBucket values;
     if (!fileInfo_.needInsert) {
         return values;
     }
-    values = GetAssetCommonValues();
+    values = GetAssetCommonValues(forRecovery);
     SetAssetBurstValues(values);
     SetAssetCloudEnhancementValues(values);
     values.Put(PhotoColumn::MEDIA_FILE_PATH, fileInfo_.cloudPath);
     values.Put(MediaColumn::MEDIA_DATE_ADDED, fileInfo_.dateAdded);
+    if (forRecovery) {
+        const auto [year, month, day] = PhotoFileUtils::ConstructDateAddedDateParts(fileInfo_.dateAdded);
+        values.Put(PhotoColumn::PHOTO_DATE_ADDED_YEAR, year);
+        values.Put(PhotoColumn::PHOTO_DATE_ADDED_MONTH, month);
+        values.Put(PhotoColumn::PHOTO_DATE_ADDED_DAY, day);
+    }
     values.Put(MediaColumn::MEDIA_DATE_TAKEN, fileInfo_.dateTaken);
     values.Put(PhotoColumn::PHOTO_DATE_YEAR, fileInfo_.dateYear);
     values.Put(PhotoColumn::PHOTO_DATE_MONTH, fileInfo_.dateMonth);
@@ -487,7 +493,7 @@ bool FileParser::IsCinematicVideoV2Asset()
     return ret == E_OK && found && subtype == static_cast<int32_t>(PhotoSubType::CINEMATIC_VIDEO_V2);
 }
 
-NativeRdb::ValuesBucket FileParser::GetAssetCommonValues()
+NativeRdb::ValuesBucket FileParser::GetAssetCommonValues(bool forRecovery)
 {
     NativeRdb::ValuesBucket values;
     values.Put(MediaColumn::MEDIA_SIZE, fileInfo_.fileSize);
@@ -533,9 +539,13 @@ NativeRdb::ValuesBucket FileParser::GetAssetCommonValues()
 
     SetAssetAlbumValues(values);
     SetAssetLocationValues(values);
-    SetAssetSubtypeValues(values);
-    CHECK_AND_EXECUTE(fileInfo_.subtype != static_cast<int32_t>(PhotoSubType::MOVING_PHOTO),
-        SetAssetLivePhoto4dValues(values));
+    if (forRecovery) {
+        values.Put(PhotoColumn::PHOTO_SUBTYPE, fileInfo_.subtype);
+    } else {
+        SetAssetSubtypeValues(values);
+        CHECK_AND_EXECUTE(fileInfo_.subtype != static_cast<int32_t>(PhotoSubType::MOVING_PHOTO),
+            SetAssetLivePhoto4dValues(values));
+    }
 
     return values;
 }
@@ -796,4 +806,12 @@ void FileParser::SetFileManagerScanFlagBySingle(const std::string &fileIdStr, bo
     }
 }
 // LCOV_EXCL_STOP
+NativeRdb::ValuesBucket FileParser::BuildRecoveryInsertValues(int32_t albumId, const std::string &bundleName,
+    const std::string &albumName)
+{
+    SetAlbumInfo(albumId, bundleName, albumName);
+    updateType_ = FileUpdateType::INSERT;
+    return GetAssetInsertValues(true);
+}
+
 }  // namespace OHOS::Media

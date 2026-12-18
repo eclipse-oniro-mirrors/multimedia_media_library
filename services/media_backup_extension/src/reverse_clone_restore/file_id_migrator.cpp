@@ -599,7 +599,8 @@ bool FileIdMigrator::UpdateFaceTableFileIds(std::shared_ptr<RdbStore> db,
     // 需要更新的表列表
     const std::vector<std::string> tables = {
         "tab_analysis_image_face",
-        "tab_analysis_video_face"
+        "tab_analysis_video_face",
+        "tab_analysis_pet_face"
     };
 
     // 构建 CASE WHEN 语句用于批量更新
@@ -645,7 +646,7 @@ bool FileIdMigrator::UpdateAnalysisTotalFields(std::shared_ptr<RdbStore> db,
     const std::unordered_map<int32_t, int32_t>& fileIdMap)
 {
     // 新增的 total 表字段必须显式加进来，否则判重资产不会继承旧机的值
-    const std::vector<std::string> fields = {"face", "selection", "facial_detection"};
+    const std::vector<std::string> fields = {"face", "selection", "facial_detection", "pet"};
     return UpdateAnalysisTotalFieldsByConfig(db, fileIdMap, fields);
 }
 

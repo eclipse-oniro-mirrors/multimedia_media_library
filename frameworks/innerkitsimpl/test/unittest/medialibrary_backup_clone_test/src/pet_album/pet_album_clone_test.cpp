@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 Huawei Device Co., Ltd.
+ * Copyright (C) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -34,9 +34,9 @@
 #include "backup_const.h"
 #include "clone_restore.h"
 #include "media_log.h"
+#include "media_upgrade.h"
 #undef protected
 #undef private
-#include "media_upgrade.h"
 
 using namespace OHOS::NativeRdb;
 using namespace testing::ext;
@@ -57,6 +57,8 @@ static std::vector<std::string> createTableSqlLists = {
     CREATE_ANALYSIS_ALBUM_MAP,
     CREATE_TAB_ANALYSIS_PET_TAG,
     CREATE_TAB_ANALYSIS_PET_FACE,
+    CREATE_TAB_ANALYSIS_TOTAL_FOR_ONCREATE,
+    CREATE_TAB_ANALYSIS_SEARCH_INDEX_FOR_ONCREATE,
 };
 
 static std::vector<std::string> testTables = {
@@ -65,6 +67,8 @@ static std::vector<std::string> testTables = {
     ANALYSIS_PHOTO_MAP_TABLE,
     VISION_PET_TAG_TABLE,
     VISION_PET_FACE_TABLE,
+    VISION_TOTAL_TABLE,
+    ANALYSIS_SEARCH_INDEX_TABLE,
 };
 const int32_t EXPECTED_MAP_ALBUM = 201;
 const int32_t EXPECTED_MAP_ASSET = 101;
@@ -92,6 +96,10 @@ void PetAlbumCloneTest::SetUp()
 {
     MEDIA_INFO_LOG("enter PetAlbumCloneTest::SetUp");
     MediaLibraryUnitTestUtils::CleanTestTables(newRdbStore, testTables);
+    // AUTOINCREMENT 序列不随 DELETE 重置，前序用例显式播种的大 album_id 会顶号
+    auto db = newRdbStore->GetRaw();
+    ASSERT_NE(db, nullptr);
+    ASSERT_EQ(db->ExecuteSql("DELETE FROM sqlite_sequence WHERE name = 'AnalysisAlbum'"), NativeRdb::E_OK);
 }
 
 void PetAlbumCloneTest::TearDown() {}
@@ -124,6 +132,170 @@ void ClearCloneSource(PetAlbumSource &cloneSource, const string &dbPath)
 {
     cloneSource.cloneStorePtr_ = nullptr;
     NativeRdb::RdbHelper::DeleteRdbStore(dbPath);
+}
+
+static int32_t QueryFirstInt(const std::shared_ptr<NativeRdb::RdbStore> &db,
+    const std::string &sql)
+{
+    auto resultSet = db->QuerySql(sql);
+    if (resultSet == nullptr || resultSet->GoToFirstRow() != NativeRdb::E_OK) {
+        return -1;
+    }
+    int32_t value = 0;
+    resultSet->GetInt(0, value);
+    resultSet->Close();
+    return value;
+}
+
+static void SeedTargetPetLeftovers(const std::shared_ptr<NativeRdb::RdbStore> &db)
+{
+    const std::vector<std::string> sqls = {
+        "INSERT INTO " + ANALYSIS_ALBUM_TABLE + " (album_id, album_type, " +
+        "album_subtype, album_name, tag_id) VALUES (201, 4096, 4106, 'old_pet', 'old_tag')",
+        "INSERT INTO " + ANALYSIS_PHOTO_MAP_TABLE +
+        " (map_album, map_asset) VALUES (201, 101)",
+        "INSERT INTO " + VISION_PET_TAG_TABLE + " (tag_id, pet_label, " +
+        "center_features, tag_version, analysis_version) " +
+        "VALUES ('old_tag', 1, 'cf', 'tv', '1.0')",
+        "INSERT INTO " + VISION_PET_FACE_TABLE + " (file_id, pet_id, " +
+        "pet_tag_id, scale_x, scale_y) VALUES (101, 1, 'old_tag', 1.0, 1.0)",
+        "INSERT INTO " + VISION_TOTAL_TABLE +
+        " (file_id, status, pet) VALUES (101, 1, 1)",
+        "INSERT INTO tab_analysis_search_index (file_id, cv_status) VALUES (101, 1)",
+    };
+    for (const auto &sql : sqls) {
+        EXPECT_EQ(db->ExecuteSql(sql), NativeRdb::E_OK);
+    }
+}
+
+static void AssertTargetPetLeftoversCleaned()
+{
+    auto db = newRdbStore->GetRaw();
+    const string countSql = "SELECT count(1) FROM ";
+    const string petAlbumSql = countSql + ANALYSIS_ALBUM_TABLE +
+        " WHERE album_type = " + std::to_string(SMART) +
+        " AND album_subtype = " + std::to_string(PET);
+    const string petMapSql = countSql + ANALYSIS_PHOTO_MAP_TABLE +
+        " WHERE map_album = 201";
+    const string totalPetSql = "SELECT pet FROM " + VISION_TOTAL_TABLE +
+        " WHERE file_id = 101";
+    const string totalStatusSql = "SELECT status FROM " + VISION_TOTAL_TABLE +
+        " WHERE file_id = 101";
+    const string indexSql = "SELECT cv_status FROM " + ANALYSIS_SEARCH_INDEX_TABLE +
+        " WHERE file_id = 101";
+    EXPECT_EQ(QueryFirstInt(db, petAlbumSql), 0);
+    EXPECT_EQ(QueryFirstInt(db, petMapSql), 0);
+    EXPECT_EQ(QueryFirstInt(db, countSql + VISION_PET_TAG_TABLE), 0);
+    EXPECT_EQ(QueryFirstInt(db, countSql + VISION_PET_FACE_TABLE), 0);
+    EXPECT_EQ(QueryFirstInt(db, totalPetSql), 0);
+    EXPECT_EQ(QueryFirstInt(db, totalStatusSql), 0);
+    EXPECT_EQ(QueryFirstInt(db, indexSql), 0);
+}
+
+static void AssertRestoreObserverNotified(const std::shared_ptr<NativeRdb::RdbStore> &sourceDb,
+    const std::vector<AnalysisAlbumOperation> &observed)
+{
+    ASSERT_EQ(observed.size(), static_cast<size_t>(1));
+    const string petAlbumSql = "SELECT album_id FROM " + ANALYSIS_ALBUM_TABLE +
+        " WHERE album_type = " + std::to_string(SMART) +
+        " AND album_subtype = " + std::to_string(PET) +
+        " ORDER BY album_id Limit 1";
+    const int32_t sourceId = QueryFirstInt(sourceDb, petAlbumSql);
+    const int32_t targetId = QueryFirstInt(newRdbStore->GetRaw(), petAlbumSql);
+    ASSERT_GT(sourceId, 0);
+    ASSERT_GT(targetId, 0);
+    EXPECT_EQ(observed[0].sourceId, sourceId);
+    EXPECT_EQ(observed[0].targetId, targetId);
+    EXPECT_EQ(observed[0].replacedTargetId, 0);
+    EXPECT_EQ(observed[0].subtype, static_cast<int32_t>(PhotoAlbumSubType::PET));
+    EXPECT_TRUE(observed[0].complete);
+}
+
+static void AssertPetAlbumCoverRestored()
+{
+    auto db = newRdbStore->GetRaw();
+    const string querySql = "SELECT album_name, tag_id, cover_uri, " +
+        std::string("is_cover_satisfied FROM ") + ANALYSIS_ALBUM_TABLE +
+        " WHERE album_type = " + std::to_string(SMART) +
+        " AND album_subtype = " + std::to_string(PET);
+    auto resultSet = db->QuerySql(querySql);
+    ASSERT_NE(resultSet, nullptr);
+    EXPECT_TRUE(resultSet->GoToFirstRow() == NativeRdb::E_OK);
+    int index;
+    std::string columnValue;
+    (void)resultSet->GetColumnIndex("album_name", index);
+    resultSet->GetString(index, columnValue);
+    EXPECT_EQ(columnValue, "test_pet_album_001");
+    (void)resultSet->GetColumnIndex("tag_id", index);
+    resultSet->GetString(index, columnValue);
+    EXPECT_EQ(columnValue, "test_tag_id");
+    (void)resultSet->GetColumnIndex("cover_uri", index);
+    resultSet->GetString(index, columnValue);
+    EXPECT_EQ(columnValue.rfind(
+        "file://media/Photo/" + std::to_string(FILE_INFO_NEW_ID) + "/", 0), 0);
+    int satisfied = 0;
+    (void)resultSet->GetColumnIndex("is_cover_satisfied", index);
+    resultSet->GetInt(index, satisfied);
+    EXPECT_EQ(satisfied, 1);
+    EXPECT_FALSE(resultSet->GoToNextRow() == NativeRdb::E_OK);
+    resultSet->Close();
+}
+
+static void AssertPetAnalysisDataRestored()
+{
+    auto db = newRdbStore->GetRaw();
+    const string countSql = "SELECT count(1) FROM ";
+    const string faceSql = "SELECT " + PET_FACE_COL_PET_TAG_ID + " FROM " +
+        VISION_PET_FACE_TABLE + " WHERE " + PET_FACE_COL_FILE_ID + " = " +
+        std::to_string(FILE_INFO_NEW_ID);
+    auto resultSet = db->QuerySql(faceSql);
+    ASSERT_NE(resultSet, nullptr);
+    EXPECT_TRUE(resultSet->GoToFirstRow() == NativeRdb::E_OK);
+    std::string petTagId;
+    int index;
+    (void)resultSet->GetColumnIndex(PET_FACE_COL_PET_TAG_ID, index);
+    resultSet->GetString(index, petTagId);
+    EXPECT_EQ(petTagId, "test_tag_id");
+    EXPECT_FALSE(resultSet->GoToNextRow() == NativeRdb::E_OK);
+    resultSet->Close();
+    EXPECT_EQ(QueryFirstInt(db, countSql + VISION_PET_TAG_TABLE +
+        " WHERE tag_id = 'test_tag_id'"), 1);
+}
+
+static void AssertPetMapAndTotalRestored()
+{
+    auto db = newRdbStore->GetRaw();
+    const string petAlbumIdSql = "SELECT album_id FROM " + ANALYSIS_ALBUM_TABLE +
+        " WHERE album_type = " + std::to_string(SMART) +
+        " AND album_subtype = " + std::to_string(PET) +
+        " ORDER BY album_id Limit 1";
+    const int32_t restoredAlbumId = QueryFirstInt(db, petAlbumIdSql);
+    ASSERT_GT(restoredAlbumId, 0);
+    auto resultSet = db->QuerySql("SELECT map_album, map_asset FROM " +
+        ANALYSIS_PHOTO_MAP_TABLE);
+    ASSERT_NE(resultSet, nullptr);
+    EXPECT_TRUE(resultSet->GoToFirstRow() == NativeRdb::E_OK);
+    int mapAlbum = 0;
+    int mapAsset = 0;
+    int index;
+    (void)resultSet->GetColumnIndex("map_album", index);
+    resultSet->GetInt(index, mapAlbum);
+    (void)resultSet->GetColumnIndex("map_asset", index);
+    resultSet->GetInt(index, mapAsset);
+    EXPECT_EQ(mapAlbum, restoredAlbumId);
+    EXPECT_EQ(mapAsset, FILE_INFO_NEW_ID);
+    EXPECT_FALSE(resultSet->GoToNextRow() == NativeRdb::E_OK);
+    resultSet->Close();
+    const string totalPetSql = "SELECT pet FROM " + VISION_TOTAL_TABLE +
+        " WHERE file_id = " + std::to_string(FILE_INFO_NEW_ID);
+    EXPECT_EQ(QueryFirstInt(db, totalPetSql), 1);
+}
+
+static void AssertPetFullFlowRestored()
+{
+    AssertPetAlbumCoverRestored();
+    AssertPetAnalysisDataRestored();
+    AssertPetMapAndTotalRestored();
 }
 
 HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_restore_pet_album_test_001, TestSize.Level2)
@@ -298,6 +470,43 @@ HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_restore_photo_map_test_001
 
     EXPECT_FALSE(resultSet->GoToNextRow() == NativeRdb::E_OK);
     cloneRestorePet = nullptr;
+    ClearCloneSource(petAlbumSource, TEST_BACKUP_DB_PATH);
+}
+
+// Source has one pet album: clean gate opens, Preprocess clears pet leftovers in target.
+HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_preprocess_clean_test_001, TestSize.Level2)
+{
+    MEDIA_INFO_LOG("Start preprocess_clean_test_001");
+    PetAlbumSource petAlbumSource;
+    vector<string> tableList = { PhotoColumn::PHOTOS_TABLE,
+        ANALYSIS_ALBUM_TABLE, ANALYSIS_PHOTO_MAP_TABLE,
+        VISION_PET_TAG_TABLE, VISION_PET_FACE_TABLE };
+    Init(petAlbumSource, TEST_BACKUP_DB_PATH, tableList);
+    SeedTargetPetLeftovers(newRdbStore->GetRaw());
+    cloneRestorePet = make_unique<CloneRestorePet>();
+    cloneRestorePet->Init(CLONE_RESTORE_ID, "", newRdbStore->GetRaw(),
+        petAlbumSource.cloneStorePtr_);
+    cloneRestorePet->Preprocess();
+    EXPECT_TRUE(cloneRestorePet->HasPetData());
+    AssertTargetPetLeftoversCleaned();
+    ClearCloneSource(petAlbumSource, TEST_BACKUP_DB_PATH);
+}
+
+// Source has one pet album: Preprocess keeps target data and records count.
+HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_preprocess_has_pet_test_002, TestSize.Level2)
+{
+    MEDIA_INFO_LOG("Start preprocess_has_pet_test_002");
+    PetAlbumSource petAlbumSource;
+    vector<string> tableList = { PhotoColumn::PHOTOS_TABLE,
+        ANALYSIS_ALBUM_TABLE, ANALYSIS_PHOTO_MAP_TABLE };
+    Init(petAlbumSource, TEST_BACKUP_DB_PATH, tableList);
+    cloneRestorePet = make_unique<CloneRestorePet>();
+    cloneRestorePet->Init(CLONE_RESTORE_ID, "", newRdbStore->GetRaw(),
+        petAlbumSource.cloneStorePtr_, {}, false);
+    cloneRestorePet->Preprocess();
+    EXPECT_TRUE(cloneRestorePet->HasPetData());
+    EXPECT_EQ(cloneRestorePet->totalPetAlbumNumber_, 1);
+    EXPECT_FALSE(cloneRestorePet->RefreshTotalAlbumNumber());
     ClearCloneSource(petAlbumSource, TEST_BACKUP_DB_PATH);
 }
 }

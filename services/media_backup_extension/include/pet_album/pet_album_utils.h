@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 Huawei Device Co., Ltd.
+ * Copyright (C) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -88,13 +88,6 @@ public:
     static int32_t UpdateAnalysisTotalPetStatus(std::shared_ptr<NativeRdb::RdbStore> rdbStore);
 
     /**
-     * @brief Update analysis search index cv status
-     * @param rdbStore Database store
-     * @return int32_t Error code, E_OK for success
-     */
-    static int32_t UpdateAnalysisSearchIndexCvStatus(std::shared_ptr<NativeRdb::RdbStore> rdbStore);
-
-    /**
      * @brief Get album IDs by type and subtype
      * @param rdbStore Database store
      * @param albumType Album type
@@ -105,7 +98,25 @@ public:
     static int32_t GetAlbumIdsByType(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
         int32_t albumType, int32_t albumSubtype, std::vector<std::string>& albumIds);
 
+    /**
+     * @brief 清理宠物相册及人宠/宠宠合影相册，可选清理宠物分析数据
+     * @param rdbStore Database store
+     * @param cleanPetAnalysisData 是否清理 pet_face/pet_tag/total.pet
+     * @return int32_t Error code, E_OK for success
+     */
+    static int32_t StripPetData(const std::shared_ptr<NativeRdb::RdbStore> &rdbStore, bool cleanPetAnalysisData);
+
 private:
+    /**
+     * @brief 收集宠物相册及人宠/宠宠合影相册的 album_id
+     * @param rdbStore Database store
+     * @param albumIds Output album id list
+     * @return int32_t Error code, E_OK for success
+     *
+     */
+    static int32_t CollectPetRelatedAlbumIds(const std::shared_ptr<NativeRdb::RdbStore> &rdbStore,
+        std::vector<std::string> &albumIds);
+
     /**
      * @brief Execute SQL with error handling
      * @param rdbStore Database store
@@ -118,4 +129,4 @@ private:
 } // namespace Media
 } // namespace OHOS
 
-#endif // Pet_ALBUM_UTILS_H
+#endif // PET_ALBUM_UTILS_H

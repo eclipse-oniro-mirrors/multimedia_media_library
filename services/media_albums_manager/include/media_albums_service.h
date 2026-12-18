@@ -134,9 +134,11 @@ public:
 
 private:
     int32_t SetPortraitAlbumName(const ChangeRequestSetAlbumNameDto& dto);
+    int32_t SetPetAlbumName(const ChangeRequestSetAlbumNameDto& dto);
     int32_t SetGroupAlbumName(const ChangeRequestSetAlbumNameDto& dto);
     int32_t SetHighlightAlbumName(const ChangeRequestSetAlbumNameDto& dto);
     int32_t RenameUserAlbum(const std::string& oldAlbumId, const std::string& newAlbumName);
+    int32_t SetPetCoverUri(const ChangeRequestSetCoverUriDto& dto);
     int32_t SetPortraitCoverUri(const ChangeRequestSetCoverUriDto& dto);
     int32_t SetGroupAlbumCoverUri(const ChangeRequestSetCoverUriDto& dto);
     int32_t SetHighlightAlbumCoverUri(const ChangeRequestSetCoverUriDto& dto);

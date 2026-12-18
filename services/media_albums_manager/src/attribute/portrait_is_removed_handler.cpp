@@ -18,6 +18,7 @@
 #include "portrait_is_removed_handler.h"
 
 #include "medialibrary_album_operations.h"
+#include "medialibrary_analysis_album_operations.h"
 #include "medialibrary_errno.h"
 #include "media_log.h"
 
@@ -30,8 +31,9 @@ const AnalysisAlbumAttributeSpec &PortraitIsRemovedHandler::GetSpec()
 int32_t PortraitIsRemovedHandler::ValidateTarget(const std::shared_ptr<PhotoAlbum> &photoAlbum)
 {
     CHECK_AND_RETURN_RET_LOG(photoAlbum != nullptr, E_INVALID_VALUES, "photoAlbum is nullptr");
-    CHECK_AND_RETURN_RET_LOG(IsPortraitAlbumAttributeTarget(photoAlbum), E_OPERATION_NOT_SUPPORT,
-        "only portrait album can operate is removed, albumId: %{public}d", photoAlbum->GetAlbumId());
+    CHECK_AND_RETURN_RET_LOG(IsPortraitAlbumAttributeTarget(photoAlbum) ||
+        IsPetAlbumAttributeTarget(photoAlbum, ANALYSIS_ALBUM_ATTR_IS_REMOVED),
+        E_OPERATION_NOT_SUPPORT, "only portrait or pet album can operate is_removed");
     return E_OK;
 }
 
@@ -46,6 +48,10 @@ int32_t PortraitIsRemovedHandler::Execute(const std::shared_ptr<PhotoAlbum> &pho
         static_cast<int>(operation.values.size()));
     CHECK_AND_RETURN_RET_LOG(operation.values[0] == "0" || operation.values[0] == "1", E_OPERATION_NOT_SUPPORT,
         "unsupported value for portrait is_removed handler: %{public}s", operation.values[0].c_str());
+    if (PhotoAlbum::IsPetAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType())) {
+        return MediaLibraryAnalysisAlbumOperations::SetPortraitAlbumIsRemoved(
+            std::to_string(photoAlbum->GetAlbumId()), operation.values[0], PhotoAlbumSubType::PET);
+    }
     return MediaLibraryAlbumOperations::OperatePortraitAlbumIsRemoved(std::to_string(photoAlbum->GetAlbumId()),
         operation.values[0]);
 }

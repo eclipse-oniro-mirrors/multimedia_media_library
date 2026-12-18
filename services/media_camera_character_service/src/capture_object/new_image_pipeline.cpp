@@ -260,9 +260,10 @@ int32_t NewImagePipeline::ProcessSaveOneImage(const CameraAssetInfo& assetInfo,
     ImageFileMapper editedImage = files.at(IMAGE_FILE_EDITED_TYPE);
     std::string path = assetInfo.GetPath();
 
-    // 1 图片编辑过了只替换低质量裸图
+    // 1 图片编辑过或动态照片切换过效果模式, 只替换低质量裸图, 避免覆盖效果模式产物
     bool isEdited = fileAsset->GetPhotoEditTime() > 0;
-    if (isEdited) {
+    bool isEffectModeSwitched = fileAsset->GetMovingPhotoEffectMode() != 0;
+    if (isEdited || isEffectModeSwitched) {
         std::string tempSourcePath;
         CameraPathUtils::GetCameraPath(CameraPathType::TEMP_HIGH_EDIT_DATA_SOURCE_PATH, path, tempSourcePath);
         int32_t ret = FileUtils::SaveImage(tempSourcePath, editedImage.addr, editedImage.bytes);
@@ -316,9 +317,11 @@ int32_t NewImagePipeline::ProcessSaveTwoImage(const CameraAssetInfo& assetInfo,
         SetSourceFileSaved(true);
     }
 
-    // 图片编辑过了只替换低质量裸图
+    // 图片编辑过或动态照片切换过效果模式, 只替换低质量裸图, 避免覆盖效果模式产物
     bool isEdited = fileAsset->GetPhotoEditTime() > 0;
-    CHECK_AND_RETURN_RET_LOG(!isEdited, ret, "ProcessSaveTwoImage is edited.");
+    bool isEffectModeSwitched = fileAsset->GetMovingPhotoEffectMode() != 0;
+    CHECK_AND_RETURN_RET_LOG(!(isEdited || isEffectModeSwitched), ret,
+        "ProcessSaveTwoImage is edited or effect mode switched.");
 
     // 效果图落盘
     if (files.find(IMAGE_FILE_EDITED_TYPE) == files.end()) {
@@ -393,8 +396,12 @@ int32_t NewImagePipeline::ProcessEnhancementPhotoInternal(const std::shared_ptr<
 
     auto assetInfo = GetAssetInfo();
 
-    // 已编辑：不论手动还是自动，都只替换原图，没有复合图规格
-    if (fileAsset->GetPhotoEditTime() > 0) {
+    // 已编辑或动态照片切换过效果模式：不论手动还是自动，都只替换原图，没有复合图规格
+    bool isEdited = fileAsset->GetPhotoEditTime() > 0;
+    bool isEffectModeSwitched = fileAsset->GetMovingPhotoEffectMode() != 0;
+    if (isEdited || isEffectModeSwitched) {
+        MEDIA_INFO_LOG("Enhancement save source only, isEdited: %{public}d, isEffectModeSwitched: %{public}d.",
+            isEdited, isEffectModeSwitched);
         return ProcessEnhancementForEdit(assetInfo.GetPath(), newImageEnhance_.files);
     }
 

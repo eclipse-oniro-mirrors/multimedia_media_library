@@ -122,6 +122,9 @@ public:
         std::shared_ptr<TransactionOperations> trans, AccurateRefresh::AlbumAccurateRefresh *albumRefresh = nullptr);
     static int32_t SetAlbumName(const NativeRdb::ValuesBucket &values,
         const DataShare::DataSharePredicates &predicates);
+    static int32_t SetPetAlbumName(const NativeRdb::ValuesBucket &values,
+        const DataShare::DataSharePredicates &predicates);
+    static int32_t UpdatePetAlbumNameInDb(const std::string &targetAlbumId, const string &albumName);
     static int32_t OperatePortraitAlbumNickName(
         const std::string &albumId, const std::string &operation, const std::vector<std::string> &nickNames);
     static int32_t OperatePortraitAlbumExtraInfo(
@@ -136,6 +139,8 @@ public:
     static int32_t HandleSetAlbumNameRequest(const NativeRdb::ValuesBucket &values,
         const DataShare::DataSharePredicates &predicates, bool useDotCompatibleRule = false);
     static int32_t SetCoverUri(const NativeRdb::ValuesBucket &values,
+        const DataShare::DataSharePredicates &predicates);
+    static int32_t SetPetCoverUri(const NativeRdb::ValuesBucket &values,
         const DataShare::DataSharePredicates &predicates);
     static int32_t SetHighlightCoverUri(const NativeRdb::ValuesBucket &values,
         const DataShare::DataSharePredicates &predicates);

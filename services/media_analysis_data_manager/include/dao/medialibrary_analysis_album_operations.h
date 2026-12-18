@@ -50,13 +50,15 @@ struct GroupPhotoAlbumInfo {
 };
 class MediaLibraryAnalysisAlbumOperations {
 public:
-    EXPORT static int32_t UpdateMergeGroupAlbumsInfo(const vector<MergeAlbumInfo> &mergeAlbumInfo);
+    EXPORT static int32_t UpdateMergeGroupAlbumsInfo(const std::vector<MergeAlbumInfo> &mergeAlbumInfo,
+        const std::vector<PhotoAlbumSubType> &mergeAffectedSubtypes = { PhotoAlbumSubType::GROUP_PHOTO });
     EXPORT static int32_t HandleGroupPhotoAlbum(const OperationType &opType, const NativeRdb::ValuesBucket &values,
         const DataShare::DataSharePredicates &predicates);
     EXPORT static std::shared_ptr<NativeRdb::ResultSet> QueryGroupPhotoAlbum(MediaLibraryCommand &cmd,
         const std::vector<std::string> &columns);
     EXPORT static void UpdateGroupPhotoAlbumById(int32_t albumId);
     EXPORT static void UpdatePortraitAlbumCoverSatisfied(int32_t fileId);
+    EXPORT static void UpdatePetAlbumCoverSatisfied(int32_t fileId);
     EXPORT static int32_t SetAnalysisAlbumOrderPosition(MediaLibraryCommand &cmd);
     EXPORT static int32_t SetAnalysisAlbumPortraitsOrder(MediaLibraryCommand &cmd);
     EXPORT static int32_t SetGroupAlbumName(const NativeRdb::ValuesBucket &values,
@@ -69,7 +71,10 @@ public:
         const int32_t &highlightAlbumChangeAttribute, const std::string &value);
     EXPORT static int32_t UpdateAnalysisAlbum(std::vector<std::string> sqls, std::vector<int32_t> albumIds);
     EXPORT static int32_t SetPortraitAlbumIsRemoved(const std::string &albumId, const std::string &value);
+    EXPORT static int32_t SetPortraitAlbumIsRemoved(const std::string &albumId, const std::string &value,
+        PhotoAlbumSubType subtype);
     EXPORT static int32_t CreatePortraitAlbum(const string &albumName);
+    EXPORT static int32_t CreateAnalysisAlbum(const string &albumName, PhotoAlbumSubType subtype);
 };
 } // namespace Media
 } // namespace OHOS

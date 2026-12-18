@@ -151,7 +151,9 @@ enum PhotoAlbumSubType : int32_t {
     HIGHLIGHT = 4104,
     HIGHLIGHT_SUGGESTIONS,
     PET = 4106,
-    ANALYSIS_END = PET,
+    HUMAN_PET_GROUP_PHOTO = 4112,
+    PET_GROUP_PHOTO,
+    ANALYSIS_END = PET_GROUP_PHOTO,
     SHARE_GENERIC = 8193,
     ANY = std::numeric_limits<int32_t>::max()
 };

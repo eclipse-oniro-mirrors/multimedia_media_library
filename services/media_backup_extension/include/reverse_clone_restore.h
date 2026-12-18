@@ -343,7 +343,9 @@ protected:
     void RestoreReverseAnalysisGeo();
     // 人像
     void RestoreReverseAnalysisPortrait();
-    // 合影
+    // 宠物
+    void RestoreReverseAnalysisPet();
+    //合影:旧机无任何身份域时从新机整体吸收,否则保留旧玩
     void RestoreReverseGroupPhoto();
     // 搜索数据
     void ReverseRestoreSearchIndexData();
@@ -414,6 +416,13 @@ private:
 
     // 反向克隆映射表 新机file_id -> 最终插入
     std::unordered_map<int32_t, PhotoInfo> reversePhotoInfoMap_;
+    //反向时旧机是否原本没有人像域;UNKNOWN合影按原有人像合影处理,跟随这个条件
+    bool reversePortraitChannelActive_{false};
+    //反向时旧机是否原本没有宠物域;与 reversePortraitChannelActive_共同判定是否吸收合影
+    bool reversePetChannelActive_{false};
+    //新机是否有人像/宠物相册;仅在对应旧机域为空时被赋值,用于人宠合影的吸收判定
+    bool newHasPortrait_{false};
+    bool newHasPet_{false};
     // 保护 duplicateAssetMap_ 的互斥锁（多线程环境）
     std::mutex duplicateAssetMapMutex_;
 
@@ -471,7 +480,7 @@ private:
     NativeRdb::ValuesBucket BuildAlbumValuesBucket(const AlbumInfo& albumInfo,
         const std::unordered_set<std::string>& excludeColumns = {}, int32_t destAlbumId = -1);
 
-    void CleanSlaveAndBinlog();
+    void CleanSlaveAndBinlog(bool shouldCleanMainDbBinlog);
 
     // 清理反向克隆产生的中间文件（不包括 backup 目录下的原始旧 db）
     void CleanReverseRestoreTempFiles();

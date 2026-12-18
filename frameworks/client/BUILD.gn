@@ -33,6 +33,7 @@ ohos_shared_library("media_library_client") {
 
   include_dirs = [
     "./include",
+    "./rebuild_include",
     "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/include",
     "${MEDIALIB_BUSINESS_PATH}/media_analysis_data_manager/include/dao/table",
     "${MEDIALIB_COMMON_PATH}/utils/include",

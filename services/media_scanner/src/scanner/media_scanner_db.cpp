@@ -660,7 +660,7 @@ static void GetQueryParamsByPath(const string &path, MediaLibraryApi api, vector
                 PhotoColumn::PHOTO_DIRTY, PhotoColumn::PHOTO_QUALITY, MediaColumn::MEDIA_DATE_TAKEN,
                 PhotoColumn::PHOTO_BURST_COVER_LEVEL, PhotoColumn::PHOTO_OWNER_ALBUM_ID,
                 PhotoColumn::PHOTO_FILE_SOURCE_TYPE, PhotoColumn::PHOTO_VIDEO_MODE,
-                PhotoColumn::PHOTO_NEED_THUMBNAIL,
+                PhotoColumn::PHOTO_NEED_THUMBNAIL, PhotoColumn::PHOTO_DETAIL_TIME,
                 PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER,
             };
         } else if (oprnObject == OperationObject::FILESYSTEM_AUDIO) {

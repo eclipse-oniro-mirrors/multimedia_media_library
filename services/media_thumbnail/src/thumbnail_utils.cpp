@@ -2062,6 +2062,7 @@ bool ThumbnailUtils::IsImageWithRotate(const ThumbnailData& data)
 bool ThumbnailUtils::IsUseRotatedSource(const ThumbnailData& data)
 {
     return data.lastLoadSource == SourceState::LOCAL_THUMB ||
+        data.lastLoadSource == SourceState::LOCAL_THUMB_ANY_SIZE ||
         data.lastLoadSource == SourceState::LOCAL_LCD;
 }
 

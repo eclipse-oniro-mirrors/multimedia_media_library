@@ -38,6 +38,9 @@ public:
     EXPORT static int32_t DistributeUserDefineNotifyInfo(const std::vector<UserDefineNotifyInfo>& notifyInfos);
     EXPORT static int32_t DistributeDbAvailabilityNotifyInfo(
         const std::vector<std::pair<std::string, std::string>>& notifyInfos);
+    EXPORT static int32_t DistributeRebuildProgressInfo(const std::string &progressJson);
+    EXPORT static int32_t SendRebuildProgressNotification(const sptr<AAFwk::IDataAbilityObserver> &observer,
+        const std::string &progressJson);
 private:
     static MediaChangeInfo FilterNotifyInfoByPermission(const MediaChangeInfo& changeInfo, NotifyUriType notifyUriType);
     static int32_t SendNotificationWithRecheckChangeInfo(const MediaChangeInfo& changeInfo,
