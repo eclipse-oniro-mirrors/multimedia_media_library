@@ -720,9 +720,10 @@ int32_t MediaFileUtils::SegmentedCopyFileUtile(const string &filePath, const str
     return errCode;
 }
 
-bool MediaFileUtils::CopyFileUtil(const string &filePath, const string &newPath, bool skipCheckPermit)
+bool MediaFileUtils::CopyFileUtil(const string &filePath, const string &newPath, bool skipCheckPermit,
+    bool isFsync)
 {
-    return MediaPureFileUtils::CopyFileUtil(filePath, newPath, skipCheckPermit);
+    return MediaPureFileUtils::CopyFileUtil(filePath, newPath, skipCheckPermit, isFsync);
 }
 
 static std::unique_ptr<Picture> DecodeAsset(int32_t fd, int32_t width, int32_t height)

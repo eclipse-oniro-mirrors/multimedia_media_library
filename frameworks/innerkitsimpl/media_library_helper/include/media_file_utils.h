@@ -128,7 +128,7 @@ public:
     EXPORT static bool CopyFileAndDelSrc(const std::string &srcFile, const std::string &destFile,
         bool skipCheckPermit = false);
     EXPORT static bool CopyFileUtil(const std::string &filePath, const std::string &newPath,
-        bool skipCheckPermit = false);
+        bool skipCheckPermit = false, bool isFsync = false);
     EXPORT static int32_t SegmentedCopyFileUtile(const std::string &filePath, const std::string &newPath,
         std::function<void(uint64_t)> progressCallback, const std::string &requestId);
     EXPORT static bool CopyFileSafe(const std::string &filePath, const std::string &newPath);
