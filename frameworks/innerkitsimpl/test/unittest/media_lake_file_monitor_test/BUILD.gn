@@ -32,8 +32,6 @@ ohos_unittest("media_lake_file_monitor_test") {
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/common/include",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/file_manager/include",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/include",
-    "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/include/rdbstore",
-    "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/include/utils",
   ]
 
   cflags = [ "-fno-access-control" ]

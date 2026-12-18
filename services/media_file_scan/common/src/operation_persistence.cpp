@@ -61,7 +61,7 @@ OperationPersistence::TaskFileIdsMap OperationPersistence::Deserialize(const std
 int32_t OperationPersistence::Save(const std::string &scene, const std::string &taskId,
     const std::vector<std::string> &fileIds)
 {
-    CHECK_AND_RETURN_RET_LOG(fileIds.empty(), E_OK, "Save: empty fileIds, skip");
+    CHECK_AND_RETURN_RET_LOG(!fileIds.empty(), E_OK, "Save: empty fileIds, skip");
     std::lock_guard<std::mutex> lock(mutex_);
     auto prefs = GetPrefs();
     CHECK_AND_RETURN_RET_LOG(prefs != nullptr, E_ERR, "GetPreferences failed");
