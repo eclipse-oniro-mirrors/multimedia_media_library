@@ -357,9 +357,8 @@ HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_restore_pet_clustering_tes
     resultSet->GetString(index, stringValue);
     EXPECT_EQ(stringValue, "test_tag_id");
 
-    (void)resultSet->GetColumnIndex(PET_TAG_COL_CENTER_FEATURES, index);
-    resultSet->GetString(index, stringValue);
-    EXPECT_EQ(stringValue, "test_center_features");
+    EXPECT_EQ(QueryFirstInt(db, "SELECT count(*) FROM " + VISION_PET_TAG_TABLE +
+        " WHERE typeof(center_features) = 'blob' AND center_features = X'00FF0180'"), 1);
 
     (void)resultSet->GetColumnIndex(PET_TAG_COL_TAG_VERSION, index);
     resultSet->GetString(index, stringValue);
@@ -408,6 +407,11 @@ HWTEST_F(PetAlbumCloneTest, medialibrary_backup_clone_restore_pet_face_test_001,
     (void)resultSet->GetColumnIndex(PET_FACE_COL_FILE_ID, index);
     resultSet->GetInt(index, intValue);
     EXPECT_EQ(intValue, cloneRestorePet->photoInfoMap_[1].fileIdNew);
+
+    EXPECT_EQ(QueryFirstInt(db, "SELECT count(*) FROM " + VISION_PET_FACE_TABLE +
+        " WHERE file_id = " + std::to_string(FILE_INFO_NEW_ID) +
+        " AND typeof(features) = 'blob' AND features = X'8100FE02'"
+        " AND typeof(face_landmarks) = 'blob' AND face_landmarks = X'FF03008000'"), 1);
 
     (void)resultSet->GetColumnIndex(PET_FACE_COL_PET_ID, index);
     resultSet->GetInt(index, intValue);
