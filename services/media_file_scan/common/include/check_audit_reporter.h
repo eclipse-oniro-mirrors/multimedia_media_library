@@ -28,6 +28,8 @@ void ReportAlbums(const std::vector<ConsistencyCheck::AlbumRecord> &records, con
     const std::string &scenario);
 void ReportAlbum(const ConsistencyCheck::AlbumRecord &record, const std::string &type, const std::string &scenario,
     uint32_t count = 1);
+void ReportLakeRepairSummary(const std::string &scene, const std::string &result, uint32_t totalCount,
+    const std::string &extend);
 } // namespace OHOS::Media::CheckAuditReporter
 
 #endif // OHOS_MEDIA_CHECK_AUDIT_REPORTER_H

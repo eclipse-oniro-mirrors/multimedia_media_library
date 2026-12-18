@@ -45,6 +45,7 @@ ohos_unittest("media_lake_file_monitor_test") {
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_file_parser.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_file_scanner.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_folder_parser.cpp",
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_repair_audit.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_repair_executor.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/lake_scan_policy.cpp",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_file_scan/lake/src/media_lake_check.cpp",

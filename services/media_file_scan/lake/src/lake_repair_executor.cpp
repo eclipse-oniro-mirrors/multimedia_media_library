@@ -51,6 +51,8 @@ struct RepairContext {
     int32_t repairedCount {0};
     int32_t skippedCount {0};
     int32_t failedCount {0};
+    std::unordered_map<LakeRepairAction, int32_t> actionCounts;
+    std::unordered_map<int64_t, int32_t> timePendingCounts;
 };
 
 static void AuditLakePhotoAction(const ConsistencyCheck::PhotoRecord &record, LakeRepairAction action)
@@ -196,6 +198,8 @@ static RepairContext ClassifyAndDeleteFiles(std::shared_ptr<NativeRdb::RdbStore>
         LakeFileStatus dataPathStatus = CheckPhotoFileStatus(record.data, record.size, isMovingPhoto);
         LakeFileStatus storagePathStatus = CheckPhotoFileStatus(record.storagePath, record.size, false);
         LakeRepairAction action = DecideLakeAction(dataPathStatus, storagePathStatus, record);
+        context.actionCounts[action]++;
+        context.timePendingCounts[record.timePending]++;
 
         MEDIA_INFO_LOG("repair id: %{public}d, dataStatus: %{public}d, storageStatus: %{public}d, action: %{public}d",
             record.fileId, static_cast<int32_t>(dataPathStatus), static_cast<int32_t>(storagePathStatus),
@@ -239,6 +243,8 @@ RepairBatchResult LakeRepairExecutor::RepairBatch(std::shared_ptr<NativeRdb::Rdb
     result.repairedCount = context.repairedCount;
     result.skippedCount = context.skippedCount;
     result.failedCount = context.failedCount;
+    result.actionCounts = context.actionCounts;
+    result.timePendingCounts = context.timePendingCounts;
     if (notify && !result.repairedRecords.empty()) {
         SendNotifications(result.repairedRecords);
     }

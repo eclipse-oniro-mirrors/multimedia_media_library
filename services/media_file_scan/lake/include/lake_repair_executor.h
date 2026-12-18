@@ -17,9 +17,11 @@
 
 #include <cstdint>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "consistency_check_data_types.h"
+#include "lake_check_decision.h"
 
 namespace OHOS {
 namespace NativeRdb {
@@ -32,6 +34,8 @@ struct RepairBatchResult {
     int32_t repairedCount {0};
     int32_t skippedCount {0};
     int32_t failedCount {0};
+    std::unordered_map<LakeRepairAction, int32_t> actionCounts;
+    std::unordered_map<int64_t, int32_t> timePendingCounts;
 };
 
 class LakeRepairExecutor {

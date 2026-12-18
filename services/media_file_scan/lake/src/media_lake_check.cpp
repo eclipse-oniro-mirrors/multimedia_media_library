@@ -26,6 +26,7 @@
 #include "asset_accurate_refresh.h"
 #include "dfx_utils.h"
 #include "file_scan_utils.h"
+#include "lake_repair_audit.h"
 #include "lake_repair_executor.h"
 #include "media_column.h"
 #include "media_file_monitor_rdb_utils.h"
@@ -442,11 +443,11 @@ std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileI
     return records;
 }
 
-void ResetLakeHideReservedPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
+int32_t ResetLakeHideReservedPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
     const std::vector<std::string> &fileIds)
 {
-    CHECK_AND_RETURN_LOG(rdbStore != nullptr, "rdbStore is nullptr");
-    CHECK_AND_RETURN_LOG(!fileIds.empty(), "fileIds is empty");
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, 0, "rdbStore is nullptr");
+    CHECK_AND_RETURN_RET_LOG(!fileIds.empty(), 0, "fileIds is empty");
     NativeRdb::ValuesBucket values;
     values.PutLong(MediaColumn::MEDIA_TIME_PENDING, 0);
     values.PutLong(PhotoColumn::PHOTO_CHANGE_TIME, MediaFileUtils::UTCTimeMilliSeconds());
@@ -465,10 +466,11 @@ void ResetLakeHideReservedPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
         totalChanged += changedRows;
         MEDIA_INFO_LOG("ResetLakeHideReservedPhotos chunk: begin=%{public}zu, count=%{public}zu, ret=%{public}d, "
             "changedRows=%{public}d", begin, chunk.size(), ret, changedRows);
-        CHECK_AND_RETURN(ret == NativeRdb::E_OK);
+        CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, totalChanged, "reset chunk failed ret=%{public}d", ret);
     }
     MEDIA_INFO_LOG("ResetLakeHideReservedPhotos done: totalChanged=%{public}d, totalFileIds=%{public}zu",
         totalChanged, fileIds.size());
+    return totalChanged;
 }
 
 std::vector<std::string> BuildUrisFromRecords(const std::vector<ConsistencyCheck::PhotoRecord> &records)
@@ -518,24 +520,9 @@ static std::vector<std::string> QueryLakeAssetUris(std::shared_ptr<NativeRdb::Rd
     return uris;
 }
 
-void RepairHidePendingPhotos()
+static void RunLakeHideProcessing(std::shared_ptr<NativeRdb::RdbStore> rawStore, RecoveryScope &scope,
+    LakeRepairSummaryAuditGuard &auditGuard)
 {
-    auto rawStore = MediaLibraryRdbStore::GetRawChecked();
-    CHECK_AND_RETURN_LOG(rawStore != nullptr, "rawStore is nullptr");
-    constexpr const char *HIDE_SCENE = "hide";
-
-    int64_t start = MediaFileUtils::UTCTimeMilliSeconds();
-    Task::TaskGuard guard(Task::TaskType::LAKE_STARTUP_REPAIR);
-    ConsistencyCheckManager::GetInstance().Interrupt();
-    RecoveryScope scope(HIDE_SCENE, Task::TaskType::LAKE_HIDE);
-    auto recoveredTaskIds = scope.GetRecoveredTaskIds();
-    CHECK_AND_RETURN_LOG(!recoveredTaskIds.empty(), "no recovered tasks, skip");
-    auto recoveredFileIds = scope.GetRecoveredFileIds();
-    int64_t afterScope = MediaFileUtils::UTCTimeMilliSeconds();
-
-    ResetLakeHideReservedPhotos(rawStore, recoveredFileIds);
-    int64_t afterReserved = MediaFileUtils::UTCTimeMilliSeconds();
-
     LakeRepairExecutor executor;
     constexpr int32_t BATCH_SIZE = 1000;
     int32_t lastFileId = 0;
@@ -549,9 +536,40 @@ void RepairHidePendingPhotos()
         auto activeFileIds = scope.GetActiveFileIds();
         records.erase(std::remove_if(records.begin(), records.end(),
             [&activeFileIds](const auto &r) { return activeFileIds.count(r.fileId) > 0; }), records.end());
-        executor.RepairBatch(rawStore, records, true);
+        auto batchResult = executor.RepairBatch(rawStore, records, true);
+        auditGuard.AddBatchResult(batchResult);
     } while (queriedCount == static_cast<size_t>(BATCH_SIZE));
+}
+
+void RepairHidePendingPhotos()
+{
+    LakeRepairSummaryAuditGuard auditGuard("STARTUP_REPAIR");
+    auto rawStore = MediaLibraryRdbStore::GetRawChecked();
+    CHECK_AND_RETURN_LOG(rawStore != nullptr, "rawStore is nullptr");
+    constexpr const char *HIDE_SCENE = "hide";
+
+    int64_t start = MediaFileUtils::UTCTimeMilliSeconds();
+    Task::TaskGuard guard(Task::TaskType::LAKE_STARTUP_REPAIR);
+    ConsistencyCheckManager::GetInstance().Interrupt();
+    RecoveryScope scope(HIDE_SCENE, Task::TaskType::LAKE_HIDE);
+    auto recoveredTaskIds = scope.GetRecoveredTaskIds();
+    if (recoveredTaskIds.empty()) {
+        auditGuard.SetResult("FINISHED");
+        MEDIA_INFO_LOG("no recovered tasks, skip");
+        return;
+    }
+    auto recoveredFileIds = scope.GetRecoveredFileIds();
+    int64_t afterScope = MediaFileUtils::UTCTimeMilliSeconds();
+    auditGuard.MarkStage("scope");
+
+    int32_t resetChanged = ResetLakeHideReservedPhotos(rawStore, recoveredFileIds);
+    auditGuard.AddResetReserved(resetChanged);
+    int64_t afterReserved = MediaFileUtils::UTCTimeMilliSeconds();
+    auditGuard.MarkStage("reserved");
+
+    RunLakeHideProcessing(rawStore, scope, auditGuard);
     int64_t afterProcessing = MediaFileUtils::UTCTimeMilliSeconds();
+    auditGuard.MarkStage("processing");
 
     auto lakeUris = QueryLakeAssetUris(rawStore, recoveredFileIds);
     if (!lakeUris.empty()) {
@@ -560,6 +578,8 @@ void RepairHidePendingPhotos()
     }
     scope.CleanupRecovered();
     int64_t end = MediaFileUtils::UTCTimeMilliSeconds();
+    auditGuard.MarkStage("update");
+    auditGuard.SetResult("FINISHED");
     MEDIA_INFO_LOG("RepairHidePendingPhotos done: total=%{public}" PRId64 "ms, scope=%{public}" PRId64
         ", reserved=%{public}" PRId64 ", processing=%{public}" PRId64 ", update=%{public}" PRId64,
         end - start, afterScope - start, afterReserved - afterScope, afterProcessing - afterReserved,
@@ -568,6 +588,7 @@ void RepairHidePendingPhotos()
 
 void RepairLakePhotosForClone(std::shared_ptr<NativeRdb::RdbStore> rawStore, bool needAlbumRefresh)
 {
+    LakeRepairSummaryAuditGuard auditGuard("CLONE");
     CHECK_AND_RETURN_LOG(rawStore != nullptr, "rawStore is nullptr");
     int64_t start = MediaFileUtils::UTCTimeMilliSeconds();
     LakeRepairExecutor executor;
@@ -578,17 +599,26 @@ void RepairLakePhotosForClone(std::shared_ptr<NativeRdb::RdbStore> rawStore, boo
     do {
         records = GetLakePhotoRecords(lastFileId, BATCH_SIZE, {}, rawStore);
         auto result = executor.RepairBatch(rawStore, records, false);
+        auditGuard.AddBatchResult(result);
         allRepairedRecords.insert(allRepairedRecords.end(),
             result.repairedRecords.begin(), result.repairedRecords.end());
         lastFileId = !records.empty() ? records.back().fileId : lastFileId;
     } while (records.size() == BATCH_SIZE);
+    auditGuard.MarkStage("process");
 
-    CHECK_AND_RETURN(needAlbumRefresh && !allRepairedRecords.empty());
+    if (!needAlbumRefresh || allRepairedRecords.empty()) {
+        auditGuard.SetResult("FINISHED");
+        MEDIA_INFO_LOG("skip album refresh, needAlbumRefresh=%{public}d, repaired=%{public}zu",
+            needAlbumRefresh, allRepairedRecords.size());
+        return;
+    }
     int64_t startUpdate = MediaFileUtils::UTCTimeMilliSeconds();
     auto uris = BuildUrisFromRecords(allRepairedRecords);
     auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     MediaLibraryRdbUtils::UpdateAllAlbums(uniStore, uris);
     int64_t end = MediaFileUtils::UTCTimeMilliSeconds();
+    auditGuard.MarkStage("update");
+    auditGuard.SetResult("FINISHED");
     MEDIA_INFO_LOG("repair done: totalTimeInMs=%{public}" PRId64 ", details=[%{public}" PRId64 ",%{public}" PRId64 "]",
         end - start, startUpdate - start, end - startUpdate);
 }

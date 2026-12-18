@@ -36,6 +36,7 @@ enum class LakeRepairAction {
     DEDUP_KEEP_STORAGE,
     DEDUP_KEEP_DATA,
     SKIP_MESSY,
+    RESET_RESERVED,
 };
 
 LakeFileStatus NormalizeLakeFileStatus(LakeFileStatus status);

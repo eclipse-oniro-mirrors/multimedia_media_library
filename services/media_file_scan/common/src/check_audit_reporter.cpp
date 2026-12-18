@@ -15,6 +15,7 @@
 
 #include "check_audit_reporter.h"
 
+#include "check_scene.h"
 #include "hi_audit.h"
 #include "file_scan_utils.h"
 #include "media_log.h"
@@ -68,6 +69,21 @@ void ReportAlbum(const ConsistencyCheck::AlbumRecord &record, const std::string 
         .id = std::to_string(record.albumId),
         .type = record.albumSubtype,
         .path = FileScanUtils::GarbleFilePath(record.lpath)
+    };
+    HiAudit::GetInstance().Write(auditLog);
+}
+
+void ReportLakeRepairSummary(const std::string &scene, const std::string &result, uint32_t totalCount,
+    const std::string &extend)
+{
+    AuditLog auditLog = {
+        .isUserBehavior = false,
+        .cause = "LAKE_REPAIR_SUMMARY",
+        .operationType = scene,
+        .operationScenario = std::to_string(static_cast<int32_t>(CheckScene::LAKE)),
+        .operationStatus = result,
+        .operationCount = totalCount,
+        .extend = extend
     };
     HiAudit::GetInstance().Write(auditLog);
 }

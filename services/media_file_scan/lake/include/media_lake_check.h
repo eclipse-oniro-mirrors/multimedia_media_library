@@ -39,7 +39,7 @@ void MediaInLakeSetCheckFinish();
 
 std::vector<ConsistencyCheck::PhotoRecord> GetLakePhotoRecords(int32_t lastFileId, int32_t batchSize,
     const std::vector<int64_t> &timePendings = {}, std::shared_ptr<NativeRdb::RdbStore> rdbStore = nullptr);
-void ResetLakeHideReservedPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
+int32_t ResetLakeHideReservedPhotos(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
     const std::vector<std::string> &fileIds);
 void RepairHidePendingPhotos();
 EXPORT void RepairLakePhotosForClone(std::shared_ptr<NativeRdb::RdbStore> rawStore, bool needAlbumRefresh);
