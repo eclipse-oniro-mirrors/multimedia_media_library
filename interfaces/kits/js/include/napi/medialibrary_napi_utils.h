@@ -93,6 +93,14 @@
         }                                                                                     \
     } while (0)
 
+#define CHECK_COND_WITH_INT_ERR_MESSAGE(env, cond, err, msg)                                       \
+    do {                                                                                      \
+        if (!(cond)) {                                                                        \
+            NapiError::ThrowErrorWithIntCode(env, err, __FUNCTION__, __LINE__, msg); \
+            return nullptr;                                                                   \
+        }                                                                                     \
+    } while (0)
+
 #define CHECK_WITH_INT_ERR_MESSAGE(env, cond, err, msg)                                           \
     do {                                                                                      \
         if (!(cond)) {                                                                        \
