@@ -22,6 +22,7 @@
 #include "lake_scan_rule_config.h"
 #include "media_lake_check.h"
 #include "media_log.h"
+#include "media_time_utils.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_rdb_utils.h"
 #include "medialibrary_unistore_manager.h"
@@ -73,6 +74,7 @@ int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
     MEDIA_INFO_LOG("Start RunRepairPhoto");
     CHECK_AND_RETURN_RET(!context.isInterrupted.load(), RunningStatus::INTERRUPTED);
     LakeRepairSummaryAuditGuard auditGuard("CONSISTENCY_CHECK");
+    int64_t start = MediaTimeUtils::UTCTimeMilliSeconds();
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, RunningStatus::NOT_STARTED, "rdbStore is nullptr");
     auto rawStore = MediaLibraryRdbStore::GetRawChecked();
@@ -93,6 +95,7 @@ int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
             result.repairedRecords.begin(), result.repairedRecords.end());
         context.progress.lastFileId = !photoRecords.empty() ? photoRecords.back().fileId : context.progress.lastFileId;
     } while (!context.isInterrupted.load() && photoRecords.size() == BATCH_SIZE);
+    int64_t processEnd = MediaTimeUtils::UTCTimeMilliSeconds();
     auditGuard.MarkStage("process");
 
     // End-of-run full album refresh
@@ -102,6 +105,9 @@ int32_t LakeCheckScenario::RunRepairPhoto(ScenarioContext &context)
         auditGuard.MarkStage("update");
     }
 
+    int64_t end = MediaTimeUtils::UTCTimeMilliSeconds();
+    MEDIA_INFO_LOG("Repair done: total=%{public}" PRId64 "ms, process=%{public}" PRId64
+        ", update=%{public}" PRId64, end - start, processEnd - start, end - processEnd);
     auditGuard.SetResult(context.isInterrupted.load() ? "INTERRUPTED" : "FINISHED");
     return context.isInterrupted.load() ? RunningStatus::INTERRUPTED : RunningStatus::FINISHED;
 }

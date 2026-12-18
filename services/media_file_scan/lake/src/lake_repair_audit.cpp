@@ -104,7 +104,7 @@ std::string LakeRepairSummaryAuditGuard::GetExtend() const
     s += ";timePending=";
     first = true;
     for (const auto &[tp, count] : timePendingCounts_) {
-        s += (first ? "" : ",") + std::to_string(tp) + ":" + std::to_string(count);
+        s += (first ? "" : "|") + std::to_string(tp) + ":" + std::to_string(count);
         first = false;
     }
     s += ";action=";

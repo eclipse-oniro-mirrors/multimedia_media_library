@@ -20,8 +20,6 @@
 
 #include "analysis_album_accurate_refresh.h"
 #include "asset_accurate_refresh.h"
-#include "check_audit_reporter.h"
-#include "check_scene.h"
 #include "lake_check_decision.h"
 #include "media_column.h"
 #include "media_file_utils.h"
@@ -70,7 +68,6 @@ static void AuditLakePhotoAction(const ConsistencyCheck::PhotoRecord &record, La
     auto it = actionInfoMap.find(action);
     CHECK_AND_RETURN_LOG(it != actionInfoMap.end(), "unknown action: %{public}d", static_cast<int32_t>(action));
     const auto &[type, reason] = it->second;
-    CheckAuditReporter::ReportPhoto(record, type, std::to_string(static_cast<int32_t>(CheckScene::LAKE)));
     MEDIA_INFO_LOG("audit %{public}s, type: %{public}s", record.ToString().c_str(), type.c_str());
 }
 

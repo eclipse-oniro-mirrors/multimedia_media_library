@@ -559,8 +559,8 @@ void RepairHidePendingPhotos()
         return;
     }
     auto recoveredFileIds = scope.GetRecoveredFileIds();
-    int64_t afterScope = MediaFileUtils::UTCTimeMilliSeconds();
-    auditGuard.MarkStage("scope");
+    int64_t afterPrepare = MediaFileUtils::UTCTimeMilliSeconds();
+    auditGuard.MarkStage("prepare");
 
     int32_t resetChanged = ResetLakeHideReservedPhotos(rawStore, recoveredFileIds);
     auditGuard.AddResetReserved(resetChanged);
@@ -580,9 +580,9 @@ void RepairHidePendingPhotos()
     int64_t end = MediaFileUtils::UTCTimeMilliSeconds();
     auditGuard.MarkStage("update");
     auditGuard.SetResult("FINISHED");
-    MEDIA_INFO_LOG("RepairHidePendingPhotos done: total=%{public}" PRId64 "ms, scope=%{public}" PRId64
+    MEDIA_INFO_LOG("Repair done: total=%{public}" PRId64 "ms, prepare=%{public}" PRId64
         ", reserved=%{public}" PRId64 ", processing=%{public}" PRId64 ", update=%{public}" PRId64,
-        end - start, afterScope - start, afterReserved - afterScope, afterProcessing - afterReserved,
+        end - start, afterPrepare - start, afterReserved - afterPrepare, afterProcessing - afterReserved,
         end - afterProcessing);
 }
 
@@ -619,8 +619,8 @@ void RepairLakePhotosForClone(std::shared_ptr<NativeRdb::RdbStore> rawStore, boo
     int64_t end = MediaFileUtils::UTCTimeMilliSeconds();
     auditGuard.MarkStage("update");
     auditGuard.SetResult("FINISHED");
-    MEDIA_INFO_LOG("repair done: totalTimeInMs=%{public}" PRId64 ", details=[%{public}" PRId64 ",%{public}" PRId64 "]",
-        end - start, startUpdate - start, end - startUpdate);
+    MEDIA_INFO_LOG("Repair done: total=%{public}" PRId64 "ms, process=%{public}" PRId64
+        ", update=%{public}" PRId64, end - start, startUpdate - start, end - startUpdate);
 }
 // LCOV_EXCL_STOP
 }
