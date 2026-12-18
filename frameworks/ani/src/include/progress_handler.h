@@ -62,6 +62,32 @@ struct MovingPhotoProgressHandler {
     MovingPhotoProgressHandler() : etsVm(nullptr),  progressHandlerRef(nullptr),
         srcFd(-1), destFd(-1), size(0), offset(0), process(0), errCode(0), contextData(nullptr),
         isComplete(false), onProgressFunc(nullptr),  callbackFunc(nullptr) {}
+
+    struct Deleter {
+        void operator()(MovingPhotoProgressHandler *p) const
+        {
+            if (p == nullptr) {
+                return;
+            }
+            if (p->progressHandlerRef == nullptr || p->etsVm == nullptr) {
+                return;
+            }
+            ani_env *env = nullptr;
+            ani_options aniArgs {0, nullptr};
+            auto status = p->etsVm->AttachCurrentThread(&aniArgs, ANI_VERSION_1, &env);
+            if (status == ANI_OK && env != nullptr) {
+                env->GlobalReference_Delete(p->progressHandlerRef);
+                p->progressHandlerRef = nullptr;
+                status = p->etsVm->DetachCurrentThread();
+            }
+            delete p;
+        }
+    }
+
+    static std::shared_ptr<MovingPhotoProgressHandler> Create()
+    {
+        return std::shared_ptr<MovingPhotoProgressHandler>(new MovingPhotoProgressHandler(), Deleter());
+    }
 };
 
 } // namespace Media

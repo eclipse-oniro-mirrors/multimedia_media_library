@@ -1213,6 +1213,7 @@ static void RequestCompletCallback(napi_env env, napi_status status, void *data)
         default:
             NAPI_ERR_LOG("Request content mode: %{public}d", static_cast<int32_t>(asyncContext->requestContentMode));
             asyncContext->error = OHOS_INVALID_PARAM_CODE;
+            RequestContentCompleteImpl(env, status, asyncContext);
             return;
     }
 }

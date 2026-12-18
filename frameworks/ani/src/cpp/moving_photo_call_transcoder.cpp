@@ -89,25 +89,6 @@ void MovingPhotoCallTranscoder::OnProgress(ani_env *env, ProgressHandler *progre
     }
 }
 
-MovingPhotoTranscoderObserver::~MovingPhotoTranscoderObserver()
-{
-    if (mppHandler_ == nullptr) {
-        return;
-    }
-    if (mppHandler_->progressHandlerRef == nullptr || mppHandler_->etsVm == nullptr) {
-        return;
-    }
-    ani_env *env = nullptr;
-    ani_options aniArgs {0, nullptr};
-    auto status = mppHandler_->etsVm->AttachCurrentThread(&aniArgs, ANI_VERSION_1, &env);
-    ANI_CHECK_RETURN_LOG(status == ANI_OK && env != nullptr, "AttachCurrentThread failed");
-    env->GlobalReference_Delete(mppHandler_->progressHandlerRef);
-    mppHandler_->progressHandlerRef = nullptr;
-    status = mppHandler_->etsVm->DetachCurrentThread();
-    ANI_CHECK_RETURN_LOG(status == ANI_OK, "DetachCurrentThread failed");
-    mppHandler_.reset();
-}
-
 void MovingPhotoTranscoderObserver::DoPrepareError()
 {
     isPrepareError_.store(true);
@@ -132,8 +113,8 @@ void MovingPhotoTranscoderObserver::NotifyProcessInfo()
     progressHandler->etsVm = mppHandler_->etsVm;
     progressHandler->retProgressValue.progress = mppHandler_->process;
 
-    std::thread([progressHandler = std::move(progressHandler), this] {
-        mppHandler_->onProgressFunc(progressHandler.get());
+    std::thread([progressHandler = std::move(progressHandler), handler = mappHandler_] {
+        handler->onProgressFunc(progressHandler.get());
     }).detach();
 }
 

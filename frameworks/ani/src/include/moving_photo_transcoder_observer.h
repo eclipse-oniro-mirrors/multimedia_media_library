@@ -27,7 +27,7 @@ namespace Media {
 class MovingPhotoTranscoderObserver : public TransCoderCallback {
 public:
     MovingPhotoTranscoderObserver() = default;
-    ~MovingPhotoTranscoderObserver();
+    ~MovingPhotoTranscoderObserver() = default;
     void SetMovingPhotoProgressHandler(const std::shared_ptr<MovingPhotoProgressHandler> &mppHandler);
     void NotifyProcessInfo();
     void DoPrepareError();
