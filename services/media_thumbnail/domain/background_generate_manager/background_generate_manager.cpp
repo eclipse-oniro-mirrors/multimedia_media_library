@@ -38,9 +38,11 @@ BackgroundGenerateManager::~BackgroundGenerateManager()
     Stop();
 }
 
-void BackgroundGenerateManager::Init(std::shared_ptr<MediaLibraryRdbStore> rdbStore)
+void BackgroundGenerateManager::Init(std::shared_ptr<MediaLibraryRdbStore> rdbStore,
+    std::shared_ptr<ThumbRetryRecord> retryRecord)
 {
     rdbStore_ = rdbStore;
+    retryRecord_ = retryRecord;
 }
 
 int32_t BackgroundGenerateManager::Start()
@@ -93,6 +95,7 @@ void BackgroundGenerateManager::ProducerRun()
     if (ThumbnailImageFrameWorkUtils::IsSupportGenAstc()) {
         RunAstcSilentUpgradeFlow(opts, running_, waitMtx_, waitCv_);
     }
+    RunRetryFlow(opts, running_, waitMtx_, waitCv_, retryRecord_);
     running_.store(false);
     MEDIA_INFO_LOG("BackgroundGenerateManager producer exit");
 }

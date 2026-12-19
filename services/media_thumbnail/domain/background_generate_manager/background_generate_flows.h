@@ -25,6 +25,8 @@
 
 namespace OHOS {
 namespace Media {
+class ThumbRetryRecord;
+
 // 后台生成流入口，仅供 background_generate_manager 的 ProducerRun 编排调用
 void RunThumbnailFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
     std::shared_ptr<std::mutex> waitMtx, std::shared_ptr<std::condition_variable> waitCv);
@@ -37,6 +39,11 @@ void RunLcdFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
 
 void RunAstcSilentUpgradeFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
     std::shared_ptr<std::mutex> waitMtx, std::shared_ptr<std::condition_variable> waitCv);
+
+// 后台重试流：消费 ThumbRetryRecord 中的失败记录，重试一次后无论成败清理
+void RunRetryFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
+    std::shared_ptr<std::mutex> waitMtx, std::shared_ptr<std::condition_variable> waitCv,
+    const std::shared_ptr<ThumbRetryRecord> &retryRecord);
 } // namespace Media
 } // namespace OHOS
 

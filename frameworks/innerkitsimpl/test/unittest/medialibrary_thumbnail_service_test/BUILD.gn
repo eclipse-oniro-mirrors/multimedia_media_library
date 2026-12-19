@@ -26,6 +26,7 @@ ohos_unittest("medialibrary_thumbnail_service_test") {
     "${MEDIALIB_INNERKITS_PATH}/media_library_helper/include",
     "${MEDIALIB_THUMBNAIL_PATH}/thumbnail_helper/helper_encoder",
     "${MEDIALIB_THUMBNAIL_PATH}/infrastructure/image_framework/encoder",
+    "${MEDIALIB_THUMBNAIL_PATH}/infrastructure/preferences/thumb_retry_record",
     "./include",
     "../medialibrary_unittest_utils/include",
     "../medialibrary_utils_test/include",
@@ -38,6 +39,7 @@ ohos_unittest("medialibrary_thumbnail_service_test") {
     "../medialibrary_unittest_utils/src/medialibrary_unittest_utils.cpp",
     "../medialibrary_unittest_utils/src/test_data_builder.cpp",
     "./src/medialibrary_ithumbnail_helper_test.cpp",
+    "./src/medialibrary_thumb_retry_record_test.cpp",
     "./src/medialibrary_thumbnail_file_utils_test.cpp",
     "./src/medialibrary_thumbnail_generation_post_process_test.cpp",
     "./src/medialibrary_thumbnail_image_framework_test.cpp",
@@ -52,6 +54,7 @@ ohos_unittest("medialibrary_thumbnail_service_test") {
     "./src/thumbnail_encoder_test.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/thumbnail_helper/helper_encoder/thumbnail_helper_encoder.cpp",
     "${MEDIALIB_THUMBNAIL_PATH}/infrastructure/image_framework/encoder/encoder.cpp",
+    "${MEDIALIB_THUMBNAIL_PATH}/infrastructure/preferences/thumb_retry_record/thumb_retry_record.cpp",
   ]
   deps = [
     "${MEDIALIB_INNERKITS_PATH}/media_library_helper:media_library",

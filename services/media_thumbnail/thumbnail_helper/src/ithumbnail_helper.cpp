@@ -24,6 +24,7 @@
 #include "medialibrary_kvstore_manager.h"
 #include "medialibrary_notify.h"
 #include "thumbnail_helper_encoder.h"
+#include "thumb_retry_record.h"
 #include "media_file_utils.h"
 #include "media_pure_file_utils.h"
 #include "post_event_utils.h"
@@ -48,7 +49,9 @@ namespace OHOS {
 namespace Media {
 
 std::shared_ptr<ThumbnailHelperEncoder> IThumbnailHelper::encoder_ = nullptr;
+std::shared_ptr<ThumbRetryRecord> IThumbnailHelper::retryRecord_ = nullptr;
 
+// LCOV_EXCL_START
 bool IThumbnailHelper::SetEncoder(const shared_ptr<ThumbnailEncoderContract> &encoder)
 {
     CHECK_AND_RETURN_RET_LOG(encoder != nullptr, false, "encoder is nullptr");
@@ -56,12 +59,54 @@ bool IThumbnailHelper::SetEncoder(const shared_ptr<ThumbnailEncoderContract> &en
     return true;
 }
 
-// LCOV_EXCL_START
-void IThumbnailHelper::CloudSyncOnGenerationComplete(std::shared_ptr<ThumbnailTaskData> &data)
+bool IThumbnailHelper::SetRetryRecord(const std::shared_ptr<ThumbRetryRecord> &record)
 {
-    CloudSyncHelper::GetInstance()->isThumbnailGenerationCompleted_ = true;
-    CloudSyncHelper::GetInstance()->StartSync();
-    MEDIA_INFO_LOG("CloudSyncOnGenerationComplete complete");
+    CHECK_AND_RETURN_RET_LOG(record != nullptr, false, "retry record is nullptr");
+    retryRecord_ = record;
+    return true;
+}
+
+std::shared_ptr<ThumbRetryRecord> IThumbnailHelper::GetRetryRecord()
+{
+    return retryRecord_;
+}
+
+// 失败入队点在调用时读取当前注入的记录组件，不做闭包捕获，注入时机不受策略构造先后限制
+static void RecordRetryOnFailure(const ThumbnailData &data, RetryType type)
+{
+    auto record = IThumbnailHelper::GetRetryRecord();
+    if (record == nullptr) {
+        MEDIA_ERR_LOG("Record is nullptr");
+        return;
+    }
+    record->Record(data.id, type);
+}
+
+const GenPolicy &IThumbnailHelper::DefaultThumbPolicy()
+{
+    static const GenPolicy policy = {
+        [](ThumbRdbOpt &opts, ThumbnailData &data) {
+            IThumbnailHelper::CacheThumbnailState(opts, data, true);
+        },
+        [](ThumbRdbOpt &opts, ThumbnailData &data) {
+            IThumbnailHelper::CacheThumbnailState(opts, data, false);
+            RecordRetryOnFailure(data, RetryType::THUMB);
+        },
+    };
+    return policy;
+}
+
+const GenPolicy &IThumbnailHelper::DefaultLcdPolicy()
+{
+    static const GenPolicy policy = {
+        [](ThumbRdbOpt &, ThumbnailData &) {},
+        [](ThumbRdbOpt &, ThumbnailData &data) {
+            data.rdbUpdateCache.PutLong(PhotoColumn::PHOTO_LCD_VISIT_TIME,
+                static_cast<int64_t>(LcdReady::GENERATE_LCD_FAILED));
+            RecordRetryOnFailure(data, RetryType::LCD);
+        },
+    };
+    return policy;
 }
 
 void IThumbnailHelper::CreateLcdAndThumbnail(std::shared_ptr<ThumbnailTaskData> &data)
@@ -583,7 +628,7 @@ bool IThumbnailHelper::TrySavePicture(ThumbnailData &data, const bool isSourceEx
     return true;
 }
 
-bool IThumbnailHelper::DoCreateLcd(ThumbRdbOpt &opts, ThumbnailData &data)
+bool IThumbnailHelper::DoCreateLcd(ThumbRdbOpt &opts, ThumbnailData &data, const GenPolicy &policy)
 {
     MEDIA_INFO_LOG("Start DoCreateLcd, id: %{public}s, path: %{public}s, exifRotate:%{public}d, "
         "position:%{public}d, gen thumb scene: %{public}s, task info: %{public}s",
@@ -599,8 +644,9 @@ bool IThumbnailHelper::DoCreateLcd(ThumbRdbOpt &opts, ThumbnailData &data)
     }
     if (!IsCreateLcdSuccess(opts, data)) {
         MEDIA_ERR_LOG("Fail to create lcd, path: %{public}s", DfxUtils::GetSafePath(data.path).c_str());
-        data.rdbUpdateCache.PutLong(PhotoColumn::PHOTO_LCD_VISIT_TIME,
-            static_cast<int64_t>(LcdReady::GENERATE_LCD_FAILED));
+        if (policy.onFailure != nullptr) {
+            policy.onFailure(opts, data);
+        }
         return false;
     }
     if (ThumbnailUtils::NeedRotateThumbnail(data) && data.needGenerateExThumbnail) {
@@ -915,7 +961,7 @@ int32_t IThumbnailHelper::CacheDirtyState(const ThumbRdbOpt &opts, ThumbnailData
     return E_OK;
 }
 
-bool IThumbnailHelper::DoCreateThumbnail(ThumbRdbOpt &opts, ThumbnailData &data)
+bool IThumbnailHelper::DoCreateThumbnail(ThumbRdbOpt &opts, ThumbnailData &data, const GenPolicy &policy)
 {
     MEDIA_INFO_LOG("Start DoCreateThumbnail, id: %{public}s, path: %{public}s, exifRotate:%{public}d, "
         "position:%{public}d, gen thumb scene: %{public}s, task info: %{public}s",
@@ -933,8 +979,8 @@ bool IThumbnailHelper::DoCreateThumbnail(ThumbRdbOpt &opts, ThumbnailData &data)
 
     if (!IsCreateThumbnailSuccess(opts, data)) {
         MEDIA_ERR_LOG("Fail to create thumbnail, path: %{public}s", DfxUtils::GetSafePath(opts.path).c_str());
-        if (data.needUpdateDb) {
-            IThumbnailHelper::CacheThumbnailState(opts, data, false);
+        if (data.needUpdateDb && policy.onFailure != nullptr) {
+            policy.onFailure(opts, data);
         }
         return false;
     }
@@ -947,7 +993,9 @@ bool IThumbnailHelper::DoCreateThumbnail(ThumbRdbOpt &opts, ThumbnailData &data)
     data.needCheckWaitStatus = false;
     MediaLibraryAstcStat::GetInstance().AddAstcInfo(startTime, data.stats.scene,
         AstcGenScene::SCREEN_ON, data.id);
-    IThumbnailHelper::CacheThumbnailState(opts, data, true);
+    if (policy.onSuccess != nullptr) {
+        policy.onSuccess(opts, data);
+    }
     return true;
 }
 

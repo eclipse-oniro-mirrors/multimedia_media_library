@@ -49,6 +49,7 @@
 #include "thumbnail_source_loading.h"
 #include "thumbnail_uri_utils.h"
 #include "thumbnail_utils.h"
+#include "thumb_retry_record.h"
 #include "post_event_utils.h"
 #include "permission_utils.h"
 #include "thumbnail_restore_manager.h"
@@ -134,8 +135,11 @@ void ThumbnailService::Init(const shared_ptr<Context> &context)
     }
 
     ThumbnailDoubleUpgradeConfigManager::GetInstance().Init();
+    // 重试记录组件：前台/后台生成失败入队，后台重试流消费（每条记录重试一次）
+    auto retryRecord = std::make_shared<ThumbRetryRecord>();
+    CHECK_AND_PRINT_LOG(IThumbnailHelper::SetRetryRecord(retryRecord), "SetRetryRecord failed");
     bgGenerateManager_ = std::make_unique<BackgroundGenerateManager>();
-    bgGenerateManager_->Init(rdbStorePtr_);
+    bgGenerateManager_->Init(rdbStorePtr_, retryRecord);
     auto thumbnailEncoder = make_shared<ThumbnailEncoder>();
     CHECK_AND_PRINT_LOG(IThumbnailHelper::SetEncoder(thumbnailEncoder), "SetEncoder failed");
 }
