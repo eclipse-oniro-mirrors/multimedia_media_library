@@ -46,6 +46,8 @@ public:
     static int32_t FillMetadata(const std::unordered_map<std::string, TimeInfo> &timeInfoMap,
         const RestoreFileInfo &fileInfo, std::unique_ptr<Metadata> &data);
     static int32_t GetFileMetadata(std::unique_ptr<Metadata> &data);
+    static void ParseCoverPosition(const RestoreFileInfo &fileInfo, uint32_t &version,
+        uint64_t &coverPosition);
     static void SetTimeInfo(const std::unique_ptr<Metadata> &data, NativeRdb::ValuesBucket &value);
 
 private:

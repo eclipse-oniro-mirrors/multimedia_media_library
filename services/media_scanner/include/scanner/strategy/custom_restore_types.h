@@ -35,6 +35,12 @@ struct RestoreFileInfo {
     int32_t size{0};
     int32_t orientation{0};
     bool isLivePhoto{false};
+    // 苹果原生配对动图，图片与独立视频按后缀配对，视频扩展名为 mp4 或 mov
+    bool isPairedMovingPhoto{false};
+    std::string pairedVideoPath;
+    std::string videoExtension;
+    // 配对动图封面帧时间（us）：视频 customInfo 含com.openharmony.covertime 时取其值，否则为0
+    int64_t coverPositionUs{0};
     int32_t fileId{0};
     std::string mimeType;
     int32_t subtype{0};
