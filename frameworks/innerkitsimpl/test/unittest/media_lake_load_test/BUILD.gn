@@ -105,6 +105,7 @@ ohos_unittest("media_lake_load_test") {
     "./src/lake_check_decision_test.cpp",
     "./src/lake_file_operations_test.cpp",
     "./src/lake_repair_audit_test.cpp",
+    "./src/lake_repair_executor_test.cpp",
     "./src/file_parser_test.cpp",
     "./src/file_manager_parser_test.cpp",
     "./src/dot_rename_parser_test.cpp",
