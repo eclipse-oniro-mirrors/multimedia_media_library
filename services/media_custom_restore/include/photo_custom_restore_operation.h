@@ -99,6 +99,8 @@ const int MODULE_POWER_OVERUSED = 8;
 const int64_t TIMEOUT_TASK_DIR_CLEAN_INTERVAL = 43200000;   //12h
 const std::string ABNORMAL_MANAGER_LIB = "libabnormal_mgr.z.so";
 const std::string ALBUM_PATH_PREFIX = "/Pictures/";
+const std::string PVT_SUFFIX = ".pvt";
+const int64_t MS_TO_US = 1000;
 
 class PhotoCustomRestoreOperation {
 public:

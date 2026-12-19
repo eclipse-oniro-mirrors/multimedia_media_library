@@ -291,7 +291,6 @@ void PhotoCustomRestoreOperation::DoCustomRestore(RestoreTaskInfo &restoreTaskIn
     ffrt_set_cpu_worker_max_num(ffrt::qos_utility, MAX_RESTORE_THREAD_NUM);
     vector<string> files;
     GetDirFiles(restoreTaskInfo.sourceDir, files);
-    pairedVideoMap_.clear();
     PairMovingPhotoFiles(files);
     InitRestoreTask(restoreTaskInfo, files.size());
     MediaShareDirtyDataCleaner::CheckDirtyData();
@@ -351,7 +350,6 @@ static bool IsPairVideoExtension(const string &extension)
 // 返回文件所属 .pvt 目录的前缀路径（含末尾 '/'），非 .pvt 目录内返回 ""
 static string GetPvtAncestorDir(const string &filePath)
 {
-    static const string PVT_SUFFIX = ".pvt";
     size_t pos = filePath.find_last_of('/');
     while (pos != string::npos && pos > 0) {
         string dir = filePath.substr(0, pos);
@@ -413,7 +411,6 @@ static int64_t GetPairedVideoCoverPositionUs(const string &videoPath)
         return coverPositionUs;
     }
     // covertime 单位为 ms，落库cover_position单位为 us
-    constexpr int64_t MS_TO_US = 1000;
     coverPositionUs = static_cast<int64_t>(coverTimeMs) * MS_TO_US;
     MEDIA_INFO_LOG("GetPairedVideoCoverPositionUs: cover time %{public}f ms -> %{public}"PRId64" us",
         coverTimeMs, coverPositionUs);
@@ -505,6 +502,7 @@ void PhotoCustomRestoreOperation::HandlePairedMovingPhoto(const string &imagePat
 void PhotoCustomRestoreOperation::PairMovingPhotoFiles(vector<string> &files)
 {
     MEDIA_INFO_LOG("PairMovingPhotoFiles enter, file count: %{public}zu", files.size());
+    pairedVideoMap_.clear();
     unordered_map<string, pair<vector<string>>> pvtGroups;
     GroupPairFilesByPvtDir(files, pvtGroups);
 
