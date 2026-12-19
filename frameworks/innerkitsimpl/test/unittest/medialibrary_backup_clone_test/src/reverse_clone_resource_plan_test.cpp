@@ -30,6 +30,9 @@
 #include "media_column.h"
 #include "medialibrary_db_const.h"
 #include "medialibrary_errno.h"
+#include "medialibrary_kvstore.h"
+#include "medialibrary_kvstore_manager.h"
+#include "medialibrary_type_const.h"
 #include "rdb_helper.h"
 #include "userfile_manager_types.h"
 
@@ -185,12 +188,12 @@ public:
     }
 };
 
-std::shared_ptr<NativeRdb::RdbStore> CreateReverseClonePlanStore()
+std::shared_ptr<NativeRdb::RdbStore> CreateReverseClonePlanStore(const std::string &dbPath = TEST_DB_PATH)
 {
     int32_t errCode = NativeRdb::E_OK;
     ReverseCloneResourcePlanRdbCallback callback;
-    NativeRdb::RdbHelper::DeleteRdbStore(TEST_DB_PATH);
-    return NativeRdb::RdbHelper::GetRdbStore(NativeRdb::RdbStoreConfig(TEST_DB_PATH), 1, callback, errCode);
+    NativeRdb::RdbHelper::DeleteRdbStore(dbPath);
+    return NativeRdb::RdbHelper::GetRdbStore(NativeRdb::RdbStoreConfig(dbPath), 1, callback, errCode);
 }
 
 std::string GetParentDir(const std::string &path)
@@ -332,6 +335,686 @@ public:
         NativeRdb::RdbHelper::DeleteRdbStore(TEST_DB_PATH);
     }
 };
+
+namespace {
+void ExpectSameKvTask(const ReverseCloneKvStoreTask &expected, const ReverseCloneKvStoreTask &actual)
+{
+    EXPECT_EQ(expected.oldFileId, actual.oldFileId);
+    EXPECT_EQ(expected.oldDateKey, actual.oldDateKey);
+    EXPECT_EQ(expected.newFileId, actual.newFileId);
+    EXPECT_EQ(expected.newDateKey, actual.newDateKey);
+    EXPECT_EQ(expected.writeMode, actual.writeMode);
+}
+
+void ExpectSameKvTasks(const std::vector<ReverseCloneKvStoreTask> &expected,
+    const std::vector<ReverseCloneKvStoreTask> &actual)
+{
+    ASSERT_EQ(expected.size(), actual.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+        ExpectSameKvTask(expected[i], actual[i]);
+    }
+}
+} // namespace
+
+HWTEST_F(ReverseCloneResourcePlanTest, FilterRetainedKvTasks_PreservesSurvivorOrderAndMapping_001,
+    TestSize.Level1)
+{
+    auto store = CreateReverseClonePlanStore();
+    ASSERT_NE(store, nullptr);
+    constexpr int32_t firstId = 300;
+    constexpr int32_t lastId = 100;
+    constexpr int64_t dateTaken = 1795665000000;
+    constexpr int64_t otherDateTaken = dateTaken + 1;
+    const std::string insert = "INSERT INTO Photos (file_id, date_taken) VALUES (?, ?)";
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql(insert, {lastId, otherDateTaken}));
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql(insert, {firstId, dateTaken}));
+    const std::string dateKey = std::to_string(dateTaken);
+    const std::string otherDateKey = std::to_string(otherDateTaken);
+    const std::vector<ReverseCloneKvStoreTask> tasks = {
+        {33, dateKey, firstId, dateKey},
+        {22, dateKey, DONOR_FILE_ID, dateKey},
+        {11, otherDateKey, lastId, otherDateKey},
+    };
+
+    ReverseCloneResourceInheritHelper helper;
+    ASSERT_NO_FATAL_FAILURE(ExpectSameKvTasks({tasks.front(), tasks.back()},
+        helper.FilterRetainedOldPhotoKvStoreTasks(store, tasks)));
+}
+
+HWTEST_F(ReverseCloneResourcePlanTest, FilterRetainedKvTasks_EmptyPhotosSkipsAllTasks_001, TestSize.Level1)
+{
+    auto store = CreateReverseClonePlanStore();
+    ASSERT_NE(store, nullptr);
+    const std::vector<ReverseCloneKvStoreTask> tasks = {{11, "1795665000000", DONOR_FILE_ID, "1795665000000"}};
+
+    ReverseCloneResourceInheritHelper helper;
+    EXPECT_TRUE(helper.FilterRetainedOldPhotoKvStoreTasks(store, tasks).empty());
+}
+
+HWTEST_F(ReverseCloneResourcePlanTest, FilterRetainedKvTasks_QueryFailureKeepsTasks_001, TestSize.Level1)
+{
+    auto store = CreateReverseClonePlanStore();
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("DROP TABLE Photos"));
+    const std::vector<ReverseCloneKvStoreTask> tasks = {
+        {11, "1795665000000", ABSORBED_FILE_ID, "1795665000000"},
+        {22, "1795665000001", DONOR_FILE_ID, "1795665000001"},
+    };
+
+    ReverseCloneResourceInheritHelper helper;
+    ASSERT_NO_FATAL_FAILURE(ExpectSameKvTasks(tasks, helper.FilterRetainedOldPhotoKvStoreTasks(store, tasks)));
+}
+
+namespace {
+void AddKvSnapshotTables(NativeRdb::RdbStore &store)
+{
+    ASSERT_EQ(NativeRdb::E_OK, store.ExecuteSql("ALTER TABLE Photos ADD COLUMN time_pending BIGINT DEFAULT 0"));
+    ASSERT_EQ(NativeRdb::E_OK, store.ExecuteSql("ALTER TABLE Photos ADD COLUMN is_temp INTEGER DEFAULT 0"));
+    ASSERT_EQ(NativeRdb::E_OK, store.ExecuteSql("ALTER TABLE Photos ADD COLUMN date_trashed BIGINT DEFAULT 0"));
+    ASSERT_EQ(NativeRdb::E_OK, store.ExecuteSql("CREATE TABLE tab_cloned_old_photos "
+        "(file_id INTEGER PRIMARY KEY, old_file_id INTEGER)"));
+}
+
+int32_t CountKvTaskRows(const std::shared_ptr<NativeRdb::RdbStore> &store,
+    const std::string &table, const std::string &where)
+{
+    const std::string countColumn = "row_count";
+    auto rows = store->QuerySql("SELECT COUNT(*) AS " + countColumn + " FROM " + table + " WHERE " + where);
+    if (rows == nullptr) {
+        ADD_FAILURE() << "Count query did not return a result set";
+        return -1;
+    }
+    int32_t index = -1;
+    int32_t count = -1;
+    EXPECT_EQ(NativeRdb::E_OK, rows->GoToFirstRow());
+    EXPECT_EQ(NativeRdb::E_OK, rows->GetColumnIndex(countColumn, index));
+    EXPECT_EQ(NativeRdb::E_OK, rows->GetInt(index, count));
+    rows->Close();
+    return count;
+}
+} // namespace
+
+class ReverseCloneKvSnapshotTest : public ReverseCloneResourcePlanTest {
+public:
+    void SetUp() override
+    {
+        ReverseCloneResourcePlanTest::SetUp();
+        store_ = CreateReverseClonePlanStore();
+        ASSERT_NE(store_, nullptr);
+        ASSERT_NO_FATAL_FAILURE(AddKvSnapshotTables(*store_));
+    }
+
+    void TearDown() override
+    {
+        store_.reset();
+        ReverseCloneResourcePlanTest::TearDown();
+    }
+
+protected:
+    static constexpr int64_t dateA = 1795665000000;
+    static constexpr int64_t dateB = 1795665001000;
+
+    void SeedSnapshotPhoto(int32_t fileId, int32_t originalFileId, int64_t dateTaken,
+        int64_t timePending = 0, int32_t isTemp = 0, int64_t dateTrashed = 0)
+    {
+        ASSERT_EQ(store_->ExecuteSql("INSERT INTO Photos "
+            "(file_id, date_taken, time_pending, is_temp, date_trashed) VALUES (?, ?, ?, ?, ?)",
+            {fileId, dateTaken, timePending, isTemp, dateTrashed}), NativeRdb::E_OK);
+        if (originalFileId > 0) {
+            ASSERT_EQ(store_->ExecuteSql("INSERT INTO tab_cloned_old_photos (file_id, old_file_id) VALUES (?, ?)",
+                {fileId, originalFileId}), NativeRdb::E_OK);
+        }
+    }
+
+    void ExpectSnapshotTask(const std::vector<ReverseCloneKvStoreTask> &tasks,
+        int32_t finalFileId, int32_t originalFileId, int64_t dateTaken)
+    {
+        const ReverseCloneKvStoreTask *matched = nullptr;
+        for (const auto &task : tasks) {
+            if (task.newFileId == finalFileId) {
+                ASSERT_EQ(matched, nullptr);
+                matched = &task;
+            }
+        }
+        ASSERT_NE(matched, nullptr);
+        EXPECT_EQ(matched->oldFileId, originalFileId);
+        EXPECT_EQ(matched->newFileId, finalFileId);
+        EXPECT_EQ(matched->oldDateKey, std::to_string(dateTaken));
+        EXPECT_EQ(matched->newDateKey, std::to_string(dateTaken));
+        EXPECT_EQ(matched->writeMode, ReverseCloneKvStoreWriteMode::OVERWRITE);
+        EXPECT_TRUE(matched->IsValid());
+    }
+
+    std::shared_ptr<NativeRdb::RdbStore> store_;
+};
+
+HWTEST_F(ReverseCloneKvSnapshotTest, RetainedSnapshot_UsesOriginalAndUnmappedFileIds_001, TestSize.Level1)
+{
+    SeedSnapshotPhoto(200, 20, dateA);
+    SeedSnapshotPhoto(201, 0, dateA);
+    SeedSnapshotPhoto(202, 22, dateB);
+    ASSERT_FALSE(HasFatalFailure());
+    ReverseCloneResourceInheritHelper helper;
+
+    const auto snapshot = helper.BuildRetainedOldPhotoKvStoreTasks(store_);
+
+    ASSERT_EQ(snapshot.size(), 3);
+    ExpectSnapshotTask(snapshot, 200, 20, dateA);
+    ExpectSnapshotTask(snapshot, 201, 201, dateA);
+    ExpectSnapshotTask(snapshot, 202, 22, dateB);
+}
+
+HWTEST_F(ReverseCloneKvSnapshotTest, RetainedSnapshot_ExcludesPendingTemporaryAndTrashedPhotos_001,
+    TestSize.Level1)
+{
+    SeedSnapshotPhoto(200, 20, dateA);
+    SeedSnapshotPhoto(201, 21, dateA, 42);
+    SeedSnapshotPhoto(202, 22, dateA, 0, 1);
+    SeedSnapshotPhoto(203, 23, dateA, 0, 0, dateB);
+    ASSERT_FALSE(HasFatalFailure());
+    ReverseCloneResourceInheritHelper helper;
+
+    const auto snapshot = helper.BuildRetainedOldPhotoKvStoreTasks(store_);
+
+    ASSERT_EQ(snapshot.size(), 1);
+    ExpectSnapshotTask(snapshot, 200, 20, dateA);
+}
+
+HWTEST_F(ReverseCloneKvSnapshotTest, RetainedSnapshot_ReplacedRowsMatchDateAndKeepCapturedSource_001,
+    TestSize.Level1)
+{
+    SeedSnapshotPhoto(200, 20, dateA);
+    SeedSnapshotPhoto(201, 21, dateA);
+    ASSERT_FALSE(HasFatalFailure());
+    ReverseCloneResourceInheritHelper helper;
+    const auto snapshot = helper.BuildRetainedOldPhotoKvStoreTasks(store_);
+    ASSERT_EQ(snapshot.size(), 2);
+    ASSERT_EQ(store_->ExecuteSql("DELETE FROM Photos WHERE file_id IN (200, 201)"), NativeRdb::E_OK);
+    ASSERT_EQ(store_->ExecuteSql("DELETE FROM tab_cloned_old_photos WHERE file_id IN (200, 201)"),
+        NativeRdb::E_OK);
+    SeedSnapshotPhoto(200, 200, dateA);
+    SeedSnapshotPhoto(201, 201, dateB);
+    ASSERT_FALSE(HasFatalFailure());
+
+    const auto filtered = helper.FilterRetainedOldPhotoKvStoreTasks(store_, snapshot);
+
+    ASSERT_EQ(filtered.size(), 1);
+    ExpectSnapshotTask(filtered, 200, 20, dateA);
+}
+
+namespace {
+constexpr int64_t KV_DONOR_DATE_OFFSET_MS = 10;
+constexpr int32_t KV_COMMIT_BATCH_COUNT = 2;
+
+struct KvTaskDuplicateResolver
+{
+    using DuplicateCount = AlbumAssetAbsorb::DuplicateCount;
+    std::vector<int32_t> donorIds {DONOR_FILE_ID};
+    int32_t originalFileId {11};
+    ReverseCloneMatchType matchType {ReverseCloneMatchType::NORMAL_SIGNATURE};
+
+    void CheckAndRemoveDuplicatePhotos(const std::shared_ptr<NativeRdb::RdbStore> &,
+        std::vector<FileInfo> &files, int32_t, int32_t, std::vector<ReverseCloneResourcePlan> &plans,
+        const std::unordered_set<int32_t> &, DuplicateCount &,
+        std::unordered_map<int32_t, int32_t> &donors)
+    {
+        if (files.empty() || donorIds.empty()) {
+            return;
+        }
+        auto &file = files.front();
+        file.deletedSrcdbFileId = donorIds.front();
+        for (int32_t donorId : donorIds) {
+            donors.emplace(donorId, file.fileIdOld);
+        }
+        auto plan = MakePlan(file.fileIdOld, donorIds.front(), ReverseCloneResourceDecision::NONE);
+        plan.matchType = matchType;
+        plan.absorbed.cloudPath.clear();
+        plan.absorbed.dateTaken = file.dateTaken;
+        plan.donor.cloudPath.clear();
+        plan.donor.originalFileId = originalFileId;
+        plan.donor.dateTaken = file.dateTaken - KV_DONOR_DATE_OFFSET_MS;
+        plans.emplace_back(plan);
+    }
+};
+
+ReverseClonePhotoBatchContext MakeKvTaskBatch(const FileInfo &file)
+{
+    ReverseClonePhotoBatchContext batch;
+    NativeRdb::ValuesBucket value;
+    value.PutInt(MediaColumn::MEDIA_ID, file.fileIdOld);
+    value.PutLong(MediaColumn::MEDIA_DATE_TAKEN, file.dateTaken);
+    value.PutInt(PhotoColumn::PHOTO_SYNC_STATUS, static_cast<int32_t>(SyncStatusType::TYPE_BACKUP));
+    batch.values.emplace_back(value);
+    auto plan = MakePlan(file.fileIdOld, 0, ReverseCloneResourceDecision::NONE);
+    plan.absorbed.cloudPath.clear();
+    plan.donor.cloudPath.clear();
+    batch.resourcePlans.emplace(file.fileIdOld, plan);
+    return batch;
+}
+
+void AddKvTaskCommitTables(const std::shared_ptr<NativeRdb::RdbStore> &store)
+{
+    ASSERT_NO_FATAL_FAILURE(AddKvSnapshotTables(*store));
+    for (const std::string column : {"sync_status INT DEFAULT 0", "date_added_year TEXT",
+        "date_added_month TEXT", "date_added_day TEXT"}) {
+        ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("ALTER TABLE Photos ADD COLUMN " + column));
+    }
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("CREATE TABLE AnalysisPhotoMap ("
+        "map_album INTEGER, map_asset INTEGER, PRIMARY KEY(map_album, map_asset))"));
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("CREATE TABLE tab_analysis_watermark (file_id INTEGER)"));
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("CREATE TRIGGER kv_test_clear_analysis_map "
+        "AFTER DELETE ON Photos BEGIN DELETE FROM AnalysisPhotoMap WHERE map_asset = OLD.file_id; END"));
+}
+
+void SeedKvRollbackDonor(const std::shared_ptr<NativeRdb::RdbStore> &store, int64_t donorDateTaken)
+{
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("INSERT INTO Photos (file_id, data, display_name, size, "
+        "date_taken, thumbnail_ready, thumbnail_visible, sync_status) VALUES (200, 'donor-row', 'donor.jpg', "
+        "4096, ?, 7, 1, -1)", {donorDateTaken}));
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("INSERT INTO AnalysisPhotoMap VALUES (8, 200)"));
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("INSERT INTO tab_cloned_old_photos VALUES (200, 11)"));
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("INSERT INTO tab_photos_ext VALUES (200, 7, 9)"));
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("INSERT INTO tab_analysis_watermark VALUES (200)"));
+}
+
+void SeedKvCommittedDonors(const std::shared_ptr<NativeRdb::RdbStore> &store, int64_t firstDonorDateTaken)
+{
+    for (int32_t index = 0; index < KV_COMMIT_BATCH_COUNT; ++index) {
+        ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("INSERT INTO Photos (file_id, date_taken) VALUES (?, ?)",
+            {200 + index, firstDonorDateTaken + index}));
+        ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("INSERT INTO tab_cloned_old_photos VALUES (?, ?)",
+            {200 + index, 11 + index}));
+        ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("INSERT INTO AnalysisPhotoMap VALUES (?, ?)",
+            {1 + index, 200 + index}));
+    }
+}
+
+} // namespace
+
+HWTEST_F(ReverseCloneResourcePlanTest, BuildDuplicateKvTasks_SameCloudConflictCreatesNoTask_001, TestSize.Level1)
+{
+    ReverseCloneResourceInheritHelper helper;
+    const auto file = MakeFileInfo();
+    auto plan = MakePlan(file.fileIdOld, DONOR_FILE_ID, ReverseCloneResourceDecision::INHERIT);
+    constexpr int32_t originalId = 11;
+    const int64_t donorDateTaken = file.dateTaken - KV_DONOR_DATE_OFFSET_MS;
+    plan.donor.originalFileId = originalId;
+    plan.donor.dateTaken = donorDateTaken;
+    plan.absorbed.dateTaken = file.dateTaken;
+
+    const auto tasks = helper.BuildDuplicateKvStoreTasks({plan});
+    ASSERT_EQ(1U, tasks.size());
+    ExpectSameKvTask({originalId, std::to_string(donorDateTaken), file.fileIdOld,
+        std::to_string(file.dateTaken), ReverseCloneKvStoreWriteMode::FILL_IF_MISSING}, tasks.front());
+
+    plan.matchType = ReverseCloneMatchType::SAME_CLOUD_CONFLICT;
+    EXPECT_TRUE(helper.BuildDuplicateKvStoreTasks({plan}).empty());
+}
+
+HWTEST_F(ReverseCloneResourcePlanTest, CommitFinalize_KvTasksExcludeAllDeletedDonors_001, TestSize.Level1)
+{
+    auto store = CreateReverseClonePlanStore();
+    ASSERT_NE(store, nullptr);
+    ASSERT_NO_FATAL_FAILURE(AddKvTaskCommitTables(store));
+    FileInfo file = MakeFileInfo();
+    file.cloudPath.clear();
+    const int64_t donorDateTaken = file.dateTaken - KV_DONOR_DATE_OFFSET_MS;
+    for (int32_t id : {200, 201, 202}) {
+        ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql(
+            "INSERT INTO Photos (file_id, date_taken) VALUES (?, ?)", {id, donorDateTaken}));
+        ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql(
+            "INSERT INTO tab_cloned_old_photos VALUES (?, ?)", {id, id - 189}));
+    }
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("INSERT INTO AnalysisPhotoMap VALUES (1, 200), (1, 201), (2, 201)"));
+    ReverseCloneResourceInheritHelper helper;
+    const auto retained = helper.BuildRetainedOldPhotoKvStoreTasks(store);
+    ASSERT_EQ(3U, retained.size());
+    auto batch = MakeKvTaskBatch(file);
+    std::vector<FileInfo> files {file};
+    KvTaskDuplicateResolver resolver;
+    resolver.donorIds = {200, 201};
+    AlbumAssetAbsorb::DuplicateCount count;
+    ASSERT_TRUE(helper.PrepareBatch(files, 202, 200, store, resolver, batch, count));
+    ASSERT_EQ(2U, helper.reservedDuplicateDonorFileIds_.size());
+    int64_t inserted = -1;
+    ASSERT_TRUE(helper.CommitPhotosBatch(batch, store, inserted));
+    EXPECT_EQ(1, inserted);
+    EXPECT_EQ(0, CountKvTaskRows(store, "Photos", "file_id IN (200, 201)"));
+    EXPECT_EQ(1, CountKvTaskRows(store, "Photos", "file_id = 100 AND date_taken = 987654321 AND sync_status = -1"));
+    EXPECT_EQ(2, CountKvTaskRows(store, "AnalysisPhotoMap", "map_asset = 100"));
+    EXPECT_EQ(0, CountKvTaskRows(store, "AnalysisPhotoMap", "map_asset IN (200, 201)"));
+    EXPECT_TRUE(helper.pendingKvStoreTasks_.empty());
+    EXPECT_TRUE(helper.reservedDuplicateDonorFileIds_.empty());
+
+    const auto filtered = helper.FilterRetainedOldPhotoKvStoreTasks(store, retained);
+    ASSERT_EQ(1U, filtered.size());
+    const auto dateKey = std::to_string(donorDateTaken);
+    const ReverseCloneKvStoreTask retainedExpected {13, dateKey, 202, dateKey,
+        ReverseCloneKvStoreWriteMode::OVERWRITE};
+    ExpectSameKvTask(retainedExpected, filtered.front());
+    helper.FinalizeBatch(batch, store);
+    EXPECT_EQ(1, CountKvTaskRows(store, "Photos", "file_id = 100 AND date_taken = 987654321 AND sync_status = 0"));
+    EXPECT_EQ(1, CountKvTaskRows(store, "Photos", "file_id = 202 AND date_taken = " + dateKey));
+    helper.AppendKvStoreTasks(filtered);
+    ASSERT_EQ(2U, helper.pendingKvStoreTasks_.size());
+    const ReverseCloneKvStoreTask duplicateExpected {11, dateKey, 100, std::to_string(file.dateTaken),
+        ReverseCloneKvStoreWriteMode::FILL_IF_MISSING};
+    ExpectSameKvTask(duplicateExpected, helper.pendingKvStoreTasks_.front());
+    ExpectSameKvTask(retainedExpected, helper.pendingKvStoreTasks_.back());
+}
+
+HWTEST_F(ReverseCloneResourcePlanTest, CommitBatch_InsertFailureRestoresDonorAndReferences_001, TestSize.Level1)
+{
+    auto store = CreateReverseClonePlanStore();
+    ASSERT_NE(store, nullptr);
+    ASSERT_NO_FATAL_FAILURE(AddKvTaskCommitTables(store));
+    FileInfo file = MakeFileInfo();
+    file.cloudPath.clear();
+    const int64_t donorDateTaken = file.dateTaken - KV_DONOR_DATE_OFFSET_MS;
+    ASSERT_NO_FATAL_FAILURE(SeedKvRollbackDonor(store, donorDateTaken));
+    ReverseCloneResourceInheritHelper helper;
+    const auto retained = helper.BuildRetainedOldPhotoKvStoreTasks(store);
+    ASSERT_EQ(1U, retained.size());
+    auto batch = MakeKvTaskBatch(file);
+    std::vector<FileInfo> files {file};
+    KvTaskDuplicateResolver resolver;
+    AlbumAssetAbsorb::DuplicateCount count;
+    ASSERT_TRUE(helper.PrepareBatch(files, 200, 200, store, resolver, batch, count));
+    ASSERT_EQ(1U, helper.reservedDuplicateDonorFileIds_.size());
+    ASSERT_EQ(0, CountKvTaskRows(store, "Photos", "file_id = 100"));
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("CREATE TRIGGER reject_kv_test_insert BEFORE INSERT ON Photos "
+        "BEGIN SELECT RAISE(ABORT, 'injected insert failure'); END"));
+    int64_t inserted = -1;
+    EXPECT_FALSE(helper.CommitPhotosBatch(batch, store, inserted));
+    EXPECT_EQ(0, inserted);
+    EXPECT_EQ(0, CountKvTaskRows(store, "Photos", "file_id = 100"));
+    EXPECT_EQ(1, CountKvTaskRows(store, "Photos", "file_id = 200 AND data = 'donor-row' "
+        "AND display_name = 'donor.jpg' AND size = 4096 AND thumbnail_ready = 7 "
+        "AND thumbnail_visible = 1 AND sync_status = -1 AND date_taken = " + std::to_string(donorDateTaken)));
+    EXPECT_EQ(1, CountKvTaskRows(store, "AnalysisPhotoMap", "map_album = 8 AND map_asset = 200"));
+    EXPECT_EQ(0, CountKvTaskRows(store, "AnalysisPhotoMap", "map_asset = 100"));
+    EXPECT_EQ(1, CountKvTaskRows(store, "tab_cloned_old_photos", "file_id = 200 AND old_file_id = 11"));
+    EXPECT_EQ(1, CountKvTaskRows(store, "tab_photos_ext",
+        "photo_id = 200 AND thumbnail_size = 7 AND editdata_size = 9"));
+    EXPECT_EQ(1, CountKvTaskRows(store, "tab_analysis_watermark", "file_id = 200"));
+    EXPECT_TRUE(helper.pendingKvStoreTasks_.empty());
+    EXPECT_TRUE(helper.reservedDuplicateDonorFileIds_.empty());
+    const auto filtered = helper.FilterRetainedOldPhotoKvStoreTasks(store, retained);
+    ASSERT_EQ(1U, filtered.size());
+    ExpectSameKvTasks(retained, filtered);
+
+    ASSERT_EQ(NativeRdb::E_OK, store->ExecuteSql("DROP TRIGGER reject_kv_test_insert"));
+    auto retry = MakeKvTaskBatch(file);
+    ASSERT_TRUE(helper.PrepareBatch(files, 200, 200, store, resolver, retry, count));
+    ASSERT_EQ(1U, retry.duplicatePlans.size());
+    ASSERT_EQ(1U, helper.reservedDuplicateDonorFileIds_.size());
+    ASSERT_TRUE(helper.CommitPhotosBatch(retry, store, inserted));
+    EXPECT_EQ(1, inserted);
+    EXPECT_EQ(0, CountKvTaskRows(store, "Photos", "file_id = 200"));
+    EXPECT_EQ(1, CountKvTaskRows(store, "AnalysisPhotoMap", "map_album = 8 AND map_asset = 100"));
+}
+
+HWTEST_F(ReverseCloneResourcePlanTest, FinalizeBatch_CommittedBatchesKeepOnlyDuplicateTasks_001, TestSize.Level1)
+{
+    auto store = CreateReverseClonePlanStore();
+    ASSERT_NE(store, nullptr);
+    ASSERT_NO_FATAL_FAILURE(AddKvTaskCommitTables(store));
+    const auto base = MakeFileInfo();
+    const int64_t firstDonorDateTaken = base.dateTaken - KV_DONOR_DATE_OFFSET_MS;
+    ASSERT_NO_FATAL_FAILURE(SeedKvCommittedDonors(store, firstDonorDateTaken));
+    ReverseCloneResourceInheritHelper helper;
+    const auto retained = helper.BuildRetainedOldPhotoKvStoreTasks(store);
+    ASSERT_EQ(static_cast<size_t>(KV_COMMIT_BATCH_COUNT), retained.size());
+    std::vector<ReverseCloneKvStoreTask> expectedTasks;
+    for (int32_t index = 0; index < KV_COMMIT_BATCH_COUNT; ++index) {
+        FileInfo file = base;
+        file.fileIdOld = 100 + index;
+        file.dateTaken += index;
+        file.cloudPath.clear();
+        std::vector<FileInfo> files {file};
+        auto batch = MakeKvTaskBatch(file);
+        KvTaskDuplicateResolver resolver;
+        resolver.donorIds = {200 + index};
+        resolver.originalFileId = 11 + index;
+        AlbumAssetAbsorb::DuplicateCount count;
+        ASSERT_TRUE(helper.PrepareBatch(files, 201, 200, store, resolver, batch, count));
+        ASSERT_EQ(1U, batch.kvStoreTasks.size());
+        int64_t inserted = -1;
+        ASSERT_TRUE(helper.CommitPhotosBatch(batch, store, inserted));
+        ASSERT_EQ(1, inserted);
+        EXPECT_EQ(1, CountKvTaskRows(store, "Photos", "file_id = " + std::to_string(file.fileIdOld) +
+            " AND sync_status = -1"));
+        helper.FinalizeBatch(batch, store);
+        EXPECT_EQ(1, CountKvTaskRows(store, "Photos", "file_id = " + std::to_string(file.fileIdOld) +
+            " AND sync_status = 0 AND date_taken = " + std::to_string(file.dateTaken)));
+        EXPECT_EQ(1, CountKvTaskRows(store, "AnalysisPhotoMap", "map_album = " + std::to_string(1 + index) +
+            " AND map_asset = " + std::to_string(file.fileIdOld)));
+        const ReverseCloneKvStoreTask expected {11 + index, std::to_string(firstDonorDateTaken + index),
+            file.fileIdOld, std::to_string(file.dateTaken), ReverseCloneKvStoreWriteMode::FILL_IF_MISSING};
+        expectedTasks.emplace_back(expected);
+        ASSERT_EQ(expectedTasks.size(), helper.pendingKvStoreTasks_.size());
+        ExpectSameKvTasks(expectedTasks, helper.pendingKvStoreTasks_);
+        EXPECT_TRUE(helper.reservedDuplicateDonorFileIds_.empty());
+    }
+    EXPECT_EQ(0, CountKvTaskRows(store, "Photos", "file_id IN (200, 201)"));
+    EXPECT_EQ(0, CountKvTaskRows(store, "AnalysisPhotoMap", "map_asset IN (200, 201)"));
+    helper.AppendKvStoreTasks(helper.FilterRetainedOldPhotoKvStoreTasks(store, retained));
+    ExpectSameKvTasks(expectedTasks, helper.pendingKvStoreTasks_);
+}
+
+namespace {
+constexpr int32_t KV_SOURCE_ID = 17;
+constexpr int32_t KV_DONOR_SOURCE_ID = 18;
+constexpr int32_t KV_RETAINED_ID = 1017;
+constexpr int32_t KV_REMOVED_ID = 1018;
+constexpr int32_t KV_ABSORBED_ID = 19;
+constexpr int64_t KV_DATE_TAKEN = 1795665000000;
+const std::string KV_TEST_PATH = "/data/test/backup/reverse_clone_kv_executor";
+const std::string KV_OLD_MONTH_STORE = "reverse_clone_executor_old_month";
+const std::string KV_OLD_YEAR_STORE = "reverse_clone_executor_old_year";
+const std::string KV_NEW_MONTH_STORE = "reverse_clone_executor_new_month";
+const std::string KV_NEW_YEAR_STORE = "reverse_clone_executor_new_year";
+const std::vector<uint8_t> KV_OLD_MONTH_VALUE = {1, 2, 3};
+const std::vector<uint8_t> KV_OLD_YEAR_VALUE = {4, 5, 6};
+const std::vector<uint8_t> KV_TARGET_VALUE = {7, 8, 9};
+const std::vector<uint8_t> KV_DONOR_VALUE = {10, 11, 12};
+
+ReverseCloneKvStoreTask MakeExecutorKvTask(int32_t targetId,
+    ReverseCloneKvStoreWriteMode mode = ReverseCloneKvStoreWriteMode::OVERWRITE)
+{
+    const auto dateKey = std::to_string(KV_DATE_TAKEN);
+    return {KV_SOURCE_ID, dateKey, targetId, dateKey, mode};
+}
+
+std::string MakeExecutorTestKey(int32_t fileId)
+{
+    std::string key;
+    EXPECT_TRUE(MediaFileUtils::GenerateKvStoreKey(std::to_string(fileId), std::to_string(KV_DATE_TAKEN), key));
+    return key;
+}
+
+void ExpectExecutorKvValue(const std::shared_ptr<MediaLibraryKvStore> &store, int32_t fileId,
+    const std::vector<uint8_t> &expected)
+{
+    std::vector<uint8_t> actual;
+    ASSERT_EQ(E_OK, store->Query(MakeExecutorTestKey(fileId), actual));
+    EXPECT_EQ(expected, actual);
+}
+
+void ExpectExecutorKvMissing(const std::shared_ptr<MediaLibraryKvStore> &store, int32_t fileId)
+{
+    ASSERT_NE(store, nullptr);
+    int32_t count = -1;
+    ASSERT_EQ(E_OK, store->GetCount(MakeExecutorTestKey(fileId), count));
+    EXPECT_EQ(0, count);
+}
+
+} // namespace
+
+class ReverseCloneKvFallbackExecutorTest : public testing::Test {
+protected:
+    void SetUp() override
+    {
+        std::string runId = MediaFileUtils::GenerateUUID();
+        ASSERT_FALSE(runId.empty());
+        for (auto pos = runId.find('-'); pos != std::string::npos; pos = runId.find('-')) {
+            runId.erase(pos, 1);
+        }
+        storePath_ = KV_TEST_PATH + "/" + runId;
+        ASSERT_TRUE(MediaPureFileUtils::CreateDirectory(storePath_));
+        auto &manager = MediaLibraryKvStoreManager::GetInstance();
+        auto openStore = [this, &manager, &runId](const std::string &prefix) {
+            storeIds_.emplace_back(prefix + "_" + runId);
+            return manager.GetSingleKvStore(KvStoreRoleType::OWNER, storeIds_.back(), storePath_);
+        };
+        executor_.oldMonthKvStorePtr_ = openStore(KV_OLD_MONTH_STORE);
+        executor_.oldYearKvStorePtr_ = openStore(KV_OLD_YEAR_STORE);
+        executor_.newMonthKvStorePtr_ = openStore(KV_NEW_MONTH_STORE);
+        executor_.newYearKvStorePtr_ = openStore(KV_NEW_YEAR_STORE);
+        ASSERT_TRUE(executor_.IsReady());
+    }
+
+    void TearDown() override
+    {
+        executor_.Close();
+        EXPECT_EQ(E_OK, ClearTestStores());
+        if (!photosPath_.empty()) {
+            EXPECT_EQ(NativeRdb::E_OK, NativeRdb::RdbHelper::DeleteRdbStore(photosPath_));
+        }
+        if (!storePath_.empty() && MediaPureFileUtils::IsFileExists(storePath_)) {
+            EXPECT_TRUE(MediaFileUtils::DeleteDir(storePath_));
+        }
+    }
+
+    std::shared_ptr<NativeRdb::RdbStore> CreateFilterPhotos()
+    {
+        photosPath_ = storePath_ + "/filter.db";
+        return CreateReverseClonePlanStore(photosPath_);
+    }
+
+    int32_t ClearTestStores()
+    {
+        MediaLibraryKvStore store;
+        int32_t result = E_OK;
+        for (const auto &storeId : storeIds_) {
+            const int32_t ret = store.DeleteKvStoreByStoreId(storeId, storePath_);
+            if (ret != E_OK) {
+                result = ret;
+            }
+        }
+        return result;
+    }
+
+    std::string storePath_;
+    std::string photosPath_;
+    std::vector<std::string> storeIds_;
+    ReverseCloneKvStoreExecutor executor_;
+};
+
+HWTEST_F(ReverseCloneKvFallbackExecutorTest, FilteredTasksAndDuplicateFill_WriteOnlyFinalKeys_001, TestSize.Level2)
+{
+    auto photos = CreateFilterPhotos();
+    ASSERT_NE(photos, nullptr);
+    const std::string insertPhoto = "INSERT INTO Photos (file_id, date_taken) VALUES (?, ?)";
+    ASSERT_EQ(NativeRdb::E_OK, photos->ExecuteSql(insertPhoto, {KV_RETAINED_ID, KV_DATE_TAKEN}));
+    ASSERT_EQ(NativeRdb::E_OK, photos->ExecuteSql(insertPhoto, {KV_ABSORBED_ID, KV_DATE_TAKEN}));
+    ASSERT_EQ(E_OK, executor_.oldMonthKvStorePtr_->Insert(MakeExecutorTestKey(KV_SOURCE_ID), KV_OLD_MONTH_VALUE));
+    ASSERT_EQ(E_OK, executor_.oldYearKvStorePtr_->Insert(MakeExecutorTestKey(KV_SOURCE_ID), KV_OLD_YEAR_VALUE));
+    ASSERT_EQ(E_OK, executor_.newMonthKvStorePtr_->Insert(MakeExecutorTestKey(KV_ABSORBED_ID), KV_TARGET_VALUE));
+
+    const auto donorKey = MakeExecutorTestKey(KV_DONOR_SOURCE_ID);
+    ASSERT_EQ(E_OK, executor_.oldMonthKvStorePtr_->Insert(donorKey, KV_DONOR_VALUE));
+    ASSERT_EQ(E_OK, executor_.oldYearKvStorePtr_->Insert(donorKey, KV_DONOR_VALUE));
+    auto removedTask = MakeExecutorKvTask(KV_REMOVED_ID);
+    removedTask.oldFileId = KV_DONOR_SOURCE_ID;
+    auto duplicateTask = MakeExecutorKvTask(KV_ABSORBED_ID, ReverseCloneKvStoreWriteMode::FILL_IF_MISSING);
+    duplicateTask.oldFileId = KV_DONOR_SOURCE_ID;
+    ReverseCloneResourceInheritHelper helper;
+    const auto retainedTasks = helper.FilterRetainedOldPhotoKvStoreTasks(photos,
+        {removedTask, MakeExecutorKvTask(KV_RETAINED_ID)});
+    std::vector<ReverseCloneKvStoreTask> tasks = {duplicateTask};
+    tasks.insert(tasks.end(), retainedTasks.begin(), retainedTasks.end());
+    ASSERT_EQ(E_OK, executor_.Execute(tasks));
+
+    ExpectExecutorKvValue(executor_.newMonthKvStorePtr_, KV_ABSORBED_ID, KV_TARGET_VALUE);
+    ExpectExecutorKvValue(executor_.newYearKvStorePtr_, KV_ABSORBED_ID, KV_DONOR_VALUE);
+    ExpectExecutorKvValue(executor_.newMonthKvStorePtr_, KV_RETAINED_ID, KV_OLD_MONTH_VALUE);
+    ExpectExecutorKvValue(executor_.newYearKvStorePtr_, KV_RETAINED_ID, KV_OLD_YEAR_VALUE);
+    ExpectExecutorKvMissing(executor_.newMonthKvStorePtr_, KV_REMOVED_ID);
+    ExpectExecutorKvMissing(executor_.newYearKvStorePtr_, KV_REMOVED_ID);
+    ExpectExecutorKvValue(executor_.oldMonthKvStorePtr_, KV_SOURCE_ID, KV_OLD_MONTH_VALUE);
+    ExpectExecutorKvValue(executor_.oldYearKvStorePtr_, KV_SOURCE_ID, KV_OLD_YEAR_VALUE);
+}
+
+HWTEST_F(ReverseCloneKvFallbackExecutorTest, MissingSourceMonth_DoesNotPreventYearOverwrite_001, TestSize.Level2)
+{
+    const auto targetKey = MakeExecutorTestKey(KV_RETAINED_ID);
+    ExpectExecutorKvMissing(executor_.oldMonthKvStorePtr_, KV_SOURCE_ID);
+    ASSERT_EQ(E_OK, executor_.newMonthKvStorePtr_->Insert(targetKey, KV_TARGET_VALUE));
+    ASSERT_EQ(E_OK, executor_.newYearKvStorePtr_->Insert(targetKey, KV_TARGET_VALUE));
+    ASSERT_EQ(E_OK, executor_.oldYearKvStorePtr_->Insert(MakeExecutorTestKey(KV_SOURCE_ID), KV_OLD_YEAR_VALUE));
+
+    ASSERT_EQ(E_OK, executor_.Execute({MakeExecutorKvTask(KV_RETAINED_ID)}));
+
+    ExpectExecutorKvValue(executor_.newMonthKvStorePtr_, KV_RETAINED_ID, KV_TARGET_VALUE);
+    ExpectExecutorKvValue(executor_.newYearKvStorePtr_, KV_RETAINED_ID, KV_OLD_YEAR_VALUE);
+}
+
+HWTEST_F(ReverseCloneKvFallbackExecutorTest, InvalidAndOversizedTasks_EachFailWithoutBlockingValidWork_001,
+    TestSize.Level2)
+{
+    ASSERT_EQ(E_OK, executor_.oldMonthKvStorePtr_->Insert(MakeExecutorTestKey(KV_SOURCE_ID), KV_OLD_MONTH_VALUE));
+    ASSERT_EQ(E_OK, executor_.oldYearKvStorePtr_->Insert(MakeExecutorTestKey(KV_SOURCE_ID), KV_OLD_YEAR_VALUE));
+    const auto validTask = MakeExecutorKvTask(KV_RETAINED_ID);
+    auto invalidTask = MakeExecutorKvTask(KV_REMOVED_ID);
+    invalidTask.oldDateKey.clear();
+    ASSERT_FALSE(invalidTask.IsValid());
+
+    EXPECT_EQ(E_FAIL, executor_.Execute({invalidTask, validTask}));
+
+    ExpectExecutorKvMissing(executor_.newMonthKvStorePtr_, KV_REMOVED_ID);
+    ExpectExecutorKvMissing(executor_.newYearKvStorePtr_, KV_REMOVED_ID);
+    ExpectExecutorKvValue(executor_.newMonthKvStorePtr_, KV_RETAINED_ID, KV_OLD_MONTH_VALUE);
+    ExpectExecutorKvValue(executor_.newYearKvStorePtr_, KV_RETAINED_ID, KV_OLD_YEAR_VALUE);
+    const auto targetKey = MakeExecutorTestKey(KV_RETAINED_ID);
+    ASSERT_EQ(E_OK, executor_.newMonthKvStorePtr_->Delete(targetKey));
+    ASSERT_EQ(E_OK, executor_.newYearKvStorePtr_->Delete(targetKey));
+    ExpectExecutorKvMissing(executor_.newMonthKvStorePtr_, KV_RETAINED_ID);
+    ExpectExecutorKvMissing(executor_.newYearKvStorePtr_, KV_RETAINED_ID);
+    auto oversizedKeyTask = MakeExecutorKvTask(KV_REMOVED_ID);
+    oversizedKeyTask.newDateKey += "0";
+    ASSERT_EQ(14U, oversizedKeyTask.newDateKey.size());
+    ASSERT_TRUE(oversizedKeyTask.IsValid());
+
+    EXPECT_EQ(E_FAIL, executor_.Execute({oversizedKeyTask, validTask}));
+
+    ExpectExecutorKvMissing(executor_.newMonthKvStorePtr_, KV_REMOVED_ID);
+    ExpectExecutorKvMissing(executor_.newYearKvStorePtr_, KV_REMOVED_ID);
+    ExpectExecutorKvValue(executor_.newMonthKvStorePtr_, KV_RETAINED_ID, KV_OLD_MONTH_VALUE);
+    ExpectExecutorKvValue(executor_.newYearKvStorePtr_, KV_RETAINED_ID, KV_OLD_YEAR_VALUE);
+}
+
+HWTEST_F(ReverseCloneKvFallbackExecutorTest, ClosedMonthTarget_ReportsFailureAndLeavesYearUntouched_001,
+    TestSize.Level2)
+{
+    ASSERT_EQ(E_OK, executor_.oldMonthKvStorePtr_->Insert(MakeExecutorTestKey(KV_SOURCE_ID), KV_OLD_MONTH_VALUE));
+    ASSERT_EQ(E_OK, executor_.oldYearKvStorePtr_->Insert(MakeExecutorTestKey(KV_SOURCE_ID), KV_OLD_YEAR_VALUE));
+    ASSERT_EQ(E_OK, executor_.newYearKvStorePtr_->Insert(MakeExecutorTestKey(KV_RETAINED_ID), KV_TARGET_VALUE));
+    ASSERT_TRUE(executor_.newMonthKvStorePtr_->Close());
+
+    EXPECT_EQ(E_FAIL, executor_.Execute({MakeExecutorKvTask(KV_RETAINED_ID)}));
+
+    ExpectExecutorKvValue(executor_.newYearKvStorePtr_, KV_RETAINED_ID, KV_TARGET_VALUE);
+}
+
+class ReverseCloneKvExecutorStateTest : public testing::Test {};
+
+HWTEST_F(ReverseCloneKvExecutorStateTest, EmptyWorkSucceedsButUnopenedStoresRejectTasks_001, TestSize.Level1)
+{
+    ReverseCloneKvStoreExecutor executor;
+    EXPECT_EQ(E_OK, executor.Execute({}));
+    EXPECT_EQ(E_FAIL, executor.Execute({MakeExecutorKvTask(KV_RETAINED_ID)}));
+}
 
 HWTEST_F(ReverseCloneResourcePlanTest, Build_NoCandidate_ReturnsNoAction_001, TestSize.Level1)
 {
