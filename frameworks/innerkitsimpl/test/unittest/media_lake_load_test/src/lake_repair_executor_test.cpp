@@ -52,6 +52,8 @@ static const std::string TEST_CONTENT = "lake_repair_executor_test_content";
 constexpr int32_t NON_EXIST_FILE_ID = 9000001;
 // Sentinel returned by QueryIntColumn when the row is missing or the column cannot be read.
 constexpr int32_t QUERY_COL_NOT_FOUND = -1;
+// Fixed timestamp (ms since epoch) written to MEDIA_DATE_ADDED / MEDIA_DATE_MODIFIED in InsertPhotoRow.
+constexpr int64_t TEST_TIMESTAMP_MS = 1752000000000;
 
 // Create a file at `path` with a fixed body and return its on-disk size.
 static int64_t CreateMatchingFile(const std::string &path)
@@ -120,8 +122,8 @@ static int64_t InsertPhotoRow(const std::string &data, const std::string &storag
     values.PutLong(MediaColumn::MEDIA_DATE_TRASHED, 0);
     values.PutString(MediaColumn::MEDIA_TITLE, "repair_test");
     values.PutString(MediaColumn::MEDIA_NAME, "repair_test.jpg");
-    values.PutLong(MediaColumn::MEDIA_DATE_ADDED, 1752000000000);
-    values.PutLong(MediaColumn::MEDIA_DATE_MODIFIED, 1752000000000);
+    values.PutLong(MediaColumn::MEDIA_DATE_ADDED, TEST_TIMESTAMP_MS);
+    values.PutLong(MediaColumn::MEDIA_DATE_MODIFIED, TEST_TIMESTAMP_MS);
     values.PutInt(PhotoColumn::PHOTO_IS_TEMP, 0);
     values.PutInt(PhotoColumn::PHOTO_BURST_COVER_LEVEL, 1);
     int64_t fileId = -1;
