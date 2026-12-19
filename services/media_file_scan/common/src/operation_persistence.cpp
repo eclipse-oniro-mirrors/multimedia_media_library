@@ -67,8 +67,12 @@ int32_t OperationPersistence::Save(const std::string &scene, const std::string &
     CHECK_AND_RETURN_RET_LOG(prefs != nullptr, E_ERR, "GetPreferences failed");
     auto map = Deserialize(prefs->GetString(scene, ""));
     map[taskId] = fileIds;
-    prefs->PutString(scene, Serialize(map));
-    prefs->FlushSync();
+    CHECK_AND_RETURN_RET_LOG(prefs->PutString(scene, Serialize(map)) == NativePreferences::E_OK, E_ERR,
+        "Save: PutString failed, scene=%{public}s, taskId=%{public}s, fileIds=%{public}zu, tasks=%{public}zu",
+        scene.c_str(), taskId.c_str(), fileIds.size(), map.size());
+    CHECK_AND_RETURN_RET_LOG(prefs->FlushSync() == NativePreferences::E_OK, E_ERR,
+        "Save: FlushSync failed, scene=%{public}s, taskId=%{public}s, fileIds=%{public}zu, tasks=%{public}zu",
+        scene.c_str(), taskId.c_str(), fileIds.size(), map.size());
     MEDIA_INFO_LOG("Save: scene=%{public}s, taskId=%{public}s, fileIds=%{public}zu, tasks=%{public}zu",
         scene.c_str(), taskId.c_str(), fileIds.size(), map.size());
     return E_OK;
@@ -81,12 +85,14 @@ int32_t OperationPersistence::Remove(const std::string &scene, const std::string
     CHECK_AND_RETURN_RET_LOG(prefs != nullptr, E_ERR, "GetPreferences failed");
     auto map = Deserialize(prefs->GetString(scene, ""));
     auto erased = map.erase(taskId);
-    if (map.empty()) {
-        prefs->Delete(scene);
-    } else {
-        prefs->PutString(scene, Serialize(map));
-    }
-    prefs->FlushSync();
+    int32_t errorCode = map.empty() ? prefs->Delete(scene) : prefs->PutString(scene, Serialize(map));
+    CHECK_AND_RETURN_RET_LOG(errorCode == NativePreferences::E_OK, E_ERR,
+        "Remove: Delete/PutString failed, scene=%{public}s, taskId=%{public}s, erased=%{public}zu, tasks=%{public}zu",
+        scene.c_str(), taskId.c_str(), erased, map.size());
+    errorCode = prefs->FlushSync();
+    CHECK_AND_RETURN_RET_LOG(errorCode == NativePreferences::E_OK, E_ERR,
+        "Remove: FlushSync failed, scene=%{public}s, taskId=%{public}s, erased=%{public}zu, tasks=%{public}zu",
+        scene.c_str(), taskId.c_str(), erased, map.size());
     MEDIA_INFO_LOG("Remove: scene=%{public}s, taskId=%{public}s, erased=%{public}zu, tasks=%{public}zu",
         scene.c_str(), taskId.c_str(), erased, map.size());
     return E_OK;

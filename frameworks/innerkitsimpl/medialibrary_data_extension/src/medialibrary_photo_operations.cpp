@@ -2383,7 +2383,8 @@ static void HideNonMediaPhotos(int32_t hiddenState, const std::vector<std::strin
     ConsistencyCheckManager::GetInstance().Interrupt();
     constexpr const char *HIDE_SCENE = "hide";
     Task::TaskId taskId = guard.GetTaskId();
-    OperationPersistence::Save(HIDE_SCENE, taskId, fileIds);
+    CHECK_AND_RETURN_LOG(OperationPersistence::Save(HIDE_SCENE, taskId, fileIds) == E_OK,
+        "Save failed, taskId=%{public}s", taskId.c_str());
     if (hiddenState == 0) {
         int32_t lakeRows = LakeFileOperations::MoveAssetsToLake(assetRefresh, fileIds,
             HiddenStateInfo{HiddenState::NOT_HIDDEN});
