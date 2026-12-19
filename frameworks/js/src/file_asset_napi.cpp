@@ -2252,7 +2252,7 @@ static DataShare::DataSharePredicates GetPredicatesHelper(FileAssetAsyncContext 
         string onClause = VISION_IMAGE_FACE_TABLE + "." + TAG_ID + " = " + VISION_FACE_TAG_TABLE + "." + TAG_ID;
         predicates.InnerJoin(VISION_IMAGE_FACE_TABLE)->On({ onClause });
     }
-    string fileId = to_string(context->objectInfo->GetFileId());
+    string fileId = to_string(context->objectPtr->GetId());
     if (context->analysisType == ANALYSIS_DETAIL_ADDRESS) {
         string language = Global::I18n::LocaleConfig::GetSystemLanguage();
         language = (language.find(LANGUAGE_ZH) == 0 || language.find(LANGUAGE_ZH_TR) == 0) ? LANGUAGE_ZH : LANGUAGE_EN;
@@ -2270,11 +2270,15 @@ static DataShare::DataSharePredicates GetPredicatesHelper(FileAssetAsyncContext 
 static std::shared_ptr<DataShare::DataShareResultSet> CallQueryAnalysisData(
     FileAssetAsyncContext *context, const AnalysisSourceInfo &analysisInfo, bool analysisTotal)
 {
+    if (context->objectPtr == nullptr) {
+        NAPI_INFO_LOG("objectPtr is nullptr.");
+        return nullptr;
+    }
     int32_t userId = context->objectPtr != nullptr ? context->objectPtr->GetUserId() : -1;
     if (context->businessCode != 0) {
         GetAssetAnalysisDataReqBody reqBody;
         GetAssetAnalysisDataRespBody respBody;
-        reqBody.fileId = context->objectInfo->GetFileId();
+        reqBody.fileId = context->objectPtr->GetId();
         reqBody.analysisType = context->analysisType;
         reqBody.analysisTotal = analysisTotal;
         std::string lang = Global::I18n::LocaleConfig::GetSystemLanguage();
@@ -2292,7 +2296,7 @@ static std::shared_ptr<DataShare::DataShareResultSet> CallQueryAnalysisData(
     if (analysisTotal) {
         Uri uriTotal(CONST_PAH_QUERY_ANA_TOTAL);
         std::vector<std::string> fetchColumn = { analysisInfo.fieldStr };
-        predicates.EqualTo(MediaColumn::MEDIA_ID, to_string(context->objectInfo->GetFileId()));
+        predicates.EqualTo(MediaColumn::MEDIA_ID, to_string(context->objectPtr->GetId()));
         return UserFileClient::Query(uriTotal, predicates, fetchColumn, errCode, userId);
     }
 
@@ -4812,7 +4816,7 @@ static void CloneAssetHandlerCompleteCallback(napi_env env, napi_status status, 
     if (context->error == ERR_DEFAULT) {
         napi_value jsFileAsset = nullptr;
         int64_t assetId = context->assetId;
-        userId = context->objectInfo != nullptr ? context->objectInfo->GetFileAssetInstance()->GetUserId() : userId;
+        userId = context->objectPtr != nullptr ? context->objectPtr->GetUserId() : userId;
         if (assetId == 0) {
             MediaLibraryNapiUtils::CreateNapiErrorObject(env, jsContext->error, ERR_INVALID_OUTPUT,
                 "Clone file asset failed");
@@ -4852,7 +4856,7 @@ static void CloneAssetHandlerExecute(napi_env env, void *data)
     tracer.Start("CloneAssetHandlerExecute");
 
     auto* context = static_cast<FileAssetAsyncContext*>(data);
-    auto fileAsset = context->objectInfo->GetFileAssetInstance();
+    auto fileAsset = context->objectPtr;
     if (fileAsset == nullptr) {
         context->SaveError(E_FAIL);
         NAPI_ERR_LOG("fileAsset is null");
@@ -4893,6 +4897,7 @@ napi_value FileAssetNapi::PhotoAccessHelperCloneAsset(napi_env env, napi_callbac
     auto fileAsset = changeRequest->GetFileAssetInstance();
     CHECK_COND_WITH_ERR_MESSAGE(env, fileAsset != nullptr, JS_INNER_FAIL,
         "The asset parameter is not a valid PhotoAsset object");
+    asyncContext->objectPtr = fileAsset;
     if (fileAsset->GetIsShared() == static_cast<int32_t>(PhotoSharedType::SHARED)) {
         NapiError::ThrowError(env, OHOS_INVALID_PARAM_CODE,
             "This operation is not supported for assets in shared albums");
@@ -4957,7 +4962,7 @@ static void ConvertFormatHandlerExecute(napi_env env, void *data)
     NAPI_INFO_LOG("Begin ConvertFormatHandlerExecute.");
 
     auto* context = static_cast<FileAssetAsyncContext*>(data);
-    auto fileAsset = context->objectInfo->GetFileAssetInstance();
+    auto fileAsset = context->objectPtr;
     if (fileAsset == nullptr) {
         context->SaveError(E_FAIL);
         NAPI_ERR_LOG("fileAsset is null");
@@ -5052,6 +5057,7 @@ napi_value FileAssetNapi::PhotoAccessHelperConvertFormat(napi_env env, napi_call
     auto fileAsset = changeRequest->GetFileAssetInstance();
     CHECK_COND_WITH_ERR_MESSAGE(env, fileAsset != nullptr, JS_E_PARAM_INVALID,
         "The asset parameter is not a valid PhotoAsset object");
+    asyncContext->objectPtr = fileAsset;
     if (fileAsset->GetIsShared() == static_cast<int32_t>(PhotoSharedType::SHARED)) {
         NapiError::ThrowError(env, JS_E_PARAM_INVALID,
             "This operation is not supported for assets in shared albums");
