@@ -15,6 +15,7 @@
 
 #include "medialibrary_asset_operations.h"
 
+#include "parameters.h"
 #include "cloud_media_asset_manager.h"
 #include "dfx_utils.h"
 #include "directory_ex.h"
@@ -1080,9 +1081,20 @@ static void HandleDateAdded(const int64_t dateAdded, const MediaType type, Value
     outValues.PutLong(MediaColumn::MEDIA_DATE_TAKEN, dateAdded);
 }
 
+static bool IsDeveloperMediaTool()
+{
+    if (!PermissionUtils::IsRootShell() && !PermissionUtils::IsHdcShell()) {
+        MEDIA_DEBUG_LOG("Mediatool permission check failed: target is not root");
+        return false;
+    }
+    CHECK_AND_RETURN_RET_LOG(OHOS::system::GetBoolParameter("const.security.developermode.state", true),
+        false, "Mediatool permission check failed: target is not in developer mode");
+    return true;
+}
+
 void MediaLibraryAssetOperations::SanitizeOwnerColumnsForNonTrustedCmd(MediaLibraryCommand &cmd)
 {
-    if (PermissionUtils::IsNativeSAApp() || PermissionUtils::IsSystemApp()) {
+    if (PermissionUtils::IsNativeSAApp() || PermissionUtils::IsSystemApp() || IsDeveloperMediaTool()) {
         return;
     }
     ValuesBucket &bucket = cmd.GetValueBucket();
