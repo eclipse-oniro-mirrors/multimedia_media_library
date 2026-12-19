@@ -62,6 +62,8 @@ public:
     void SnapshotPureCloudFileIds(const std::shared_ptr<NativeRdb::RdbStore> &rdb);
     std::vector<ReverseCloneKvStoreTask> BuildRetainedOldPhotoKvStoreTasks(
         const std::shared_ptr<NativeRdb::RdbStore> &rdb) const;
+    std::vector<ReverseCloneKvStoreTask> FilterRetainedOldPhotoKvStoreTasks(
+        const std::shared_ptr<NativeRdb::RdbStore> &rdb, const std::vector<ReverseCloneKvStoreTask> &tasks) const;
     void FinalizeBatch(const ReverseClonePhotoBatchContext &batch,
         std::shared_ptr<NativeRdb::RdbStore> &targetRdb);
     bool CommitPhotosBatch(ReverseClonePhotoBatchContext &batch,

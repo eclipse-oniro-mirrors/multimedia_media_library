@@ -3413,7 +3413,8 @@ void ReverseCloneRestore::AbsorbNewDeviceKvStore(const std::string &backupRestor
 {
     if (!isKvStoreReverse_) {
         // 正向吸收
-        resourceInheritHelper_.AppendKvStoreTasks(retainedOldPhotoKvStoreTasks);
+        resourceInheritHelper_.AppendKvStoreTasks(resourceInheritHelper_.FilterRetainedOldPhotoKvStoreTasks(
+            mediaLibraryRdb_, retainedOldPhotoKvStoreTasks));
         resourceInheritHelper_.ExecutePendingKvStoreTasks(backupRestorePath);
         return;
     }

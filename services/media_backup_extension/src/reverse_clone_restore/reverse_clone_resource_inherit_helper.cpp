@@ -630,6 +630,40 @@ std::vector<ReverseCloneKvStoreTask> ReverseCloneResourceInheritHelper::BuildRet
     return tasks;
 }
 
+std::vector<ReverseCloneKvStoreTask> ReverseCloneResourceInheritHelper::FilterRetainedOldPhotoKvStoreTasks(
+    const std::shared_ptr<NativeRdb::RdbStore> &rdb, const std::vector<ReverseCloneKvStoreTask> &tasks) const
+{
+    if (tasks.empty()) {
+        return {};
+    }
+
+    const std::string sql = "SELECT " + MediaColumn::MEDIA_ID + ", " + MediaColumn::MEDIA_DATE_TAKEN +
+        " FROM " + PhotoColumn::PHOTOS_TABLE;
+    auto rows = BackupDatabaseUtils::QuerySql(rdb, sql, {});
+    std::unordered_map<int32_t, int64_t> finalDates;
+    const bool complete = ResultSetUtils::ReadRows(rows, [&finalDates](const auto &row) {
+        int32_t fileId = 0;
+        int32_t dateColumn = -1;
+        int64_t dateTaken = 0;
+        CHECK_AND_RETURN_RET(ResultSetUtils::TryGetValue(MediaColumn::MEDIA_ID, row, fileId) &&
+            row->GetColumnIndex(MediaColumn::MEDIA_DATE_TAKEN, dateColumn) == NativeRdb::E_OK &&
+            row->GetLong(dateColumn, dateTaken) == NativeRdb::E_OK, false);
+        finalDates.emplace(fileId, dateTaken);
+        return true;
+    });
+    CHECK_AND_RETURN_RET_LOG(complete, tasks, "RevRes failed to read final Photos for KV tasks, keep original tasks");
+
+    std::vector<ReverseCloneKvStoreTask> filteredTasks;
+    filteredTasks.reserve(tasks.size());
+    for (const auto &task : tasks) {
+        auto it = finalDates.find(task.newFileId);
+        if (it != finalDates.end() && std::to_string(it->second) == task.newDateKey) {
+            filteredTasks.push_back(task);
+        }
+    }
+    return filteredTasks;
+}
+
 void ReverseCloneResourceInheritHelper::ExecuteKvStoreTasks(const std::vector<ReverseCloneKvStoreTask> &tasks,
     const std::string &backupRoot)
 {
