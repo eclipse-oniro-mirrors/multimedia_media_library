@@ -193,8 +193,7 @@ bool MediaPureFileUtils::CreateDirectory(const std::string &dirPath, std::shared
     return true;
 }
 
-bool MediaPureFileUtils::CopyFileUtil(const std::string &filePath, const std::string &newPath,
-    bool skipCheckPermit, bool isFsync)
+bool MediaPureFileUtils::CopyFileUtil(const std::string &filePath, const std::string &newPath, bool skipCheckPermit)
 {
     struct stat fst{};
     bool errCode = false;
@@ -240,9 +239,6 @@ bool MediaPureFileUtils::CopyFileUtil(const std::string &filePath, const std::st
         }
     }
 
-    if (isFsync && errCode) {
-        fsync(destFd.Get());
-    }
     return errCode;
 }
 } // namespace OHOS::Media

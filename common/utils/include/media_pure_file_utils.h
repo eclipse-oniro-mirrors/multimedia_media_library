@@ -40,7 +40,7 @@ public:
     EXPORT static bool DeleteDirectory(const std::string &dirName);
     EXPORT static bool IsDirectory(const std::string &dirName, std::shared_ptr<int> errCodePtr = nullptr);
     EXPORT static bool CopyFileUtil(const std::string &filePath, const std::string &newPath,
-        bool skipCheckPermit = false, bool isFsync = false);
+        bool skipCheckPermit = false);
     EXPORT static void PrintStatInformation(const std::string &path);
 private:
     static int32_t RemoveDirectory(const std::string &path);

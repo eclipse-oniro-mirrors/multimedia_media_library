@@ -78,7 +78,7 @@ static int32_t MoveLakeFileWithTemp(const std::string &srcPath, const std::strin
             DfxUtils::GetSafePath(parentDir).c_str(), DfxUtils::GetSafePath(destPath).c_str());
     }
     std::string tempPath = MediaPathUtils::GetTempFilePath(destPath);
-    if (!MediaFileUtils::CopyFileUtil(srcPath, tempPath, false, true)) {
+    if (!MediaFileUtils::CopyFileUtil(srcPath, tempPath)) {
         MEDIA_ERR_LOG("copy to temp path failed, srcPath: %{public}s", DfxUtils::GetSafePath(srcPath).c_str());
         return E_ERR;
     }
