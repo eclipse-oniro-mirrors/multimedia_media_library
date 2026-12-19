@@ -50,6 +50,8 @@ static const std::string TEST_CONTENT = "lake_repair_executor_test_content";
 
 // Non-existent fileId used when a real DB row is not required by the assertion.
 constexpr int32_t NON_EXIST_FILE_ID = 9000001;
+// Sentinel returned by QueryIntColumn when the row is missing or the column cannot be read.
+constexpr int32_t QUERY_COL_NOT_FOUND = -1;
 
 // Create a file at `path` with a fixed body and return its on-disk size.
 static int64_t CreateMatchingFile(const std::string &path)
@@ -62,18 +64,27 @@ static int64_t CreateMatchingFile(const std::string &path)
     return statInfo.size;
 }
 
-static ConsistencyCheck::PhotoRecord MakeRecord(int32_t fileId, const std::string &data,
-    const std::string &storagePath, int64_t size, int32_t fileSourceType, int32_t hidden, int64_t timePending)
+struct RecordSpec {
+    int32_t fileId;
+    std::string data;
+    std::string storagePath;
+    int64_t size;
+    int32_t fileSourceType;
+    int32_t hidden {0};
+    int64_t timePending {0};
+};
+
+static ConsistencyCheck::PhotoRecord MakeRecord(const RecordSpec &spec)
 {
     ConsistencyCheck::PhotoRecord record;
-    record.fileId = fileId;
+    record.fileId = spec.fileId;
     record.position = static_cast<int32_t>(PhotoPositionType::LOCAL);
-    record.size = size;
-    record.data = data;
-    record.storagePath = storagePath;
-    record.fileSourceType = fileSourceType;
-    record.hidden = hidden;
-    record.timePending = timePending;
+    record.size = spec.size;
+    record.data = spec.data;
+    record.storagePath = spec.storagePath;
+    record.fileSourceType = spec.fileSourceType;
+    record.hidden = spec.hidden;
+    record.timePending = spec.timePending;
     record.displayName = "repair_test.jpg";
     return record;
 }
@@ -81,15 +92,15 @@ static ConsistencyCheck::PhotoRecord MakeRecord(int32_t fileId, const std::strin
 static int32_t QueryIntColumn(int64_t fileId, const std::string &column)
 {
     if (g_rdbStore == nullptr) {
-        return -999;
+        return QUERY_COL_NOT_FOUND;
     }
     std::string sql = "SELECT " + column + " FROM " + PhotoColumn::PHOTOS_TABLE + " WHERE " +
         MediaColumn::MEDIA_ID + "=" + std::to_string(fileId);
     auto resultSet = g_rdbStore->QuerySql(sql, std::vector<std::string> {});
     if (resultSet == nullptr || resultSet->GoToNextRow() != E_OK) {
-        return -999;
+        return QUERY_COL_NOT_FOUND;
     }
-    int32_t value = -999;
+    int32_t value = QUERY_COL_NOT_FOUND;
     resultSet->GetInt(0, value);
     return value;
 }
@@ -164,8 +175,9 @@ void LakeRepairExecutorTest::TearDown() {}
 HWTEST_F(LakeRepairExecutorTest, RepairBatch_NullptrStore_ReturnsDefault_001, TestSize.Level1)
 {
     std::vector<ConsistencyCheck::PhotoRecord> records;
-    records.push_back(MakeRecord(1, "/data/test/none_a.jpg", "/data/test/none_b.jpg", 100,
-        static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE), 0, 0));
+    records.push_back(MakeRecord({.fileId = 1, .data = "/data/test/none_a.jpg",
+        .storagePath = "/data/test/none_b.jpg", .size = 100,
+        .fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE)}));
 
     LakeRepairExecutor executor;
     RepairBatchResult result = executor.RepairBatch(nullptr, records, false);
@@ -212,10 +224,13 @@ HWTEST_F(LakeRepairExecutorTest, RepairBatch_AllFilesMissing_SkipsAll_001, TestS
 {
     ASSERT_NE(g_rdbStore, nullptr);
     std::vector<ConsistencyCheck::PhotoRecord> records;
-    records.push_back(MakeRecord(NON_EXIST_FILE_ID, "/data/test/missing_a.jpg",
-        "/data/test/missing_b.jpg", 100, static_cast<int32_t>(FileSourceType::MEDIA), 0, 0));
-    records.push_back(MakeRecord(NON_EXIST_FILE_ID + 1, "/data/test/missing_c.jpg",
-        "/data/test/missing_d.jpg", 100, static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE), 1, -5));
+    records.push_back(MakeRecord({.fileId = NON_EXIST_FILE_ID, .data = "/data/test/missing_a.jpg",
+        .storagePath = "/data/test/missing_b.jpg", .size = 100,
+        .fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA)}));
+    records.push_back(MakeRecord({.fileId = NON_EXIST_FILE_ID + 1, .data = "/data/test/missing_c.jpg",
+        .storagePath = "/data/test/missing_d.jpg", .size = 100,
+        .fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE),
+        .hidden = 1, .timePending = -5}));
 
     LakeRepairExecutor executor;
     RepairBatchResult result = executor.RepairBatch(g_rdbStore, records, false);
@@ -250,8 +265,9 @@ HWTEST_F(LakeRepairExecutorTest, RepairBatch_DedupKeepStorage_DeletesDataFile_00
     int64_t fileId = InsertPhotoRow(dataPath, storagePath, size, 0, 0);
     ASSERT_GT(fileId, 0);
 
-    auto record = MakeRecord(static_cast<int32_t>(fileId), dataPath, storagePath, size,
-        static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE), 0, 0);
+    auto record = MakeRecord({.fileId = static_cast<int32_t>(fileId), .data = dataPath,
+        .storagePath = storagePath, .size = size,
+        .fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE)});
 
     LakeRepairExecutor executor;
     RepairBatchResult result = executor.RepairBatch(g_rdbStore, {record}, false);
@@ -288,10 +304,12 @@ HWTEST_F(LakeRepairExecutorTest, RepairBatch_DedupKeepData_OrdersHiddenBeforeNoH
     int64_t sizeH1 = CreateMatchingFile(dataH1);
     int64_t sizeH0 = CreateMatchingFile(dataH0);
 
-    auto recHidden = MakeRecord(NON_EXIST_FILE_ID, dataH1, "/data/test/missing_h1.jpg", sizeH1,
-        static_cast<int32_t>(FileSourceType::MEDIA), 1, 0);
-    auto recNoHidden = MakeRecord(NON_EXIST_FILE_ID + 1, dataH0, "/data/test/missing_h0.jpg", sizeH0,
-        static_cast<int32_t>(FileSourceType::MEDIA), 0, 0);
+    auto recHidden = MakeRecord({.fileId = NON_EXIST_FILE_ID, .data = dataH1,
+        .storagePath = "/data/test/missing_h1.jpg", .size = sizeH1,
+        .fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA), .hidden = 1});
+    auto recNoHidden = MakeRecord({.fileId = NON_EXIST_FILE_ID + 1, .data = dataH0,
+        .storagePath = "/data/test/missing_h0.jpg", .size = sizeH0,
+        .fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA)});
 
     LakeRepairExecutor executor;
     RepairBatchResult result = executor.RepairBatch(g_rdbStore, {recNoHidden, recHidden}, false);
@@ -327,8 +345,10 @@ HWTEST_F(LakeRepairExecutorTest, RepairBatch_TimePendingHideInProgress_KeepsTemp
     EXPECT_TRUE(MediaFileUtils::WriteStrToFile(tempDataPath, TEST_CONTENT));
     EXPECT_TRUE(MediaPureFileUtils::IsFileExists(tempDataPath));
 
-    auto record = MakeRecord(NON_EXIST_FILE_ID, dataPath, storagePath, size,
-        static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE), 0, TIME_PENDING_HIDE_IN_PROGRESS);
+    auto record = MakeRecord({.fileId = NON_EXIST_FILE_ID, .data = dataPath,
+        .storagePath = storagePath, .size = size,
+        .fileSourceType = static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE),
+        .timePending = TIME_PENDING_HIDE_IN_PROGRESS});
 
     LakeRepairExecutor executor;
     RepairBatchResult result = executor.RepairBatch(g_rdbStore, {record}, false);
