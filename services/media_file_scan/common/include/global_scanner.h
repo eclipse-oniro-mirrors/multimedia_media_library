@@ -90,6 +90,8 @@ public:
     void RunLakeScan(const std::string &path, bool isFirstScanner = true);
     void RunLakeScan(const std::string &path, CheckDfxCollector &dfxCollector, bool isFirstScanner = true);
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
+    static int32_t CreateLakeRecoveryIndex(NativeRdb::RdbStore &staging);
+    static int32_t CountLakeRecoveryPhotos(NativeRdb::RdbStore &staging, const std::string &storagePath);
     static std::vector<std::string> GetLakeRecoveryPathForms(const std::string &path);
     int32_t RunLakeRecoveryScan(NativeRdb::RdbStore &staging, const std::string &path,
         int32_t &restored, int32_t &failures,

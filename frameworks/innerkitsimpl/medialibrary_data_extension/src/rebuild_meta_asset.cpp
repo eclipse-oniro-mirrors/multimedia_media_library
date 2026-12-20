@@ -258,10 +258,11 @@ bool SkipRecoveryMeta(const json &asset)
 }
 
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
-static int32_t ResolveLakeRecoveryOriginal(const string &storagePath, string &originalPath)
+static int32_t ResolveLakeRecoveryOriginal(const string &storagePath, string &originalPath,
+    bool returnOnly = false)
 {
     originalPath.clear();
-    if (storagePath.empty()) {
+    if (storagePath.empty() || (g_forceContext != nullptr && g_forceContext->skipLake)) {
         return E_SYSCALL;
     }
     const string prefix = LAKE_SCAN_DIR + "/";
@@ -279,6 +280,16 @@ static int32_t ResolveLakeRecoveryOriginal(const string &storagePath, string &or
             continue;
         }
         string realPath;
+        if (returnOnly) {
+            struct stat info {};
+            if (lstat(path.c_str(), &info) != 0 && errno == ENOENT &&
+                PathToRealPath(filesystem::path(path).parent_path().string(), realPath) &&
+                (realPath + "/").compare(0, realRoot.size(), realRoot) == 0) {
+                originalPath = path;
+                return E_OK;
+            }
+            continue;
+        }
         if (PathToRealPath(path, realPath)) {
             if (realPath.compare(0, realRoot.size(), realRoot) == 0) {
                 originalPath = path;
@@ -287,6 +298,9 @@ static int32_t ResolveLakeRecoveryOriginal(const string &storagePath, string &or
             continue;
         }
         const int error = errno;
+        if (error == EACCES && g_forceContext != nullptr) {
+            continue;
+        }
         if (!IsRecoveryFileMissing(error)) {
             MEDIA_ERR_LOG("Cannot resolve recovery lake original, errno=%{public}d", error);
             result = E_HAS_FS_ERROR;
@@ -450,12 +464,15 @@ static int32_t ReadVerifiedMetaOriginal(const RecoveryOriginal &original, const 
     const RecoveryOriginalHints &hints, RecoveryValues &fields, string &stamp)
 {
     stamp = RecoveryOriginalStamp(original);
-    const auto modified = ReadVerifiedMediaValues(original, info, hints.moving, fields);
-    ReadRecoveryAttachments(original.data, modified, hints.editTime, fields);
+    int64_t modified = 0;
+    const int32_t rc = ReadVerifiedMediaValues(original, info, hints.moving, fields, modified);
+    if (rc == E_OK) {
+        ReadRecoveryAttachments(original.data, modified, hints.editTime, fields);
+    }
     CHECK_AND_RETURN_RET_LOG(!stamp.empty() && RecoveryFileUnchanged(original.path, info) &&
         RecoveryOriginalStamp(original) == stamp, E_HAS_FS_ERROR,
         "Rebuild Meta original changed while being parsed, path=%{private}s", original.path.c_str());
-    return E_OK;
+    return rc;
 }
 
 int32_t MediaLibraryMetaRecovery::ReadRecoveryMetaAsset(const string &filePath, FileAsset &fileAsset,
@@ -515,6 +532,7 @@ int32_t MediaLibraryMetaRecovery::ReadRecoveryMetaAsset(const string &filePath, 
 
 struct RecoveryOriginalCandidate {
     string path;
+    string lakeReturnPath;
     struct stat info {};
     bool exists {false};
 };
@@ -533,6 +551,14 @@ static int32_t FindRecoveryOriginals(const string &mediaFilePath, [[maybe_unused
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
     const string storagePath = ReadJsonStringOrDefault(jsonMetadata, PhotoColumn::PHOTO_STORAGE_PATH);
     if (!storagePath.empty()) {
+        // After hiding or trashing a lake asset, only data identifies its original.
+        if (g_forceContext != nullptr && ReadJsonInt64OrDefault(jsonMetadata,
+            PhotoColumn::PHOTO_FILE_SOURCE_TYPE, -1) == static_cast<int32_t>(FileSourceTypes::MEDIA) &&
+            (ReadJsonInt64OrDefault(jsonMetadata, MediaColumn::MEDIA_HIDDEN) == 1 ||
+            ReadJsonInt64OrDefault(jsonMetadata, MediaColumn::MEDIA_DATE_TRASHED) > 0)) {
+            return ResolveLakeRecoveryOriginal(storagePath, data.lakeReturnPath, true) == E_HAS_FS_ERROR ?
+                E_HAS_FS_ERROR : E_OK;
+        }
         const int32_t resolveResult = ResolveLakeRecoveryOriginal(storagePath, lake.path);
         if (resolveResult == E_HAS_FS_ERROR) {
             return E_HAS_FS_ERROR;
@@ -624,7 +650,7 @@ int32_t MediaLibraryMetaRecovery::ReadRecoveryMetaJson(const string &filePath, j
     auto &chosen = isLake ? lake : data;
     jsonMetadata[PhotoColumn::PHOTO_FILE_SOURCE_TYPE] = static_cast<int32_t>(
         isLake ? FileSourceTypes::MEDIA_HO_LAKE : FileSourceTypes::MEDIA);
-    jsonMetadata[PhotoColumn::PHOTO_STORAGE_PATH] = isLake ? chosen.path : "";
+    jsonMetadata[PhotoColumn::PHOTO_STORAGE_PATH] = isLake ? chosen.path : data.lakeReturnPath;
     if (!isLake && lake.exists) { excludedLakePath = lake.path; }
 
     const RecoveryOriginal original {chosen.path, mediaFilePath, isLake};
@@ -675,6 +701,24 @@ static int32_t InsertStagingMetaPhoto(int64_t &fileId, NativeRdb::ValuesBucket &
     return stage.Insert(fileId, PhotoColumn::PHOTOS_TABLE, values);
 }
 
+static void ApplyDefaultsForNullPhotoFields(const json &jsonMetadata, NativeRdb::ValuesBucket &valuesBucket)
+{
+    // Use the Photos column defaults for missing state, as in the original Meta recovery.
+    static const string defaultOnNull[] = {
+        PhotoColumn::PHOTO_CHECK_FLAG, PhotoColumn::PHOTO_CLEAN_FLAG, PhotoColumn::PHOTO_CLOUD_VERSION,
+        MediaColumn::MEDIA_DATE_DELETED, MediaColumn::MEDIA_DATE_TRASHED, PhotoColumn::PHOTO_DEFERRED_PROC_TYPE,
+        PhotoColumn::PHOTO_FIRST_VISIT_TIME, PhotoColumn::PHOTO_HAS_CLOUD_WATERMARK, MediaColumn::MEDIA_HIDDEN,
+        PhotoColumn::PHOTO_HIDDEN_TIME, MediaColumn::MEDIA_IS_FAV, PhotoColumn::PHOTO_LAST_VISIT_TIME,
+        MediaColumn::MEDIA_PARENT_ID,
+    };
+    for (const auto &name : defaultOnNull) {
+        const auto it = jsonMetadata.find(name);
+        if (it != jsonMetadata.end() && it->is_null()) {
+            valuesBucket.Delete(name);
+        }
+    }
+}
+
 int32_t MediaLibraryMetaRecovery::InsertMetadataJsonInDb(const string &filePath, const json &jsonMetadata,
     const RecoveryValues &fields, const std::vector<RecoveryTableColumn> &photoSchema)
 {
@@ -689,6 +733,9 @@ int32_t MediaLibraryMetaRecovery::InsertMetadataJsonInDb(const string &filePath,
 
     NativeRdb::ValuesBucket valuesBucket;
     PopulateValuesBucketFromJson(jsonMetadata, photoSchema, EXCLUDED_COLUMNS, valuesBucket);
+    if (g_forceContext != nullptr) {
+        ApplyDefaultsForNullPhotoFields(jsonMetadata, valuesBucket);
+    }
     valuesBucket.Put(MediaColumn::MEDIA_FILE_PATH, filePath);
     // Local-backed restored records start as LOCAL (1); cloud sync reconciles position later.
     valuesBucket.Put(PhotoColumn::PHOTO_POSITION, static_cast<int32_t>(PhotoPositionType::LOCAL));

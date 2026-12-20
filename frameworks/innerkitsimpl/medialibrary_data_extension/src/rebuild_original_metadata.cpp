@@ -83,6 +83,7 @@
 
 #include "meta_backup_serializer.h"
 #include "rebuild_meta_restorer.h"
+#include "rebuild_session.h"
 #include "rebuild_staging_calibrator.h"
 #include "rebuild_status_store.h"
 
@@ -128,6 +129,9 @@ int32_t ReadRecoveryFileMetadata(const string &path, const struct stat &info, un
     }
     const int32_t rc = type == MEDIA_TYPE_IMAGE ? MetadataExtractor::ExtractImageMetadata(metadata) :
         MetadataExtractor::ExtractAVMetadata(metadata);
+    if (g_forceContext != nullptr && rc == E_SYSCALL) {
+        return E_HAS_FS_ERROR;
+    }
     CHECK_AND_RETURN_RET(rc == E_OK && metadata->GetFileWidth() > 0 && metadata->GetFileHeight() > 0,
         E_INVALID_VALUES);
     return E_OK;
@@ -150,17 +154,21 @@ bool RecoveryFileUnchanged(const string &path, const struct stat &original)
 
 static bool ValidateRecoveryExtraData(const string &extraPath, const struct stat &extraInfo)
 {
-    constexpr off_t maxExtraDataSize = 1024 * 1024;
-    CHECK_AND_RETURN_RET(extraInfo.st_size > 0 && extraInfo.st_size <= maxExtraDataSize, false);
+    constexpr off_t legacySize = LIVE_TAG_LEN + PLAY_INFO_LEN;
+    CHECK_AND_RETURN_RET(extraInfo.st_size == legacySize || extraInfo.st_size >= MIN_STANDARD_SIZE, false);
     FdsanFd fd(open(extraPath.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     CHECK_AND_RETURN_RET(fd.Get() >= 0, false);
     struct stat opened {};
     CHECK_AND_RETURN_RET(fstat(fd.Get(), &opened) == 0 && opened.st_dev == extraInfo.st_dev &&
         opened.st_ino == extraInfo.st_ino && opened.st_size == extraInfo.st_size, false);
-    string extraData(static_cast<size_t>(extraInfo.st_size), '\0');
+    // CheckExtraData reads only the trailer, even when CinemagraphInfo precedes it.
+    const off_t trailerSize = opened.st_size == legacySize ? legacySize : MIN_STANDARD_SIZE;
+    const off_t start = opened.st_size - trailerSize;
+    string extraData(static_cast<size_t>(trailerSize), '\0');
     size_t offset = 0;
     while (offset < extraData.size()) {
-        const ssize_t n = read(fd.Get(), extraData.data() + offset, extraData.size() - offset);
+        const ssize_t n = pread(fd.Get(), extraData.data() + offset, extraData.size() - offset,
+            start + static_cast<off_t>(offset));
         if (n < 0 && errno == EINTR) {
             continue;
         }
@@ -272,12 +280,6 @@ string RecoveryOriginalStamp(const RecoveryOriginal &original)
         RecoveryStampPart(extraPath);
 }
 
-static bool IsLakeLivePhoto(const RecoveryOriginal &original)
-{
-    FdsanFd fd(open(original.path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
-    return fd.Get() >= 0 && MovingPhotoFileUtils::IsLivePhoto(fd.Get());
-}
-
 static void AddVerifiedMediaDimensionsAndRotation(const string &path, Metadata &metadata,
     RecoveryValues &fields)
 {
@@ -324,26 +326,6 @@ static void ApplySplitMovingPhotoValues(const RecoveryMovingPhotoMetadata &movin
     fields.emplace_back(MediaColumn::MEDIA_DURATION, moving.duration);
     if (moving.coverPosition) {
         fields.emplace_back(PhotoColumn::PHOTO_COVER_POSITION, *moving.coverPosition);
-    }
-}
-
-static void ApplyLakeLivePhotoValues(const RecoveryOriginal &original, const RecoveryMovingHints &hints,
-    RecoveryValues &fields)
-{
-    const bool preserveStatic = hints.effectMode == static_cast<int32_t>(MovingPhotoEffectMode::IMAGE_ONLY) ||
-        MovingPhotoFileUtils::IsGraffiti(hints.subtype, hints.originalSubtype);
-    if (preserveStatic) {
-        MEDIA_DEBUG_LOG("Rebuild preserves static lake live-photo state, effectMode=%{public}d", hints.effectMode);
-        fields.emplace_back(PhotoColumn::PHOTO_SUBTYPE, static_cast<int32_t>(PhotoSubType::DEFAULT));
-        fields.emplace_back(MediaColumn::MEDIA_DURATION, int32_t{0});
-        return;
-    }
-    fields.emplace_back(PhotoColumn::PHOTO_SUBTYPE, static_cast<int32_t>(PhotoSubType::MOVING_PHOTO));
-    int64_t cover = 0;
-    int32_t duration = 0;
-    if (MovingPhotoFileUtils::GetLivePhotoCoverPositionAndDuration(original.path, cover, duration) == E_OK) {
-        fields.emplace_back(PhotoColumn::PHOTO_COVER_POSITION, cover);
-        fields.emplace_back(MediaColumn::MEDIA_DURATION, duration);
     }
 }
 
@@ -406,7 +388,8 @@ static void AddVerifiedOptionalMediaTags(const Metadata &metadata, RecoveryValue
         fields.emplace_back(PhotoColumn::PHOTO_FRONT_CAMERA, metadata.GetFrontCamera());
     }
     const string xtTemplateName = metadata.GetXtStyleTemplateName();
-    if (!xtTemplateName.empty() && xtTemplateName != "-1") {
+    if (!xtTemplateName.empty() && xtTemplateName != "-1" &&
+        (g_forceContext == nullptr || xtTemplateName != "default_exif_value")) {
         fields.emplace_back(PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, xtTemplateName);
     }
     if (metadata.GetXtStyleTemplateNumber() >= 0) {
@@ -445,12 +428,12 @@ static void AddVerifiedExtraFileMetadata(const Metadata &metadata, RecoveryValue
     AddVerifiedOptionalMediaTags(metadata, fields);
 }
 
-int64_t ReadVerifiedMediaValues(const RecoveryOriginal &original, const struct stat &info,
-    const RecoveryMovingHints &hints, RecoveryValues &fields)
+int32_t ReadVerifiedMediaValues(const RecoveryOriginal &original, const struct stat &info,
+    const RecoveryMovingHints &hints, RecoveryValues &fields, int64_t &modified)
 {
     const bool movingCandidate = MediaFileUtils::CheckMovingPhotoImage(original.path);
     const bool movingHint = MovingPhotoFileUtils::IsMovingPhoto(hints.subtype, hints.effectMode, hints.originalSubtype);
-    int64_t modified = MediaFileUtils::Timespec2Millisecond(info.st_mtim);
+    modified = MediaFileUtils::Timespec2Millisecond(info.st_mtim);
     RecoveryMovingPhotoMetadata moving;
     const bool splitMoving = !original.lake && movingCandidate &&
         ReadRecoveryMovingPhotoMetadata(original.path, original.data, info, moving);
@@ -472,20 +455,30 @@ int64_t ReadVerifiedMediaValues(const RecoveryOriginal &original, const struct s
             fields.emplace_back(MediaColumn::MEDIA_NAME, lakeName);
             fields.emplace_back(MediaColumn::MEDIA_TITLE, ScannerUtils::GetFileTitle(lakeName));
         }
-        if (movingCandidate && IsLakeLivePhoto(original)) {
-            ApplyLakeLivePhotoValues(original, hints, fields);
+        // The lake exposes the image only, even if the file still contains motion data.
+        if (movingHint) {
+            fields.emplace_back(PhotoColumn::PHOTO_SUBTYPE, static_cast<int32_t>(PhotoSubType::DEFAULT));
+            fields.emplace_back(PhotoColumn::PHOTO_ORIGINAL_SUBTYPE, static_cast<int32_t>(PhotoSubType::DEFAULT));
+            fields.emplace_back(PhotoColumn::MOVING_PHOTO_EFFECT_MODE,
+                static_cast<int32_t>(MovingPhotoEffectMode::DEFAULT));
+            fields.emplace_back(PhotoColumn::PHOTO_COVER_POSITION, int64_t{0});
+            fields.emplace_back(MediaColumn::MEDIA_DURATION, int32_t{0});
         }
     }
 
     auto metadata = make_unique<Metadata>();
     SeedRecoveryTimeHints(hints, *metadata);
-    if (ReadRecoveryFileMetadata(original.path, info, metadata) != E_OK) {
+    const int32_t rc = ReadRecoveryFileMetadata(original.path, info, metadata);
+    if (rc != E_OK) {
         MEDIA_WARN_LOG("Rebuild cannot parse existing original, path=%{private}s", original.path.c_str());
-        return modified;
+        return g_forceContext != nullptr ? rc : E_OK;
+    }
+    if (g_forceContext != nullptr) {
+        fields.emplace_back(MediaColumn::MEDIA_TYPE, static_cast<int32_t>(metadata->GetFileMediaType()));
     }
     AddVerifiedMediaDimensionsAndRotation(original.path, *metadata, fields);
     AddVerifiedExtraFileMetadata(*metadata, fields);
-    return modified;
+    return E_OK;
 }
 
 struct RecoveryFieldCursor {

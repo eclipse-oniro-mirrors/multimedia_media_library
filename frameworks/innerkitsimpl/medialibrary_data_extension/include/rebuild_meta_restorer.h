@@ -37,7 +37,7 @@ int32_t ScanOutOfLakeOriginals(const std::string &cloudFilesDir, const std::stri
 bool IsLakeRecoveryRequired();
 bool IsLakeRecoveryMounted();
 #endif
-bool WaitForceSourcesReady();
+bool WaitForceSourcesReady(RebuildSessionContext &context);
 } // namespace OHOS::Media
 
 #endif // OHOS_MEDIA_REBUILD_META_RESTORER_H

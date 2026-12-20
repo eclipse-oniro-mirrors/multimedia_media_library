@@ -15,11 +15,7 @@
 #define MLOG_TAG "LakeFileParser"
 
 #include "lake_file_parser.h"
-#include "moving_photo_file_utils.h"
 #include "medialibrary_errno.h"
-#include <unistd.h>
-#include <fcntl.h>
-#include <cerrno>
 
 #include <filesystem>
 
@@ -109,24 +105,7 @@ FileUpdateType LakeFileParser::GetFileUpdateType()
 int32_t LakeFileParser::GetRecoveryValues(int32_t albumId, const std::string &bundleName,
     const std::string &albumName, NativeRdb::ValuesBucket &values)
 {
-    if (fileInfo_.fileType == MEDIA_TYPE_IMAGE) {
-        const int fd = open(fileInfo_.filePath.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        if (fd < 0) {
-            const int error = errno;
-            MEDIA_WARN_LOG("Cannot read image for lake recovery, errno=%{public}d", error);
-            return error == ENOENT || error == ENOTDIR ? E_INVALID_VALUES : E_HAS_FS_ERROR;
-        }
-        const bool isLivePhoto = MovingPhotoFileUtils::IsLivePhoto(fd);
-        close(fd);
-        if (isLivePhoto) {
-            fileInfo_.subtype = static_cast<int32_t>(PhotoSubType::MOVING_PHOTO);
-            int32_t duration = 0;
-            if (MovingPhotoFileUtils::GetLivePhotoCoverPositionAndDuration(fileInfo_.filePath,
-                fileInfo_.coverPosition, duration) == E_OK) {
-                fileInfo_.duration = duration;
-            }
-        }
-    }
+    // Keep the normal lake scanner's subtype. Embedded motion data is not playable in the lake.
     int32_t ret = FileScanUtils::CreateAssetPathById(GetUniqueId(), fileInfo_.fileType,
         MediaFileUtils::GetExtensionFromPath(fileInfo_.displayName), fileInfo_.cloudPath, false);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "Cannot allocate recovery data path");

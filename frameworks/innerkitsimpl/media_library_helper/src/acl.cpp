@@ -18,6 +18,7 @@
 
 #include <dirent.h>
 #include <list>
+#include <string_view>
 #include <sys/stat.h>
 #include <sys/xattr.h>
 
@@ -43,6 +44,8 @@ const std::map<ACL_TAG, const char *> ACL_TAG_STR = {
 };
 
 constexpr int BUF_SIZE = 400;
+constexpr std::string_view REBUILD_STAGE_PREFIX = ".media-rebuild-";
+constexpr std::string_view RDB_SUFFIX = "/rdb";
 
 void PrintACLDetail(const std::string& path, const char* aclAttrName)
 {
@@ -277,6 +280,13 @@ int32_t Acl::AclSetDefault()
     return E_OK;
 }
 
+// Keep the private staging directory's mode across service restarts.
+static bool IsRebuildStage(std::string_view parent, std::string_view name)
+{
+    return name.find(REBUILD_STAGE_PREFIX) == 0 && parent.size() >= RDB_SUFFIX.size() &&
+        parent.substr(parent.size() - RDB_SUFFIX.size()) == RDB_SUFFIX;
+}
+
 int32_t Acl::RecursiveEnableAcl(const std::string& path, const char* aclAttrName, const uint16_t& permission,
     uint32_t groupId)
 {
@@ -304,7 +314,11 @@ int32_t Acl::RecursiveEnableAcl(const std::string& path, const char* aclAttrName
                 result = E_ERR;
                 continue;
             }
-            if (st.st_mode & S_IFDIR) {
+            const bool isDir = (st.st_mode & S_IFDIR) != 0;
+            if (isDir && IsRebuildStage(dir, dirEntry->d_name)) {
+                continue;
+            }
+            if (isDir) {
                 dirPathList.push_front(fileName);
             }
             if (EnableAcl(fileName, aclAttrName, permission, groupId) != E_OK) {
@@ -349,7 +363,11 @@ int32_t Acl::RecursiveEnableAclExcludeDir(const std::string& path, const char* a
                 result = E_ERR;
                 continue;
             }
-            if (st.st_mode & S_IFDIR) {
+            const bool isDir = (st.st_mode & S_IFDIR) != 0;
+            if (isDir && IsRebuildStage(dir, dirEntry->d_name)) {
+                continue;
+            }
+            if (isDir) {
                 dirPathList.push_front(fileName);
             }
             if (EnableAcl(fileName, aclAttrName, permission, groupId) != E_OK) {

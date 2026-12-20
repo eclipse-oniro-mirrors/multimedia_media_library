@@ -749,7 +749,7 @@ bool PrepareRecoveryProgress(json &progress, string &statusPath)
     return SyncRecoveryDirectory(directory.parent_path().string()) && WriteRecoveryStatus(statusPath, progress);
 }
 
-bool RemoveForceStaging(const string &mainPath, const json &progress)
+bool RemoveForceStaging(const string &mainPath, const json &progress, bool failedBeforeImport)
 {
     const string task = progress.value("task_id", string());
     if (!IsRecoveryTaskId(task)) { return false; }
@@ -768,8 +768,17 @@ bool RemoveForceStaging(const string &mainPath, const json &progress)
         CHECK_AND_RETURN_RET(expected == progress.end() || expected->is_null() || *expected == identity, false);
     }
     CHECK_AND_RETURN_RET(MediaLibraryRdbStore::DeleteRebuildStagingStore(stagePath) == E_OK, false);
-    return (rmdir(directory.c_str()) == 0 || errno == ENOENT) &&
-        SyncRecoveryDirectory(directory.parent_path().string());
+    if (rmdir(directory.c_str()) != 0 && errno != ENOENT) {
+        CHECK_AND_RETURN_RET(failedBeforeImport && errno == ENOTEMPTY, false);
+        // Keep unrelated files without leaving a failed task resumable.
+        std::error_code error;
+        for (filesystem::directory_iterator file(directory, error), end; !error && file != end; file.increment(error)) {
+            CHECK_AND_RETURN_RET(!MediaStringUtils::StartsWith(file->path().string(), stagePath), false);
+        }
+        CHECK_AND_RETURN_RET(!error && SyncRecoveryDirectory(directory.string()), false);
+        MEDIA_WARN_LOG("[REBUILD] keep non-empty staging directory for failed task=%{public}s", task.c_str());
+    }
+    return SyncRecoveryDirectory(directory.parent_path().string());
 }
 
 bool HasStoredForceRebuild()

@@ -146,6 +146,14 @@ int32_t GlobalScanner::DropLakeRecoveryIndex(NativeRdb::RdbStore &staging)
 }
 
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
+int32_t GlobalScanner::CreateLakeRecoveryIndex(NativeRdb::RdbStore &staging)
+{
+    const auto directory = fs::path(staging.GetPath()).parent_path().filename().string();
+    CHECK_AND_RETURN_RET_LOG(directory.compare(0, sizeof(".media-rebuild-") - 1, ".media-rebuild-") == 0,
+        E_INVALID_PATH, "Lake recovery index requires a rebuild staging database");
+    return staging.ExecuteSql("CREATE INDEX IF NOT EXISTS idx_rebuild_tmp_storage_path ON Photos(storage_path)");
+}
+
 namespace {
 class ScopedLakeRecoveryIndex {
 public:
@@ -160,8 +168,7 @@ public:
 
     int32_t Create()
     {
-        int32_t rc = staging_.ExecuteSql(
-            "CREATE INDEX IF NOT EXISTS idx_rebuild_tmp_storage_path ON Photos(storage_path)");
+        int32_t rc = GlobalScanner::CreateLakeRecoveryIndex(staging_);
         created_ = rc == E_OK;
         return rc;
     }
@@ -189,15 +196,21 @@ int32_t CheckLakeRecoveryDirectory(const fs::path &dir, const ScanRuleConfig &ru
     }
     std::error_code error;
     skip = fs::exists(fs::symlink_status(dir / ".nomedia", error));
+    if (error == std::errc::permission_denied) {
+        return E_PERMISSION_DENIED;
+    }
     return !error || error == std::errc::no_such_file_or_directory ? E_OK : E_HAS_FS_ERROR;
 }
 
 int32_t CountLakeRecoveryRows(NativeRdb::RdbStore &store, const NativeRdb::RdbPredicates &predicates)
 {
     auto rows = store.Query(predicates, { MediaColumn::MEDIA_ID });
+    CHECK_AND_RETURN_RET_LOG(rows != nullptr, E_HAS_DB_ERROR, "Lake recovery query returned no result set");
     int32_t count = 0;
-    CHECK_AND_RETURN_RET(rows != nullptr && rows->GetRowCount(count) == NativeRdb::E_OK, E_HAS_DB_ERROR);
+    const int32_t rc = rows->GetRowCount(count);
     rows->Close();
+    CHECK_AND_RETURN_RET_LOG(rc == NativeRdb::E_OK, E_HAS_DB_ERROR,
+        "Lake recovery count failed, rc=%{public}d", rc);
     return count;
 }
 
@@ -306,13 +319,14 @@ int32_t InsertRecoveredLakeFile(NativeRdb::RdbStore &store, LakeFileParser &file
     NativeRdb::RdbPredicates byData(PhotoColumn::PHOTOS_TABLE);
     byData.EqualTo(MediaColumn::MEDIA_FILE_PATH, dataPath);
     const int32_t existing = CountLakeRecoveryRows(store, byData);
-    CHECK_AND_RETURN_RET(existing >= 0, E_HAS_DB_ERROR);
+    CHECK_AND_RETURN_RET_LOG(existing >= 0, E_HAS_DB_ERROR, "Lake recovery data query failed");
     if (existing > 0) {
         inserted = false;
         return E_OK;
     }
     const auto localPath = FileScanUtils::GetReplacedPathByPrefixType(PrefixType::CLOUD, PrefixType::LOCAL, dataPath);
-    CHECK_AND_RETURN_RET(CheckLocalPhotoPathAbsent(localPath, localBucketCache), E_HAS_FS_ERROR);
+    CHECK_AND_RETURN_RET_LOG(CheckLocalPhotoPathAbsent(localPath, localBucketCache), E_HAS_FS_ERROR,
+        "Lake recovery local destination occupied or inaccessible");
 
     int64_t rowId = 0;
     values.PutInt(PhotoColumn::PHOTO_POSITION, static_cast<int32_t>(PhotoPositionType::LOCAL));
@@ -387,13 +401,13 @@ int32_t RecoverLakeFile(NativeRdb::RdbStore &store, LakeFolderParser &folder, co
     if (ShouldSkipLakeRecoveryFile(path, filter)) {
         return E_OK;
     }
-    NativeRdb::RdbPredicates byStoragePath(PhotoColumn::PHOTOS_TABLE);
-    byStoragePath.In(PhotoColumn::PHOTO_STORAGE_PATH, GlobalScanner::GetLakeRecoveryPathForms(path));
-    const int32_t existing = CountLakeRecoveryRows(store, byStoragePath);
-    if (existing != 0) {
-        CHECK_AND_RETURN_RET(existing == 1, E_HAS_DB_ERROR);
-        return E_OK;
+    const int32_t existing = GlobalScanner::CountLakeRecoveryPhotos(store, path);
+    CHECK_AND_RETURN_RET_LOG(existing >= 0, E_HAS_DB_ERROR, "Lake recovery storage_path query failed");
+    if (existing > 1) {
+        MEDIA_WARN_LOG("Lake recovery storage_path conflict, existing=%{public}d path=%{private}s, skip",
+            existing, path.c_str());
     }
+    CHECK_AND_RETURN_RET(existing == 0, E_OK);
 
     bool available = false;
     const int32_t readRc = CheckLakeRecoverySourceReadable(path, available);
@@ -405,7 +419,7 @@ int32_t RecoverLakeFile(NativeRdb::RdbStore &store, LakeFolderParser &folder, co
         E_INVALID_VALUES);
     const int32_t albumResult = folder.InsertAlbumInfo(true);
     CHECK_AND_RETURN_RET(albumResult != E_NO_SUCH_FILE, E_OK);
-    CHECK_AND_RETURN_RET(albumResult != E_HAS_DB_ERROR, albumResult);
+    CHECK_AND_RETURN_RET_LOG(albumResult != E_HAS_DB_ERROR, albumResult, "Lake recovery album lookup or insert failed");
     auto album = folder.GetAlbumInfo();
     const bool useOtherAlbum = albumResult != E_OK || album.albumId <= 0;
     if (useOtherAlbum) {
@@ -417,14 +431,20 @@ int32_t RecoverLakeFile(NativeRdb::RdbStore &store, LakeFolderParser &folder, co
 }
 
 int32_t ReadLakeRecoveryDirectory(const fs::path &dir, std::deque<fs::path> &pending,
-    std::vector<fs::path> &files)
+    std::vector<fs::path> &files, size_t &denied)
 {
+    const size_t before = denied;
     std::vector<fs::path> childDirectories;
     std::error_code error;
     fs::directory_iterator it(dir, error);
     fs::directory_iterator end;
     for (; !error && it != end; it.increment(error)) {
         const auto kind = it->symlink_status(error);
+        if (error == std::errc::permission_denied) {
+            ++denied;
+            error.clear();
+            continue;
+        }
         if (error) {
             break;
         }
@@ -434,35 +454,35 @@ int32_t ReadLakeRecoveryDirectory(const fs::path &dir, std::deque<fs::path> &pen
             files.push_back(it->path());
         }
     }
-    CHECK_AND_RETURN_RET_LOG(!error, E_HAS_FS_ERROR, "Lake recovery cannot read directory, errno=%{public}d",
-        error.value());
+    if (error == std::errc::permission_denied) {
+        ++denied;
+    } else if (error) {
+        MEDIA_ERR_LOG("Lake recovery cannot read directory, errno=%{public}d", error.value());
+        return E_HAS_FS_ERROR;
+    }
     std::sort(childDirectories.begin(), childDirectories.end());
     std::sort(files.begin(), files.end());
     for (auto &child : childDirectories) {
         pending.push_back(std::move(child));
     }
-    return E_OK;
+    return denied != before && files.empty() ? E_PERMISSION_DENIED : E_OK;
 }
 
-bool GetLakeRecoveryIdentity(const fs::path &dir, LakeRecoveryDirectory &identity)
+int32_t PrepareLakeRecoveryDirectory(const fs::path &dir, const fs::path &root,
+    const LakeRecoveryCallbacks &callbacks, LakeRecoveryDirectory &identity, bool &skip)
 {
+    const int32_t result = CheckLakeRecoveryDirectory(dir, GetLakeScanRuleConfig(), skip);
+    CHECK_AND_RETURN_RET(result == E_OK && !skip, result);
+    CHECK_AND_RETURN_RET(callbacks.checkpoint || callbacks.checkpointWithStats, E_OK);
+    identity.relativePath = dir.lexically_relative(root).generic_string();
     struct stat info {};
-    if (lstat(dir.c_str(), &info) != 0 || !S_ISDIR(info.st_mode)) {
-        return false;
+    if (lstat(dir.c_str(), &info) != 0) {
+        return errno == EACCES ? E_PERMISSION_DENIED : E_HAS_FS_ERROR;
     }
+    CHECK_AND_RETURN_RET(S_ISDIR(info.st_mode), E_HAS_FS_ERROR);
     identity.device = static_cast<uint64_t>(info.st_dev);
     identity.inode = static_cast<uint64_t>(info.st_ino);
     identity.modifiedMs = MediaFileUtils::Timespec2Millisecond(info.st_mtim);
-    return true;
-}
-
-int32_t PrepareLakeRecoveryCheckpoint(const fs::path &dir, const fs::path &root,
-    const LakeRecoveryCallbacks &callbacks, LakeRecoveryDirectory &identity)
-{
-    CHECK_AND_RETURN_RET(callbacks.checkpoint || callbacks.checkpointWithStats, E_OK);
-    identity.relativePath = dir.lexically_relative(root).generic_string();
-    CHECK_AND_RETURN_RET_LOG(GetLakeRecoveryIdentity(dir, identity), E_HAS_FS_ERROR,
-        "Lake recovery directory identity unavailable");
     return E_OK;
 }
 
@@ -646,6 +666,16 @@ std::vector<std::string> GlobalScanner::GetLakeRecoveryPathForms(const std::stri
     return forms;
 }
 
+int32_t GlobalScanner::CountLakeRecoveryPhotos(NativeRdb::RdbStore &staging, const std::string &storagePath)
+{
+    const auto forms = GetLakeRecoveryPathForms(storagePath);
+    CHECK_AND_RETURN_RET(!forms.empty(), 0);
+    NativeRdb::RdbPredicates byStoragePath(PhotoColumn::PHOTOS_TABLE);
+    byStoragePath.In(PhotoColumn::PHOTO_STORAGE_PATH, forms);
+    byStoragePath.EqualTo(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceTypes::MEDIA_HO_LAKE));
+    return CountLakeRecoveryRows(staging, byStoragePath);
+}
+
 static int32_t ProcessLakeRecoveryDirectory(NativeRdb::RdbStore &store, const fs::path &dir,
     const LakeRecoveryDirectory &identity, const std::vector<fs::path> &files, const ScanRuleConfig &rule,
     const std::unordered_set<std::string> &excludedPaths, const LakeRecoveryCallbacks &callbacks,
@@ -660,7 +690,7 @@ static int32_t ProcessLakeRecoveryDirectory(NativeRdb::RdbStore &store, const fs
     ScopedLakeRecoveryDirectory transaction {callbacks, static_cast<bool>(callbacks.beginDirectory)};
     if (callbacks.beginDirectory) {
         result = callbacks.beginDirectory(identity, counts, replay);
-        CHECK_AND_RETURN_RET(result == E_OK, result);
+        CHECK_AND_RETURN_RET_LOG(result == E_OK, result, "Lake recovery begin directory failed, rc=%{public}d", result);
         transaction.active = !replay;
     }
     if (!replay) {
@@ -677,7 +707,7 @@ static int32_t ProcessLakeRecoveryDirectory(NativeRdb::RdbStore &store, const fs
     }
     result = CheckpointLakeRecoveryDirectory(identity, callbacks, directoryRestored, directoryFailures,
         root, pending, verifyFromRoot, counts);
-    CHECK_AND_RETURN_RET(result == E_OK, result);
+    CHECK_AND_RETURN_RET_LOG(result == E_OK, result, "Lake recovery checkpoint failed, rc=%{public}d", result);
     transaction.active = false;
     restored += directoryRestored;
     failures += directoryFailures;
@@ -703,9 +733,6 @@ int32_t GlobalScanner::ScanLakeRecoveryRoot(NativeRdb::RdbStore &staging, const 
     CHECK_AND_RETURN_RET_LOG(lock.owns_lock() && scannerStatus_ == ScannerStatus::IDLE, NativeRdb::E_DATABASE_BUSY,
         "Cannot scan lake files while a global scan is running");
 
-    const auto directory = fs::path(staging.GetPath()).parent_path().filename().string();
-    CHECK_AND_RETURN_RET_LOG(directory.compare(0, sizeof(".media-rebuild-") - 1, ".media-rebuild-") == 0,
-        E_INVALID_PATH, "Lake recovery index requires a rebuild staging database");
     ScopedLakeRecoveryIndex index(staging);
     const int32_t indexRc = index.Create();
     CHECK_AND_RETURN_RET_LOG(indexRc == E_OK, indexRc, "Cannot create temporary lake recovery index");
@@ -714,6 +741,7 @@ int32_t GlobalScanner::ScanLakeRecoveryRoot(NativeRdb::RdbStore &staging, const 
     LocalBucketFileCache localBucketCache;
     std::deque<fs::path> pending;
     bool verifyFromRoot = InitializeLakeRecoveryPending(root, callbacks, pending);
+    size_t denied = 0;
     while (!pending.empty() || verifyFromRoot) {
         if (pending.empty()) {
             // Completed parents can have new children after an interruption.
@@ -723,22 +751,27 @@ int32_t GlobalScanner::ScanLakeRecoveryRoot(NativeRdb::RdbStore &staging, const 
         const auto dir = std::move(pending.front());
         pending.pop_front();
         bool skip = false;
-        CHECK_AND_RETURN_RET_LOG(CheckLakeRecoveryDirectory(dir, rule, skip) == E_OK, E_HAS_FS_ERROR,
-            "Lake recovery cannot check directory, path=%{private}s", dir.c_str());
-        if (skip) {
+        LakeRecoveryDirectory identity;
+        int32_t result = PrepareLakeRecoveryDirectory(dir, root, callbacks, identity, skip);
+        if (result == E_PERMISSION_DENIED) {
+            ++denied;
+        }
+        if (skip || result == E_PERMISSION_DENIED) {
             continue;
         }
-        LakeRecoveryDirectory identity;
-        int32_t result = PrepareLakeRecoveryCheckpoint(dir, root, callbacks, identity);
-        CHECK_AND_RETURN_RET(result == E_OK, result);
+        CHECK_AND_RETURN_RET_LOG(result == E_OK, result, "Lake recovery cannot check directory");
         std::vector<fs::path> files;
-        result = ReadLakeRecoveryDirectory(dir, pending, files);
+        result = ReadLakeRecoveryDirectory(dir, pending, files, denied);
+        if (result == E_PERMISSION_DENIED) {
+            continue;
+        }
         CHECK_AND_RETURN_RET(result == E_OK, result);
         result = ProcessLakeRecoveryDirectory(staging, dir, identity, files, rule, excludedPaths,
             callbacks, localBucketCache, root, pending, verifyFromRoot, restored, failures);
         CHECK_AND_RETURN_RET(result == E_OK, result);
     }
-    MEDIA_INFO_LOG("Lake recovery scan ended, restored=%{public}d, failed=%{public}d", restored, failures);
+    MEDIA_INFO_LOG("Lake recovery scan ended, restored=%{public}d, failed=%{public}d, denied=%{public}zu",
+        restored, failures, denied);
     return index.Drop();
 }
 

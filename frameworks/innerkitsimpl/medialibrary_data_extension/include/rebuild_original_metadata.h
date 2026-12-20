@@ -54,8 +54,8 @@ bool ReadRecoveryMovingPhotoMetadata(const std::string &imagePath, const std::st
 void ReadRecoveryAttachments(const std::string &dataPath, int64_t sourceModifiedMs, int64_t editTime,
     RecoveryValues &fields);
 std::string RecoveryOriginalStamp(const RecoveryOriginal &original);
-int64_t ReadVerifiedMediaValues(const RecoveryOriginal &original, const struct stat &info,
-    const RecoveryMovingHints &hints, RecoveryValues &fields);
+int32_t ReadVerifiedMediaValues(const RecoveryOriginal &original, const struct stat &info,
+    const RecoveryMovingHints &hints, RecoveryValues &fields, int64_t &modified);
 bool IsRecoveryMovingVideo(const std::string &video, const std::string &dataPath);
 bool HasRecoveryFieldMismatch(const nlohmann::json &metadata, const RecoveryValues &fields);
 int32_t UpdateExistingRecoveryPhoto(const std::string &path, const RecoveryValues &fields);
