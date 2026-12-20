@@ -2576,8 +2576,8 @@ static const vector<string> onCreateSqlStrs = {
     CREATE_HIGHLIGHT_COVER_INFO_TABLE,
     CREATE_HIGHLIGHT_PLAY_INFO_TABLE,
     CREATE_USER_PHOTOGRAPHY_INFO_TABLE,
-    CREATE_INSERT_SOURCE_PHOTO_CREATE_SOURCE_ALBUM_TRIGGER,
-    CREATE_INSERT_SOURCE_UPDATE_ALBUM_ID_TRIGGER,
+    CREATE_INSERT_SOURCE_PHOTO_CREATE_SOURCE_ALBUM_TRIGGER_V2,
+    CREATE_INSERT_SOURCE_UPDATE_ALBUM_ID_TRIGGER_V2,
     INSERT_PHOTO_UPDATE_ALBUM_BUNDLENAME,
     CREATE_SOURCE_ALBUM_INDEX,
     FormMap::CREATE_FORM_MAP_TABLE,
@@ -7165,6 +7165,22 @@ static int32_t CreateUriPermissionFileTokenIndex(RdbStore &store)
 REGISTER_ASYNC_UPGRADE_TASK(VERSION_ADD_URI_PERMISSION_FILE_TOKEN_INDEX, "UriPermission",
     CreateUriPermissionFileTokenIndex);
 
+
+static int32_t FixSourceAlbumTriggerDirtyNull(RdbStore &store)
+{
+    static const vector<string> sqls = {
+        DROP_INSERT_SOURCE_PHOTO_CREATE_SOURCE_ALBUM_TRIGGER,
+        CREATE_INSERT_SOURCE_PHOTO_CREATE_SOURCE_ALBUM_TRIGGER_V2,
+        DROP_INSERT_SOURCE_PHOTO_UPDATE_ALBUM_ID_TRIGGER,
+        CREATE_INSERT_SOURCE_UPDATE_ALBUM_ID_TRIGGER_V2,
+    };
+    MEDIA_INFO_LOG("fix source album trigger dirty null start");
+    int32_t ret = ExecSqlsWithDfx(sqls, store, VERSION_FIX_SOURCE_ALBUM_TRIGGER_DIRTY_NULL);
+    MEDIA_INFO_LOG("fix source album trigger dirty null end, ret is %{public}d", ret);
+    return ret;
+}
+REGISTER_SYNC_UPGRADE_TASK(VERSION_FIX_SOURCE_ALBUM_TRIGGER_DIRTY_NULL, "Album",
+    FixSourceAlbumTriggerDirtyNull);
 
 int32_t MediaLibraryDataCallBack::OnUpgrade(RdbStore &store, int32_t oldVersion, int32_t newVersion)
 {
