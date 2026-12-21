@@ -17,6 +17,7 @@
 
 #include <array>
 
+#include "acl.h"
 #include "backup_const.h"
 #include "backup_database_utils.h"
 #include "media_column.h"
@@ -42,6 +43,15 @@ ReverseCloneKvStoreAbsorbResult ReverseCloneKvStoreAbsorber::Init()
 {
     masterBaseDir_ = MEDIA_KVDB_DIR;
     tempBaseDir_ = REVERSE_KVDB_TEMP_DIR;
+    const auto result = InitStores();
+    if (result != ReverseCloneKvStoreAbsorbResult::SUCCESS) {
+        RefreshThumbnail();
+    }
+    return result;
+}
+
+ReverseCloneKvStoreAbsorbResult ReverseCloneKvStoreAbsorber::InitStores()
+{
     monthStores_.name = "month";
     yearStores_.name = "year";
 
@@ -74,14 +84,6 @@ ReverseCloneKvStoreAbsorbResult ReverseCloneKvStoreAbsorber::Init()
             MediaPathUtils::DesensitizePath(tempBaseDir_).c_str());
         return ReverseCloneKvStoreAbsorbResult::SUCCESS;
     }
-    if (masterCorrupted) {
-        DeleteCorruptedStore(MEDIA_KVSTORE_MONTH_STOREID, masterBaseDir_);
-        DeleteCorruptedStore(MEDIA_KVSTORE_YEAR_STOREID, masterBaseDir_);
-    }
-    if (tempCorrupted) {
-        DeleteCorruptedStore(CLONE_KVSTORE_MONTH_STOREID, tempBaseDir_);
-        DeleteCorruptedStore(CLONE_KVSTORE_YEAR_STOREID, tempBaseDir_);
-    }
     if (masterCorrupted && tempCorrupted) {
         return ReverseCloneKvStoreAbsorbResult::BOTH_CORRUPTED;
     }
@@ -89,15 +91,11 @@ ReverseCloneKvStoreAbsorbResult ReverseCloneKvStoreAbsorber::Init()
                             : ReverseCloneKvStoreAbsorbResult::TEMP_CORRUPTED;
 }
 
-void ReverseCloneKvStoreAbsorber::DeleteCorruptedStore(const std::string &storeId, const std::string &baseDir)
+void ReverseCloneKvStoreAbsorber::RefreshThumbnail()
 {
-    int32_t ret = MediaLibraryKvStore().DeleteKvStoreByStoreId(storeId, baseDir);
-    if (ret != E_OK) {
-        MEDIA_ERR_LOG("ReverseCloneKvStoreAbsorber: delete store failed, storeId=%{public}s, ret=%{public}d",
-            storeId.c_str(), ret);
-    } else {
-        MEDIA_INFO_LOG("ReverseCloneKvStoreAbsorber: deleted store, storeId=%{public}s", storeId.c_str());
-    }
+    MediaLibraryKvStoreManager::GetInstance().RebuildInvalidKvStore(KvStoreValueType::MONTH_ASTC);
+    MediaLibraryKvStoreManager::GetInstance().RebuildInvalidKvStore(KvStoreValueType::YEAR_ASTC);
+    Acl::AclSetDatabase();
 }
 
 void ReverseCloneKvStoreAbsorber::Close()

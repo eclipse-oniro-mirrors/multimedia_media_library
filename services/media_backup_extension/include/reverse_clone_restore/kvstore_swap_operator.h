@@ -42,10 +42,10 @@ public:
     bool RestoreOriginalPositions();
     bool RestoreOriginalPositionsForResume(const std::string &backupRestorePath);
     bool CleanupTempDir();
+    bool NotifyMainProcessReopen();
 
 private:
     bool NotifyMainProcessClose();
-    bool NotifyMainProcessReopen();
     bool RenameNewKvDbToTemp();
     bool MoveOldKvDbToMaster();
     bool WriteSwapTimestamp();

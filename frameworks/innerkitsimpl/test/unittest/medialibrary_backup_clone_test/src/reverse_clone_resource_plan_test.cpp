@@ -26,6 +26,7 @@
 
 #include "gtest/gtest.h"
 #include <gtest/hwext/gtest-ext.h>
+#include "distributed_kv_data_manager.h"
 #include "media_file_utils.h"
 #include "media_column.h"
 #include "medialibrary_db_const.h"
@@ -894,12 +895,16 @@ protected:
 
     int32_t ClearTestStores()
     {
-        MediaLibraryKvStore store;
+        const DistributedKv::AppId appId = {CONST_BUNDLE_NAME};
+        DistributedKv::DistributedKvDataManager manager;
         int32_t result = E_OK;
         for (const auto &storeId : storeIds_) {
-            const int32_t ret = store.DeleteKvStoreByStoreId(storeId, storePath_);
-            if (ret != E_OK) {
-                result = ret;
+            if (storeId.empty() || storePath_.empty()) {
+                return E_FAIL;
+            }
+            const auto status = manager.DeleteKvStore(appId, {storeId}, storePath_);
+            if (status != DistributedKv::Status::SUCCESS && status != DistributedKv::Status::NOT_FOUND) {
+                result = static_cast<int32_t>(status);
             }
         }
         return result;

@@ -15,9 +15,6 @@
 
 #include "reverse_clone_restore/kvstore_swap_operator.h"
 
-#include <chrono>
-#include <thread>
-
 #include "backup_const.h"
 #include "base_restore.h"
 #include "media_file_utils.h"
@@ -25,17 +22,10 @@
 #include "media_path_utils.h"
 #include "media_pure_file_utils.h"
 #include "medialibrary_errno.h"
-#include "settings_data_manager.h"
 #include "reverse_clone_restore_marker.h"
 
 namespace OHOS {
 namespace Media {
-static constexpr int64_t POLL_INTERVAL_MS = 100;
-static constexpr int64_t POLL_TIMEOUT_MS = 150000;
-
-static constexpr int32_t KVDB_CLOSE = 5;
-static constexpr int32_t KVDB_OPEN = 6;
-
 // year + month, the number of KVDB stores to match for swap
 static constexpr size_t EXPECTED_HASH_PAIR_COUNT = 2;
 
@@ -47,39 +37,23 @@ static const std::string OLD_MACHINE_MONTH_HASH = "1bd52423fd08d9b97e0c93366e3f9
 bool KvStoreSwapOperator::NotifyMainProcessClose()
 {
     failedStep_ = KvStoreSwapStep::NOTIFY_MAIN_CLOSE;
-    BaseRestore::NotifyKvDbStatusForClone(KVDB_CLOSE);
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(POLL_TIMEOUT_MS);
-    while (std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(POLL_INTERVAL_MS));
-        std::string value;
-        int32_t ret = SettingsDataManager::GetKvDbCloseStatus(value);
-        const std::string CLOSE_READY = "0";
-        if (ret == E_OK && value == CLOSE_READY) {
-            MEDIA_INFO_LOG("NotifyMainProcessClose success, kvdb closed");
-            return true;
-        }
+    if (!BaseRestore::WaitKvstoreStatus(ReverseCloneDbStatus::KVDB_CLOSE, KvDbReadyStatus::CLOSED)) {
+        MEDIA_ERR_LOG("NotifyMainProcessClose timeout");
+        return false;
     }
-    MEDIA_ERR_LOG("NotifyMainProcessClose timeout");
-    return false;
+    MEDIA_INFO_LOG("NotifyMainProcessClose success, kvdb closed");
+    return true;
 }
 
 bool KvStoreSwapOperator::NotifyMainProcessReopen()
 {
     failedStep_ = KvStoreSwapStep::NOTIFY_MAIN_REOPEN;
-    BaseRestore::NotifyKvDbStatusForClone(KVDB_OPEN);
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(POLL_TIMEOUT_MS);
-    while (std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(POLL_INTERVAL_MS));
-        std::string value;
-        int32_t ret = SettingsDataManager::GetKvDbCloseStatus(value);
-        const std::string OPEN_READY = "1";
-        if (ret == E_OK && value == OPEN_READY) {
-            MEDIA_INFO_LOG("NotifyMainProcessReopen success, kvdb reopened");
-            return true;
-        }
+    if (!BaseRestore::WaitKvstoreStatus(ReverseCloneDbStatus::KVDB_OPEN, KvDbReadyStatus::OPENED)) {
+        MEDIA_ERR_LOG("NotifyMainProcessReopen timeout");
+        return false;
     }
-    MEDIA_ERR_LOG("NotifyMainProcessReopen timeout");
-    return false;
+    MEDIA_INFO_LOG("NotifyMainProcessReopen success, kvdb reopened");
+    return true;
 }
 
 bool KvStoreSwapOperator::InitBaseDirs(const std::string &backupRestorePath)
@@ -447,6 +421,7 @@ bool KvStoreSwapOperator::Rollback()
     if (static_cast<int32_t>(failedStep_) >= static_cast<int32_t>(KvStoreSwapStep::NOTIFY_MAIN_CLOSE)) {
         NotifyMainProcessReopen();
     }
+    WriteSwapTimestamp();
     CleanupTempDir();
     failedStep_ = KvStoreSwapStep::NONE;
     MEDIA_INFO_LOG("KvStoreSwapOperator::Rollback finished");

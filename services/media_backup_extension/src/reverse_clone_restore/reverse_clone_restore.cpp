@@ -3427,16 +3427,10 @@ void ReverseCloneRestore::AbsorbNewDeviceKvStore(const std::string &backupRestor
     if (initRet != ReverseCloneKvStoreAbsorbResult::SUCCESS) {
         MEDIA_WARN_LOG("ReverseCloneRestore: absorber init failed, result=%{public}d",
             static_cast<int32_t>(initRet));
-        if (initRet == ReverseCloneKvStoreAbsorbResult::MASTER_CORRUPTED ||
-            initRet == ReverseCloneKvStoreAbsorbResult::BOTH_CORRUPTED) {
-            ResetThumbnailFlags(mediaLibraryRdb_);
+        ResetThumbnailFlags(mediaLibraryRdb_);
+        if (!BaseRestore::WaitKvstoreStatus(ReverseCloneDbStatus::KVDB_OPEN, KvDbReadyStatus::OPENED)) {
+            MEDIA_WARN_LOG("ReverseCloneRestore: notify main process reopen kvdb failed");
         }
-        if (initRet == ReverseCloneKvStoreAbsorbResult::TEMP_CORRUPTED ||
-            initRet == ReverseCloneKvStoreAbsorbResult::BOTH_CORRUPTED) {
-            ResetThumbnailFlags(mediaRdb_);
-        }
-        // 反向吸收不可用（库损坏），还原新旧库位置，优先保证新机图片正常
-        RestoreKvDbOriginalPositions();
         return;
     }
     std::vector<ReverseCloneResourcePlan> duplicatePlans;

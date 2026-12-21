@@ -55,7 +55,9 @@
 #include "userfile_manager_types.h"
 #include "backup_const_column.h"
 #include "result_set_utils.h"
+#include <chrono>
 #include <functional>
+#include <thread>
 
 #ifdef CLOUD_SYNC_MANAGER
 #include "cloud_sync_manager.h"
@@ -2880,6 +2882,29 @@ void BaseRestore::NotifyKvDbStatusForClone(int32_t reverseCloneStatus)
     reqBody.reverseCloneStatus = reverseCloneStatus;
     int32_t result = IPC::UserDefineIPCClient().Call(businessCode, reqBody);
     MEDIA_INFO_LOG("NotifyKvDbStatusForClone reverseCloneStatus:%{public}d ret:%{public}d", reverseCloneStatus, result);
+}
+
+bool BaseRestore::WaitKvstoreStatus(ReverseCloneDbStatus notifyStatus, const char *expect)
+{
+    constexpr int64_t POLL_INTERVAL_MS = 100;
+    constexpr int64_t POLL_TIMEOUT_MS = 150000;
+#ifndef MEDIALIBRARY_KVDB_TEST_ROOT
+    NotifyKvDbStatusForClone(static_cast<int32_t>(notifyStatus));
+#endif
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(POLL_TIMEOUT_MS);
+    while (std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(POLL_INTERVAL_MS));
+        std::string value;
+        int32_t ret = SettingsDataManager::GetKvDbCloseStatus(value);
+        if (ret == E_OK && value == expect) {
+            MEDIA_INFO_LOG("WaitKvstoreStatus success, notifyStatus:%{public}d, expect:%{public}s",
+                static_cast<int32_t>(notifyStatus), expect);
+            return true;
+        }
+    }
+    MEDIA_ERR_LOG("WaitKvstoreStatus timeout, notifyStatus:%{public}d, expect:%{public}s",
+        static_cast<int32_t>(notifyStatus), expect);
+    return false;
 }
 
 int32_t BaseRestore::GetThumbStatusByExistFlag(bool isLcdExist, bool isThmExist)

@@ -37,6 +37,16 @@
 // LCOV_EXCL_START
 namespace OHOS {
 namespace Media {
+enum class ReverseCloneDbStatus {
+    KVDB_CLOSE = 5,
+    KVDB_OPEN = 6,
+};
+
+struct KvDbReadyStatus {
+    static constexpr const char *CLOSED = "0";
+    static constexpr const char *OPENED = "1";
+};
+
 class BaseRestore {
 public:
     BaseRestore() = default;
@@ -65,6 +75,7 @@ public:
     void SetIsRestore(bool isRestore);
     void NotifyDbStatusForClone(int32_t reverseCloneStatus = 0);
     static void NotifyKvDbStatusForClone(int32_t reverseCloneStatus = 0);
+    static bool WaitKvstoreStatus(ReverseCloneDbStatus notifyStatus, const char *expect);
 
     std::string restoreInfo_;
 
