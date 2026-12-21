@@ -2926,6 +2926,13 @@ void CloneRestore::RestoreGallery()
     int64_t endOnUpgrade = MediaFileUtils::UTCTimeMilliSeconds();
     UpgradeRestoreTaskReport().SetSceneCode(this->sceneCode_).SetTaskId(this->taskId_)
         .ReportProgress("OnUpgrade", "cost:" + std::to_string(endOnUpgrade - startOnUpgrade));
+    int64_t startAnalyze = MediaFileUtils::UTCTimeMilliSeconds();
+    MEDIA_INFO_LOG("start analyze after old db upgrade");
+    ExecuteAnalyzeInDatabase(this->mediaRdb_);
+    int64_t endAnalyze = MediaFileUtils::UTCTimeMilliSeconds();
+    MEDIA_INFO_LOG("TimeCost: analyze after old db upgrade cost: %{public}" PRId64, endAnalyze - startAnalyze);
+    UpgradeRestoreTaskReport().SetSceneCode(this->sceneCode_).SetTaskId(this->taskId_)
+        .ReportProgress("AnalyzeAfterUpgrade", "cost:" + std::to_string(endAnalyze - startAnalyze));
     // Report the old db info.
     DatabaseReport().SetSceneCode(this->sceneCode_).SetTaskId(this->taskId_)
         .ReportMedia(this->mediaRdb_, DatabaseReport::PERIOD_OLD)
