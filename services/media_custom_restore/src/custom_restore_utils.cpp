@@ -23,6 +23,7 @@
 #include "custom_restore_types.h"
 #include "custom_restore_info.h"
 #include "directory_ex.h"
+#include "fdsan_fd.h"
 #include "media_column.h"
 #include "media_file_utils.h"
 #include "media_log.h"
@@ -37,7 +38,6 @@
 #include "photo_file_utils.h"
 #include "result_set_utils.h"
 #include "scanner_utils.h"
-#include "unique_fd.h"
 #include "values_bucket.h"
 
 namespace OHOS {

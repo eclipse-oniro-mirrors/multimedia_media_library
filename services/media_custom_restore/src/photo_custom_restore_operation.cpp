@@ -33,6 +33,7 @@
 #include "dfx_reporter.h"
 #include "dfx_utils.h"
 #include "directory_ex.h"
+#include "fdsan_fd.h"
 #include "file_ex.h"
 #include "ffrt.h"
 #include "ffrt_inner.h"
