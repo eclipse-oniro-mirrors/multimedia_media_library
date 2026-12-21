@@ -515,7 +515,7 @@ void PhotoCustomRestoreOperation::PairMovingPhotoFiles(vector<string> &files)
         }
     }
 
-    if (!PairedVideos::empty()) {
+    if (!pairedVideos.empty()) {
         files.erase(std::remove_if(files.begin(), files.end(),
             [&pairedVideos](const string &file) { return pairedVideos.count(file) > 0; }), files.end());
     }
