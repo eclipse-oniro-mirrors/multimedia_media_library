@@ -447,6 +447,10 @@ static int32_t FetchNewCount(shared_ptr<NativeRdb::ResultSet> resultSet, AlbumPh
 
 int32_t MediaAlbumsService::AlbumAddAssets(const AlbumAddAssetsDto& addAssetsDto, AlbumPhotoQueryRespBody& respBody)
 {
+    // 竞态场景: "AddPhotoAssets 写 PhotoMap -> QueryPhoto 读相册计数"为两步复合操作, 若与
+    // 并发 AlbumRemoveAssets/AddAssets/RemoveAssets 交错, respBody 计数会混入其它线程的
+    // 改动。持锁使整个 modify+query 复合操作在服务进程内串行 (残余 DB 事务风险见头文件注释)。
+    std::lock_guard<std::mutex> lock(albumAssetsOpMutex_);
     vector<DataShare::DataShareValuesBucket> valuesBuckets;
     for (const auto &assetId : addAssetsDto.assetsArray) {
         DataShare::DataShareValuesBucket valuesBucket;
@@ -470,6 +474,9 @@ int32_t MediaAlbumsService::AlbumAddAssets(const AlbumAddAssetsDto& addAssetsDto
 int32_t MediaAlbumsService::AlbumRemoveAssets(const AlbumRemoveAssetsDto& removeAssetsDto,
     AlbumPhotoQueryRespBody& respBody)
 {
+    // 竞态场景: 同 AlbumAddAssets, "RemovePhotoAssets -> QueryPhoto"需与其它写映射表的
+    // 复合操作互斥, 否则 respBody.newCount 反映的是并发写的净值而非本次 remove 的结果。
+    std::lock_guard<std::mutex> lock(albumAssetsOpMutex_);
     DataShare::DataSharePredicates predicates;
     predicates.EqualTo(PhotoColumn::PHOTO_OWNER_ALBUM_ID, to_string(removeAssetsDto.albumId));
     predicates.And()->In(PhotoColumn::MEDIA_ID, removeAssetsDto.assetsArray);
@@ -982,6 +989,10 @@ int32_t MediaAlbumsService::MoveAssets(ChangeRequestMoveAssetsDto &moveAssetsDto
 
 int32_t MediaAlbumsService::AddAssets(ChangeRequestAddAssetsDto &addAssetsDto, ChangeRequestAddAssetsRespBody &respBody)
 {
+    // 竞态场景: "AddPhotoAssets 写 PhotoMap -> AddAssetsGetAlbumInfo 读相册计数"两步间可被
+    // 并发 RemoveAssets 的写插入, respBody 的 imageCount/videoCount/albumCount 与本次 add
+    // 语义不符。持锁与 RemoveAssets/AlbumAddAssets 等复合操作互斥 (含 highlight 分支)。
+    std::lock_guard<std::mutex> lock(albumAssetsOpMutex_);
     std::vector<DataShare::DataShareValuesBucket> valuesBuckets;
     if (addAssetsDto.isHighlight) {
         for (auto asset : addAssetsDto.assets) {
@@ -1017,6 +1028,9 @@ int32_t MediaAlbumsService::AddAssets(ChangeRequestAddAssetsDto &addAssetsDto, C
 int32_t MediaAlbumsService::RemoveAssets(
     ChangeRequestRemoveAssetsDto &removeAssetsDto, ChangeRequestRemoveAssetsRespBody &respBody)
 {
+    // 竞态场景: 同 AddAssets, "RemovePhotoAssets -> RemoveAssetsGetAlbumInfo"需与并发写
+    // 映射表的复合操作互斥, 保证 respBody 计数仅反映本次 remove 的净效果。
+    std::lock_guard<std::mutex> lock(albumAssetsOpMutex_);
     DataShare::DataSharePredicates predicates;
     predicates.EqualTo(PhotoColumn::PHOTO_OWNER_ALBUM_ID, to_string(removeAssetsDto.albumId));
     predicates.In(PhotoColumn::MEDIA_ID, removeAssetsDto.assets);
@@ -1181,6 +1195,10 @@ int32_t MediaAlbumsService::ChangeRequestSetHighlightAttribute(ChangeRequestSetH
 
 int32_t MediaAlbumsService::ChangeRequestSetUploadStatus(const ChangeRequestSetUploadStatusDto &setUploadStatusDto)
 {
+    // 竞态场景: 两个并发调用在部分重叠的 albumIds 上设置相反 allowUpload 时, filter 与
+    // SetUploadStatus 批量 UPDATE 交错产生 last-writer-wins, 调用方却拿到 changedRows>=0
+    // 认为成功。持锁使 filter+update 复合操作串行, 重叠 album 上的意图不会被并发调用覆盖。
+    std::lock_guard<std::mutex> lock(albumAssetsOpMutex_);
     vector<string> albumIds;
     for (size_t i = 0; i < setUploadStatusDto.albumIds.size(); i++) {
         PhotoAlbumType photoAlbumType = static_cast<PhotoAlbumType>(setUploadStatusDto.photoAlbumTypes[i]);

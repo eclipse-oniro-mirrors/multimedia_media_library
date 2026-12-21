@@ -706,12 +706,18 @@ int32_t MtpMediaLibrary::GetThumb(const std::shared_ptr<MtpOperationContext> &co
     std::shared_ptr<UInt8List> &outThumb)
 {
     CHECK_AND_RETURN_RET_LOG(context != nullptr, MTP_ERROR_CONTEXT_IS_NULL, "context is nullptr");
-    auto it = handleToPathMap.find(context->handle);
-    CHECK_AND_RETURN_RET_LOG(it != handleToPathMap.end(), MtpErrorUtils::SolveGetObjectInfoError(E_HAS_DB_ERROR),
-        "MtpMediaLibrary::GetThumb handle not found");
+    // Delete/Move/Copy 与会话线程并发写 handleToPathMap，查找+取值须持读锁并拷贝出路径
+    std::string thumbPath;
+    {
+        ReadLock lock(g_mutex);
+        auto it = handleToPathMap.find(context->handle);
+        CHECK_AND_RETURN_RET_LOG(it != handleToPathMap.end(), MtpErrorUtils::SolveGetObjectInfoError(E_HAS_DB_ERROR),
+            "MtpMediaLibrary::GetThumb handle not found");
+        thumbPath = it->second;
+    }
 
     uint16_t format;
-    MtpDataUtils::GetMtpFormatByPath(it->second, format);
+    MtpDataUtils::GetMtpFormatByPath(thumbPath, format);
     MediaType mediaType;
     MtpDataUtils::GetMediaTypeByformat(format, mediaType);
     if (mediaType == MediaType::MEDIA_TYPE_IMAGE) {

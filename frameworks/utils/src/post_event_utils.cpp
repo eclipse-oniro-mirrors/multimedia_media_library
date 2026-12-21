@@ -483,17 +483,18 @@ SyncEventStat PostEventUtils::GetSyncEventStat(const VariantMap &stat)
 
 void PostEventUtils::PostCloudDownloadSyncStat(std::string& syncId)
 {
+    std::unique_lock<std::mutex> lock(cloudDownloadSyncStatMutex_);
+    // currentSyncId_/两个 count 成员由本锁保护，判读与统计构建须在锁内，DFX 上报放锁外
     if (syncId != currentSyncId_) {
         MEDIA_ERR_LOG("Invaild syncid! syncid is %{public}s and currentSyncId is %{public}s.",
             syncId.c_str(),
             currentSyncId_.c_str());
         return;
     }
-    std::unique_lock<std::mutex> lock(cloudDownloadSyncStatMutex_);
     VariantMap stat;
     stat.swap(cloudDownloadSyncStat_);
-    lock.unlock();
     SyncEventStat syncEventStat = PostEventUtils::GetSyncEventStat(stat);
+    lock.unlock();
     if (syncEventStat.totalAlbumNum == 0 && syncEventStat.totalAssetNum == 0 &&
         syncEventStat.avgRefreshImageVideoAlbumTime == 0 && syncEventStat.avgRefreshUserAndSourceAlbumTime == 0 &&
         syncEventStat.avgRefreshAnalysisAlbumTime == 0) {

@@ -16,6 +16,9 @@
 #ifndef OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_ENHANCE_SERVICE_H
 #define OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_ENHANCE_SERVICE_H
 
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <thread_pool.h>
@@ -33,10 +36,13 @@ private:
     void SubmitNextCloudSyncPreparedDataTask();
     void SubmitTaskTimeoutCheck();
     void StopSubmit();
+    // 调用方须已持有 mtx_（超时检查线程在锁内 wait 时避免非递归锁自死锁）
+    void StopSubmitLocked();
 
 private:
     CloudMediaEnhanceDao enhanceDao_;
     std::unique_ptr<OHOS::ThreadPool> executor_{nullptr};
+    // submitCount_/submitPhotoId_ 被 executor 工作线程与相机回调线程并发读写，须持 mtx_
     int32_t submitCount_{0};
     std::string submitPhotoId_;
     std::atomic<bool> submitRunning_{false};

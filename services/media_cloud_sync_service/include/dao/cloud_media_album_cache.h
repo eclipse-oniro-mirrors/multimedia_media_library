@@ -16,6 +16,7 @@
 #ifndef OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_ALBUM_CACHE_H
 #define OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_ALBUM_CACHE_H
 
+#include <mutex>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -40,6 +41,9 @@ private:
 
 private:
     SafeVector<PhotoAlbumPo> albumInfoList_;
+    // SetAlbumCache 的 Clear+PushBack 重建与 Query*/IsEmpty 读并发交错会观察到半成品缓存，
+    // 复合操作须由本锁保证原子性（锁序固定：cacheMutex_ → SafeVector::mutex_）
+    mutable std::mutex cacheMutex_;
 };
 }  // namespace OHOS::Media::CloudSync
 #endif  // OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_ALBUM_CACHE_H

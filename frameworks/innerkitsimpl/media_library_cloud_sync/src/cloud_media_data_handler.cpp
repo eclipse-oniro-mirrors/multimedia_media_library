@@ -57,6 +57,7 @@ int32_t CloudMediaDataHandler::GetUserId() const
 void CloudMediaDataHandler::SetCloudType(const int32_t cloudType)
 {
     this->cloudType_ = cloudType;
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return;
@@ -66,6 +67,7 @@ void CloudMediaDataHandler::SetCloudType(const int32_t cloudType)
 
 void CloudMediaDataHandler::SetSceneType(int32_t sceneType)
 {
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     CHECK_AND_RETURN_LOG(this->dataHandler_ != nullptr, "No data handler found! sceneType: %{public}d", sceneType);
     this->dataHandler_->SetSceneType(sceneType);
 }
@@ -82,6 +84,8 @@ std::string CloudMediaDataHandler::GetTableName() const
 
 void CloudMediaDataHandler::SetTableName(const std::string &tableName)
 {
+    // dataHandler_ 的重赋值与 On*/Get* 的判空+解引用互斥，须持写锁
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     this->tableName_ = tableName;
     this->dataHandler_ = CloudMediaDataHandlerFactory().GetDataHandler(tableName, cloudType_, userId_);
 }
@@ -89,6 +93,7 @@ void CloudMediaDataHandler::SetTableName(const std::string &tableName)
 void CloudMediaDataHandler::SetTraceId(const std::string &traceId)
 {
     this->traceId_ = traceId;
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return;
@@ -105,6 +110,8 @@ int32_t CloudMediaDataHandler::GetCheckRecords(
     const std::vector<std::string> &cloudIds, std::unordered_map<std::string, CloudCheckData> &checkRecords)
 {
     MEDIA_INFO_LOG("OnCompletePush enter, cloudIds: %{public}zu", cloudIds.size());
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
@@ -114,6 +121,8 @@ int32_t CloudMediaDataHandler::GetCheckRecords(
 
 int32_t CloudMediaDataHandler::GetCreatedRecords(std::vector<MDKRecord> &records, int32_t size)
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
@@ -126,6 +135,8 @@ int32_t CloudMediaDataHandler::GetCreatedRecords(std::vector<MDKRecord> &records
 
 int32_t CloudMediaDataHandler::GetMetaModifiedRecords(std::vector<MDKRecord> &records, int32_t size)
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
@@ -135,6 +146,8 @@ int32_t CloudMediaDataHandler::GetMetaModifiedRecords(std::vector<MDKRecord> &re
 
 int32_t CloudMediaDataHandler::GetFileModifiedRecords(std::vector<MDKRecord> &records, int32_t size)
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
@@ -144,6 +157,8 @@ int32_t CloudMediaDataHandler::GetFileModifiedRecords(std::vector<MDKRecord> &re
 
 int32_t CloudMediaDataHandler::GetDeletedRecords(std::vector<MDKRecord> &records, int32_t size)
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
@@ -153,6 +168,8 @@ int32_t CloudMediaDataHandler::GetDeletedRecords(std::vector<MDKRecord> &records
 
 int32_t CloudMediaDataHandler::GetCopyRecords(std::vector<MDKRecord> &records, int32_t size)
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
@@ -166,55 +183,60 @@ int32_t CloudMediaDataHandler::GetCopyRecords(std::vector<MDKRecord> &records, i
 int32_t CloudMediaDataHandler::OnCreateRecords(const std::map<std::string, MDKRecordOperResult> &map, int32_t &failSize)
 {
     MEDIA_INFO_LOG("map: %{public}zu", map.size());
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
     }
-    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     return this->dataHandler_->OnCreateRecords(map, failSize);
 }
 
 int32_t CloudMediaDataHandler::OnMdirtyRecords(const std::map<std::string, MDKRecordOperResult> &map, int32_t &failSize)
 {
     MEDIA_INFO_LOG("OnMdirtyRecords enter, map: %{public}zu", map.size());
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
     }
-    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     return this->dataHandler_->OnMdirtyRecords(map, failSize);
 }
 
 int32_t CloudMediaDataHandler::OnFdirtyRecords(const std::map<std::string, MDKRecordOperResult> &map, int32_t &failSize)
 {
     MEDIA_INFO_LOG("OnFdirtyRecords enter, map: %{public}zu", map.size());
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
     }
-    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     return this->dataHandler_->OnFdirtyRecords(map, failSize);
 }
 
 int32_t CloudMediaDataHandler::OnDeleteRecords(const std::map<std::string, MDKRecordOperResult> &map, int32_t &failSize)
 {
     MEDIA_INFO_LOG("OnDeleteRecords enter, map: %{public}zu", map.size());
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
     }
-    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     return this->dataHandler_->OnDeleteRecords(map, failSize);
 }
 
 int32_t CloudMediaDataHandler::OnCopyRecords(const std::map<std::string, MDKRecordOperResult> &map, int32_t &failSize)
 {
     MEDIA_INFO_LOG("OnCopyRecords enter, map: %{public}zu", map.size());
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
     }
-    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     return this->dataHandler_->OnCopyRecords(map, failSize);
 }
 
@@ -222,27 +244,31 @@ int32_t CloudMediaDataHandler::OnFetchRecords(const std::vector<MDKRecord> &reco
     std::vector<CloudMetaData> &newData, std::vector<CloudMetaData> &fdirtyData,
     std::vector<std::string> &failedRecords, std::vector<int32_t> &stats)
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
     }
-    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     return this->dataHandler_->OnFetchRecords(records, newData, fdirtyData, failedRecords, stats);
 }
 
 int32_t CloudMediaDataHandler::OnDentryFileInsert(
     std::vector<MDKRecord> &records, std::vector<std::string> &failedRecords)
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
     }
-    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     return this->dataHandler_->OnDentryFileInsert(records, failedRecords);
 }
 
 int32_t CloudMediaDataHandler::GetRetryRecords(std::vector<std::string> &records)
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
@@ -252,6 +278,8 @@ int32_t CloudMediaDataHandler::GetRetryRecords(std::vector<std::string> &records
 
 int32_t CloudMediaDataHandler::GetRetryRecords(std::unordered_map<std::string, CloudMetaData> &retryRecords)
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
@@ -261,57 +289,63 @@ int32_t CloudMediaDataHandler::GetRetryRecords(std::unordered_map<std::string, C
 
 int32_t CloudMediaDataHandler::OnStartSync()
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
     }
-    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     return this->dataHandler_->OnStartSync();
 }
 
 int32_t CloudMediaDataHandler::OnCompleteSync()
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
     }
-    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     return this->dataHandler_->OnCompleteSync();
 }
 
 int32_t CloudMediaDataHandler::OnCompletePull(const MediaOperateResult &optRet)
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
     }
-    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     return this->dataHandler_->OnCompletePull(optRet);
 }
 
 int32_t CloudMediaDataHandler::OnCompletePush()
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
     }
-    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     return this->dataHandler_->OnCompletePush();
 }
 
 int32_t CloudMediaDataHandler::OnCompleteCheck()
 {
+    // dataHandler_ 可被并发 SetTableName 重赋值，判空与解引用须在锁内
+    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     if (this->dataHandler_ == nullptr) {
         MEDIA_ERR_LOG("No data handler found! tableName: %{public}s", this->tableName_.c_str());
         return E_IPC_INVAL_ARG;
     }
-    CLOUD_SYNC_HANDLER_WRITE_LOCK;
     return this->dataHandler_->OnCompleteCheck();
 }
 
 // LCOV_EXCL_START
 void CloudMediaDataHandler::SetCloudSpaceFull(bool isCloudSpaceFull)
 {
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     CHECK_AND_RETURN_LOG(
         this->dataHandler_ != nullptr, "No data handler found! tableName: %{public}s", this->tableName_.c_str());
     this->dataHandler_->SetCloudSpaceFull(isCloudSpaceFull);
@@ -321,6 +355,7 @@ void CloudMediaDataHandler::SetCloudSpaceFull(bool isCloudSpaceFull)
 // LCOV_EXCL_START
 bool CloudMediaDataHandler::IsCloudSpaceFull()
 {
+    CLOUD_SYNC_HANDLER_READ_LOCK;
     CHECK_AND_RETURN_RET_LOG(
         this->dataHandler_ != nullptr, false, "No data handler found! tableName: %{public}s", this->tableName_.c_str());
     return this->dataHandler_->IsCloudSpaceFull();

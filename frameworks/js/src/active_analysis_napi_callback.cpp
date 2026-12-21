@@ -496,11 +496,17 @@ int32_t ActiveAnalysisJsCallbackHolder::NotifyToolResult(int32_t code, const std
 
 void ActiveAnalysisJsCallbackHolder::MarkAsToolCallback()
 {
+    // 竞态修复（PCB bug52）：本函数运行在 libuv worker 线程，而 HandleSaDied 在 IPC binder 线程读取
+    // isToolCallback_。原先此写为无锁裸写，与锁外读无 happens-before 关系，SA 死亡时可能读到陈旧值
+    // false，走 NotifyResult 而非 NotifyToolResult，导致 JS 侧收到格式错误的通知。
+    // isToolCallback_ 是一次性翻转标志，此处纳入 mutex_ 保护即可（写方仅此一处）。
+    std::lock_guard<std::mutex> lock(mutex_);
     isToolCallback_ = true;
 }
 
 void ActiveAnalysisJsCallbackHolder::HandleSaDied()
 {
+    bool isTool = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (released_) {
@@ -509,10 +515,14 @@ void ActiveAnalysisJsCallbackHolder::HandleSaDied()
         if (resultReceived_) {
             return;
         }
+        // 竞态修复（PCB bug52）：isToolCallback_ 的读必须与 MarkAsToolCallback 的写在同一把锁下配对。
+        // 此处锁内拷贝出局部变量 isTool；NotifyToolResult/NotifyResult 内部经 PrepareNotifyResult
+        // 再次获取 mutex_，mutex_ 不可重入，故必须在锁释放后再调用，避免持锁重入死锁。
+        isTool = isToolCallback_;
     }
     NAPI_WARN_LOG("Active analysis SA died before media library received callback result, registryId: %{public}" PRIu64,
         registryId_.load());
-    if (isToolCallback_) {
+    if (isTool) {
         (void)NotifyToolResult(MEDIA_LIBRARY_ACTIVE_ANALYSIS_OTHER_ERROR, "sa_died", "sa_died");
     } else {
         (void)NotifyResult(MEDIA_LIBRARY_ACTIVE_ANALYSIS_OTHER_ERROR, "sa_died");

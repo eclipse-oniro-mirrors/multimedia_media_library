@@ -172,8 +172,11 @@ private:
     std::vector<std::atomic<uint64_t>> downloadAlbum_;
     std::vector<std::atomic<uint64_t>> updateDetails_;
     std::vector<std::atomic<uint64_t>> uploadMetaErr_;
+    // syncInfo_/taskId_ 被同步任务线程 HandleSyncStart/HandleSyncEnd/HandleReportSyncFault 并发读写，
+    // 须持 syncMutex_ 互斥；上报（ReportSyncStat 等）在锁外用本地副本执行
     CloudSyncInfo syncInfo_;
     std::string taskId_;
+    std::mutex syncMutex_;
     std::atomic<int64_t> lastIPCTime_ {0};
     std::atomic<bool> memoryRelease_ {false};
 };

@@ -7198,6 +7198,11 @@ int32_t MediaLibraryAni::AddClientObserver(ani_env *env, ani_ref &ref,
     std::map<Notification::NotifyUriType, std::vector<std::shared_ptr<ClientObserverAni>>> &clientObservers,
     const Notification::NotifyUriType uriType)
 {
+    // 竞态修复（PCB bug22）：对 observer->ClientObserverAnis_ 的写入与 DataShare binder 线程
+    // MediaOnNotifyNewObserverAni::OnChange / ProcessObserverBranches 的读并发，统一以
+    // clientObserverAnisMutex_ 互斥。锁内 Reference_StrictEquals 为同步 VM 比较接口，不回调
+    // JS、不会重入 register/unregister，持锁安全。
+    std::lock_guard<std::mutex> lock(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
     CHECK_COND_RET(env != nullptr, JS_E_PARAM_INVALID, "env is nullptr");
     CHECK_COND_RET(ref != nullptr, JS_E_PARAM_INVALID, "offCallback reference is nullptr");
     auto iter = clientObservers.find(uriType);
@@ -7253,7 +7258,13 @@ int32_t MediaLibraryAni::RegisterObserverExecute(ani_env *env, ani_ref &ref, Cha
     }
 
     shared_ptr<ClientObserverAni> clientObserver = make_shared<ClientObserverAni>(uriType, ref);
-    observer->ClientObserverAnis_[uriType].push_back(clientObserver);
+    {
+        // 竞态修复（PCB bug22）：新建 observer 分支向 ClientObserverAnis_ 插入节点，需与 binder 线程
+        // OnChange 读侧互斥。锁作用域止步于 map 写入：后续 SyncUpdateSingleListener 内部会获取
+        // trashMutex_，不纳入本锁以免形成 clientObserverAnisMutex_ -> trashMutex_ 的持锁嵌套。
+        std::lock_guard<std::mutex> lock(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
+        observer->ClientObserverAnis_[uriType].push_back(clientObserver);
+    }
     RegisterUnregisterHandlerFunctionsAni::SyncUpdateSingleListener(listObj, registerUriType, observer);
     listObj.newObservers_.push_back(observer);
     ANI_INFO_LOG("success to register observer, ret: %{public}d, uri: %{public}s", ret, registerUri.c_str());
@@ -7397,7 +7408,12 @@ int32_t MediaLibraryAni::CreateAndRegisterNewAvailabilityObserverAni(ani_env *en
     }
 
     auto clientObserver = make_shared<ClientObserverAni>(registerUriType, ref);
-    observer->ClientObserverAnis_[registerUriType].push_back(clientObserver);
+    {
+        // 竞态修复（PCB bug22）：可用性 observer 首次注册写入 ClientObserverAnis_，与 binder 线程
+        // OnChange 读侧以 clientObserverAnisMutex_ 互斥。
+        std::lock_guard<std::mutex> lock(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
+        observer->ClientObserverAnis_[registerUriType].push_back(clientObserver);
+    }
     listObj.newObservers_.push_back(observer);
 
     ANI_INFO_LOG("Register availability observer success");
@@ -7408,6 +7424,10 @@ int32_t MediaLibraryAni::OverrideExistingAvailabilityObserverAni(ani_env *env, a
     MediaOnNotifyNewObserverAni& observer, Notification::NotifyUriType registerUriType)
 {
     ANI_INFO_LOG("Found existing availability observer, overriding...");
+    // 竞态修复（PCB bug22）：覆盖可用性回调需要对 ClientObserverAnis_ 做 find/clear/push_back 组合
+    // 写，与 binder 线程 OnChange 读侧以 clientObserverAnisMutex_ 互斥。GlobalReference_Delete 为
+    // 同步 VM 接口，不回调 JS，持锁安全。
+    std::lock_guard<std::mutex> lock(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
     auto& clientObservers = observer.ClientObserverAnis_;
     auto iter = clientObservers.find(registerUriType);
     if (iter != clientObservers.end()) {
@@ -7537,17 +7557,23 @@ int32_t MediaLibraryAni::UnregisterAvailabilityObserverExecuteAni(ani_env *env, 
         return E_OK;
     }
 
-    auto& clientObserversMap = targetObserver->ClientObserverAnis_;
-    if (clientObserversMap.count(registerUriType)) {
-        auto& observers = clientObserversMap[registerUriType];
-        for (auto& co : observers) {
-            if (co && co->ref_ != nullptr) {
-                ANI_INFO_LOG("Delete old ani_ref");
-                env->GlobalReference_Delete(co->ref_);
-                co->ref_ = nullptr;
+    {
+        // 竞态修复（PCB bug22）：解注册时清空 ClientObserverAnis_（find/遍历删除/erase）与 binder 线程
+        // OnChange 读侧以 clientObserverAnisMutex_ 互斥。锁作用域止步于 map 操作，随后的
+        // UnregisterObserverExtProvider IPC 调用在锁外执行，避免持锁跨 IPC 长时间阻塞读侧。
+        std::lock_guard<std::mutex> lock(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
+        auto& clientObserversMap = targetObserver->ClientObserverAnis_;
+        if (clientObserversMap.count(registerUriType)) {
+            auto& observers = clientObserversMap[registerUriType];
+            for (auto& co : observers) {
+                if (co && co->ref_ != nullptr) {
+                    ANI_INFO_LOG("Delete old ani_ref");
+                    env->GlobalReference_Delete(co->ref_);
+                    co->ref_ = nullptr;
+                }
             }
+            clientObserversMap.erase(registerUriType);
         }
-        clientObserversMap.erase(registerUriType);
     }
 
     int32_t ret = UserFileClient::UnregisterObserverExtProvider(Uri(registerUri), targetObserver);
@@ -7566,6 +7592,10 @@ int32_t MediaLibraryAni::RemoveClientObserver(ani_env *env, ani_ref ref,
     map<Notification::NotifyUriType, vector<shared_ptr<ClientObserverAni>>> &ClientObservers,
     const Notification::NotifyUriType uriType)
 {
+    // 竞态修复（PCB bug22）：RAPID 检出的核心竞争对即本函数的 erase 与 binder 线程 OnChange 的
+    // 无锁 find（locId 1017 vs 1014）。整个 find/erase 过程以 clientObserverAnisMutex_ 与读侧互斥；
+    // 锁内的 Reference_StrictEquals / GlobalReference_Delete 为同步 VM 接口，不回调 JS、无重入。
+    std::lock_guard<std::mutex> lock(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
     CHECK_COND_RET(env != nullptr, JS_E_PARAM_INVALID, "env is nullptr");
     if (ClientObservers.find(uriType) == ClientObservers.end()) {
         ANI_ERR_LOG("invalid register uriType");
@@ -7630,7 +7660,15 @@ int32_t MediaLibraryAni::UnregisterObserverExecute(ani_env *env,
         auto& ClientObservers = (*it)->ClientObserverAnis_;
 
         ret = RemoveClientObserver(env, ref, ClientObservers, uriType);
-        if (ret == E_OK && ClientObservers.empty()) {
+        // 竞态修复（PCB bug22）：RemoveClientObserver 释放锁后需在锁内重新确认 map 是否已空，
+        // 避免与 binder 线程或其他注册线程并发时误判；UnregisterObserverExtProvider 的 IPC 调用
+        // 保持在锁外执行。
+        bool observersEmpty = false;
+        {
+            std::lock_guard<std::mutex> lock(MediaOnNotifyNewObserverAni::clientObserverAnisMutex_);
+            observersEmpty = ClientObservers.empty();
+        }
+        if (ret == E_OK && observersEmpty) {
             ret = UserFileClient::UnregisterObserverExtProvider(Uri(registerUri),
                 static_cast<shared_ptr<DataShare::DataShareObserver>>(*it));
             if (ret != E_OK) {

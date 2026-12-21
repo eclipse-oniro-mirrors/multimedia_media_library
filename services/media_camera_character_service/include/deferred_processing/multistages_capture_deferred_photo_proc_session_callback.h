@@ -18,6 +18,7 @@
 
 #ifdef ABILITY_CAMERA_SUPPORT
 #include <memory>
+#include <mutex>
 #include <string>
 #include <sstream>
 
@@ -99,6 +100,10 @@ private:
 
 private:
     ProcessDoneHandler processDoneCallback_;
+    // 保护 processDoneCallback_ 的并发写↔读: 初始化线程 Set 写 std::function 与 DpsSession
+    // 回调线程 Call 读+调用并发时, 会命中 functor 替换中间态甚至已析构的旧 functor (UAF)。
+    // 该锁为叶子锁, 不与 DpsSession/Manager 内部锁嵌套 (回调在锁外执行)。
+    std::mutex callbackMutex_;
 };
 } // namespace Media
 } // namespace OHOS

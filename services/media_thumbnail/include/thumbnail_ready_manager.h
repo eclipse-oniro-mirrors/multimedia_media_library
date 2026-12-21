@@ -92,6 +92,7 @@ private:
     ~ThumbnailReadyManager();
 
     void AddQueryNoAstcRulesOnlyLocal(NativeRdb::RdbPredicates &rdbPredicate);
+    void HandleThumbTimeout(NativeRdb::RdbPredicates &rdbPredicate);
     bool QueryNoAstcInfosOnDemand(ThumbRdbOpt &opts, std::shared_ptr<ThumbnailReadyManager::AstcBatchTaskInfo> taskInfo,
         NativeRdb::RdbPredicates rdbPredicate, int &err);
     void HandleDownloadBatch(int32_t requestId, pid_t pid);
@@ -112,6 +113,11 @@ private:
     Utils::Timer timer_{"closeDownload"};
     uint32_t timerId = 0;
     int64_t lastTimeoutTime_ = MediaFileUtils::UTCTimeMilliSeconds();
+    // 保护 timeoutCount_/lastTimeoutTime_ 的复合读改写: 缩略图工作线程 (QueryNoAstcInfosOnDemand/
+    // HandleDownloadBatch) 与 timer 线程 (DownloadTimeOut) 并发执行 "计数检查->清零->刷新时间"
+    // 序列时互相干扰, 且 lastTimeoutTime_ 为裸 int64 并发 RMW 属数据竞争。锁内仅访问这两个
+    // 字段, 不获取其它锁 (锁序: downloadIdMutex_ -> timeoutMutex_, 无反向获取路径)。
+    std::mutex timeoutMutex_;
     std::mutex downloadIdMutex_;
 };
 } // namespace Media

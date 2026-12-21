@@ -138,6 +138,13 @@ static const map<uint32_t, string> MEDIA_OPEN_MODE_MAP = {
 };
 SafeMap<int, time_t> MEDIA_OPEN_WRITE_MAP;
 SafeMap<std::string, bool> MEDIA_CREATE_WRITE_MAP;
+// 统一互斥锁: 保护 create-write 事务 (EnsureInsert(false)->CreateFd->EnsureInsert(true)) 与
+// DoHdcRelease 的 Find->Erase 序列。竞态场景: fuse_loop_mt 多 worker 并发时, 事务中间态
+// (false 已写入但 true 未写入)可被 DoHdcRelease 的 Find+Erase 误判/误删, 导致后续 release
+// 回退 DoRelease、相册元数据不更新。SafeMap 仅保证单操作原子, 不提供事务原子性, 需调用侧加锁。
+// 锁序说明: 该锁仅在本文件 DoHdcOpen/DoHdcCreate/DoHdcRelease 中获取, 锁内不回调任何会
+// 反向获取本锁或其它业务锁的接口, 不与既有锁交叉。
+static std::mutex MEDIA_CREATE_WRITE_MUTEX;
 
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
 int32_t CloseCancelledFuseFile(const char *path, int fd)
@@ -1136,12 +1143,17 @@ int32_t MediaFuseManager::DoHdcOpen(const char *path, int flags, int &fd)
         CHECK_AND_RETURN_RET_LOG(!IsFuseTaskCancelled(), -ECANCELED, "HDC overwrite cancelled");
         res = MediaFuseHdcOperations::DeletePhotoByFilePath(filePath);
         CHECK_AND_RETURN_RET_LOG(res == E_SUCCESS, E_ERR, "Delete failed");
-        BeginHdcCreate(target);
-        CHECK_AND_RETURN_RET_LOG(!IsFuseTaskCancelled(), -ECANCELED, "HDC create cancelled");
-        res = MediaFuseHdcOperations::CreateFd(displayName, albumId, fd);
-        CHECK_AND_RETURN_RET_LOG(res == E_SUCCESS && fd >= 0, E_ERR,
-            "MediaLibraryPhotoOperations::Create failed, path = %{private}s", filePath.c_str());
-        return CompleteHdcCreate(target, fd);
+        {
+            // 竞态场景: EnsureInsert(false)->CreateFd->EnsureInsert(true) 两步事务若与并发
+            // DoHdcRelease 的 Find+Erase 交错, 中间态会被误判/误删。持锁覆盖整个事务。
+            std::lock_guard<std::mutex> createLock(MEDIA_CREATE_WRITE_MUTEX);
+            BeginHdcCreate(target);
+            CHECK_AND_RETURN_RET_LOG(!IsFuseTaskCancelled(), -ECANCELED, "HDC create cancelled");
+            res = MediaFuseHdcOperations::CreateFd(displayName, albumId, fd);
+            CHECK_AND_RETURN_RET_LOG(res == E_SUCCESS && fd >= 0, E_ERR,
+                "MediaLibraryPhotoOperations::Create failed, path = %{private}s", filePath.c_str());
+            return CompleteHdcCreate(target, fd);
+        }
     }
     string localPath;
     res = MediaFuseHdcOperations::ConvertToLocalPhotoPath(filePath, localPath);
@@ -1164,23 +1176,28 @@ int32_t MediaFuseManager::DoHdcCreate(const char *path, mode_t mode, struct fuse
         return -EINVAL;
     }
     string target = path;
-    BeginHdcCreate(target);
+    {
+        // 竞态场景: 与 DoHdcOpen 相同, create-write 事务需整体持锁, 防止并发 DoHdcRelease
+        // 的 Find+Erase 打断 EnsureInsert(false)->CreateFd->EnsureInsert(true) 序列。
+        std::lock_guard<std::mutex> createLock(MEDIA_CREATE_WRITE_MUTEX);
+        BeginHdcCreate(target);
 
-    int32_t albumId = -1;
-    string filePath;
-    string displayName;
-    int32_t res = MediaFuseHdcOperations::Parse(target, albumId, filePath, displayName);
-    CHECK_AND_RETURN_RET_LOG(res == E_SUCCESS, E_ERR, "Parse fail");
+        int32_t albumId = -1;
+        string filePath;
+        string displayName;
+        int32_t res = MediaFuseHdcOperations::Parse(target, albumId, filePath, displayName);
+        CHECK_AND_RETURN_RET_LOG(res == E_SUCCESS, E_ERR, "Parse fail");
 
-    int32_t fd = -1;
-    CHECK_AND_RETURN_RET_LOG(!IsFuseTaskCancelled(), -ECANCELED, "HDC create cancelled");
-    res = MediaFuseHdcOperations::CreateFd(displayName, albumId, fd);
-    CHECK_AND_RETURN_RET_LOG(res == E_SUCCESS && fd >= 0, E_ERR,
-        "MediaLibraryPhotoOperations::Create failed, path = %{private}s", filePath.c_str());
-    res = CompleteHdcCreate(target, fd);
-    CHECK_AND_RETURN_RET_LOG(res == E_SUCCESS, res, "Retain HDC create state failed");
-    fi->fh = static_cast<uint64_t>(fd);
-    return E_SUCCESS;
+        int32_t fd = -1;
+        CHECK_AND_RETURN_RET_LOG(!IsFuseTaskCancelled(), -ECANCELED, "HDC create cancelled");
+        res = MediaFuseHdcOperations::CreateFd(displayName, albumId, fd);
+        CHECK_AND_RETURN_RET_LOG(res == E_SUCCESS && fd >= 0, E_ERR,
+            "MediaLibraryPhotoOperations::Create failed, path = %{private}s", filePath.c_str());
+        res = CompleteHdcCreate(target, fd);
+        CHECK_AND_RETURN_RET_LOG(res == E_SUCCESS, res, "Retain HDC create state failed");
+        fi->fh = static_cast<uint64_t>(fd);
+        return E_SUCCESS;
+    }
 }
 
 int32_t MediaFuseManager::DoHdcRelease(const char *path, const int32_t &fd)
@@ -1208,7 +1225,18 @@ int32_t MediaFuseManager::DoHdcRelease(const char *path, const int32_t &fd)
 #endif
     string target = path;
     bool isCreateWrite = false;
-    if (!MEDIA_CREATE_WRITE_MAP.Find(target, isCreateWrite)) {
+    bool isCreateWriteEntry = false;
+    {
+        // 竞态场景: 并发 DoHdcOpen/DoHdcCreate 事务 (EnsureInsert(false)->CreateFd->
+        // EnsureInsert(true)) 若与本处 Find->Erase 交错, 刚写入的条目会被误删, 导致后续
+        // release 误回退 DoRelease、元数据不更新。Find 到 Erase 全程持锁, 与事务互斥。
+        std::lock_guard<std::mutex> createLock(MEDIA_CREATE_WRITE_MUTEX);
+        isCreateWriteEntry = MEDIA_CREATE_WRITE_MAP.Find(target, isCreateWrite);
+        if (isCreateWriteEntry) {
+            MEDIA_CREATE_WRITE_MAP.Erase(target);
+        }
+    }
+    if (!isCreateWriteEntry) {
         int flags = fcntl(fd, F_GETFL);
         if (flags >= 0 && (flags & O_ACCMODE) == O_RDONLY) {
             int ownedFd = fd;
@@ -1223,14 +1251,12 @@ int32_t MediaFuseManager::DoHdcRelease(const char *path, const int32_t &fd)
     }
 
     if (isCreateWrite) {
-        int32_t res = MediaFuseHdcOperations::ScanFileByPath(target);
-        MEDIA_CREATE_WRITE_MAP.Erase(target);
-        return res;
-    } else {
-        MEDIA_ERR_LOG("DoHdcCreate failed.");
-        MEDIA_CREATE_WRITE_MAP.Erase(target);
-        return E_ERR;
+        // ScanFileByPath 含 DB 查询/更新, 耗时较长, 在锁外执行以免阻塞并发的 Open/Create;
+        // 此时条目已 Erase, 后续同路径的 create 事务可正常重新登记, 无 TOCTOU 残留。
+        return MediaFuseHdcOperations::ScanFileByPath(target);
     }
+    MEDIA_ERR_LOG("DoHdcCreate failed.");
+    return E_ERR;
 }
 
 int32_t MediaFuseManager::DoHdcUnlink(const char *path)

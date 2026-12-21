@@ -39,20 +39,33 @@ static const int32_t MEDIA_ID_INDEX = 0;
 static const int32_t MEDIA_FILE_PATH_INDEX = 1;
 
 std::atomic<bool> MediaShareDirtyDataCleaner::isSharing_ = false;
+std::mutex MediaShareDirtyDataCleaner::sharingMutex_;
+
+std::mutex &MediaShareDirtyDataCleaner::SharingMutex()
+{
+    return sharingMutex_;
+}
 
 void MediaShareDirtyDataCleaner::CheckDirtyData()
 {
     int64_t lastShareTime = MediaTimeUtils::UTCTimeMilliSeconds();
-    bool isNeedClean = IsNeedClean(lastShareTime) && !isSharing_;
-    if (isNeedClean) {
-        MEDIA_INFO_LOG("start clean share dirty data");
-        CleanDirtyData(lastShareTime);
-        UpdateCleanFlag(false);
-        UpdateShareTime(false);
-        MEDIA_INFO_LOG("end clean share dirty data");
-    } else {
-        MEDIA_INFO_LOG("no need clean, isSharing_: %{public}d", static_cast<int32_t> (isSharing_));
+    // bug46: 原实现 isSharing_ 的 check 与 CleanDirtyData 的删除之间无互斥：恢复侧可在
+    // check 之后并发 SetSharingState(true)+insert 新数据，本线程基于过期快照误删恢复中的
+    // DB 行与物理文件（不可逆）。将"判定→查询→删除→标志更新"整体纳入 sharingMutex_
+    // 临界区，与恢复侧"insert→SetSharingState→Rename"复合操作互斥。
+    {
+        std::lock_guard<std::mutex> lock(sharingMutex_);
+        bool isNeedClean = IsNeedClean(lastShareTime) && !isSharing_;
+        if (isNeedClean) {
+            MEDIA_INFO_LOG("start clean share dirty data");
+            CleanDirtyData(lastShareTime);
+            UpdateCleanFlag(false);
+            UpdateShareTime(false);
+            MEDIA_INFO_LOG("end clean share dirty data");
+            return;
+        }
     }
+    MEDIA_INFO_LOG("no need clean, isSharing_: %{public}d", static_cast<int32_t> (isSharing_));
 }
 
 bool MediaShareDirtyDataCleaner::UpdateCleanFlag(bool isNeedClean)

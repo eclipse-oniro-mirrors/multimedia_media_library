@@ -15,6 +15,7 @@
 #ifndef OHOS_MTP_MANAGER_H
 #define OHOS_MTP_MANAGER_H
 
+#include <atomic>
 #include <stdint.h>
 namespace OHOS {
 namespace Media {
@@ -31,8 +32,10 @@ public:
         MTP_MODE,
         PTP_MODE
     };
-    EXPORT bool IsMtpMode() const { return mtpMode_ == MtpMode::MTP_MODE; }
-    MtpMode mtpMode_ { MtpMode::NONE_MODE };
+    // mtpMode_ 被 MTP 请求线程(IsMtpMode 无锁读)与 USB 事件线程(Start/StopMtpService 写)并发访问，
+    // 须用 atomic 保证可见性；mutex_ 仅保护 Start/Stop 的状态机序
+    EXPORT bool IsMtpMode() const { return mtpMode_.load(std::memory_order_acquire) == MtpMode::MTP_MODE; }
+    std::atomic<MtpMode> mtpMode_ { MtpMode::NONE_MODE };
 };
 
 extern "C" {

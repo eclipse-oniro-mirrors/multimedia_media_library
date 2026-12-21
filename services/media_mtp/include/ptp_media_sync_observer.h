@@ -94,6 +94,8 @@ private:
     std::mutex mutexDelay_;
     std::condition_variable cvDelay_;
     std::atomic<bool> isRunningDelay_ {false};
+    // needAddMemberBurstKeys_ 被 notify 线程（insert）与 delay 线程（find/erase）交叉访问，须持锁
+    std::mutex burstKeysMutex_;
     std::set<std::string> needAddMemberBurstKeys_;
     std::string previousAddedBurstKey_ ;
 };

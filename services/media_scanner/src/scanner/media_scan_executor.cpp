@@ -51,15 +51,16 @@ void MediaScanExecutor::HandleScanExecution()
     }
 }
 
-/* race condition is avoided by the ability life cycle */
+/* bug31: 原 shared_ptr<bool> 裸写/裸读构成数据竞争（依赖生命周期的口头假设不成立），
+ * 现 stopFlag_ 指向 atomic<bool>，Start/Stop 的写与 WalkFileTree 的读原子可见 */
 void MediaScanExecutor::Start()
 {
-    *stopFlag_ = false;
+    stopFlag_->store(false, std::memory_order_relaxed);
 }
 
 void MediaScanExecutor::Stop()
 {
-    *stopFlag_ = true;
+    stopFlag_->store(true, std::memory_order_relaxed);
 
     /* wait for async scan theads to stop */
     std::this_thread::sleep_for(std::chrono::milliseconds(sleepTime_));

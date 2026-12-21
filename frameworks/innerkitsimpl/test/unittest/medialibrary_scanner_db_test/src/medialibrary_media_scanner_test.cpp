@@ -38,7 +38,7 @@ HWTEST_F(MediaLibraryScannerDbTest, medialib_Scan_test_001, TestSize.Level1)
     MediaScannerObj mediaScannerObjTwo(path, callback, MediaScannerObj::START);
     MediaScannerObj mediaScannerObjThree(path, callback, MediaScannerObj::ERROR);
     mediaScannerObjThree.Scan();
-    shared_ptr<bool> flag = make_shared<bool>();
+    shared_ptr<std::atomic<bool>> flag = make_shared<std::atomic<bool>>();
     mediaScannerObjThree.SetStopFlag(flag);
     MediaScannerObj mediaScannerObjTest(path, callback, MediaScannerObj::FILE);
     int32_t ret = mediaScannerObjTest.GetFileMetadata();

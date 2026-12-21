@@ -42,9 +42,12 @@ ScanSubmitResult EnhancedScanExecutor::Submit(const std::shared_ptr<ScanTaskCont
         return ScanSubmitResult::REJECTED;
     }
 
-    if (!running_) {
-        running_ = true;
-        stopFlag_ = false;
+    // bug54: running_ 的 check(!running_) 与置位(running_=true)分离，与 Stop 的置位交错时可
+    // 覆盖 Stop 状态并复位 stopFlag_，复活已关停的执行器。compare_exchange 将条件置位合并为
+    // 单条原子指令：仅当确实从未运行态转出时才复位 stopFlag_，与 Stop 的 CAS 在全序上互斥。
+    bool expected = false;
+    if (running_.compare_exchange_strong(expected, true)) {
+        stopFlag_.store(false, std::memory_order_relaxed);
     }
 
     ScanSubmitResult result = deduplicator_->SubmitTask(task);
@@ -74,9 +77,12 @@ void EnhancedScanExecutor::StartSync(const std::shared_ptr<ScanTaskContext>& tas
 
 void EnhancedScanExecutor::StartAsync()
 {
-    if (!running_) {
-        running_ = true;
-        stopFlag_ = false;
+    // bug54: 与 Submit 同构的 check-then-set 竞态：StartAsync 可与 Stop 并发交错，原实现在
+    // check 通过后由 Stop 置 running_=false，本线程再回写 running_=true + stopFlag_=false，
+    // 复活已关停的执行器。compare_exchange 原子化条件置位，与 Stop 的 CAS 互斥。
+    bool expected = false;
+    if (running_.compare_exchange_strong(expected, true)) {
+        stopFlag_.store(false, std::memory_order_relaxed);
     }
 
     std::lock_guard<std::mutex> lock(queueMutex_);
@@ -94,13 +100,18 @@ void EnhancedScanExecutor::StartAsync()
 
 void EnhancedScanExecutor::Stop()
 {
-    if (!running_) {
+    // bug54: 原实现 check(!running_)/置 stopFlag_/置 running_=false 三步分离，与 Submit/StartAsync
+    // 的 check-then-set 交错时可被后者的 running_=true + stopFlag_=false 覆盖，复活已关停的执行器。
+    // 改为先 CAS 占用"运行态转出权"（失败说明本就不在运行态，直接早退），成功后再拉停止位：
+    // Stop 的 CAS 与 Submit/StartAsync 的 CAS 在 running_ 上全序互斥，拉高 stopFlag_ 后不可能再被
+    // 并发 Submit/StartAsync 复位。
+    bool expected = true;
+    if (!running_.compare_exchange_strong(expected, false)) {
         MEDIA_WARN_LOG("Stop: executor not running");
         return;
     }
 
-    stopFlag_ = true;
-    running_ = false;
+    stopFlag_.store(true, std::memory_order_relaxed);
     ClearAllTasks();
 
     {

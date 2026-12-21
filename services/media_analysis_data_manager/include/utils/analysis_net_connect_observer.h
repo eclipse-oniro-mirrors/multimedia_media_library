@@ -73,8 +73,9 @@ private:
     bool IfNeedCanceled() const;
 
 private:
-    NetBearer netStatus_ = NetBearer::NO_NETWORK;
-    uint32_t requiredNetBearerBitmap_ = static_cast<uint32_t>(NetBearer::NO_NETWORK);
+    // netStatus_/requiredNetBearerBitmap_ 被多个 binder 回调线程与查询线程并发读写，须用 atomic
+    std::atomic<NetBearer> netStatus_ = NetBearer::NO_NETWORK;
+    std::atomic<uint32_t> requiredNetBearerBitmap_ = static_cast<uint32_t>(NetBearer::NO_NETWORK);
 };
 
 }  // namespace OHOS::Media

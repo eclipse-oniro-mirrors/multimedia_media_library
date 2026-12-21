@@ -17,6 +17,7 @@
 #define MEDIA_SCANNER_OBJ_H
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <dirent.h>
 #include <fcntl.h>
@@ -82,7 +83,8 @@ public:
     EXPORT void Scan();
 
     /* stop */
-    EXPORT void SetStopFlag(std::shared_ptr<bool> &stopFlag);
+    // bug31: stopFlag_ 改为 shared_ptr<atomic<bool>>，主线程 Stop 写与 worker 读需原子语义
+    EXPORT void SetStopFlag(std::shared_ptr<std::atomic<bool>> &stopFlag);
 
     /* Record Error */
     void SetErrorPath(const std::string &path);
@@ -150,7 +152,7 @@ private:
     bool skipPhoto_ = true;
     std::unique_ptr<MediaScannerDb> mediaScannerDb_;
     std::shared_ptr<IMediaScannerCallback> callback_;
-    std::shared_ptr<bool> stopFlag_;
+    std::shared_ptr<std::atomic<bool>> stopFlag_;
 
     std::unique_ptr<Metadata> data_;
     std::unordered_map<std::string, Metadata> albumMap_;

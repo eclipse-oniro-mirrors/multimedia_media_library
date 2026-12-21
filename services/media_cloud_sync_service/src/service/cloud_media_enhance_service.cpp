@@ -72,7 +72,9 @@ int32_t CloudMediaEnhanceService::SubmitCloudSyncPreparedDataTask(CloudSyncPrepa
         return E_OK;
     }
 
-    if (submitRunning_.load()) {
+    // check-then-set 必须原子完成，防止并发调用双提交
+    bool expected = false;
+    if (!submitRunning_.compare_exchange_strong(expected, true)) {
         MEDIA_WARN_LOG("SubmitCloudSyncPreparedDataTask reject new task, a task is already running ");
         return E_ERR;
     }
@@ -80,12 +82,17 @@ int32_t CloudMediaEnhanceService::SubmitCloudSyncPreparedDataTask(CloudSyncPrepa
 #ifdef ABILITY_CAMERA_SUPPORT
     if (nullptr == executor_) {
         executor_ = std::make_unique<OHOS::ThreadPool>("SubmitPreparedDataTaskExecutor");
-        CHECK_AND_RETURN_RET_LOG(executor_ != nullptr, E_ERR, "Failed to Make Executor.");
+        if (executor_ == nullptr) {
+            submitRunning_.store(false);
+            MEDIA_ERR_LOG("Failed to Make Executor.");
+            return E_ERR;
+        }
         executor_->SetMaxTaskNum(1);
         executor_->Start(1);
 
         MultiStagesPhotoCaptureManager::GetInstance().SetProcessImageDoneCallback(
             [this](bool success, const std::string &photoId) {
+                std::lock_guard<std::mutex> lock(mtx_);
                 if (photoId.empty() || photoId != submitPhotoId_) {
                     return;
                 }
@@ -94,7 +101,7 @@ int32_t CloudMediaEnhanceService::SubmitCloudSyncPreparedDataTask(CloudSyncPrepa
                 MEDIA_INFO_LOG("ProcessImageDoneCallback photoId = %{public}s", photoId.c_str());
                 submitCount_++;
                 if (!success || submitCount_ >= SUBMIT_MAX) {
-                    StopSubmit();
+                    StopSubmitLocked();
                     return;
                 }
                 SubmitNextCloudSyncPreparedDataTask();
@@ -102,8 +109,10 @@ int32_t CloudMediaEnhanceService::SubmitCloudSyncPreparedDataTask(CloudSyncPrepa
         );
     }
 
-    submitRunning_.store(true);
     SubmitNextCloudSyncPreparedDataTask();
+#else
+    // 无相机能力时不会实际提交任务，立即复位标记，避免 submitRunning_ 永久占用
+    submitRunning_.store(false);
 #endif
 
     return E_OK;
@@ -115,11 +124,15 @@ void CloudMediaEnhanceService::SubmitNextCloudSyncPreparedDataTask()
         auto [fileId, photoId] = this->enhanceDao_.GetNextUnPreparedData();
         MEDIA_INFO_LOG("GetNextUnPreparedData FileId = %{public}s, PhotoId = %{public}s",
             fileId.c_str(), photoId.c_str());
-        if (fileId.empty() || submitPhotoId_ == photoId) {
-            StopSubmit();
-            return;
+        {
+            // submitPhotoId_ 与相机回调线程共享，读改写须持锁；锁内仅做判定与赋值
+            std::lock_guard<std::mutex> lock(mtx_);
+            if (fileId.empty() || submitPhotoId_ == photoId) {
+                StopSubmitLocked();
+                return;
+            }
+            submitPhotoId_ = photoId;
         }
-        submitPhotoId_ = photoId;
 
         const std::string highQualityMode = std::to_string(static_cast<int32_t>(RequestPolicy::HIGH_QUALITY_MODE));
         vector<std::string> columns { fileId, highQualityMode };
@@ -141,14 +154,21 @@ void CloudMediaEnhanceService::SubmitTaskTimeoutCheck()
     while (!callbackDone_.load()) {
         if (cv_.wait_until(lock, timeout) == std::cv_status::timeout) {
             MEDIA_WARN_LOG("Submit task timeout !");
+            lock.unlock();
             StopSubmit();
-            break;
+            return;
         }
     }
     MEDIA_INFO_LOG("Submit timeout check end");
 }
 
 void CloudMediaEnhanceService::StopSubmit()
+{
+    std::lock_guard<std::mutex> lock(mtx_);
+    StopSubmitLocked();
+}
+
+void CloudMediaEnhanceService::StopSubmitLocked()
 {
     MEDIA_INFO_LOG("SubmitCloudSyncPreparedDataTask StopSubmit, submitCount = %{public}d", submitCount_);
     submitCount_ = 0;

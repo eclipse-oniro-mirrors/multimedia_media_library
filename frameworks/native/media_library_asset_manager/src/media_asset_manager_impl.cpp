@@ -17,6 +17,7 @@
 
 #include "media_asset_manager_impl.h"
 
+#include <mutex>
 #include <safe_map.h>
 #include <securec.h>
 #include <sys/sendfile.h>
@@ -65,7 +66,7 @@ using Uri = OHOS::Uri;
 
 static const std::string MEDIA_ASSET_MANAGER_CLASS = "MediaAssetManagerImpl";
 const std::string API_VERSION_STR = "api_version";
-static std::mutex multiStagesCaptureLock;
+static std::mutex g_multiStagesCaptureLock;
 
 const int32_t LOW_QUALITY_IMAGE = 1;
 
@@ -80,6 +81,17 @@ static std::map<std::string, std::map<std::string, AssetHandler*>> inProcessUriM
 static SafeMap<std::string, AssetHandler*> inProcessFastRequests;
 
 static std::shared_ptr<DataShare::DataShareHelper> sDataShareHelper_ = nullptr;
+// bug26: sDataShareHelper_ 为文件级静态 shared_ptr，CreateDataHelper 的 check-then-init 曾在无锁下
+// 与 8 处读点并发，shared_ptr 控制块指针可被撕裂（UB）。统一用专用mutex保护：写仅在 CreateDataHelper
+// 锁内完成；所有读点经 GetDataShareHelper() 取锁内快照拷贝。该锁不与 g_multiStagesCaptureLock /
+// MediaAssetManagerImpl::mutex_ 反向嵌套（锁序恒为 g_multiStagesCaptureLock -> g_sDataShareHelperMutex）。
+static std::mutex g_sDataShareHelperMutex;
+
+static std::shared_ptr<DataShare::DataShareHelper> GetDataShareHelper()
+{
+    std::lock_guard<std::mutex> lock(g_sDataShareHelperMutex);
+    return sDataShareHelper_;
+}
 
 MediaLibraryManager* MediaAssetManagerImpl::mediaLibraryManager_ = nullptr;
 
@@ -103,10 +115,10 @@ MediaAssetManagerImpl::~MediaAssetManagerImpl()
 {
 }
 
-static void DeleteInProcessMapRecord(const std::string &requestUri, const std::string &requestId)
+// Caller must hold g_multiStagesCaptureLock：从 inProcessUriMap 摘除记录，
+// 调用方随即取得 handler 所有权（并发的 Cancel/OnChange 找不到记录即不会重复 delete）
+static void DeleteInProcessMapRecordLocked(const std::string &requestUri, const std::string &requestId)
 {
-    MEDIA_INFO_LOG("DeleteInProcessMapRecord lock multiStagesCaptureLock");
-    std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
     auto uriLocal = MediaFileUtils::GetUriWithoutDisplayname(requestUri);
     if (inProcessUriMap.find(uriLocal) == inProcessUriMap.end()) {
         return;
@@ -126,12 +138,21 @@ static void DeleteInProcessMapRecord(const std::string &requestUri, const std::s
     inProcessUriMap.erase(uriLocal);
 
     if (multiStagesObserverMap.find(uriLocal) != multiStagesObserverMap.end()) {
-        CHECK_AND_RETURN_LOG(sDataShareHelper_ != nullptr, "Get sDataShareHelper_ failed");
-        sDataShareHelper_->UnregisterObserverExt(Uri(uriLocal),
+        // bug26: 锁内快照读取 sDataShareHelper_，避免与并发初始化写撕裂
+        auto dataShareHelper = GetDataShareHelper();
+        CHECK_AND_RETURN_LOG(dataShareHelper != nullptr, "Get sDataShareHelper_ failed");
+        dataShareHelper->UnregisterObserverExt(Uri(uriLocal),
             static_cast<std::shared_ptr<DataShare::DataShareObserver>>(multiStagesObserverMap[uriLocal]));
     }
     multiStagesObserverMap.erase(uriLocal);
-    MEDIA_INFO_LOG("DeleteInProcessMapRecord unlock multiStagesCaptureLock");
+}
+
+static void DeleteInProcessMapRecord(const std::string &requestUri, const std::string &requestId)
+{
+    MEDIA_INFO_LOG("DeleteInProcessMapRecord lock g_multiStagesCaptureLock");
+    std::lock_guard<std::mutex> lock(g_multiStagesCaptureLock);
+    DeleteInProcessMapRecordLocked(requestUri, requestId);
+    MEDIA_INFO_LOG("DeleteInProcessMapRecord unlock g_multiStagesCaptureLock");
 }
 
 static AssetHandler* CreateAssetHandler(const std::string &photoId, const std::string &requestId,
@@ -149,21 +170,6 @@ static void DeleteAssetHandlerSafe(AssetHandler *handler)
         delete handler;
         handler = nullptr;
     }
-}
-
-static int32_t IsInProcessInMapRecord(const std::string &requestId, AssetHandler* &handler)
-{
-    MEDIA_INFO_LOG("IsInProcessInMapRecord lock multiStagesCaptureLock");
-    std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
-    for (auto record : inProcessUriMap) {
-        if (record.second.find(requestId) != record.second.end()) {
-            handler = record.second[requestId];
-            MEDIA_INFO_LOG("IsInProcessInMapRecord unlock multiStagesCaptureLock");
-            return true;
-        }
-    }
-    MEDIA_INFO_LOG("IsInProcessInMapRecord unlock multiStagesCaptureLock");
-    return false;
 }
 
 static bool IsFastRequestCanceled(const std::string &requestId, std::string &photoId)
@@ -186,17 +192,28 @@ static bool IsFastRequestCanceled(const std::string &requestId, std::string &pho
 static bool IsMapRecordCanceled(const std::string &requestId, std::string &photoId)
 {
     AssetHandler *assetHandler = nullptr;
-    if (!IsInProcessInMapRecord(requestId, assetHandler)) {
+    {
+        // 查找+摘除在同一锁持有期间完成：与 OnChange 的摘除在 g_multiStagesCaptureLock 上
+        // 互斥，杜绝双方同时取到同一裸指针后各自 delete 的双重释放
+        std::lock_guard<std::mutex> lock(g_multiStagesCaptureLock);
+        for (auto &record : inProcessUriMap) {
+            auto it = record.second.find(requestId);
+            if (it == record.second.end()) {
+                continue;
+            }
+            assetHandler = it->second;
+            if (assetHandler == nullptr) {
+                continue;
+            }
+            photoId = assetHandler->photoId;
+            DeleteInProcessMapRecordLocked(assetHandler->requestUri, assetHandler->requestId);
+            break;
+        }
+    }
+    if (assetHandler == nullptr) {
         MEDIA_ERR_LOG("requestId(%{public}s) not in progress.", requestId.c_str());
         return false;
     }
-
-    if (assetHandler == nullptr) {
-        MEDIA_ERR_LOG("assetHandler is nullptr.");
-        return false;
-    }
-    photoId = assetHandler->photoId;
-    DeleteInProcessMapRecord(assetHandler->requestUri, assetHandler->requestId);
     DeleteAssetHandlerSafe(assetHandler);
     return true;
 }
@@ -214,8 +231,8 @@ static void DeleteDataHandler(NativeNotifyMode notifyMode, const std::string &re
 static void InsertInProcessMapRecord(const std::string &requestUri, const std::string &requestId,
     AssetHandler *handler)
 {
-    MEDIA_INFO_LOG("InsertInProcessMapRecord lock multiStagesCaptureLock");
-    std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
+    MEDIA_INFO_LOG("InsertInProcessMapRecord lock g_multiStagesCaptureLock");
+    std::lock_guard<std::mutex> lock(g_multiStagesCaptureLock);
     std::map<std::string, AssetHandler*> assetHandler;
     auto uriLocal = MediaFileUtils::GetUriWithoutDisplayname(requestUri);
     if (inProcessUriMap.find(uriLocal) != inProcessUriMap.end()) {
@@ -226,7 +243,7 @@ static void InsertInProcessMapRecord(const std::string &requestUri, const std::s
         assetHandler[requestId] = handler;
         inProcessUriMap[uriLocal] = assetHandler;
     }
-    MEDIA_INFO_LOG("InsertInProcessMapRecord unlock multiStagesCaptureLock");
+    MEDIA_INFO_LOG("InsertInProcessMapRecord unlock g_multiStagesCaptureLock");
 }
 
 static std::string GenerateRequestId()
@@ -288,7 +305,9 @@ static AssetHandler* InsertDataHandler(NativeNotifyMode notifyMode,
 MultiStagesCapturePhotoStatus MediaAssetManagerImpl::QueryPhotoStatus(int32_t fileId, std::string &photoId)
 {
     photoId = "";
-    if (sDataShareHelper_ == nullptr) {
+    // bug26: 经锁内快照读取 sDataShareHelper_，与并发初始化写保持同步
+    auto dataShareHelper = GetDataShareHelper();
+    if (dataShareHelper == nullptr) {
         MEDIA_ERR_LOG("Get sDataShareHelper_ failed");
         return MultiStagesCapturePhotoStatus::QUERY_INNER_FAIL;
     }
@@ -301,7 +320,7 @@ MultiStagesCapturePhotoStatus MediaAssetManagerImpl::QueryPhotoStatus(int32_t fi
     };
     uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::INNER_QUERY_PHOTO_STATUS);
     int errCode = IPC::UserInnerIPCClient().SetHeader(headerMap)
-        .SetDataShareHelper(sDataShareHelper_).Call(businessCode, reqBody, respBody);
+        .SetDataShareHelper(dataShareHelper).Call(businessCode, reqBody, respBody);
     if (errCode < 0) {
         MEDIA_ERR_LOG("UserInnerIPCClient Call errCode:%{public}d", errCode);
         return MultiStagesCapturePhotoStatus::HIGH_QUALITY_STATUS;
@@ -428,14 +447,20 @@ void MediaAssetManagerImpl::CreateDataHelper(int32_t systemAbilityId)
         return;
     }
     UserFileClient::Init(remoteObj);
-    if (sDataShareHelper_ == nullptr) {
-        const sptr<IRemoteObject> &token = remoteObj;
-        auto &client = IPC::MediaCommonClient::GetInstance();
-        client.Init(token);
-        sDataShareHelper_ = client.GetDataShareHelper();
+    {
+        // bug26: check-then-init 曾无锁，两线程可同时通过判空重复创建（泄漏）或读到半构造
+        // shared_ptr（撕裂 UB）。将"判空 + 创建 + 赋值"整体纳入 g_sDataShareHelperMutex 临界区，
+        // 后续经 GetDataShareHelper() 快照读天然 happens-before，TOCTOU 闭合。
+        std::lock_guard<std::mutex> lock(g_sDataShareHelperMutex);
         if (sDataShareHelper_ == nullptr) {
-            MEDIA_ERR_LOG("Create DataShareHelper failed.");
-            return;
+            const sptr<IRemoteObject> &token = remoteObj;
+            auto &client = IPC::MediaCommonClient::GetInstance();
+            client.Init(token);
+            sDataShareHelper_ = client.GetDataShareHelper();
+            if (sDataShareHelper_ == nullptr) {
+                MEDIA_ERR_LOG("Create DataShareHelper failed.");
+                return;
+            }
         }
     }
     MediaAssetManagerImpl::mediaLibraryManager_->InitMediaLibraryManager(remoteObj);
@@ -561,9 +586,13 @@ bool MediaAssetManagerImpl::NativeCancelRequest(const std::string &requestId)
         MEDIA_ERR_LOG("NativeCancel request id is empty.");
         return false;
     }
-    if (sDataShareHelper_ == nullptr) {
+    // bug26: 判空与后续解引用均改走锁内快照，CreateDataHelper 返回后重新取快照，
+    // 避免"判空通过后 helper 被并发重建/尚未发布"的 TOCTOU
+    auto dataShareHelper = GetDataShareHelper();
+    if (dataShareHelper == nullptr) {
         CreateDataHelper(STORAGE_MANAGER_MANAGER_ID);
-        CHECK_AND_RETURN_RET_LOG(sDataShareHelper_ != nullptr, MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR,
+        dataShareHelper = GetDataShareHelper();
+        CHECK_AND_RETURN_RET_LOG(dataShareHelper != nullptr, MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR,
             "sDataShareHelper_ is null");
     }
 
@@ -577,7 +606,7 @@ bool MediaAssetManagerImpl::NativeCancelRequest(const std::string &requestId)
         DataShare::DataSharePredicates predicates;
         DataShare::DatashareBusinessError errCode;
         std::vector<std::string> columns { photoId };
-        sDataShareHelper_->Query(updateAssetUri, predicates, columns, &errCode);
+        dataShareHelper->Query(updateAssetUri, predicates, columns, &errCode);
     } else {
         MEDIA_ERR_LOG("NativeCancel requestId(%{public}s) not in progress.", requestId.c_str());
         return false;
@@ -609,9 +638,12 @@ MediaLibrary_ErrorCode MediaAssetManagerImpl::NativeRequestImageSource(OH_MediaA
     asyncContext->needsExtraInfo = true;
     asyncContext->onRequestImageDataPreparedHandler = callback;
 
-    if (sDataShareHelper_ == nullptr) {
+    // bug26: Lazy-load reads of sDataShareHelper_ are all changed to lock-internal
+    // snapshots (identical to NativeCancelRequest), closing the read-write race
+    // with concurrent initialization
+    if (GetDataShareHelper() == nullptr) {
         CreateDataHelper(STORAGE_MANAGER_MANAGER_ID);
-        CHECK_AND_RETURN_RET_LOG(sDataShareHelper_ == nullptr, MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR,
+        CHECK_AND_RETURN_RET_LOG(GetDataShareHelper() != nullptr, MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR,
             "sDataShareHelper_ is null");
     }
 
@@ -670,9 +702,12 @@ MediaLibrary_ErrorCode MediaAssetManagerImpl::NativeRequestMovingPhoto(OH_MediaA
     asyncContext->returnDataType = ReturnDataType::TYPE_MOVING_PHOTO;
     asyncContext->onRequestMovingPhotoDataPreparedHandler = callback;
 
-    if (sDataShareHelper_ == nullptr) {
+    // bug26: Lazy-load reads of sDataShareHelper_ are all changed to lock-internal
+    // snapshots (identical to NativeCancelRequest), closing the read-write race
+    // with concurrent initialization
+    if (GetDataShareHelper() == nullptr) {
         CreateDataHelper(STORAGE_MANAGER_MANAGER_ID);
-        CHECK_AND_RETURN_RET_LOG(sDataShareHelper_ == nullptr, MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR,
+        CHECK_AND_RETURN_RET_LOG(GetDataShareHelper() != nullptr, MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR,
             "sDataShareHelper_ is null");
     }
 
@@ -835,7 +870,10 @@ void MediaAssetManagerImpl::RegisterTaskObserver(const unique_ptr<RequestSourceA
     auto dataObserver = std::make_shared<MultiStagesTaskObserver>();
     auto uriLocal = MediaFileUtils::GetUriWithoutDisplayname(asyncContext->requestUri);
     if (multiStagesObserverMap.find(uriLocal) == multiStagesObserverMap.end()) {
-        sDataShareHelper_->RegisterObserverExt(Uri(uriLocal),
+        // bug26: 锁内快照读取 sDataShareHelper_；此处原为锁外裸读裸调，helper 未初始化时会空解引用
+        auto dataShareHelper = GetDataShareHelper();
+        CHECK_AND_RETURN_LOG(dataShareHelper != nullptr, "Get sDataShareHelper_ failed");
+        dataShareHelper->RegisterObserverExt(Uri(uriLocal),
             static_cast<std::shared_ptr<DataShare::DataShareObserver>>(dataObserver), false);
         multiStagesObserverMap.insert(std::make_pair(uriLocal, dataObserver));
     }
@@ -847,14 +885,16 @@ void MediaAssetManagerImpl::RegisterTaskObserver(const unique_ptr<RequestSourceA
 
 void MediaAssetManagerImpl::ProcessImage(const int fileId, const int deliveryMode)
 {
-    CHECK_AND_RETURN_LOG(sDataShareHelper_ != nullptr, "Get sDataShareHelper_ failed");
+    // bug26: 锁内快照读取 sDataShareHelper_，判空与解引用使用同一快照，读-用无 TOCTOU
+    auto dataShareHelper = GetDataShareHelper();
+    CHECK_AND_RETURN_LOG(dataShareHelper != nullptr, "Get sDataShareHelper_ failed");
     std::string uriStr = CONST_PAH_PROCESS_IMAGE;
     MediaFileUtils::UriAppendKeyValue(uriStr, API_VERSION_STR, std::to_string(MEDIA_API_VERSION_V10));
     Uri uri(uriStr);
     DataShare::DataSharePredicates predicates;
     DataShare::DatashareBusinessError errCode;
     std::vector<std::string> columns { std::to_string(fileId), std::to_string(deliveryMode) };
-    sDataShareHelper_->Query(uri, predicates, columns, &errCode);
+    dataShareHelper->Query(uri, predicates, columns, &errCode);
     MEDIA_INFO_LOG("MediaAssetManagerImpl::ProcessImage Called");
 }
 
@@ -868,9 +908,27 @@ void MultiStagesTaskObserver::OnChange(const ChangeInfo &changeInfo)
     MEDIA_INFO_LOG("MultiStagesTaskObserver::OnChange Called");
     for (auto &uri : changeInfo.uris_) {
         string uriString = uri.ToString();
-        std::map<std::string, AssetHandler *> assetHandlers = GetAssetHandlers(uriString);
-        for (auto handler : assetHandlers) {
-            auto assetHandler = handler.second;
+        // 锁内取出所有权（摘除 map 记录）：并发 Cancel 的 IsMapRecordCanceled 将找不到记录
+        // 而不会对同一指针 delete，消除 double-free；锁外 notify 避免非递归锁重入
+        std::vector<AssetHandler *> pendingHandlers;
+        {
+            std::lock_guard<std::mutex> lock(g_multiStagesCaptureLock);
+            if (inProcessUriMap.find(uriString) == inProcessUriMap.end()) {
+                MEDIA_INFO_LOG("current uri does not in process, uri: %{public}s",
+                    MediaFileUtils::DesensitizeUri(uriString).c_str());
+                continue;
+            }
+            std::map<std::string, AssetHandler *> assetHandlers = inProcessUriMap[uriString];
+            for (auto &handler : assetHandlers) {
+                auto assetHandler = handler.second;
+                if (assetHandler == nullptr) {
+                    continue;
+                }
+                DeleteInProcessMapRecordLocked(assetHandler->requestUri, assetHandler->requestId);
+                pendingHandlers.push_back(assetHandler);
+            }
+        }
+        for (auto assetHandler : pendingHandlers) {
             auto dataHandler = assetHandler->dataHandler;
             if (dataHandler != nullptr) {
                 int32_t quality = static_cast<int32_t>(MultiStagesCapturePhotoStatus::HIGH_QUALITY_STATUS);
@@ -887,14 +945,14 @@ void MultiStagesTaskObserver::OnChange(const ChangeInfo &changeInfo)
 
 std::map<std::string, AssetHandler *> MultiStagesTaskObserver::GetAssetHandlers(const std::string uriString)
 {
-    MEDIA_INFO_LOG("GetAssetHandlers lock multiStagesCaptureLock");
-    std::lock_guard<std::mutex> lock(multiStagesCaptureLock);
+    MEDIA_INFO_LOG("GetAssetHandlers lock g_multiStagesCaptureLock");
+    std::lock_guard<std::mutex> lock(g_multiStagesCaptureLock);
     if (inProcessUriMap.find(uriString) == inProcessUriMap.end()) {
         MEDIA_INFO_LOG("current uri does not in process, uri: %{public}s", uriString.c_str());
-        MEDIA_INFO_LOG("GetAssetHandlers unlock multiStagesCaptureLock");
+        MEDIA_INFO_LOG("GetAssetHandlers unlock g_multiStagesCaptureLock");
         return std::map<std::string, AssetHandler*>();
     }
-    MEDIA_INFO_LOG("GetAssetHandlers unlock multiStagesCaptureLock");
+    MEDIA_INFO_LOG("GetAssetHandlers unlock g_multiStagesCaptureLock");
     return inProcessUriMap[uriString];
 }
 
@@ -980,9 +1038,12 @@ MediaLibrary_ErrorCode MediaAssetManagerImpl::NativeQuickRequestImage(OH_MediaAs
     asyncContext->needsExtraInfo = true;
     asyncContext->onRequestQuickImageDataPreparedHandler = callback;
 
-    if (sDataShareHelper_ == nullptr) {
+    // bug26: Lazy-load reads of sDataShareHelper_ are all changed to lock-internal
+    // snapshots (identical to NativeCancelRequest), closing the read-write race
+    // with concurrent initialization
+    if (GetDataShareHelper() == nullptr) {
         CreateDataHelper(STORAGE_MANAGER_MANAGER_ID);
-        CHECK_AND_RETURN_RET_LOG(sDataShareHelper_ == nullptr, MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR,
+        CHECK_AND_RETURN_RET_LOG(GetDataShareHelper() != nullptr, MEDIA_LIBRARY_INTERNAL_SYSTEM_ERROR,
             "sDataShareHelper_ is null");
     }
 

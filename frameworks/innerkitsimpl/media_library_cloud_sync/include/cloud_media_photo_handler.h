@@ -17,6 +17,7 @@
 #define OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_PHOTO_HANDLER_H
 
 #include <functional>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -50,7 +51,7 @@ public:  // getter & setter
     void SetCloudSpaceFull(bool isCloudSpaceFull) override;
     bool IsCloudSpaceFull() override;
     void SetSceneType(int32_t sceneType) override;
-    std::unordered_map<std::string, std::string> &GetHeader();
+    std::unordered_map<std::string, std::string> GetHeader() const;
 
 public:
     int32_t GetCheckRecords(const std::vector<std::string> &cloudIds,
@@ -99,6 +100,7 @@ private:
     int32_t cloudType_;
     SceneType sceneType_ = SceneType::NORMAL;
     std::unordered_map<std::string, std::string> header_;
+    mutable std::mutex headerMutex_;
 };
 }  // namespace OHOS::Media::CloudSync
 #endif  // OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_PHOTO_HANDLER_H

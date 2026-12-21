@@ -87,6 +87,9 @@ void MediaLibraryRestore::CheckRestore(const int32_t &errCode)
         return;
     }
     MEDIA_INFO_LOG("Restore is called");
+    // bug33: check(!isRestoring_) 与 set(isRestoring_=true) 原为两条独立原子指令，数据库损坏时
+    // 多个 RDB 失败路径可并发进入并各自 detach restore 线程，对同一 DB 并发执行破坏性 Restore("")。
+    // compare_exchange 将 check-set 合并为单条原子指令，仅一个线程能转出并起线程。
     bool expected = false;
     CHECK_AND_RETURN_LOG(isRestoring_.compare_exchange_strong(expected, true), "RdbStore is restoring");
 

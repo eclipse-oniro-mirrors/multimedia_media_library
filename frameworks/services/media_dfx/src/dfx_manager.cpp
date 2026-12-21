@@ -1404,6 +1404,8 @@ void DfxManager::CopyStatistic(CloudSyncStat& stat)
 
 void DfxManager::HandleSyncStart(const std::string& taskId, const int32_t syncReason)
 {
+    // syncInfo_/taskId_ 与 HandleSyncEnd/HandleReportSyncFault 并发访问，复合写须持锁成为互斥事务
+    std::lock_guard<std::mutex> lock(syncMutex_);
     ResetStatistic();
     syncInfo_.startTime = static_cast<uint64_t>(MediaFileUtils::UTCTimeSeconds());
     syncInfo_.syncReason = syncReason;
@@ -1476,35 +1478,49 @@ static std::string VectorToString(const std::vector<uint64_t>& vec)
 
 void DfxManager::HandleSyncEnd(const int32_t stopReason)
 {
-    int64_t endTime = MediaFileUtils::UTCTimeSeconds();
-    if (static_cast<uint64_t>(endTime) >= syncInfo_.startTime) {
-        syncInfo_.duration = static_cast<uint64_t>(endTime) - syncInfo_.startTime;
-    } else {
-        syncInfo_.duration = 0;
-    }
-    syncInfo_.stopReason = stopReason;
+    // 锁内完成 syncInfo_ 读改写与统计拷贝，DFX 上报改用本地副本在锁外执行，避免重入死锁
+    std::string taskIdCopy;
+    CloudSyncInfo syncInfoCopy;
     CloudSyncStat stat;
-    CopyStatistic(stat);
-
     std::string syncInfo;
-    for (auto &detail : stat.updateDetails) {
-        if (detail > 0) {
-            stat.updateDetails[0] = static_cast<uint64_t>(MediaFileUtils::UTCTimeSeconds());
-            syncInfo = "[" + taskId_ + " " + std::to_string(syncInfo_.startTime) + " " +
-            VectorToString(stat.updateDetails) + "]";
-            break;
+    {
+        std::lock_guard<std::mutex> lock(syncMutex_);
+        int64_t endTime = MediaFileUtils::UTCTimeSeconds();
+        if (static_cast<uint64_t>(endTime) >= syncInfo_.startTime) {
+            syncInfo_.duration = static_cast<uint64_t>(endTime) - syncInfo_.startTime;
+        } else {
+            syncInfo_.duration = 0;
         }
+        syncInfo_.stopReason = stopReason;
+        CopyStatistic(stat);
+
+        for (auto &detail : stat.updateDetails) {
+            if (detail > 0) {
+                stat.updateDetails[0] = static_cast<uint64_t>(MediaFileUtils::UTCTimeSeconds());
+                syncInfo = "[" + taskId_ + " " + std::to_string(syncInfo_.startTime) + " " +
+                    VectorToString(stat.updateDetails) + "]";
+                break;
+            }
+        }
+        taskIdCopy = taskId_;
+        syncInfoCopy = syncInfo_;
     }
     #ifdef MEDIALIBRARY_CLOUD_SYNC_SERVICE_SUPPORT
-    DfxReporter::ReportSyncStat(taskId_, syncInfo_, stat, syncInfo,
+    DfxReporter::ReportSyncStat(taskIdCopy, syncInfoCopy, stat, syncInfo,
         CloudSync::CloudMediaContext::GetInstance().GetCloudType());
     #endif
 }
 
 void DfxManager::HandleReportSyncFault(const std::string& position, const SyncFaultEvent& event)
 {
+    // 锁内快照 taskId_，上报在锁外用副本执行
+    std::string taskIdCopy;
+    {
+        std::lock_guard<std::mutex> lock(syncMutex_);
+        taskIdCopy = taskId_;
+    }
     #ifdef MEDIALIBRARY_CLOUD_SYNC_SERVICE_SUPPORT
-    DfxReporter::ReportSyncFault(taskId_, position, event,
+    DfxReporter::ReportSyncFault(taskIdCopy, position, event,
         CloudSync::CloudMediaContext::GetInstance().GetCloudType());
     #endif
 }

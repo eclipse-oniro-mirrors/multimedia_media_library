@@ -185,17 +185,29 @@ int32_t MediaGallerySyncNotify::NotifyProgress(NotifyTaskType taskType, const st
 
 void MediaGallerySyncNotify::NotifyProgressBegin()
 {
-    if (!syncId_.empty()) {
-        return;
+    // syncId_ 被并发同步任务线程读改写，check-then-set 须持锁原子完成；IPC 放锁外
+    std::string syncIdCopy;
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        if (!syncId_.empty()) {
+            return;
+        }
+        std::time_t timeStamp = std::time(nullptr);
+        syncId_ = std::to_string(timeStamp);
+        syncIdCopy = syncId_;
     }
-    std::time_t timeStamp = std::time(nullptr);
-    syncId_ = std::to_string(timeStamp);
-    NotifyProgress(NotifyTaskType::NOTIFY_BEGIN, syncId_, NotifySyncType::NOTIFY_INCREMENTAL_SYNC, 0, 0);
+    NotifyProgress(NotifyTaskType::NOTIFY_BEGIN, syncIdCopy, NotifySyncType::NOTIFY_INCREMENTAL_SYNC, 0, 0);
 }
 
 void MediaGallerySyncNotify::NotifyProgressEnd()
 {
-    NotifyProgress(NotifyTaskType::NOTIFY_END, syncId_, NotifySyncType::NOTIFY_INCREMENTAL_SYNC, 0, 0);
-    syncId_ = "";
+    // 锁内快照并清空，避免与 NotifyProgressBegin/其他 End 并发交错读到撕裂值
+    std::string syncIdCopy;
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        syncIdCopy = syncId_;
+        syncId_ = "";
+    }
+    NotifyProgress(NotifyTaskType::NOTIFY_END, syncIdCopy, NotifySyncType::NOTIFY_INCREMENTAL_SYNC, 0, 0);
 }
 }  // namespace OHOS::Media::CloudSync

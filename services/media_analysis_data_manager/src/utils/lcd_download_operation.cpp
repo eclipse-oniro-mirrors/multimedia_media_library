@@ -60,26 +60,36 @@ int32_t LcdDownloadOperation::StartDownload(const std::vector<int64_t> &fileIds,
     MEDIA_INFO_LOG("StartDownload called, fileIds.size()=%{public}zu, netBearerBitmap=%{public}u",
         fileIds.size(), netBearerBitmap);
 
+    // 快速路径原子检查，真正的判定在锁内重检，闭合双入口 TOCTOU
     if (downloadStatus_ == LcdDownloadStatus::DOWNLOADING) {
         MEDIA_WARN_LOG("StartDownload: already downloading");
         return E_ERR;
     }
 
-    fileIds_ = fileIds;
-    downloadResults_.clear();
-    pathToFileIdMap_.clear();
+    auto downloadCallback = std::make_shared<AnalysisLcdDownloadCallback>(instance_);
+    CHECK_AND_RETURN_RET_LOG(downloadCallback != nullptr, E_ERR, "downloadCallback_ is null.");
 
-    requiredNetBearerBitmap_.store(netBearerBitmap);
-
-    downloadCallback_ = std::make_shared<AnalysisLcdDownloadCallback>(instance_);
-    CHECK_AND_RETURN_RET_LOG(downloadCallback_ != nullptr, E_ERR, "downloadCallback_ is null.");
-
-    int32_t ret = RegisterNetObserver();
-    if (ret != E_OK) {
-        MEDIA_ERR_LOG("StartDownload: failed to register net observer, ret=%{public}d", ret);
-        return E_ERR;
+    {
+        // 会话状态在锁内一次性提交：并发 CancelDownload/StartDownload 在 mutex_ 上线性化。
+        // netObserver_ 全程由 mutex_ 保护，Register/Unregister 均为持锁调用，无反向路径。
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (downloadStatus_ == LcdDownloadStatus::DOWNLOADING) {
+            MEDIA_WARN_LOG("StartDownload: concurrent session wins, drop this request");
+            return E_ERR;
+        }
+        requiredNetBearerBitmap_.store(netBearerBitmap);
+        if (RegisterNetObserver() != E_OK) {
+            MEDIA_ERR_LOG("StartDownload: failed to register net observer");
+            return E_ERR;
+        }
+        fileIds_ = fileIds;
+        downloadResults_.clear();
+        pathToFileIdMap_.clear();
+        downloadCallback_ = downloadCallback;
+        downloadStatus_ = LcdDownloadStatus::DOWNLOADING;
     }
-    downloadStatus_ = LcdDownloadStatus::DOWNLOADING;
+
+    // 锁外提交，SubmitDownloadToCloudSync 内部自行加锁；持锁提交会与 cv_.wait_for 自死锁
     SubmitDownloadToCloudSync();
     return E_OK;
 }
@@ -102,15 +112,16 @@ int32_t LcdDownloadOperation::PauseDownload()
 int32_t LcdDownloadOperation::ResumeDownload()
 {
     MEDIA_INFO_LOG("ResumeDownload called");
-
-    std::lock_guard<std::mutex> lock(mutex_);
-
-    if (downloadStatus_ != LcdDownloadStatus::PAUSED) {
-        MEDIA_WARN_LOG("ResumeDownload: not paused");
-        return E_ERR;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (downloadStatus_ != LcdDownloadStatus::PAUSED) {
+            MEDIA_WARN_LOG("ResumeDownload: not paused");
+            return E_ERR;
+        }
+        downloadStatus_ = LcdDownloadStatus::DOWNLOADING;
     }
-
-    ResumeDownloadTask();
+    // 锁外提交：SubmitDownloadToCloudSync 内部会短暂持锁，持锁调用会自死锁
+    SubmitDownloadToCloudSync();
     return E_OK;
 }
 
@@ -154,8 +165,16 @@ int32_t LcdDownloadOperation::RegisterNetObserver()
     observer->SetRequiredNetBearerBitmap(requiredNetBearerBitmap_.load());
 
     int32_t ret = NetConnClient::GetInstance().RegisterNetConnCallback(observer);
-    CHECK_AND_RETURN_RET_LOG(ret == NETMANAGER_SUCCESS, E_ERR,
-        "RegisterNetObserver failed, ret=%{public}d", ret);
+    if (ret != NETMANAGER_SUCCESS) {
+        MEDIA_ERR_LOG("RegisterNetObserver failed, ret=%{public}d", ret);
+        // 调用方 StartDownload 已持有 mutex_，此处直接置空，
+        // 丢弃未注册成功的 observer，避免后续会话误判"已注册"而缺失网络回调
+        std::lock_guard<std::mutex> lock(netObserverMutex_);
+        if (netObserver_ == observer) {
+            netObserver_ = nullptr;
+        }
+        return E_ERR;
+    }
     
     MEDIA_INFO_LOG("RegisterNetObserver: success, requiredNetBearerBitmap_=%{public}u",
         requiredNetBearerBitmap_.load());
@@ -193,17 +212,12 @@ void LcdDownloadOperation::PauseDownloadTask()
     downloadIds_.Clear();
 }
 
-void LcdDownloadOperation::ResumeDownloadTask()
-{
-    MEDIA_INFO_LOG("ResumeDownloadTask");
-
-    downloadStatus_ = LcdDownloadStatus::DOWNLOADING;
-    SubmitDownloadToCloudSync();
-}
-
 void LcdDownloadOperation::SubmitDownloadToCloudSync()
 {
-    MEDIA_INFO_LOG("SubmitDownloadToCloudSync: fileIds.size()=%{public}zu", fileIds_.size());
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        MEDIA_INFO_LOG("SubmitDownloadToCloudSync: fileIds.size()=%{public}zu", fileIds_.size());
+    }
 
     std::vector<std::string> uriVec;
     if (!PrepareDownloadUris(uriVec)) {
@@ -215,11 +229,18 @@ void LcdDownloadOperation::SubmitDownloadToCloudSync()
 
 bool LcdDownloadOperation::PrepareDownloadUris(std::vector<std::string> &uriVec)
 {
+    // 快照 fileIds_，避免与 CancelDownload 的锁内 clear 并发读到撕裂/空数据
+    std::vector<int64_t> fileIds;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        fileIds = fileIds_;
+    }
+
     std::vector<AnalysisData::DownloadLcdFileInfo> downloadInfos;
-    int32_t ret = AnalysisData::AnalysisLcdAgingDao().QueryDownloadLcdInfo(fileIds_, downloadInfos);
+    int32_t ret = AnalysisData::AnalysisLcdAgingDao().QueryDownloadLcdInfo(fileIds, downloadInfos);
     if (ret != E_OK || downloadInfos.empty()) {
         MEDIA_ERR_LOG("PrepareDownloadUris: query download info failed, ret=%{public}d", ret);
-        for (auto fileId : fileIds_) {
+        for (auto fileId : fileIds) {
             OnDownloadComplete(fileId, false);
         }
         return false;
@@ -236,7 +257,7 @@ bool LcdDownloadOperation::PrepareDownloadUris(std::vector<std::string> &uriVec)
 
     if (uriVec.empty()) {
         MEDIA_ERR_LOG("PrepareDownloadUris: no valid URIs");
-        for (auto fileId : fileIds_) {
+        for (auto fileId : fileIds) {
             OnDownloadComplete(fileId, false);
         }
         return false;
@@ -247,6 +268,17 @@ bool LcdDownloadOperation::PrepareDownloadUris(std::vector<std::string> &uriVec)
 
 void LcdDownloadOperation::SubmitBatchesAndWait(const std::vector<std::string> &uriVec)
 {
+    // 锁内快照 downloadCallback_，避免与 CancelDownload 锁内置 nullptr 并发读写
+    std::shared_ptr<AnalysisLcdDownloadCallback> downloadCallback;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        downloadCallback = downloadCallback_;
+    }
+    if (downloadCallback == nullptr) {
+        MEDIA_WARN_LOG("SubmitBatchesAndWait: downloadCallback_ is null, session cancelled");
+        return;
+    }
+
     downloadIds_.Clear();
     const int32_t BATCH_SIZE = 100;
     int32_t totalBatches = (uriVec.size() + BATCH_SIZE - 1) / BATCH_SIZE;
@@ -259,7 +291,7 @@ void LcdDownloadOperation::SubmitBatchesAndWait(const std::vector<std::string> &
         std::vector<std::string> batchUriVec(startIt, endIt);
         int64_t downloadId = -1;
         int32_t ret = CloudSyncManager::GetInstance().StartFileCache(batchUriVec, downloadId,
-            FieldKey::FIELDKEY_LCD, downloadCallback_);
+            FieldKey::FIELDKEY_LCD, downloadCallback);
         if (ret != E_OK || downloadId == -1) {
             MEDIA_ERR_LOG("SubmitBatchesAndWait: batch %{public}d StartFileCache failed, ret=%{public}d",
                 i, ret);
@@ -290,25 +322,35 @@ void LcdDownloadOperation::SubmitBatchesAndWait(const std::vector<std::string> &
 
 void LcdDownloadOperation::HandleBatchFailure(const std::vector<std::string> &batchUriVec)
 {
+    // OnDownloadCompleteLocked 要求调用方持 mutex_，此处由失败批次回调线程补锁
+    std::lock_guard<std::mutex> lock(mutex_);
     for (const auto &uri : batchUriVec) {
         auto it = pathToFileIdMap_.find(uri);
         if (it != pathToFileIdMap_.end()) {
-            OnDownloadComplete(it->second, false);
+            OnDownloadCompleteLocked(it->second, false);
         }
     }
 }
 
 void LcdDownloadOperation::HandleTimeout()
 {
+    // Caller must hold mutex_ (invoked from SubmitBatchesAndWait under unique_lock)
     for (auto fileId : fileIds_) {
         if (downloadResults_.find(fileId) == downloadResults_.end()) {
-            OnDownloadComplete(fileId, false);
+            OnDownloadCompleteLocked(fileId, false);
         }
     }
 }
 
 void LcdDownloadOperation::OnDownloadComplete(int64_t fileId, bool success)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
+    OnDownloadCompleteLocked(fileId, success);
+}
+
+void LcdDownloadOperation::OnDownloadCompleteLocked(int64_t fileId, bool success)
+{
+    // Caller must hold mutex_
     downloadResults_[fileId] = success;
 
     // 如果所有文件都处理完成，通知回调
@@ -321,6 +363,7 @@ void LcdDownloadOperation::OnDownloadComplete(int64_t fileId, bool success)
 
 std::map<int64_t, bool> LcdDownloadOperation::GetDownloadResults() const
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     return downloadResults_;
 }
 
@@ -334,6 +377,12 @@ void LcdDownloadOperation::HandleCallback(const std::string &uri, bool success)
     MEDIA_INFO_LOG("HandleCallback: uri=%{public}s, success=%{public}d", uri.c_str(), success);
 
     std::lock_guard<std::mutex> lock(mutex_);
+
+    // 会话已取消/结束，丢弃迟到的回调，避免向已清空的结果表写入脏数据
+    if (downloadStatus_ == LcdDownloadStatus::IDLE) {
+        MEDIA_WARN_LOG("HandleCallback: session already idle, drop late callback");
+        return;
+    }
 
     // 根据 URI 查找对应的 fileId
     auto it = pathToFileIdMap_.find(uri);

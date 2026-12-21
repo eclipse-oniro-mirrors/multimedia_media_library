@@ -118,6 +118,12 @@ void MediaOnNotifyNewObserverAni::ProcessObserverBranches(NewJsOnChangeCallbackW
     callbackWrapper.observerUriType_ = infoUriType;
     callbackWrapper.changeListenScene = PhotoChangeListenScene::Other;
 
+    // 竞态修复（PCB bug22）：本函数运行在 DataShare binder 线程，对 ClientObserverAnis_ 的 find 与
+    // ANI 线程 RegisterObserverExecute/RemoveClientObserver 等写路径并发。原先读侧无锁，std::map
+    // 并发读写会导致红黑树结构撕裂崩溃。统一以 clientObserverAnisMutex_ 保护读写两侧；锁内仅做
+    // find 并按值拷贝出 vector<shared_ptr<ClientObserverAni>>，锁外由 worker 线程对副本触发 ANI
+    // 回调，保证持锁期间无 VM 回调、不会重入删除同状态。
+    std::lock_guard<std::mutex> lock(clientObserverAnisMutex_);
     if (singleClientObserverAnis_.find(NotifyUriType::SINGLE_PHOTO_URI) != singleClientObserverAnis_.end() &&
         ClientObserverAnis_.find(infoUriType) != ClientObserverAnis_.end() &&
         (infoUriType == NotifyUriType::PHOTO_URI || infoUriType == NotifyUriType::SHARE_PHOTO_URI)) {
@@ -291,13 +297,20 @@ void MediaOnNotifyNewObserverAni::OnChange(
         return;
     }
     Notification::NotifyUriType infoUriType = callbackWrapper.mediaChangeInfo_->notifyUri;
-    if (ClientObserverAnis_.find(infoUriType) == ClientObserverAnis_.end() &&
-        singleClientObserverAnis_.find(infoUriType) == singleClientObserverAnis_.end()) {
-        ANI_ERR_LOG("invalid mediaChangeInfo_->notifyUri: %{public}d", static_cast<int32_t>(infoUriType));
-        for (const auto& pair : ClientObserverAnis_) {
-            ANI_ERR_LOG("invalid ClientObserverAnis_ infoUriType: %{public}d", static_cast<int32_t>(pair.first));
+    // 竞态修复（PCB bug22）：本读点位于 DataShare binder 线程，原先对 ClientObserverAnis_ 的 find /
+    // range-for 无锁，与 ANI 线程 register/unregister 的 push_back / erase 并发会撕裂 std::map 内部
+    // 结构。这里以 clientObserverAnisMutex_ 与写侧互斥；锁作用域仅覆盖 map 访问，AddTaskInfo 等
+    // 后续调用保持在锁外，避免与 ChangeInfoTaskWorker 的 vectorMutex_ 形成持锁链。
+    {
+        std::lock_guard<std::mutex> lock(clientObserverAnisMutex_);
+        if (ClientObserverAnis_.find(infoUriType) == ClientObserverAnis_.end() &&
+            singleClientObserverAnis_.find(infoUriType) == singleClientObserverAnis_.end()) {
+            ANI_ERR_LOG("invalid mediaChangeInfo_->notifyUri: %{public}d", static_cast<int32_t>(infoUriType));
+            for (const auto& pair : ClientObserverAnis_) {
+                ANI_ERR_LOG("invalid ClientObserverAnis_ infoUriType: %{public}d", static_cast<int32_t>(pair.first));
+            }
+            return;
         }
-        return;
     }
     worker->AddTaskInfo(callbackWrapper);
     if (!worker->IsRunning()) {

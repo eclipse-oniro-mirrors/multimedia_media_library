@@ -76,6 +76,20 @@ PhotoCustomRestoreOperation &PhotoCustomRestoreOperation::GetInstance()
     return *PhotoCustomRestoreOperation::instance_;
 }
 
+bool PhotoCustomRestoreOperation::PopRestoreTask(RestoreTaskInfo &restoreTaskInfo)
+{
+    // 竞态场景: 其它 IPC 线程 AddTask push 或 CancelAllTask 拷贝队列时, 本处无锁
+    // 的 empty/front/pop 会命中 push 扩容中途失效的 deque 内部结构 (UAF/堆损坏)。
+    // front+pop 在锁内原子完成; DoCustomRestore 耗时且含 ffrt 等待, 必须在锁外执行。
+    std::lock_guard<std::mutex> lock(queueMutex_);
+    if (this->taskQueue_.empty()) {
+        return false;
+    }
+    restoreTaskInfo = this->taskQueue_.front();
+    this->taskQueue_.pop();
+    return true;
+}
+
 PhotoCustomRestoreOperation &PhotoCustomRestoreOperation::Start()
 {
     if (this->isRunning_.exchange(true)) {
@@ -86,15 +100,13 @@ PhotoCustomRestoreOperation &PhotoCustomRestoreOperation::Start()
     RegisterAccountObserver();
 #endif
     CleanTimeoutCustomRestoreTaskDir();
-    while (!this->taskQueue_.empty()) {
-        RestoreTaskInfo restoreTaskInfo = this->taskQueue_.front();
+    RestoreTaskInfo restoreTaskInfo;
+    while (PopRestoreTask(restoreTaskInfo)) {
         if (IsCancelTask(restoreTaskInfo)) {
             CancelTaskFinish(restoreTaskInfo);
-            this->taskQueue_.pop();
             continue;
         }
         DoCustomRestore(restoreTaskInfo);
-        this->taskQueue_.pop();
     }
     {
         std::unique_lock<std::shared_mutex> lockGuard(cancelOprationLock_);
@@ -114,8 +126,15 @@ void PhotoCustomRestoreOperation::CancelTask(RestoreTaskInfo restoreTaskInfo)
 void PhotoCustomRestoreOperation::CancelAllTask()
 {
     MEDIA_INFO_LOG("cancel all custom restore tasks");
+    std::queue<RestoreTaskInfo> tmpQueue;
+    {
+        // 竞态场景: 队列拷贝必须与 Start 的 pop、AddTask 的 push 互斥, 否则拷贝命中扩容/
+        // 弹出中途的 deque 内部状态。锁序说明: 先释放 queueMutex_ 再持 cancelOprationLock_
+        // 写 cancelKeySet_, 两锁不嵌套, 避免与 CancelTaskFinish/Start 路径形成反向锁序。
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        tmpQueue = taskQueue_;
+    }
     std::unique_lock<std::shared_mutex> lockGuard(cancelOprationLock_);
-    std::queue<RestoreTaskInfo> tmpQueue = taskQueue_;
     while (!tmpQueue.empty()) {
         cancelKeySet_.insert(tmpQueue.front().keyPath);
         tmpQueue.pop();
@@ -201,6 +220,9 @@ void PhotoCustomRestoreOperation::ApplyEfficiencyQuota(int32_t fileNum)
 PhotoCustomRestoreOperation &PhotoCustomRestoreOperation::AddTask(RestoreTaskInfo restoreTaskInfo)
 {
     MEDIA_INFO_LOG("add custom restore task. keyPath: %{public}s", restoreTaskInfo.keyPath.c_str());
+    // 竞态场景: 并发 Start 正在排空队列时, 无锁 push 会触发 deque 扩容, 使 Start 锁外的
+    // front 读到失效内存 (修复后 Start 已持锁, 此处与之互斥)。
+    std::lock_guard<std::mutex> lock(queueMutex_);
     this->taskQueue_.push(restoreTaskInfo);
     return *this;
 }
@@ -544,15 +566,25 @@ int32_t PhotoCustomRestoreOperation::HandleCustomRestore(const unordered_map<str
     }
     int32_t sameFileNum = 0;
     MediaShareDirtyDataCleaner::UpdateCleanFlag(true);
-    vector<RestoreFileInfo> insertRestoreFiles =
-        scanfile(timeInfoMap, restoreTaskInfo, filePathVector, destRestoreFiles, sameFileNum, isFirst);
-    MediaShareDirtyDataCleaner::SetSharingState(true);
-    int32_t successFileNum = RenameFiles(insertRestoreFiles);
+    int32_t successFileNum = 0;
     AccurateRefresh::AssetAccurateRefresh assetRefresh(AccurateRefresh::CUSTOM_RESTORE_BUSSINESS_NAME);
-    errCode = BatchUpdateTimePending(insertRestoreFiles, assetRefresh);
-    CHECK_AND_RETURN_RET_LOG(errCode == E_OK, errCode, "BatchUpdateTimePending failed. errCode: %{public}d", errCode);
-    MediaShareDirtyDataCleaner::SetSharingState(false);
-    MediaShareDirtyDataCleaner::UpdateCleanFlag(false);
+    vector<RestoreFileInfo> insertRestoreFiles;
+    // bug46: scanfile 的 DB insert 与 SetSharingState(true) 之间存在窗口，后台清理线程可基于过期的
+    // isSharing_=false 快照进入 CleanDirtyData，误删本批 insert 的 DB 行与物理文件（不可逆）。
+    // 将"insert→置位→改名→刷库→复位"整段复合操作置于 sharingMutex_ 临界区，与 CheckDirtyData
+    // 的清理临界区互斥；锁内早退路径由 lock_guard RAII 释放锁（isSharing_ 残留 true 为原有语义）。
+    {
+        std::lock_guard<std::mutex> lock(MediaShareDirtyDataCleaner::SharingMutex());
+        insertRestoreFiles = scanfile(timeInfoMap, restoreTaskInfo, filePathVector, destRestoreFiles, sameFileNum,
+            isFirst);
+        MediaShareDirtyDataCleaner::SetSharingState(true);
+        successFileNum = RenameFiles(insertRestoreFiles);
+        errCode = BatchUpdateTimePending(insertRestoreFiles, assetRefresh);
+        CHECK_AND_RETURN_RET_LOG(errCode == E_OK, errCode, "BatchUpdateTimePending failed. errCode: %{public}d",
+            errCode);
+        MediaShareDirtyDataCleaner::SetSharingState(false);
+        MediaShareDirtyDataCleaner::UpdateCleanFlag(false);
+    }
     assetRefresh.RefreshAlbum();
     assetRefresh.Notify();
     UpdateAndNotifyShootingModeAlbumIfNeeded(insertRestoreFiles);
@@ -719,28 +751,37 @@ int32_t PhotoCustomRestoreOperation::HandleTlvSingleRestore(const std::unordered
 
     int32_t sameFileNum = 0;
     MediaShareDirtyDataCleaner::UpdateCleanFlag(true);
-    vector<RestoreFileInfo> insertRestoreFiles =
-        scanfile(timeInfoMap, restoreTaskInfo, effectPaths, destRestoreFiles, sameFileNum, isFirst);
-    CHECK_AND_RETURN_RET_INFO_LOG(sameFileNum == 0, E_FILE_EXIST, "tlv single restore has same file.");
-    MediaShareDirtyDataCleaner::SetSharingState(true);
-    int32_t successFileNum = RenameFiles(insertRestoreFiles);
-    CHECK_AND_RETURN_RET_LOG(successFileNum > 0, E_ERR, "RenameFiles failed.");
-
-    std::string assetPath = insertRestoreFiles[0].filePath;
-    CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::IsFileExists(assetPath), E_ERR, "Restored asset file not exists");
-    ret = HandleAllEditData(editFileMap, assetPath);
-    if (ret != E_OK) {
-        MEDIA_ERR_LOG("HandleAllEditData failed, rollback tlv restore. ret: %{public}d", ret);
-        RestoreTlvRollback(assetPath);
-        return ret;
-    }
-    ret = UpdateTlvEditDataSize(assetPath);
-    CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "UpdateTlvEditDataSize failed");
     AccurateRefresh::AssetAccurateRefresh assetRefresh(AccurateRefresh::CUSTOM_RESTORE_BUSSINESS_NAME);
-    ret = BatchUpdateTimePending(insertRestoreFiles, assetRefresh);
-    CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "BatchUpdateTimePending failed. ret: %{public}d", ret);
-    MediaShareDirtyDataCleaner::SetSharingState(false);
-    MediaShareDirtyDataCleaner::UpdateCleanFlag(false);
+    vector<RestoreFileInfo> insertRestoreFiles;
+    // bug46: scanfile 的 DB insert 与 SetSharingState(true) 之间存在窗口，后台清理线程可基于过期的
+    // isSharing_=false 快照进入 CleanDirtyData，误删本批 insert 的 DB 行与物理文件（不可逆）。
+    // 将"insert→置位→改名→编辑数据/回滚→刷库→复位"整段复合操作置于 sharingMutex_ 临界区，
+    // 与 CheckDirtyData 的清理临界区互斥；锁内早退路径由 lock_guard RAII 释放锁
+    // （isSharing_ 残留 true 为原有语义）。assetRefresh 声明在锁外，RefreshAlbum/Notify 在锁后执行。
+    {
+        std::lock_guard<std::mutex> lock(MediaShareDirtyDataCleaner::SharingMutex());
+        insertRestoreFiles = scanfile(timeInfoMap, restoreTaskInfo, effectPaths, destRestoreFiles, sameFileNum,
+            isFirst);
+        CHECK_AND_RETURN_RET_INFO_LOG(sameFileNum == 0, E_FILE_EXIST, "tlv single restore has same file.");
+        MediaShareDirtyDataCleaner::SetSharingState(true);
+        int32_t successFileNum = RenameFiles(insertRestoreFiles);
+        CHECK_AND_RETURN_RET_LOG(successFileNum > 0, E_ERR, "RenameFiles failed.");
+
+        std::string assetPath = insertRestoreFiles[0].filePath;
+        CHECK_AND_RETURN_RET_LOG(MediaPureFileUtils::IsFileExists(assetPath), E_ERR, "Restored asset file not exists");
+        ret = HandleAllEditData(editFileMap, assetPath);
+        if (ret != E_OK) {
+            MEDIA_ERR_LOG("HandleAllEditData failed, rollback tlv restore. ret: %{public}d", ret);
+            RestoreTlvRollback(assetPath);
+            return ret;
+        }
+        ret = UpdateTlvEditDataSize(assetPath);
+        CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "UpdateTlvEditDataSize failed");
+        ret = BatchUpdateTimePending(insertRestoreFiles, assetRefresh);
+        CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "BatchUpdateTimePending failed. ret: %{public}d", ret);
+        MediaShareDirtyDataCleaner::SetSharingState(false);
+        MediaShareDirtyDataCleaner::UpdateCleanFlag(false);
+    }
     assetRefresh.RefreshAlbum();
     assetRefresh.Notify();
     UpdateAndNotifyShootingModeAlbumIfNeeded(insertRestoreFiles);

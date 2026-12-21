@@ -352,11 +352,16 @@ size_t MultistagesCameraCaptureManager::DeletePipelineWithPhotoId(const std::str
 
 void MultistagesCameraCaptureManager::SetLastSavePhotoId(const std::string& photoId)
 {
+    // 竞态场景: 多路并发 SaveCameraPhoto 时, 无锁的 std::string 赋值会析构旧堆 buffer,
+    // 与并发 Get 的拷贝读竞争导致 UAF/撕裂读, 必须持锁串行化。
+    std::lock_guard<std::mutex> lock(lastSavePhotoIdMutex_);
     lastSavePhotoId_ = photoId;
 }
 
 std::string MultistagesCameraCaptureManager::GetLastSavePhotoId()
 {
+    // 竞态场景: 锁内拷贝构造返回值, 避免读到并发 Set 写入一半的堆指针/size 组合。
+    std::lock_guard<std::mutex> lock(lastSavePhotoIdMutex_);
     return lastSavePhotoId_;
 }
 } // Media

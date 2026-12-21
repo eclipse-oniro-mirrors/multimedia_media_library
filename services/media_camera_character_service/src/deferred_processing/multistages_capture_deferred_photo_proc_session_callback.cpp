@@ -750,13 +750,23 @@ void MultiStagesCaptureDeferredPhotoProcSessionCallback::OnStateChanged(const Dp
 
 void MultiStagesCaptureDeferredPhotoProcSessionCallback::SetProcessImageDoneCallback(const ProcessDoneHandler &func)
 {
+    // 竞态场景: 初始化线程写 std::function (析构旧 functor/切换 manager 指针) 与 DpsSession
+    // 回调线程读+调用并发时, 命中中间态或已析构的 functor 即 UAF, 必须持锁互斥。
+    std::lock_guard<std::mutex> lock(callbackMutex_);
     processDoneCallback_ = func;
 }
 
 void MultiStagesCaptureDeferredPhotoProcSessionCallback::CallProcessImageDone(bool success, const std::string &photoId)
 {
-    if (processDoneCallback_ != nullptr) {
-        processDoneCallback_(success, photoId);
+    // 竞态场景: 锁内拷贝到局部副本, 锁外调用。避免持锁执行回调导致回调链重入
+    // SetProcessImageDoneCallback/CallProcessImageDone 时自死锁。
+    ProcessDoneHandler localCallback;
+    {
+        std::lock_guard<std::mutex> lock(callbackMutex_);
+        localCallback = processDoneCallback_;
+    }
+    if (localCallback != nullptr) {
+        localCallback(success, photoId);
     }
 }
 

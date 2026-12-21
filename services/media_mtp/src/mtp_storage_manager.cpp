@@ -84,11 +84,10 @@ int64_t MtpStorageManager::GetFreeSize(const std::string &path)
 
 void MtpStorageManager::AddStorage(shared_ptr<Storage> &storage)
 {
-    if (!storages.empty()) {
-        for (auto stor : storages) {
-            if (stor->GetStorageID() == storage->GetStorageID()) {
-                return;
-            }
+    std::lock_guard<std::mutex> lock(storagesMutex_);
+    for (auto stor : storages) {
+        if (stor->GetStorageID() == storage->GetStorageID()) {
+            return;
         }
     }
     storages.push_back(storage);
@@ -96,6 +95,7 @@ void MtpStorageManager::AddStorage(shared_ptr<Storage> &storage)
 
 void MtpStorageManager::RemoveStorage(std::shared_ptr<Storage> &storage)
 {
+    std::lock_guard<std::mutex> lock(storagesMutex_);
     auto iter = std::find(storages.begin(), storages.end(), storage);
     if (iter != storages.end()) {
         storages.erase(iter);
@@ -104,6 +104,7 @@ void MtpStorageManager::RemoveStorage(std::shared_ptr<Storage> &storage)
 
 shared_ptr<Storage> MtpStorageManager::GetStorage(uint32_t id)
 {
+    std::lock_guard<std::mutex> lock(storagesMutex_);
     for (auto storage : storages) {
         if (storage->GetStorageID() == id) {
             return storage;
@@ -117,7 +118,8 @@ bool MtpStorageManager::HasStorage(uint32_t id)
     bool result = false;
 
     if (id == MTP_STORAGE_ID_ALL || id == MTP_STORAGE_ID_ALL2) {
-        result = (storages.size() > 0);
+        std::lock_guard<std::mutex> lock(storagesMutex_);
+        result = !storages.empty();
     } else {
         result = (GetStorage(id) != nullptr);
     }
@@ -127,11 +129,13 @@ bool MtpStorageManager::HasStorage(uint32_t id)
 
 std::vector<std::shared_ptr<Storage>> MtpStorageManager::GetStorages()
 {
+    std::lock_guard<std::mutex> lock(storagesMutex_);
     return storages;
 }
 
 void MtpStorageManager::ClearStorages()
 {
+    std::lock_guard<std::mutex> lock(storagesMutex_);
     std::vector<std::shared_ptr<Storage>>().swap(storages);
 }
 

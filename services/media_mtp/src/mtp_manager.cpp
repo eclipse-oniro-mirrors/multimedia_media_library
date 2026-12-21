@@ -66,11 +66,13 @@ void StartMtpService(const uint32_t mode)
             "MtpManager::StartMtpService -- service is already running");
         auto service = GetMtpService();
         CHECK_AND_RETURN_LOG(service != nullptr, "MtpManager mtpServicePtr is nullptr");
-        if (MtpManager::GetInstance().mtpMode_ != MtpManager::MtpMode::NONE_MODE) {
-            MtpDfxReporter::GetInstance().NotifyDoDfXReporter(static_cast<int32_t>(MtpManager::GetInstance().mtpMode_));
+        auto prevMode = MtpManager::GetInstance().mtpMode_.load(std::memory_order_acquire);
+        if (prevMode != MtpManager::MtpMode::NONE_MODE) {
+            MtpDfxReporter::GetInstance().NotifyDoDfXReporter(static_cast<int32_t>(prevMode));
             service->StopService();
         }
-        MtpManager::GetInstance().mtpMode_ = static_cast<MtpManager::MtpMode>(mode);
+        MtpManager::GetInstance().mtpMode_.store(static_cast<MtpManager::MtpMode>(mode),
+            std::memory_order_release);
         if (static_cast<MtpManager::MtpMode>(mode) == MtpManager::MtpMode::MTP_MODE) {
             MtpFileObserver::GetInstance().StartFileInotify();
             MtpStoreObserver::StartObserver();
@@ -89,8 +91,9 @@ void StopMtpService()
             "MtpManager::StopMtpService -- service is already stopped");
         auto service = GetMtpService();
         CHECK_AND_RETURN_LOG(service != nullptr, "MtpManager mtpServicePtr is nullptr");
-        MtpDfxReporter::GetInstance().NotifyDoDfXReporter(static_cast<int32_t>(MtpManager::GetInstance().mtpMode_));
-        MtpManager::GetInstance().mtpMode_ = MtpManager::MtpMode::NONE_MODE;
+        MtpDfxReporter::GetInstance().NotifyDoDfXReporter(
+            static_cast<int32_t>(MtpManager::GetInstance().mtpMode_.load(std::memory_order_acquire)));
+        MtpManager::GetInstance().mtpMode_.store(MtpManager::MtpMode::NONE_MODE, std::memory_order_release);
         service->StopService();
         isMtpServiceRunning = false;
     }

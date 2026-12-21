@@ -16,6 +16,7 @@
 #ifndef INTERFACES_KITS_JS_MEDIALIBRARY_INCLUDE_MEDIA_ASSET_MANAGER_NAPI_H
 #define INTERFACES_KITS_JS_MEDIALIBRARY_INCLUDE_MEDIA_ASSET_MANAGER_NAPI_H
 
+#include <memory>
 #include <mutex>
 #include <vector>
 #include <map>
@@ -128,7 +129,7 @@ struct MediaAssetManagerAsyncContext : NapiError {
     AssetHandler *assetHandler = nullptr;
     CompatibleMode compatibleMode {CompatibleMode::ORIGINAL_FORMAT_MODE};
     napi_value mediaAssetProgressHandler;
-    ProgressHandler *progressHandler = nullptr;
+    std::shared_ptr<ProgressHandler> progressHandler = nullptr;
     ObserverType observerType{ObserverType::UNDEFINED};
 };
 
@@ -204,7 +205,7 @@ private:
         ProgressMode progressMode, CameraProgressMode cameraProgressMode);
     static void OnHandleProgressForRequest(napi_env env, MediaAssetManagerAsyncContext *asyncContext,
         CameraProgressMode &cameraProgressMode);
-    static void DeleteProgressHandler(const std::string &requestId);
+    static void DeleteProgressHandler(napi_env env, const std::string &requestId);
 
     static void SendFile(napi_env env, int srcFd, int destFd, napi_value &result, off_t fileSize);
     static int32_t GetFdFromSandBoxUri(const std::string &sandBoxUri);
@@ -253,7 +254,7 @@ private:
 
 public:
     std::mutex sMediaAssetMutex_;
-    static inline SafeMap<std::string, ProgressHandler*> progressHandlerMap_;
+    static inline SafeMap<std::string, std::shared_ptr<ProgressHandler>> progressHandlerMap_;
 
     static std::unique_ptr<std::thread> progressThread_;
     static std::mutex runningMutex_;

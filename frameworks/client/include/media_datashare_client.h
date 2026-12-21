@@ -18,6 +18,7 @@
 
 #include "media_datashare_helper.h"
 
+#include <mutex>
 #include <vector>
 
 #include "message_parcel.h"
@@ -64,6 +65,7 @@ public:
     EXPORT static int32_t GetBundleInfo(AppExecFwk::BundleInfo &bundleInfo);
 
 protected:
+    // bug21: 内部自行持有 bundleMgrMutex_ 后转调 Locked 版本，消除"依赖调用方持锁纪律"的脆弱模式
     EXPORT static sptr<AppExecFwk::IBundleMgr> GetSysBundleManager();
     virtual EXPORT bool IsNoIpc(Uri &uri, OperationObject &object, const DataShare::DataSharePredicates &predicates,
         bool isIgnoreSELinux = false);
@@ -73,6 +75,8 @@ protected:
 
     MediaDataShareClient();
     ~MediaDataShareClient();
+    // 契约：调用方必须已持有 bundleMgrMutex_（std::mutex 非递归，持锁后再调加锁版会死锁）
+    static sptr<AppExecFwk::IBundleMgr> GetSysBundleManagerLocked();
     static sptr<AppExecFwk::IBundleMgr> bundleMgr_;
     static std::mutex bundleMgrMutex_;
 };

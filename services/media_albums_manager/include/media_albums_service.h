@@ -18,6 +18,7 @@
 
 #include <stdint.h>
 #include <string>
+#include <mutex>
 
 #include "media_albums_rdb_operations.h"
 #include "change_request_operate_album_attribute_dto.h"
@@ -148,6 +149,15 @@ private:
     int32_t RecoverAssetsInternal(ChangeRequestRecoverAssetsDto &recoverAssetsDto,
         std::vector<AssetUriResult> &results);
     MediaAlbumsRdbOperations rdbOperation_;
+    // 串行化写 PhotoMap/PhotoAlbum 的复合操作 (modify 后 query / filter 后 update):
+    // 多 IPC 线程并发进入 AlbumAddAssets/AlbumRemoveAssets/AddAssets/RemoveAssets/
+    // ChangeRequestSetUploadStatus 时, "写映射表 -> 读相册计数"两步之间可被另一线程插入
+    // 写操作, 使 respBody 返回与本次操作不符的计数; SetUploadStatus 的 filter+update
+    // 非原子则产生 last-writer-wins。此锁在服务进程内闭合上述竞态。
+    // 残余风险: 该锁只覆盖本服务内这五个入口, PhotoMapOperations 仍被其它路径直接调用,
+    // 且 modify+query 仍为两条独立 SQL (无 BEGIN/COMMIT), 跨模块/跨进程的写与
+    // 查询快照一致性需后续在 DB 层用 TransactionOperations 专项修复。
+    std::mutex albumAssetsOpMutex_;
 
 private:
     Common::MediaAssetsDeleteService mediaAssetsDeleteService_;

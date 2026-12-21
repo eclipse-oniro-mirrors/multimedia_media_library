@@ -49,6 +49,9 @@ public:
     std::string uri_;
     napi_env env_ = nullptr;
     std::map<Notification::NotifyUriType, std::vector<std::shared_ptr<ClientObserver>>> clientObservers_;
+    // 保护 clientObservers_：DataShare 回调线程 OnChange 读与 JS 线程 register/unregister 写并发（PCB bug24）。
+    // 不复用 ChangeListenerNapi::trashMutex_，避免与 New 观察者读路径互相阻塞造成通知延迟。
+    static std::mutex clientObserversMutex_;
 };
 
 } // Media

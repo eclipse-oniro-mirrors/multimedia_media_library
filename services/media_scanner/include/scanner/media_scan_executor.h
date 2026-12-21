@@ -16,6 +16,7 @@
 #ifndef MEDIA_SCAN_EXECUTOR_H
 #define MEDIA_SCAN_EXECUTOR_H
 
+#include <atomic>
 #include <string>
 #include <iostream>
 #include <queue>
@@ -44,7 +45,9 @@ private:
     std::queue<std::unique_ptr<MediaScannerObj>> queue_;
     std::mutex queueMutex_;
 
-    std::shared_ptr<bool> stopFlag_ = make_shared<bool>(false);
+    // bug31: 原为 shared_ptr<bool>，主线程 Stop 写 *stopFlag_ 与 worker 读之间无同步（C++ UB）。
+    // 改为 shared_ptr<std::atomic<bool>>，值访问具备原子语义；shared_ptr 生命周期仍由引用计数保证。
+    std::shared_ptr<std::atomic<bool>> stopFlag_ = make_shared<std::atomic<bool>>(false);
     int32_t sleepTime_ = 200;
 };
 } // namespace Media

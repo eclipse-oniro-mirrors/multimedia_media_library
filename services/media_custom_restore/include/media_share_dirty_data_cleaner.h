@@ -15,6 +15,7 @@
 #ifndef OHOS_MEDIALIBRARY_MEDIA_SHARE_DIRTY_DATA_CLEANER_H
 #define OHOS_MEDIALIBRARY_MEDIA_SHARE_DIRTY_DATA_CLEANER_H
 
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -36,9 +37,15 @@ public:
     static bool UpdateShareTime(bool isStartShare);
     static bool GetSharingState();
     static void SetSharingState(bool isSharing);
+    // bug46: isSharing_ 仅保证单点原子，"清理判定→删除"与恢复侧"insert→改名"复合操作间
+    // 需互斥。恢复侧(photo_custom_restore_operation)需将整段复合操作置于同一临界区，
+    // 故公开此锁供调用方以 lock_guard 持有；本类内部 SetSharingState/UpdateCleanFlag
+    // 等单点操作保持无锁，禁止在持锁路径内再调用会取此锁的接口（防重入死锁）。
+    static std::mutex &SharingMutex();
 
 private:
     static std::atomic<bool> isSharing_;
+    static std::mutex sharingMutex_;
     static bool IsNeedClean(int64_t &lastShareTime);
     static void CleanDirtyData(int64_t lastShareTime);
     static std::unordered_map<int32_t, std::string> GetDirtyData(int64_t lastShareTime);

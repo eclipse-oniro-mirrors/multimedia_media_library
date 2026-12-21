@@ -190,6 +190,8 @@ private:
     int32_t GetPhotoUrisPermission(uint32_t targetTokenId, const std::vector<string> &uris,
         PhotoPermissionType photoPermissionType, std::vector<bool> &result);
     bool ForceReconnect();
+    // dataShareHelper_ 并发读写须持 mutex_：锁内拷贝到局部 shared_ptr，锁外用局部副本做 IPC Call
+    shared_ptr<DataShare::DataShareHelper> GetDataShareHelper();
     int32_t QueryGrantedIndex(uint32_t targetTokenId, const std::string &uriType, const std::vector<string> &fileIds,
         std::map<std::string, pair<bool, bool>> &permissionMap, uint32_t businessCode);
 };

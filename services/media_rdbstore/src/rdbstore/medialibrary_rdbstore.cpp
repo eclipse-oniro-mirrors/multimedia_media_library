@@ -1368,14 +1368,18 @@ int32_t MediaLibraryRdbStore::Close(int32_t timeoutMs)
         return ret;
     }
 #endif
-    if (rdbStore_ == nullptr) {
+    // bug32: rdbStore_ 的其他访问者(Init/Stop等)均走 atomic_load/atomic_store 协议，此处原为两次裸读，
+    // Stop 线程在两次读之间 atomic_store 置空时，引用计数归零致 Release 访问已析构对象(UAF)。
+    // 改为 atomic_load 取本地副本并全程持有，保证 Release 期间对象不被析构。
+    auto localRdbStore = std::atomic_load(&rdbStore_);
+    if (localRdbStore == nullptr) {
         MEDIA_INFO_LOG("Close: rdbStore is already null");
         return E_OK;
     }
     NativeRdb::RdbStore::ReleaseOption option;
     option.waitTime = std::max(MILLIS_PER_SEC, timeoutMs);
     option.clearMetadata = true;
-    ret = rdbStore_->Release(option);
+    ret = localRdbStore->Release(option);
     if (ret == NativeRdb::E_OK) {
         MEDIA_INFO_LOG("CloseRdbStore: Release succeeded");
         std::atomic_store(&rdbStore_, std::shared_ptr<NativeRdb::RdbStore>());

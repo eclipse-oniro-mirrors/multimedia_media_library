@@ -103,12 +103,12 @@ void MediaSyncObserver::SendEventPacketAlbum(uint32_t objectHandle, uint16_t eve
     MtpPacketTool::PutUInt32(outBuffer, event.length);
     MtpPacketTool::PutUInt16(outBuffer, EVENT_CONTAINER_TYPE);
     MtpPacketTool::PutUInt16(outBuffer, eventCode);
+    CHECK_AND_RETURN_LOG(context_ != nullptr, "Mtp Ptp context is nullptr");
     MtpPacketTool::PutUInt32(outBuffer, context_->transactionID);
     MtpPacketTool::PutUInt32(outBuffer, objectHandle);
 
     event.data = outBuffer;
     MEDIA_DEBUG_LOG("MtpMediaLibrary album [%{public}d]", objectHandle);
-    CHECK_AND_RETURN_LOG(context_ != nullptr, "Mtp Ptp context is nullptr");
     CHECK_AND_RETURN_LOG(context_->mtpDriver != nullptr, "Mtp Ptp mtpDriver is nullptr");
     auto startTime = std::chrono::high_resolution_clock::now();
     int32_t result =  context_->mtpDriver->WriteEvent(event);
@@ -222,6 +222,11 @@ void MediaSyncObserver::StopDelayInfoThread()
     if (delayThread_.joinable()) {
         delayThread_.join();
     }
+    // 会话结束清理脏 key，避免下一会话 AddBurstPhotoHandle 误发事件
+    {
+        std::lock_guard<std::mutex> lock(burstKeysMutex_);
+        needAddMemberBurstKeys_.clear();
+    }
 }
 
 void MediaSyncObserver::DelayInfoThread()
@@ -258,8 +263,13 @@ void MediaSyncObserver::DelayInfoThread()
 
 void MediaSyncObserver::AddBurstPhotoHandle(string burstKey)
 {
-    if (needAddMemberBurstKeys_.find(burstKey) == needAddMemberBurstKeys_.end()) {
-        return;
+    // needAddMemberBurstKeys_ 由 notify 线程 insert / delay 线程 find-erase 交叉访问，
+    // 查找与摘除均须持锁，防止 std::set 并发读写崩溃
+    {
+        std::lock_guard<std::mutex> lock(burstKeysMutex_);
+        if (needAddMemberBurstKeys_.find(burstKey) == needAddMemberBurstKeys_.end()) {
+            return;
+        }
     }
     auto specialHandles = PtpSpecialHandles::GetInstance();
     CHECK_AND_RETURN_LOG(specialHandles != nullptr, "specialHandles is nullptr");
@@ -286,7 +296,10 @@ void MediaSyncObserver::AddBurstPhotoHandle(string burstKey)
         SendEventPackets(actualHandle, MTP_EVENT_OBJECT_ADDED_CODE);
     } while (resultSet->GoToNextRow() == NativeRdb::E_OK);
     resultSet->Close();
-    needAddMemberBurstKeys_.erase(burstKey);
+    {
+        std::lock_guard<std::mutex> lock(burstKeysMutex_);
+        needAddMemberBurstKeys_.erase(burstKey);
+    }
 }
 
 void MediaSyncObserver::AddDelayInfo(uint32_t handle, uint32_t ownerAlbumId, const string &burstKey, uint64_t delayMs)
@@ -336,7 +349,10 @@ void MediaSyncObserver::AddPhotoHandle(int32_t handle)
         AddDelayInfo(handle + COMMON_MOVING_OFFSET, ownerAlbumId, "", DELAY_FOR_MOVING_MS);
     } else if (subtype == static_cast<int32_t>(PhotoSubType::BURST)) {
         string burstKey = GetStringVal(PhotoColumn::PHOTO_BURST_KEY, resultSet);
-        needAddMemberBurstKeys_.insert(burstKey);
+        {
+            std::lock_guard<std::mutex> lock(burstKeysMutex_);
+            needAddMemberBurstKeys_.insert(burstKey);
+        }
         AddBurstPhotoHandle(previousAddedBurstKey_);
         previousAddedBurstKey_ = burstKey;
         AddDelayInfo(handle + COMMON_PHOTOS_OFFSET, ownerAlbumId, burstKey, DELAY_FOR_BURST_MS);
@@ -762,6 +778,11 @@ void MediaSyncObserver::StopNotifyThread()
     }
     if (notifythread_.joinable()) {
         notifythread_.join();
+    }
+    // notify 线程 join 后再清理一次，确保无残留脏 key 带入下一会话
+    {
+        std::lock_guard<std::mutex> lock(burstKeysMutex_);
+        needAddMemberBurstKeys_.clear();
     }
 }
 

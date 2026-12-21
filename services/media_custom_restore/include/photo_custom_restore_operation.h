@@ -119,6 +119,7 @@ private:
 #endif
 
 private:
+    bool PopRestoreTask(RestoreTaskInfo &restoreTaskInfo);
     void DoCustomRestore(RestoreTaskInfo &restoreTaskInfo);
     void InitRestoreTask(RestoreTaskInfo &restoreTaskInfo, int32_t fileNum);
     void ReleaseCustomRestoreTask(RestoreTaskInfo &restoreTaskInfo);
@@ -198,6 +199,10 @@ private:
     static std::shared_ptr<PhotoCustomRestoreOperation> instance_;
     static std::mutex objMutex_;
     std::queue<RestoreTaskInfo> taskQueue_;
+    // 保护 taskQueue_ 的并发访问: sync 路径 Start 的 empty/front/pop 与其它 IPC 线程的
+    // AddTask push、CancelAllTask 拷贝并发时, 会读到 push 扩容失效的 deque 内部结构 (UB)。
+    // 该锁为叶子锁, 不与 cancelOprationLock_ 嵌套持有 (避免反向锁序死锁)。
+    std::mutex queueMutex_;
     std::unordered_set<std::string> cancelKeySet_;
     std::mutex uniqueNumberLock_;
     std::shared_mutex cancelOprationLock_;

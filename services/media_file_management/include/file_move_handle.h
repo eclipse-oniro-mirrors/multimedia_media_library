@@ -40,10 +40,22 @@ public:
     void EndProgressTimer();
     int32_t CalculateProgress();
 public:
-    std::string targetPath_;
+    // 写侧与 CalculateProgress/OnMoveProgressTimer 读侧共用 progressStateMutex_，
+    // 禁止绕过 SetTargetPath/ClearTargetPath 直接写 targetPath_（public 成员已收编为 private）
+    void SetTargetPath(const std::string &path)
+    {
+        std::lock_guard<std::mutex> lock(progressStateMutex_);
+        targetPath_ = path;
+    }
+    void ClearTargetPath()
+    {
+        std::lock_guard<std::mutex> lock(progressStateMutex_);
+        targetPath_ = "";
+    }
     Utils::Timer progressTimer_;
     uint32_t progressTimerId_{0};
 private:
+    std::string targetPath_;
     std::mutex progressStateMutex_;
     std::shared_ptr<MediaProgressChangeInfo>  progressChangeInfo_;
 };

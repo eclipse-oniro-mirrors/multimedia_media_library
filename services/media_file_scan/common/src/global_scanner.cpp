@@ -759,6 +759,12 @@ void GlobalScanner::Run(const std::string &path, IScanPolicy &policy, CheckDfxCo
     CHECK_AND_RETURN_LOG(!IsForceScanning(), "Global scan is prohibited during the Restore process");
     {
         std::lock_guard<std::mutex> lock(scanMutex_);
+        // bug42: 第一道闸（恢复期禁止扫描）原在锁外执行 IsForceScanning()，
+        // 检查通过后、锁内状态置位前，恢复/温控路径可穿插将 scannerStatus_ 改回 IDLE，
+        // 放行第二个 Run() 与本线程并发 WalkFileTree。改为锁内快照检查，
+        // 使"恢复判定 + 状态机判定 + 状态置位"成为单一生效的临界区。
+        CHECK_AND_RETURN_LOG(!IsForceScanningLocked(),
+            "Global scan is prohibited during the Restore process");
         if (scannerStatus_ != ScannerStatus::IDLE) {
             MEDIA_WARN_LOG("global scan is running: %{public}d", static_cast<int32_t>(scannerStatus_));
             return;
@@ -989,6 +995,26 @@ void GlobalScanner::ReleaseOwnedScanStatus()
     }
     // The rebuild may already have finished while this scanner was releasing its slot.
     ResumeDeferredScanTasks();
+}
+
+// bug42: 调用方必须已持有 scanMutex_。IsRestoring() 内部仅取事件管理器自身的叶锁
+// statusMutex_ 且只读原子量，锁序 scanMutex_ -> statusMutex_ 单向无环，无重入死锁。
+bool GlobalScanner::IsForceScanningLocked()
+{
+    bool isRestore = MediaLakeCloneEventManager::GetInstance().IsRestoring();
+    if (!isRestore) {
+        return false;
+    }
+    std::queue<std::pair<MediaNotifyInfo, ScanTaskType>> scanTaskQueue;
+    scanTaskQueue.swap(scanTaskQueue_);
+    // 添加状态清理
+    if (scannerStatus_ != ScannerStatus::IDLE) {
+        scannerStatus_ = ScannerStatus::IDLE;
+        isChargingLost_ = false;
+        MEDIA_INFO_LOG("LakeClone: set scannerStatus to IDLE");
+    }
+    MEDIA_WARN_LOG("Global scan is forcibly stopped");
+    return true;
 }
 
 void GlobalScanner::ResumeDeferredScanTasks()

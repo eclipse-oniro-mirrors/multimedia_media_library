@@ -119,6 +119,8 @@ private:
     int32_t CheckToDeleteAssets(FolderScanner &folderScanner);
     void ReleaseOwnedScanStatus();
     bool IsForceScanning();
+    // bug42: 供已持有 scanMutex_ 的调用方使用的 Locked 变体（避免重入自死锁）
+    bool IsForceScanningLocked();
     void CheckScanTemperature();
     void InitTemperatureCondition();
     bool IsCloneRestoringFile(const std::string &filePath);
