@@ -102,23 +102,16 @@ public:
 
 private:
     EXPORT ThumbnailService();
-    bool CheckSizeValid();
     int32_t ParseThumbnailParam(const std::string &uri, std::string &fileId, std::string &networkId,
         std::string &tableName);
-    EXPORT int GetThumbFd(const std::string &path, const std::string &table, const std::string &id,
-        const std::string &uri, const Size &size, bool isAstc = false);
-    EXPORT int GetKeyFrameThumbFd(const std::string &path, const std::string &table, const std::string &id,
-        const std::string &uri, int32_t &beginStamp, int32_t &type);
     static std::shared_ptr<ThumbnailService> thumbnailServiceInstance_;
     static std::mutex instanceLock_;
     std::shared_ptr<OHOS::AbilityRuntime::Context> context_;
     std::unique_ptr<BackgroundGenerateManager> bgGenerateManager_;
     std::shared_ptr<MediaLibraryRdbStore> rdbStorePtr_;
     std::shared_ptr<NativeRdb::RdbPredicates> rdbPredicatePtr_;
-    Size screenSize_;
     int32_t currentRequestId_ = 0;
     int32_t currentTemperatureLevel_ = 0;
-    bool isScreenSizeInit_ = false;
     bool currentStatusForTask_ = false;
     bool isTemperatureHighForReady_ = false;
 };

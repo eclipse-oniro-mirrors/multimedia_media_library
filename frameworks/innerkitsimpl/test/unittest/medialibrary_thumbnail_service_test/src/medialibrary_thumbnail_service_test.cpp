@@ -889,29 +889,25 @@ HWTEST_F(MediaLibraryThumbnailServiceTest, medialib_thumbnail_helper_test_043, T
 
 HWTEST_F(MediaLibraryThumbnailServiceTest, GetThumbFd_test_001, TestSize.Level1)
 {
-    string path = " ";
-    string table = PhotoColumn::PHOTOS_TABLE;
-    string id = "0";
-    string uri = " ";
-    Size desiredSize;
-    bool isAstc = false;
+    string uri = PhotoColumn::PHOTO_TYPE_URI + "/0?" + THUMBNAIL_OPERN_KEYWORD + "=" +
+        CONST_MEDIA_DATA_DB_THUMBNAIL + "&" + THUMBNAIL_WIDTH + "=1&" + THUMBNAIL_HEIGHT + "=1";
     shared_ptr<ThumbnailService> serverTest = ThumbnailService::GetInstance();
-    int res = serverTest->GetThumbFd(path, table, id, uri, desiredSize, isAstc);
+    int res = serverTest->GetThumbnailFd(uri);
+    EXPECT_EQ(res < 0, true);
+    uri = "no_table_specified?" + THUMBNAIL_OPERN_KEYWORD + "=" + CONST_MEDIA_DATA_DB_THUMBNAIL + "&" +
+        THUMBNAIL_WIDTH + "=1&" + THUMBNAIL_HEIGHT + "=1";
+    res = serverTest->GetThumbnailFd(uri);
     EXPECT_EQ(res < 0, true);
 }
 
 HWTEST_F(MediaLibraryThumbnailServiceTest, GetKeyFrameThumbFd_test_001, TestSize.Level1)
 {
-    string path = " ";
-    string table = PhotoColumn::PHOTOS_TABLE;
-    string id = "0";
-    string uri = " ";
-    int32_t beginStamp = 0;
-    int32_t type = 1;
+    string uri = PhotoColumn::PHOTO_TYPE_URI + "/0?" + THUMBNAIL_OPERN_KEYWORD + "=" + MEDIA_DATA_DB_KEY_FRAME +
+        "&" + THUMBNAIL_BEGIN_STAMP + "=1&" + THUMBNAIL_TYPE + "=1";
     shared_ptr<ThumbnailService> serverTest = ThumbnailService::GetInstance();
     shared_ptr<OHOS::AbilityRuntime::Context> context;
     serverTest->Init(context);
-    int32_t res = serverTest->GetKeyFrameThumbFd(path, table, id, uri, beginStamp, type);
+    int32_t res = serverTest->GetKeyFrameThumbnailFd(uri);
     EXPECT_NE(res, E_OK);
 }
 

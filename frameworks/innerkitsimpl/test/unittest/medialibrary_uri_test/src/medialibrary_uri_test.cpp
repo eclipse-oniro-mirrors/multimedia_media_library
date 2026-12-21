@@ -47,28 +47,27 @@ HWTEST_F(MediaLibraryUriTest, medialib_ParseThumbnailInfo_test_001, TestSize.Lev
     string outFileId;
     Size outSize;
     string outNetworkId;
-    string outTableName;
     bool ret = ThumbnailUriUtils::ParseThumbnailInfo(uriString, outFileId, outSize,
-        outNetworkId, outTableName);
+        outNetworkId);
     EXPECT_EQ(ret, false);
     uriString = string("ParseThumbnailInfo?") + THUMBNAIL_OPERN_KEYWORD + "=" + CONST_MEDIA_DATA_DB_THUMBNAIL;
     ret = ThumbnailUriUtils::ParseThumbnailInfo(uriString, outFileId, outSize,
-        outNetworkId, outTableName);
+        outNetworkId);
     EXPECT_EQ(ret, true);
     uriString = string("ParseThumbnailInfo?=") + CONST_MEDIA_DATA_DB_THUMBNAIL + "&" + THUMBNAIL_WIDTH + "=&" +
         THUMBNAIL_HEIGHT + "=";
     ret = ThumbnailUriUtils::ParseThumbnailInfo(uriString, outFileId, outSize,
-        outNetworkId, outTableName);
+        outNetworkId);
     EXPECT_EQ(ret, false);
     uriString = string("ParseThumbnailInfo?test=") + CONST_MEDIA_DATA_DB_THUMBNAIL + "&" + THUMBNAIL_WIDTH + "=&" +
         THUMBNAIL_HEIGHT + "=";
     ret = ThumbnailUriUtils::ParseThumbnailInfo(uriString, outFileId, outSize,
-        outNetworkId, outTableName);
+        outNetworkId);
     EXPECT_EQ(ret, false);
     uriString = string("ParseThumbnailInfo?") + THUMBNAIL_OPERN_KEYWORD + "=" + CONST_MEDIA_DATA_DB_THUMBNAIL + "&" +
         THUMBNAIL_WIDTH + "=1&" + THUMBNAIL_HEIGHT + "=1";
     ret = ThumbnailUriUtils::ParseThumbnailInfo(uriString, outFileId, outSize,
-        outNetworkId, outTableName);
+        outNetworkId);
     EXPECT_EQ(ret, true);
 }
 

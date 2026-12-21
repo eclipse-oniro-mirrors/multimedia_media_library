@@ -20,7 +20,6 @@
 #include "cloud_sync_helper.h"
 #include "file_parser.h"
 
-#include "display_manager.h"
 #include "dfx_utils.h"
 #include "ipc_skeleton.h"
 #include "ithumbnail_helper.h"
@@ -92,47 +91,10 @@ shared_ptr<ThumbnailService> ThumbnailService::GetInstance()
     return thumbnailServiceInstance_;
 }
 
-static bool GetDefaultWindowSize(Size &size)
-{
-    auto &displayMgr = OHOS::Rosen::DisplayManager::GetInstance();
-    auto display = displayMgr.GetDefaultDisplay();
-    CHECK_AND_RETURN_RET_LOG(display != nullptr, false, "Get display window size failed");
-    size.width = display->GetWidth();
-    size.height = display->GetHeight();
-    if (size.width <= 0) {
-        MEDIA_WARN_LOG("Get Default display width is invalid %{public}d", size.width);
-        size.width = DEFAULT_LCD_SIZE;
-    }
-    if (size.height <= 0) {
-        MEDIA_WARN_LOG("Get Default display height is invalid %{public}d", size.height);
-        size.height = DEFAULT_LCD_SIZE;
-    }
-    MEDIA_INFO_LOG("display window size::w %{public}d, h %{public}d", size.width, size.height);
-
-    return true;
-}
-
-bool ThumbnailService::CheckSizeValid()
-{
-    if (!isScreenSizeInit_) {
-        if (!GetDefaultWindowSize(screenSize_)) {
-            return false;
-        }
-        isScreenSizeInit_ = true;
-    }
-    return true;
-}
-
 void ThumbnailService::Init(const shared_ptr<Context> &context)
 {
     context_ = context;
     rdbStorePtr_ = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-
-    if (!GetDefaultWindowSize(screenSize_)) {
-        MEDIA_ERR_LOG("GetDefaultWindowSize failed");
-    } else {
-        isScreenSizeInit_ = true;
-    }
 
     ThumbnailDoubleUpgradeConfigManager::GetInstance().Init();
     // 重试记录组件：前台/后台生成失败入队，后台重试流消费（每条记录重试一次）
@@ -155,7 +117,6 @@ void ThumbnailService::ReleaseService()
     thumbnailServiceInstance_ = nullptr;
 }
 
-#ifdef MEDIALIBRARY_COMPATIBILITY
 static int32_t GetPathFromDb(const shared_ptr<MediaLibraryRdbStore> rdbStorePtr, const string &fileId,
     const string &table, string &path)
 {
@@ -184,21 +145,16 @@ static int32_t GetPathFromDb(const shared_ptr<MediaLibraryRdbStore> rdbStorePtr,
     }
     return E_OK;
 }
-#endif
 
 static bool CheckCriticalPhotoPermission(const shared_ptr<MediaLibraryRdbStore> &rdbStore,
-    const string &id, const string &table)
+    const string &id)
 {
-    if (table != PhotoColumn::PHOTOS_TABLE) {
-        return true;
-    }
-
     if (PermissionUtils::CheckCallerPermission(MANAGE_RISK_PHOTOS)) {
         return true;
     }
 
     vector<string> columns = { PhotoColumn::PHOTO_IS_CRITICAL };
-    AbsRdbPredicates predicates(table);
+    AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
     predicates.EqualTo(MediaColumn::MEDIA_ID, id);
 
     auto resultSet = rdbStore->Query(predicates, columns);
@@ -220,25 +176,28 @@ static bool CheckCriticalPhotoPermission(const shared_ptr<MediaLibraryRdbStore> 
     return true;
 }
 
-int ThumbnailService::GetThumbFd(const string &path, const string &table, const string &id, const string &uri,
-    const Size &size, bool isAstc)
+int ThumbnailService::GetThumbnailFd(const string &uri, bool isAstc)
 {
+    string id;
+    string path;
+    Size size;
+    if (!ThumbnailUriUtils::ParseThumbnailInfo(uri, id, size, path)) {
+        VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__}, {KEY_ERR_CODE, E_FAIL},
+            {KEY_OPT_FILE, uri}, {KEY_OPT_TYPE, OptType::THUMB}};
+        PostEventUtils::GetInstance().PostErrorProcess(ErrType::FILE_OPT_ERR, map);
+        return E_FAIL;
+    }
     ThumbRdbOpt opts = {
         .store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore(),
-        .path = path,
-        .table = table,
+        .table = PhotoColumn::PHOTOS_TABLE,
         .row = id,
-        .uri = uri,
     };
 #ifdef MEDIALIBRARY_SECURE_ALBUM_ENABLE
-    if (!CheckCriticalPhotoPermission(opts.store, opts.row, opts.table)) {
+    if (!CheckCriticalPhotoPermission(opts.store, opts.row)) {
         return UniqueFd(E_PERMISSION_DENIED);
     }
 #endif
     ThumbnailType thumbType = GetThumbType(size.width, size.height, isAstc);
-    if (thumbType != ThumbnailType::THUMB && thumbType != ThumbnailType::THUMB_ASTC) {
-        opts.screenSize = screenSize_;
-    }
     ThumbnailData data;
     int fd = ThumbnailGenerateHelper::GetThumbnailPixelMap(data, opts, thumbType);
     {
@@ -246,63 +205,15 @@ int ThumbnailService::GetThumbFd(const string &path, const string &table, const 
         int32_t err = ThumbnailGenerationPostProcess::PostProcess(data, opts);
         CHECK_AND_PRINT_LOG(err == E_OK, "PostProcess failed! err %{public}d", err);
     }
+    if (!path.empty() && path != data.path) {
+        MEDIA_WARN_LOG("GetThumbnailFd uri path mismatch, id: %{public}s, uri path: %{public}s, db path: %{public}s",
+            id.c_str(), DfxUtils::GetSafePath(path).c_str(), DfxUtils::GetSafePath(data.path).c_str());
+    }
     return fd;
-}
-
-int ThumbnailService::GetKeyFrameThumbFd(const string &path, const string &table, const string &id, const string &uri,
-    int32_t &beginStamp, int32_t &type)
-{
-    ThumbRdbOpt opts = {
-        .store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore(),
-        .path = path,
-        .table = table,
-        .row = id,
-        .uri = uri,
-    };
-
-    int fd = ThumbnailGenerateHelper::GetKeyFrameThumbnailPixelMap(opts, beginStamp, type);
-    CHECK_AND_PRINT_LOG(fd >= 0, "GetKeyFrameThumbnailPixelMap failed : %{public}d", fd);
-    return fd;
-}
-
-int ThumbnailService::GetThumbnailFd(const string &uri, bool isAstc)
-{
-    if (!CheckSizeValid()) {
-        MEDIA_ERR_LOG("GetThumbnailFd failed for invaild size, uri: %{public}s", uri.c_str());
-        return E_THUMBNAIL_INVALID_SIZE;
-    }
-    string id;
-    string path;
-    string table;
-    Size size;
-    if (!ThumbnailUriUtils::ParseThumbnailInfo(uri, id, size, path, table)) {
-        VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__}, {KEY_ERR_CODE, E_FAIL},
-            {KEY_OPT_FILE, uri}, {KEY_OPT_TYPE, OptType::THUMB}};
-        PostEventUtils::GetInstance().PostErrorProcess(ErrType::FILE_OPT_ERR, map);
-        return E_FAIL;
-    }
-#ifdef MEDIALIBRARY_COMPATIBILITY
-    if (path.empty()) {
-        auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-        int32_t errCode = GetPathFromDb(rdbStore, id, table, path);
-        if (errCode != E_OK) {
-            VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__}, {KEY_ERR_CODE, errCode},
-                {KEY_OPT_TYPE, OptType::THUMB}};
-            PostEventUtils::GetInstance().PostErrorProcess(ErrType::DB_OPT_ERR, map);
-            MEDIA_ERR_LOG("GetPathFromDb failed, errCode = %{public}d", errCode);
-            return errCode;
-        }
-    }
-#endif
-    return GetThumbFd(path, table, id, uri, size, isAstc);
 }
 
 int ThumbnailService::GetKeyFrameThumbnailFd(const string &uri, bool isAstc)
 {
-    if (!CheckSizeValid()) {
-        MEDIA_ERR_LOG("GetKeyFrameThumbnailFd failed for invaild size, uri: %{public}s", uri.c_str());
-        return E_THUMBNAIL_INVALID_SIZE;
-    }
     string id;
     string path;
     int32_t beginStamp;
@@ -311,29 +222,32 @@ int ThumbnailService::GetKeyFrameThumbnailFd(const string &uri, bool isAstc)
         MEDIA_ERR_LOG("failed to parse keyFrame thumbnail info");
         return E_FAIL;
     }
-    string table = PhotoColumn::HIGHLIGHT_TABLE;
-#ifdef MEDIALIBRARY_COMPATIBILITY
-    if (path.empty()) {
-        auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
-        int32_t errCode = GetPathFromDb(rdbStore, id, table, path);
-        if (errCode != E_OK) {
-            MEDIA_ERR_LOG("GetPathFromDb failed, errCode = %{public}d", errCode);
-            return errCode;
-        }
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    string dbPath;
+    int32_t errCode = GetPathFromDb(rdbStore, id, PhotoColumn::PHOTOS_TABLE, dbPath);
+    if (errCode != E_OK) {
+        MEDIA_ERR_LOG("GetPathFromDb failed, errCode = %{public}d, id: %{public}s", errCode, id.c_str());
+        return errCode;
     }
-#endif
-    return GetKeyFrameThumbFd(path, table, id, uri, beginStamp, type);
+    if (!path.empty() && path != dbPath) {
+        MEDIA_WARN_LOG("GetKeyFrameThumbnailFd uri path mismatch, id: %{public}s, uri path: %{public}s, "
+            "db path: %{public}s", id.c_str(), DfxUtils::GetSafePath(path).c_str(),
+            DfxUtils::GetSafePath(dbPath).c_str());
+    }
+    ThumbRdbOpt opts = {
+        .store = rdbStore,
+        .path = dbPath,
+        .table = PhotoColumn::HIGHLIGHT_TABLE,
+        .row = id,
+    };
+    int fd = ThumbnailGenerateHelper::GetKeyFrameThumbnailPixelMap(opts, beginStamp, type);
+    CHECK_AND_PRINT_LOG(fd >= 0, "GetKeyFrameThumbnailPixelMap failed : %{public}d", fd);
+    return fd;
 }
 
 int32_t ThumbnailService::ParseThumbnailParam(const std::string &uri, string &fileId, string &networkId,
     string &tableName)
 {
-    if (!CheckSizeValid()) {
-        VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__}, {KEY_ERR_CODE, E_THUMBNAIL_INVALID_SIZE},
-            {KEY_OPT_FILE, uri}, {KEY_OPT_TYPE, OptType::THUMB}};
-        PostEventUtils::GetInstance().PostErrorProcess(ErrType::FILE_OPT_ERR, map);
-        return E_THUMBNAIL_INVALID_SIZE;
-    }
     if (!ThumbnailUriUtils::ParseFileUri(uri, fileId, networkId, tableName)) {
         VariantMap map = {{KEY_ERR_FILE, __FILE__}, {KEY_ERR_LINE, __LINE__}, {KEY_ERR_CODE, E_ERR},
             {KEY_OPT_FILE, uri}, {KEY_OPT_TYPE, OptType::THUMB}};
@@ -411,8 +325,7 @@ int32_t ThumbnailService::CreateThumbnailFileScaned(const std::string &uri, cons
         .row = fileId,
         .dateTaken = dateTaken,
         .dateModified = dateModified,
-        .fileUri = fileUri,
-        .screenSize = screenSize_
+        .fileUri = fileUri
     };
 
     err = ThumbnailGenerateHelper::CreateThumbnailFileScaned(opts, isSync);
@@ -447,8 +360,7 @@ int32_t ThumbnailService::CreateThumbnailFileScanedWithPicture(const std::string
         .row = fileId,
         .dateTaken = dateTaken,
         .dateModified = dateModified,
-        .fileUri = fileUri,
-        .screenSize = screenSize_
+        .fileUri = fileUri
     };
 
     err = ThumbnailGenerateHelper::CreateThumbnailFileScanedWithPicture(opts, originalPhotoPicture, isSync);
@@ -483,9 +395,6 @@ void ThumbnailService::StopAllWorker()
 
 int32_t ThumbnailService::GenerateThumbnailBackground()
 {
-    if (!CheckSizeValid()) {
-        return E_THUMBNAIL_INVALID_SIZE;
-    }
     if (bgGenerateManager_ == nullptr) {
         MEDIA_ERR_LOG("bgGenerateManager_ is null");
         return E_ERR;
@@ -949,11 +858,10 @@ namespace {
         std::string fileId;
         std::string path;
         std::shared_ptr<MediaLibraryRdbStore> rdbStore;
-        Size screenSize;
 
         FileManagerThumbnailTaskData(const std::string &id, const std::string &p,
-            std::shared_ptr<MediaLibraryRdbStore> store, const Size &size)
-            : fileId(id), path(p), rdbStore(store), screenSize(size) {}
+            std::shared_ptr<MediaLibraryRdbStore> store)
+            : fileId(id), path(p), rdbStore(store) {}
     };
 
     // 检查温电量条件是否符合缩略图生成要求（实时生成：>=43度或<=20%电量停止）
@@ -1099,8 +1007,7 @@ namespace {
             .row = taskData->fileId,
             .dateTaken = "",
             .dateModified = "",
-            .fileUri = uri,
-            .screenSize = taskData->screenSize
+            .fileUri = uri
         };
 
         // 构建ThumbnailData

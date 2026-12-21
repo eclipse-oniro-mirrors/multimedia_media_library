@@ -49,10 +49,9 @@ bool ThumbnailUriUtils::ParseFileUri(const string &uriString, string &outFileId,
 }
 
 bool ThumbnailUriUtils::ParseThumbnailInfo(const string &uriString, string &outFileId, Size &outSize,
-    string &outPath, string &outTableName)
+    string &outPath)
 {
     string::size_type pos = uriString.find_last_of('?');
-    outTableName = GetTableFromUri(uriString);
     if (pos == string::npos) {
         return false;
     }

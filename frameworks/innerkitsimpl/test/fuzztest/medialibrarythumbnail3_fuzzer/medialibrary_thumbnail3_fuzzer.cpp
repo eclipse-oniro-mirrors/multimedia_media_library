@@ -326,7 +326,7 @@ static void ParseFileUriTest()
     int32_t outBeginStamp = 0;
     string uri = FuzzThumbnailUri(true);
     Media::ThumbnailUriUtils::ParseFileUri(uri, outFileId, outNetworkId, outTableName);
-    Media::ThumbnailUriUtils::ParseThumbnailInfo(uri, outFileId, outSize, outPath, outTableName);
+    Media::ThumbnailUriUtils::ParseThumbnailInfo(uri, outFileId, outSize, outPath);
     Media::ThumbnailUriUtils::ParseKeyFrameThumbnailInfo(uri, outFileId, outBeginStamp, outType, outPath);
     Media::ThumbnailUriUtils::GetDateTakenFromUri(uri);
     Media::ThumbnailUriUtils::GetDateModifiedFromUri(uri);
