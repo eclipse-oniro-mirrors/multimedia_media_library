@@ -387,18 +387,18 @@ static int64_t GetPairedVideoCoverPositionUs(const string &videoPath)
         MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: fstat video failed, errno: %{public}d", errno);
         return coverPositionUs;
     }
-    shared_ptr<AVMediadataHelper> helper = AVMediadataHelperFactory::CreateAVMetadataHelper();
+    shared_ptr<AVMetadataHelper> helper = AVMetadataHelperFactory::CreateAVMetadataHelper();
     if (helper == nullptr) {
-        MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: av mediadaya helper is null");
+        MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: av metadata helper is null");
         return coverPositionUs;
     }
     if (helper->SetSource(videoFd.Get(), 0, videoSt.st_size, AV_META_USAGE_META_ONLY) != 0) {
         MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: SetSource failed");
         return coverPositionUs;
     }
-    shared_ptr<Meta> meta = helper->GetAvMetaData();
+    shared_ptr<Meta> meta = helper->GetAVMetadata();
     if (meta == nullptr) {
-        MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: GetAvMetaData failed");
+        MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: GetAVMetadata failed");
         return coverPositionUs;
     }
     shared_ptr<Meta> customMeta = make_shared<Meta>();
@@ -413,7 +413,7 @@ static int64_t GetPairedVideoCoverPositionUs(const string &videoPath)
     }
     // covertime 单位为 ms，落库cover_position单位为 us
     coverPositionUs = static_cast<int64_t>(coverTimeMs) * MS_TO_US;
-    MEDIA_INFO_LOG("GetPairedVideoCoverPositionUs: cover time %{public}f ms -> %{public}"PRId64" us",
+    MEDIA_INFO_LOG("GetPairedVideoCoverPositionUs: cover time %{public}f ms -> %{public}" PRId64" us",
         coverTimeMs, coverPositionUs);
     return coverPositionUs;
 }
@@ -504,7 +504,7 @@ void PhotoCustomRestoreOperation::PairMovingPhotoFiles(vector<string> &files)
 {
     MEDIA_INFO_LOG("PairMovingPhotoFiles enter, file count: %{public}zu", files.size());
     pairedVideoMap_.clear();
-    unordered_map<string, pair<vector<string>>> pvtGroups;
+    unordered_map<string, pair<vector<string>, vector<string>>> pvtGroups;
     GroupPairFilesByPvtDir(files, pvtGroups);
 
     unordered_set<string> pairedVideos;
