@@ -59,7 +59,7 @@ const string INSERT_ANALYSIS_PHOTO_MAP = "INSERT INTO " + ANALYSIS_PHOTO_MAP_TAB
 const string INSERT_TAB_PET_TAG = "INSERT INTO " + VISION_PET_TAG_TABLE +
     "(tag_id, pet_label, center_features, tag_version, analysis_version)";
 const string INSERT_TAB_PET_FACE = "INSERT INTO " +
-    VISION_PET_FACE_TABLE + " (file_id, pet_id, pet_tag_id, scale_x, scale_y)";
+    VISION_PET_FACE_TABLE + " (file_id, pet_id, pet_tag_id, scale_x, scale_y, features, face_landmarks)";
 const string INSERT_TAB_TOTAL = "INSERT INTO " + VISION_TOTAL_TABLE +
     "(file_id, status, pet)";
 const string VALUES_BEGIN = " VALUES (";
@@ -185,7 +185,7 @@ void PetAlbumSource::InsertAnalysisPhotoMap(std::shared_ptr<NativeRdb::RdbStore>
 void PetAlbumSource::InsertPetTag(std::shared_ptr<NativeRdb::RdbStore> rdbPtr)
 {
     auto ret = rdbPtr->ExecuteSql(INSERT_TAB_PET_TAG + VALUES_BEGIN +
-        "'test_tag_id', 9, 'test_center_features', 'tag_version', '1.0'" + VALUES_END);
+        "'test_tag_id', 9, X'00FF0180', 'tag_version', '1.0'" + VALUES_END);
     if (ret != NativeRdb::E_OK) {
         MEDIA_ERR_LOG("InsertPetTag failed, errCode=%{public}d", ret);
     }
@@ -194,7 +194,7 @@ void PetAlbumSource::InsertPetTag(std::shared_ptr<NativeRdb::RdbStore> rdbPtr)
 void PetAlbumSource::InsertPetFace(std::shared_ptr<NativeRdb::RdbStore> rdbPtr)
 {
     auto ret = rdbPtr->ExecuteSql(INSERT_TAB_PET_FACE + VALUES_BEGIN +
-        "1, 1, 'test_tag_id', 1.0, 1.0" + VALUES_END);
+        "1, 1, 'test_tag_id', 1.0, 1.0, X'8100FE02', X'FF03008000'" + VALUES_END);
     if (ret != NativeRdb::E_OK) {
         MEDIA_ERR_LOG("InsertPetFace failed, errCode=%{public}d", ret);
     }

@@ -372,7 +372,7 @@ void CloneRestorePet::ParsePetTagResultSet(const std::shared_ptr<NativeRdb::Resu
 {
     petTagTbl.tagId = BackupDatabaseUtils::GetOptionalValue<std::string>(resultSet, PET_TAG_COL_TAG_ID);
     petTagTbl.petLabel = BackupDatabaseUtils::GetOptionalValue<int32_t>(resultSet, PET_TAG_COL_PET_LABEL);
-    petTagTbl.centerFeatures = BackupDatabaseUtils::GetOptionalValue<std::string>(resultSet,
+    petTagTbl.centerFeatures = BackupDatabaseUtils::GetOptionalValue<std::vector<uint8_t>>(resultSet,
         PET_TAG_COL_CENTER_FEATURES);
     petTagTbl.tagVersion = BackupDatabaseUtils::GetOptionalValue<std::string>(resultSet, PET_TAG_COL_TAG_VERSION);
     petTagTbl.count = BackupDatabaseUtils::GetOptionalValue<int32_t>(resultSet, PET_TAG_COL_COUNT);
@@ -518,7 +518,7 @@ void CloneRestorePet::ParsePetFaceResultSet(const std::shared_ptr<NativeRdb::Res
         PET_FACE_COL_PET_LABEL);
     petFaceTbl.petTotalFaces = BackupDatabaseUtils::GetOptionalValue<int32_t>(resultSet,
         PET_FACE_COL_PET_TOTAL_FACES);
-    petFaceTbl.features = BackupDatabaseUtils::GetOptionalValue<std::string>(resultSet,
+    petFaceTbl.features = BackupDatabaseUtils::GetOptionalValue<std::vector<uint8_t>>(resultSet,
         PET_FACE_COL_FEATURES);
     petFaceTbl.petTagId = BackupDatabaseUtils::GetOptionalValue<std::string>(resultSet,
         PET_FACE_COL_PET_TAG_ID);
@@ -568,7 +568,7 @@ void CloneRestorePet::ParsePetFaceExtraColumns(const std::shared_ptr<NativeRdb::
         PET_FACE_COL_GROUP_VERSION);
     petFaceTbl.categoryId = BackupDatabaseUtils::GetOptionalValue<int32_t>(resultSet, PET_FACE_COL_CATEGORY_ID);
     petFaceTbl.categoryProb = BackupDatabaseUtils::GetOptionalValue<double>(resultSet, PET_FACE_COL_CATEGORY_PROB);
-    petFaceTbl.faceLandmarks = BackupDatabaseUtils::GetOptionalValue<std::string>(resultSet,
+    petFaceTbl.faceLandmarks = BackupDatabaseUtils::GetOptionalValue<std::vector<uint8_t>>(resultSet,
         PET_FACE_COL_FACE_LANDMARKS);
     petFaceTbl.faceScore = BackupDatabaseUtils::GetOptionalValue<double>(resultSet, PET_FACE_COL_FACE_SCORE);
     petFaceTbl.faceScoreVersion = BackupDatabaseUtils::GetOptionalValue<std::string>(resultSet,

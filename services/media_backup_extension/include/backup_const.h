@@ -797,7 +797,7 @@ struct PetFaceTbl {
     std::optional<double> prob;
     std::optional<int32_t> petLabel;
     std::optional<int32_t> petTotalFaces;
-    std::optional<std::string> features;
+    std::optional<std::vector<uint8_t>> features;
     std::optional<std::string> petTagId;
     std::optional<double> scaleX;
     std::optional<double> scaleY;
@@ -819,7 +819,7 @@ struct PetFaceTbl {
     std::optional<std::string> groupVersion;
     std::optional<int32_t> categoryId;
     std::optional<double> categoryProb;
-    std::optional<std::string> faceLandmarks;
+    std::optional<std::vector<uint8_t>> faceLandmarks;
     std::optional<double> faceScore;
     std::optional<std::string> faceScoreVersion;
     std::optional<int32_t> isExcluded;
@@ -833,7 +833,7 @@ struct PetTagTbl {
     std::optional<int32_t> id;
     std::optional<std::string> tagId;
     std::optional<int32_t> petLabel;
-    std::optional<std::string> centerFeatures;
+    std::optional<std::vector<uint8_t>> centerFeatures;
     std::optional<std::string> tagVersion;
     std::optional<int32_t> count;
     std::optional<int64_t> dateModified;
