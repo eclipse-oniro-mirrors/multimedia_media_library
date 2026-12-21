@@ -54,10 +54,14 @@ public:
     {
         const ValueObject *cell = nullptr;
         const int status = GetCell(column, cell);
-        if (status == NativeRdb::E_OK) {
-            value = *cell;
+        if (status != NativeRdb::E_OK) {
+            return status;
         }
-        return status;
+        if (cell == nullptr) {
+            return NativeRdb::E_ERROR;
+        }
+        value = *cell;
+        return NativeRdb::E_OK;
     }
 
     int GetColumnType(int column, NativeRdb::ColumnType &type) override
@@ -69,10 +73,18 @@ public:
         };
         const ValueObject *cell = nullptr;
         const int status = GetCell(column, cell);
-        if (status == NativeRdb::E_OK) {
-            type = TYPES[cell->GetType()];
+        if (status != NativeRdb::E_OK) {
+            return status;
         }
-        return status;
+        if (cell == nullptr) {
+            return NativeRdb::E_ERROR;
+        }
+        const int32_t cellType = cell->GetType();
+        if (cellType < 0 || static_cast<size_t>(cellType) >= sizeof(TYPES) / sizeof(TYPES[0])) {
+            return NativeRdb::E_INVALID_OBJECT_TYPE;
+        }
+        type = TYPES[cellType];
+        return NativeRdb::E_OK;
     }
 
     int GetSize(int column, size_t &size) override
@@ -81,6 +93,9 @@ public:
         const int status = GetCell(column, cell);
         if (status != NativeRdb::E_OK) {
             return status;
+        }
+        if (cell == nullptr) {
+            return NativeRdb::E_ERROR;
         }
         if (const auto *text = std::get_if<std::string>(&cell->value)) {
             size = text->size();
@@ -110,13 +125,15 @@ protected:
 private:
     int GetCell(int column, const ValueObject *&cell) const
     {
+        cell = nullptr;
         if (IsClosed()) {
             return NativeRdb::E_ALREADY_CLOSED;
         }
-        if (rowPos_ < 0 || rowPos_ >= rowCount_) {
+        if (rowPos_ < 0 || rowPos_ >= rowCount_ || static_cast<size_t>(rowPos_) >= rows_.size()) {
             return NativeRdb::E_ROW_OUT_RANGE;
         }
-        if (column < 0 || static_cast<size_t>(column) >= columns_.size()) {
+        if (column < 0 || static_cast<size_t>(column) >= columns_.size() ||
+            static_cast<size_t>(column) >= rows_[rowPos_].size()) {
             return NativeRdb::E_COLUMN_OUT_RANGE;
         }
         cell = &rows_[rowPos_][column];
