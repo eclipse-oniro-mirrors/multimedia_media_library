@@ -23,6 +23,7 @@
 #include "custom_restore_types.h"
 #include "custom_restore_info.h"
 #include "directory_ex.h"
+#include "fdsan_fd.h"
 #include "media_column.h"
 #include "media_file_utils.h"
 #include "media_log.h"
@@ -37,7 +38,6 @@
 #include "photo_file_utils.h"
 #include "result_set_utils.h"
 #include "scanner_utils.h"
-#include "unique_fd.h"
 #include "values_bucket.h"
 
 namespace OHOS {
@@ -185,18 +185,7 @@ int32_t CustomRestoreUtils::FillMetadata(const unordered_map<string, TimeInfo> &
     // parse moving photo cover position
     uint64_t coverPosition = 0;
     uint32_t version = 0;
-    uint32_t frameIndex = 0;
-    bool hasCinemagraphInfo = false;
-    string extraDataPath = MovingPhotoFileUtils::GetMovingPhotoExtraDataPath(fileInfo.originFilePath);
-    string videoPath = MovingPhotoFileUtils::GetMovingPhotoVideoPath(fileInfo.originFilePath);
-    string absExtraDataPath;
-    if (!PathToRealPath(extraDataPath, absExtraDataPath)) {
-        MEDIA_WARN_LOG("file is not real path: %{private}s, errno: %{public}d", extraDataPath.c_str(), errno);
-    } else {
-        UniqueFd extraDataFd(open(absExtraDataPath.c_str(), O_RDONLY));
-        (void)MovingPhotoFileUtils::GetVersionAndFrameNum(extraDataFd.Get(), version, frameIndex, hasCinemagraphInfo);
-        (void)MovingPhotoFileUtils::GetCoverPosition(videoPath, frameIndex, coverPosition);
-    }
+    ParseCoverPosition(fileInfo, version, coverPosition);
     data->SetCoverPosition(static_cast<int64_t>(coverPosition));
     if (version == LIVE_PHOTO_4D_VERSION) {
         data->SetLivePhoto4dStatus(static_cast<int32_t>(LivePhoto4dStatusType::TYPE_LIVEPHOTO_4D));
@@ -208,6 +197,30 @@ int32_t CustomRestoreUtils::FillMetadata(const unordered_map<string, TimeInfo> &
     }
     CHECK_AND_RETURN_RET_LOG(err == E_OK, err, "failed to extension data");
     return E_OK;
+}
+
+void CustomRestoreUtils::ParseCoverPosition(const RestoreFileInfo &fileInfo, uint32_t &version,
+    uint64_t &coverPosition)
+{
+    // 苹果原生配对动图默认没有 mediadata.plist，不解析 extraData 推算封面；
+    // 封面帧取配对阶段解析的 com.openharmony.covertime，视频不含该字段时为0
+    if (fileInfo.isPairedMovingPhoto) {
+        coverPosition = static_cast<uint64_t>(fileInfo.coverPositionUs);
+        return;
+    }
+    string extraDataPath = MovingPhotoFileUtils::GetMovingPhotoExtraDataPath(fileInfo.originFilePath);
+    string videoPath = MovingPhotoFileUtils::GetMovingPhotoVideoPath(fileInfo.originFilePath);
+    string absExtraDataPath;
+    if (!PathToRealPath(extraDataPath, absExtraDataPath)) {
+        MEDIA_WARN_LOG("file is not real path: %{private}s, errno: %{public}d", extraDataPath.c_str(), errno);
+        return;
+    }
+    uint32_t frameIndex = 0;
+    bool hasCinemagraphInfo = false;
+    FdsanFd extraDataFd(open(absExtraDataPath.c_str(), O_RDONLY));
+    (void)MovingPhotoFileUtils::GetVersionAndFrameNum(extraDataFd.Get(), version, frameIndex,
+        hasCinemagraphInfo);
+    (void)MovingPhotoFileUtils::GetCoverPosition(videoPath, frameIndex, coverPosition);
 }
  
 int32_t CustomRestoreUtils::GetFileMetadata(std::unique_ptr<Metadata> &data)

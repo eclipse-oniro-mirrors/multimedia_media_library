@@ -2370,7 +2370,17 @@ string MediaFileUtils::GetMovingPhotoVideoPath(const string &imagePath)
     size_t lastSlashIndex = imagePath.find_last_of('/');
     bool cond = (splitIndex == string::npos || (lastSlashIndex != string::npos && lastSlashIndex > splitIndex));
     CHECK_AND_RETURN_RET(!cond, "");
-    return imagePath.substr(0, splitIndex) + ".mp4";
+    string basePath = imagePath.substr(0, splitIndex) + ".mp4";
+    string mp4Path = basePath + ".mp4";
+    // 苹果原生配对动图保留 .mov 扩展名：mp4 不存在时回退 mov, 旧资产仍优先返回 mp4
+    if (MediaPureFileUtils::IsFileExists(mp4Path)) {
+        return mp4Path;
+    }
+    string movPath = basePath + ".mov";
+    if (MediaPureFileUtils::IsFileExists(movPath)) {
+        return movPath;
+    }
+    return mp4Path;
 }
 
 string MediaFileUtils::GetOriMovingPhotoVideoPath(const string &imagePath)

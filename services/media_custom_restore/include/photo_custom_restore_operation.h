@@ -59,6 +59,15 @@ struct RestoreTaskInfo {
     int32_t accountId{-1};
 };
 
+// 苹果原生配对动图的伴生视频信息，配对阶段一次性解析缓存
+struct PairedVideoInfo {
+    std::string videoPath;
+    std::string videoExtension;
+    std::string extraDataPath;
+    // 封面帧时间（us）：视频customInfo 含com.openharmony.covertime 时取其值，否则为 0
+    int64_t coverPositionUs{0};
+};
+
 class ShareRestoreRdbCallback : public NativeRdb::RdbOpenCallback {
 public:
     virtual int32_t OnCreate(NativeRdb::RdbStore &rdb) override
@@ -90,6 +99,8 @@ const int MODULE_POWER_OVERUSED = 8;
 const int64_t TIMEOUT_TASK_DIR_CLEAN_INTERVAL = 43200000;   //12h
 const std::string ABNORMAL_MANAGER_LIB = "libabnormal_mgr.z.so";
 const std::string ALBUM_PATH_PREFIX = "/Pictures/";
+const std::string PVT_SUFFIX = ".pvt";
+const int64_t MS_TO_US = 1000;
 
 class PhotoCustomRestoreOperation {
 public:
@@ -134,6 +145,10 @@ private:
     int32_t HandleTlvRestore(const unordered_map<string, TimeInfo> &timeInfoMap, RestoreTaskInfo &restoreTaskInfo,
         const vector<string> &filePathVector, bool isFirst, UniqueNumber &uniqueNumber);
     void RestoreTlvRollback(const std::string &assetPath);
+    // 苹果原生动图配对：在 *.pvt 目录内按同名/字典序把图片与独立视频配对
+    void PairMovingPhotoFiles(vector<string> &files);
+    void HandlePairedMovingPhoto(const string &imagePath, const string &videoPath,
+        unordered_set<string> &pairedVideos);
     vector<RestoreFileInfo> GetFileInfos(const vector<string> &filePathVector, UniqueNumber &uniqueNumber);
     int32_t UpdateUniqueNumber(UniqueNumber &uniqueNumber);
     int32_t CreateAssetUniqueNumber(int32_t type, UniqueNumber &uniqueNumber);
@@ -155,6 +170,9 @@ private:
     void QueryAlbumId(RestoreTaskInfo &restoreTaskInfo);
     void ReportCustomRestoreTask(RestoreTaskInfo &restoreTaskInfo);
     int32_t MoveLivePhoto(const string &originFilePath, const string &filePath);
+    int32_t MovePairedLivePhoto(const RestoreFileInfo &fileInfo);
+    static int32_t MoveLivePhotoFiles(const string &originFilePath, const string &imagePath,
+        const string &originVideoPath, const string &videoPath, const string &originExtraDataPath);
     void DeleteDatabaseRecord(const string &filePath);
     int32_t GetAlbumInfoBySubType(int32_t subType, string &albumUri, int32_t &albumId);
     unordered_map<string, TimeInfo> QueryMediaInfo(const std::shared_ptr<NativeRdb::RdbStore> &rdbStore);
@@ -189,6 +207,8 @@ private:
     int32_t ProcessExtractTlvFile(const std::string &tlvFilePath, std::string &destDir,
         std::unordered_map<TlvTag, std::string> &extractedFiles);
     int32_t HandleExtraDataVersion(const std::string &filePath, const uint32_t version);
+    // key: 配对图片的源绝对路径；配对阶段写入，分批恢复阶段只读
+    std::unordered_map<std::string, PairedVideoInfo> pairedVideoMap_;
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
     void CollectMovingPhotoForDuration(const std::vector<RestoreFileInfo> &restoreFiles);
     void SubmitDurationRefresh(int32_t accountId);

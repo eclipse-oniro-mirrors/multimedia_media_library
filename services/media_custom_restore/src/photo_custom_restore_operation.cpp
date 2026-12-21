@@ -18,16 +18,27 @@
 
 #include <dirent.h>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <thread>
 
+#include <algorithm>
+#include <cctype>
+#include <queue>
+#include <unordered_map>
+
 #include "asset_compress_version_manager.h"
+#include "avmetadatahelper.h"
 #include "custom_restore_const.h"
 #include "dfx_reporter.h"
 #include "dfx_utils.h"
 #include "directory_ex.h"
+#include "fdsan_fd.h"
+#include "file_ex.h"
 #include "ffrt.h"
 #include "ffrt_inner.h"
 #include "media_column.h"
+#include "media_exif.h"
 #include "media_file_utils.h"
 #include "media_file_uri.h"
 #include "media_log.h"
@@ -303,6 +314,7 @@ void PhotoCustomRestoreOperation::DoCustomRestore(RestoreTaskInfo &restoreTaskIn
     ffrt_set_cpu_worker_max_num(ffrt::qos_utility, MAX_RESTORE_THREAD_NUM);
     vector<string> files;
     GetDirFiles(restoreTaskInfo.sourceDir, files);
+    PairMovingPhotoFiles(files);
     InitRestoreTask(restoreTaskInfo, files.size());
     MediaShareDirtyDataCleaner::CheckDirtyData();
     MediaShareDirtyDataCleaner::UpdateShareTime(true);
@@ -337,6 +349,199 @@ void PhotoCustomRestoreOperation::DoCustomRestore(RestoreTaskInfo &restoreTaskIn
     MediaShareDirtyDataCleaner::UpdateShareTime(false);
     MediaShareDirtyDataCleaner::SetSharingState(false);
     ReleaseCustomRestoreTask(restoreTaskInfo);
+}
+
+// 苹果原生配对动图：取小写扩展名（不带点）
+static string ToLowerExtension(const string &filePath)
+{
+    string extension = ScannerUtils::GetFileExtension(filePath);
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return extension;
+}
+
+static bool IsPairImageExtension(const string &extension)
+{
+    return extension == "jpg" || extension == "jpeg" || extension == "heic" || extension == "heif";
+}
+
+static bool IsPairVideoExtension(const string &extension)
+{
+    return extension == "mp4" || extension == "mov";
+}
+
+// 返回文件所属 .pvt 目录的前缀路径（含末尾 '/'），非 .pvt 目录内返回 ""
+static string GetPvtAncestorDir(const string &filePath)
+{
+    size_t pos = filePath.find_last_of('/');
+    while (pos != string::npos && pos > 0) {
+        string dir = filePath.substr(0, pos);
+        size_t nameStart = dir.find_last_of('/');
+        string name = (nameStart == string::npos) ? dir : dir.substr(nameStart + 1);
+        string lowerName = name;
+        std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (lowerName.size() > PVT_SUFFIX.size() &&
+            lowerName.compare(lowerName.size() - PVT_SUFFIX.size(), PVT_SUFFIX.size(), PVT_SUFFIX) == 0) {
+            return dir + "/";
+        }
+        pos = dir.find_last_of('/');
+    }
+    return "";
+}
+
+// 读取配对视频 customInfo 中的 com.openharmony.covertime(ms)，换算为us；不存在或无效时返回0
+static int64_t GetPairedVideoCoverPositionUs(const string &videoPath)
+{
+    int64_t coverPositionUs = 0;
+    string absVideoPath;
+    if (!PathToRealPath(videoPath, absVideoPath)) {
+        MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: invalid video path");
+        return coverPositionUs;
+    }
+    FdsanFd videoFd(open(absVideoPath.c_str(), O_RDONLY));
+    if (videoFd.Get() < 0) {
+        MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: open video failed, errno: %{public}d", errno);
+        return coverPositionUs;
+    }
+    struct stat64 videoSt {};
+    if (fstat64(videoFd.Get(), &videoSt) != 0) {
+        MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: fstat video failed, errno: %{public}d", errno);
+        return coverPositionUs;
+    }
+    shared_ptr<AVMetadataHelper> helper = AVMetadataHelperFactory::CreateAVMetadataHelper();
+    if (helper == nullptr) {
+        MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: av metadata helper is null");
+        return coverPositionUs;
+    }
+    if (helper->SetSource(videoFd.Get(), 0, videoSt.st_size, AV_META_USAGE_META_ONLY) != 0) {
+        MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: SetSource failed");
+        return coverPositionUs;
+    }
+    shared_ptr<Meta> meta = helper->GetAVMetadata();
+    if (meta == nullptr) {
+        MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: GetAVMetadata failed");
+        return coverPositionUs;
+    }
+    shared_ptr<Meta> customMeta = make_shared<Meta>();
+    if (!meta->GetData(PHOTO_DATA_VIDEO_CUSTOM_INFO, customMeta) || customMeta == nullptr) {
+        MEDIA_INFO_LOG("GetPairedVideoCoverPositionUs: video does not contain customInfo, cover position is 0");
+        return coverPositionUs;
+    }
+    float coverTimeMs = 0.0f;
+    if (!customMeta->GetData(PHOTO_DATA_VIDEO_COVER_TIME, coverTimeMs) || coverTimeMs < 0) {
+        MEDIA_INFO_LOG("GetPairedVideoCoverPositionUs: video does not contain cover time, cover position is 0");
+        return coverPositionUs;
+    }
+    // covertime 单位为 ms，落库cover_position单位为 us
+    coverPositionUs = static_cast<int64_t>(coverTimeMs) * MS_TO_US;
+    MEDIA_INFO_LOG("GetPairedVideoCoverPositionUs: cover time %{public}f ms -> %{public}" PRId64" us",
+        coverTimeMs, coverPositionUs);
+    return coverPositionUs;
+}
+
+// 按同名 title 精确配对：title -> 视频下标哈希索引，避免双重循环重复解析 title
+static vector<pair<string, string>> MatchImageVideoPairs(vector<string> images, vector<string> videos)
+{
+    vector<pair<string, string>> pairs;
+    sort(images.begin(), images.end());
+    sort(videos.begin(), videos.end());
+    // 同名 title 的视频有可能有多个（如连拍），用队列按序消费
+    unordered_map<string, queue<size_t>> videoTitleIdxMap;
+    for (size_t j = 0; j < videos.size(); j++) {
+        string videoTitle = ScannerUtils::GetFileTitle(MediaFileUtils::GetFileName(videos[j]));
+        videoTitleIdxMap[videoTitle].push(j);
+    }
+    for (size_t i = 0; i < images.size(); i++) {
+        string imageTitle = ScannerUtils::GetFileTitle(MediaFileUtils::GetFileName(images[i]));
+        auto it = videoTitleIdxMap.find(imageTitle);
+        if (it == videoTitleIdxMap.end() || it->second.empty()) {
+            continue;
+        }
+        size_t j = it->second.front();
+        it->second.pop();
+        pairs.emplace_back(images[i], videos[j]);
+    }
+    return pairs;
+}
+
+// 按 *.pvt 目录分组，每组 first 为图片列表，second 为视频列女
+static void GroupPairFilesByPvtDir(const vector<string> &files,
+    unordered_map<string, pair<vector<string>, vector<string>>> &pvtGroups)
+{
+    for (const auto &file : files) {
+        string pvtDir = GetPvtAncestorDir(file);
+        if (pvtDir.empty()) {
+            continue;
+        }
+        string extension = ToLowerExtension(file);
+        if (IsPairImageExtension(extension)) {
+            pvtGroups[pvtDir].first.push_back(file);
+        } else if (IsPairVideoExtension(extension)) {
+            pvtGroups[pvtDir].second.push_back(file);
+        }
+    }
+}
+
+
+void PhotoCustomRestoreOperation::HandlePairedMovingPhoto(const string &imagePath, const string &videoPath,
+    unordered_set<string> &pairedVideos)
+{
+    string absImagePath;
+    if (!PathToRealPath(imagePath, absImagePath)) {
+        MEDIA_WARN_LOG("pair iamge invalid: path %{private}s", imagePath.c_str());
+        return;
+    }
+    // 封面帧取视频 customInfo 中的com.openharmony.covertime, 不存在时固定为 0
+    int64_t coverPositionUs = GetPairedVideoCoverPositionUs(videoPath);
+    int32_t frameIndex = 0;
+    if (coverPositionUs > 0) {
+        string absVideoPath;
+        if (PathToRealPath(videoPath, absVideoPath)) {
+            FdsanFd videoFd(open(absVideoPath.c_str(), O_RDONLY));
+            if (videoFd.Get() >= 0) {
+                frameIndex = MovingPhotoFileUtils::GetFrameIndex(coverPositionUs, videoFd.Get());
+            }
+        }
+    }
+    // 合成v6_f标准 extraData
+    MovingPhotoExtraDataParams params;
+    params.imagePath = absImagePath;
+    params.videoPath = videoPath;
+    params.frameIndex = frameIndex;
+    params.coverPosition = coverPositionUs;
+    params.isCameraShotMovingPhoto = true;
+    off_t extraDataFileSize = 0;
+    if (MovingPhotoFileUtils::CreateExtraData(params, extraDataFileSize) != E_OK) {
+        MEDIA_WARN_LOG("CreateExtraData failed, skip pairing: %{public}s", absImagePath.c_str());
+        return;
+    }
+    pairedVideoMap_[imagePath] = {videoPath, ToLowerExtension(videoPath),
+        MovingPhotoFileUtils::GetMovingPhotoExtraDataPath(absImagePath), coverPositionUs};
+    pairedVideos.insert(videoPath);
+    MEDIA_INFO_LOG("paired moving photo: %{private}s -> %{private}s", imagePath.c_str(), videoPath.c_str());
+}
+
+void PhotoCustomRestoreOperation::PairMovingPhotoFiles(vector<string> &files)
+{
+    MEDIA_INFO_LOG("PairMovingPhotoFiles enter, file count: %{public}zu", files.size());
+    pairedVideoMap_.clear();
+    unordered_map<string, pair<vector<string>, vector<string>>> pvtGroups;
+    GroupPairFilesByPvtDir(files, pvtGroups);
+
+    unordered_set<string> pairedVideos;
+    for (const auto &[pvtDir, group] : pvtGroups) {
+        auto pairs = MatchImageVideoPairs(group.first, group.second);
+        for (const auto &[imagePath, videoPath] : pairs) {
+            HandlePairedMovingPhoto(imagePath, videoPath, pairedVideos);
+        }
+    }
+
+    if (!pairedVideos.empty()) {
+        files.erase(std::remove_if(files.begin(), files.end(),
+            [&pairedVideos](const string &file) { return pairedVideos.count(file) > 0; }), files.end());
+    }
+    MEDIA_INFO_LOG("PairMovingPhotoFiles done, paired: %{public}zu", pairedVideoMap_.size());
 }
 
 void PhotoCustomRestoreOperation::PhotoCustomRestoreOperation::ReleaseCustomRestoreTask(
@@ -1369,6 +1574,17 @@ vector<RestoreFileInfo> PhotoCustomRestoreOperation::GetFileInfos(
         fileInfo.extension = ScannerUtils::GetFileExtension(fileInfo.fileName);
         fileInfo.title = ScannerUtils::GetFileTitle(fileInfo.fileName);
         fileInfo.mediaType = MediaFileUtils::GetMediaType(fileInfo.fileName);
+        auto pairedIt = pairedVideoMap_.find(filePath);
+        if (pairedIt != pairedVideoMap_.end()) {
+            // 苹果原生配对动图：按配对结果走动图路线，保留原视频扩展名
+            fileInfo.isLivePhoto = true;
+            fileInfo.isPairedMovingPhoto = true;
+            fileInfo.pairedVideoPath = pairedIt->second.videoPath;
+            fileInfo.videoExtension = pairedIt->second.videoExtension;
+            fileInfo.coverPositionUs = pairedIt->second.coverPositionUs;
+        } else {
+            fileInfo.isLivePhoto = MovingPhotoFileUtils::DecomposeLivePhoto(filePath);
+        }
         fileInfo.isLivePhoto = MovingPhotoFileUtils::DecomposeLivePhoto(filePath);
 
         if (fileInfo.mediaType == MediaType::MEDIA_TYPE_FILE) {
@@ -1407,6 +1623,16 @@ int32_t PhotoCustomRestoreOperation::RenameFiles(const vector<RestoreFileInfo> &
 {
     int32_t renameNum = 0;
     for (const auto &fileInfo : restoreFiles) {
+        if (fileInfo.isPairedMovingPhoto) {
+            if (MovePairedLivePhoto(fileInfo) != E_OK) {
+                MEDIA_ERR_LOG("MovePairedLivePhoto failed, srcFile:%{public}s, destFile:%{public}s",
+                    fileInfo.originFilePath.c_str(), fileInfo.filePath.c_str());
+                DeleteDatabaseRecord(fileInfo.filePath);
+            } else {
+                renameNum++;
+            }
+            continue;
+        }
         if (fileInfo.isLivePhoto) {
             if (MoveLivePhoto(fileInfo.originFilePath, fileInfo.filePath) != E_OK) {
                 MEDIA_ERR_LOG("MoveFile failed. srcFile:%{public}s, destFile:%{public}s",
@@ -1432,24 +1658,43 @@ int32_t PhotoCustomRestoreOperation::RenameFiles(const vector<RestoreFileInfo> &
 
 int32_t PhotoCustomRestoreOperation::MoveLivePhoto(const string &originFilePath, const string &filePath)
 {
-    string originVideoPath = MovingPhotoFileUtils::GetMovingPhotoVideoPath(originFilePath);
-    string originExtraPathDir = MovingPhotoFileUtils::GetMovingPhotoExtraDataDir(originFilePath);
-    string originExtraDataPath = MovingPhotoFileUtils::GetMovingPhotoExtraDataPath(originFilePath);
- 
-    string videoPath = MovingPhotoFileUtils::GetMovingPhotoVideoPath(filePath);
-    string extraDataPath = MovingPhotoFileUtils::GetMovingPhotoExtraDataPath(filePath);
-    string extraPathDir = MovingPhotoFileUtils::GetMovingPhotoExtraDataDir(filePath);
+    return MoveLivePhotoFiles(originFilePath, filePath,
+        MovingPhotoFileUtils::GetMovingPhotoVideoPath(originFilePath),
+        MovingPhotoFileUtils::GetMovingPhotoVideoPath(filePath),
+        MovingPhotoFileUtils::GetMovingPhotoExtraDataPath(originFilePath));
+}
+
+int32_t PhotoCustomRestoreOperation::MovePairedLivePhoto(const RestoreFileInfo &fileInfo)
+{
+    auto pairedIt = pairedVideoMap_.find(fileInfo.originFilePath);
+    CHECK_AND_RETURN_RET_LOG(pairedIt != pairedVideoMap_.end(), E_ERR,
+        "paired video info not found for %{public}s", fileInfo.filePath.c_str());
+    size_t splitIndex = fileInfo.filePath.find_last_of(".");
+    CHECK_AND_RETURN_RET_LOG(splitIndex != std::string::npos, E_ERR,
+        "invalid dest image path: %{private}s", fileInfo.filePath.c_str());
+    // 配对动图落盘保留原视频扩展名（mp4/mov）
+    string videoPath = fileInfo.filePath.substr(0, splitIndex) + "." + pairedIt->second.videoExtension;
+    return MoveLivePhotoFiles(fileInfo.originFilePath, fileInfo.filePath,
+        pairedIt->second.videoPath, videoPath, pairedIt->second.extraDataPath);
+}
+
+int32_t PhotoCustomRestoreOperation::MoveLivePhotoFiles(const string &originImagePath, const string &imagePath,
+    const string &originVideoPath, const string &videoPath, const string &originExtraDataPath)
+{
+    string originExtraPathDir = MediaPathUtils::GetParentPath(originExtraDataPath);
+    string extraDataPath = MovingPhotoFileUtils::GetMovingPhotoExtraDataPath(imagePath);
+    string extraPathDir = MovingPhotoFileUtils::GetMovingPhotoExtraDataDir(imagePath);
     if (!MediaPureFileUtils::IsFileExists(extraPathDir) && !MediaPureFileUtils::CreateDirectory(extraPathDir)) {
         MEDIA_WARN_LOG("Failed to create local extra data dir");
         return E_HAS_FS_ERROR;
     }
 
-    int32_t retPhoto = MoveFile(originFilePath, filePath);
+    int32_t retPhoto = MoveFile(originImagePath, imagePath);
     int32_t retVideo = MoveFile(originVideoPath, videoPath);
     int32_t retExtraData = MoveFile(originExtraDataPath, extraDataPath);
     if (retPhoto != E_OK || retVideo != E_OK || retExtraData != E_OK) {
         MEDIA_ERR_LOG("MoveLivePhoto failed");
-        MediaFileUtils::DeleteFile(filePath);
+        MediaFileUtils::DeleteFile(imagePath);
         MediaFileUtils::DeleteFile(videoPath);
         MediaFileUtils::DeleteFile(extraDataPath);
         MediaFileUtils::DeleteDir(originExtraPathDir);
