@@ -50,6 +50,8 @@ struct RemuxContext {
     std::string absVideoPath;
     std::string tempPath;
     int32_t trackCount = 0;
+    // 源视频轨旋转角（tkhd display matrix），重封装必须保持，否则画面方向变化
+    Plugins::VideoRotation rotation = Plugins::VIDEO_ROTATION_0;
     std::shared_ptr<AVSource> source = nullptr;
     std::shared_ptr<AVDemuxer> demuxer = nullptr;
     std::shared_ptr<AVMuxer> muxer = nullptr;
@@ -137,8 +139,16 @@ static int32_t AddTracks(RemuxContext &ctx)
         Format trackFormat;
         CHECK_AND_RETURN_RET_LOG(ctx.source->GetTrackFormat(trackFormat, static_cast<uint32_t>(i)) ==
             AVCS_ERR_OK, E_AVMETADATA, "Failed to get track format, index: %{public}d", i);
+        std::shared_ptr<Meta> trackMeta = trackFormat.GetMeta();
+        CHECK_AND_RETURN_RET_LOG(trackMeta != nullptr, E_AVMETADATA,
+            "Track format meta is null, index: %{public}d", i);
+        // 旋转角只存在于视频轨的 track format（source format 不含该 key），此处记录供 muxer 参数使用
+        Plugins::VideoRotation rotation = Plugins::VIDEO_ROTATION_0;
+        if (trackMeta->GetData(Tag::VIDEO_ROTATION, rotation)) {
+            ctx.rotation = rotation;
+        }
         int32_t muxerTrackId = INVALID_TRACK_ID;
-        int32_t ret = ctx.muxer->AddTrack(muxerTrackId, trackFormat.GetMeta());
+        int32_t ret = ctx.muxer->AddTrack(muxerTrackId, trackMeta);
         CHECK_AND_RETURN_RET_LOG(ret == AVCS_ERR_OK, E_INVALID_VALUES,
             "Failed to add track, index: %{public}d, ret: %{public}d", i, ret);
         ctx.muxerTrackIds[i] = muxerTrackId;
@@ -155,20 +165,12 @@ static std::shared_ptr<AVBuffer> CreateSampleBuffer()
     return AVBuffer::CreateAVBuffer(bufferConfig);
 }
 
-static std::shared_ptr<Meta> BuildMuxerParam(const std::shared_ptr<AVSource> &source)
+static std::shared_ptr<Meta> BuildMuxerParam(const RemuxContext &ctx)
 {
     auto param = std::make_shared<Meta>();
-    Format sourceFormat;
-    if (source->GetSourceFormat(sourceFormat) == AVCS_ERR_OK) {
-        std::shared_ptr<Meta> sourceMeta = sourceFormat.GetMeta();
-        if (sourceMeta != nullptr) {
-            int32_t rotation = 0;
-            // 源视频带旋转矩阵时需保持，否则重封装后画面方向会变化
-            if (sourceMeta->GetData(Tag::VIDEO_ROTATION, rotation)) {
-                param->SetData(Tag::VIDEO_ROTATION, rotation);
-            }
-        }
-    }
+    // 源视频带旋转矩阵时需保持，否则重封装后画面方向会变化；
+    // 旋转角来自视频轨 track format（AddTracks 已记录），source format 不含该 key
+    param->SetData(Tag::VIDEO_ROTATION, ctx.rotation);
     // 与原相机录制布局保持一致：moov 前置，避免播放和元数据解析依赖文件尾部寻址
     constexpr int32_t enableMoovFront = 1;
     param->SetData(Tag::MEDIA_ENABLE_MOOV_FRONT, enableMoovFront);
@@ -185,7 +187,7 @@ static int32_t StartRemux(RemuxContext &ctx)
         CHECK_AND_RETURN_RET_LOG(ret == AVCS_ERR_OK, E_INVALID_VALUES,
             "Failed to select track, index: %{public}d, ret: %{public}d", i, ret);
     }
-    int32_t paramRet = ctx.muxer->SetParameter(BuildMuxerParam(ctx.source));
+    int32_t paramRet = ctx.muxer->SetParameter(BuildMuxerParam(ctx));
     CHECK_AND_RETURN_RET_LOG(paramRet == AVCS_ERR_OK, E_INVALID_VALUES,
         "Failed to set muxer param, ret: %{public}d", paramRet);
     int32_t startRet = ctx.muxer->Start();
@@ -287,7 +289,8 @@ static int32_t VerifyUserMeta(const std::shared_ptr<AVSource> &source, float exp
     return E_OK;
 }
 
-static int32_t VerifyTempOutput(int32_t fd, int32_t expectedTrackCount, float expectedCoverTimeMs)
+static int32_t VerifyTempOutput(int32_t fd, int32_t expectedTrackCount, float expectedCoverTimeMs,
+    Plugins::VideoRotation expectedRotation)
 {
     struct stat64 st;
     CHECK_AND_RETURN_RET_LOG(fstat64(fd, &st) == 0, E_HAS_FS_ERROR,
@@ -307,16 +310,33 @@ static int32_t VerifyTempOutput(int32_t fd, int32_t expectedTrackCount, float ex
     CHECK_AND_RETURN_RET_LOG(ret == E_OK && trackCount >= expectedTrackCount, E_AVMETADATA,
         "Remux output track count invalid, expect: %{public}d, actual: %{public}d",
         expectedTrackCount, trackCount);
+    // 旋转角必须与源一致：muxer 只接受 SetParameter 传入的旋转，丢失会导致画面方向变化；
+    // 未读到该 key 时按 0 处理，避免 key 缺失时误判为通过
+    Plugins::VideoRotation actualRotation = Plugins::VIDEO_ROTATION_0;
+    for (int32_t i = 0; i < trackCount; ++i) {
+        Format trackFormat;
+        if (source->GetTrackFormat(trackFormat, static_cast<uint32_t>(i)) != AVCS_ERR_OK ||
+            trackFormat.GetMeta() == nullptr) {
+            continue;
+        }
+        if (trackFormat.GetMeta()->GetData(Tag::VIDEO_ROTATION, actualRotation)) {
+            break;
+        }
+    }
+    CHECK_AND_RETURN_RET_LOG(actualRotation == expectedRotation, E_AVMETADATA,
+        "Remux output rotation mismatch, expect: %{public}d, actual: %{public}d",
+        static_cast<int32_t>(expectedRotation), static_cast<int32_t>(actualRotation));
     ret = VerifyUserMeta(source, expectedCoverTimeMs);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "Remux output user meta verification failed");
-    MEDIA_INFO_LOG("Remux output verified, size: %{public}lld, tracks: %{public}d, covertime: %{public}f",
-        static_cast<long long>(st.st_size), trackCount, expectedCoverTimeMs);
+    MEDIA_INFO_LOG("Remux output verified, size: %{public}lld, tracks: %{public}d, covertime: %{public}f,"
+        " rotation: %{public}d", static_cast<long long>(st.st_size), trackCount, expectedCoverTimeMs,
+        static_cast<int32_t>(expectedRotation));
     return E_OK;
 }
 
 static int32_t CommitTempFile(const RemuxContext &ctx, UniqueFd &tempFd, float coverTimeMs)
 {
-    int32_t ret = VerifyTempOutput(tempFd.Get(), ctx.trackCount, coverTimeMs);
+    int32_t ret = VerifyTempOutput(tempFd.Get(), ctx.trackCount, coverTimeMs, ctx.rotation);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "Remux output verification failed");
     CHECK_AND_RETURN_RET_LOG(fsync(tempFd.Get()) == 0, E_HAS_FS_ERROR,
         "Failed to fsync temp file, errno: %{public}d", errno);
