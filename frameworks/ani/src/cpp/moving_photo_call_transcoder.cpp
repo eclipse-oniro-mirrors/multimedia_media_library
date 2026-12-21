@@ -113,7 +113,7 @@ void MovingPhotoTranscoderObserver::NotifyProcessInfo()
     progressHandler->etsVm = mppHandler_->etsVm;
     progressHandler->retProgressValue.progress = mppHandler_->process;
 
-    std::thread([progressHandler = std::move(progressHandler), handler = mappHandler_] {
+    std::thread([progressHandler = std::move(progressHandler), handler = mppHandler_] {
         handler->onProgressFunc(progressHandler.get());
     }).detach();
 }
