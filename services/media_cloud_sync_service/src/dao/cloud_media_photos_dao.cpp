@@ -294,6 +294,24 @@ int32_t CloudMediaPhotosDao::UpdatePhotosSynced(const std::string &table, const 
     return rdbStore->Update(changedRows, table, values, whereClause, args);
 }
 
+// 共享资产上云返回4050 (分享内容不存在) : 置 share_risk_status = 2、photo_visibility = 1 (不可见)，
+// 通过 assetRefresh 更新以记录变更数据，供上层精准通知
+int32_t CloudMediaPhotosDao::MarkSharePhotoRiskBlocked(int32_t fileId,
+    std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh)
+{
+    CHECK_AND_RETURN_RET_LOG(photoRefresh != nullptr, E_RDB_STORE_NULL, "Failed to get photoRefresh.");
+    NativeRdb::ValuesBucket values;
+    values.PutInt(PhotoColumn::PHOTO_SHARE_RISK_STATUS, RISK_RESULT_BLOCKED);
+    values.PutInt(PhotoColumn::PHOTO_VISIBILITY, 1);
+    NativeRdb::RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_ID, fileId);
+    int32_t changedRows = DEFAULT_VALUE;
+    int32_t ret = photoRefresh->Update(changedRows, values, predicates);
+    CHECK_AND_RETURN_RET_LOG(ret == AccurateRefresh::ACCURATE_REFRESH_RET_OK, E_HAS_DB_ERROR,
+        "MarkSharePhotoRiskBlocked failed, fileId=%{public}d, ret=%{public}d", fileId, ret);
+    return E_OK;
+}
+
 int32_t CloudMediaPhotosDao::GetFieldIntValue(
     const NativeRdb::ValuesBucket &values, const std::string &fieldName, const int32_t &defaultFieldValue)
 {
@@ -1085,6 +1103,10 @@ int32_t CloudMediaPhotosDao::GetRetryRecords(std::vector<PhotosPo> &photoInfoLis
     predicates.EqualTo(PhotoColumn::PHOTO_DIRTY, static_cast<int32_t>(DirtyType::TYPE_RETRY));
     predicates.EqualTo(PhotoColumn::PHOTO_CLEAN_FLAG, static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN));
     predicates.EqualTo(PhotoColumn::PHOTO_IS_SHARED, CloudMediaContext::GetInstance().GetSceneType());
+    // 仅本地(position=1)且被共享风控封禁(share_risk_status=2)的资产不允许上云
+    predicates.BeginWrap()->NotEqualTo(PhotoColumn::PHOTO_POSITION,
+        std::to_string(static_cast<int32_t>(PhotoPositionType::LOCAL)))
+        ->Or()->NotEqualTo(PhotoColumn::PHOTO_SHARE_RISK_STATUS, "2")->EndWrap();
     predicates.Limit(LIMIT_SIZE);
     auto resultSet = rdbStore->Query(predicates, {});
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_RESULT_SET_NULL, "GetRetryRecords resultset is null");
@@ -1099,6 +1121,10 @@ int32_t CloudMediaPhotosDao::GetShareDirtyPhotos(std::vector<PhotosPo> &photoLis
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_RDB_STORE_NULL, "GetShareDirtyPhotos Failed to get rdbStore.");
     NativeRdb::AbsRdbPredicates predicates = NativeRdb::AbsRdbPredicates(PhotoColumn::PHOTOS_TABLE);
     predicates.EqualTo(PhotoColumn::PHOTO_IS_SHARED, 1);
+    // 仅本地(position=1)且被共享风控封禁(share_risk_status=2)的资产不允许上云
+    predicates.BeginWrap()->NotEqualTo(PhotoColumn::PHOTO_POSITION,
+        std::to_string(static_cast<int32_t>(PhotoPositionType::LOCAL)))
+        ->Or()->NotEqualTo(PhotoColumn::PHOTO_SHARE_RISK_STATUS, "2")->EndWrap();
     predicates.In(PhotoColumn::PHOTO_DIRTY, std::vector<std::string> {"2", "3"});
     auto resultSet = rdbStore->Query(predicates, {});
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_RESULT_SET_NULL, "GetShareDirtyPhotos Failed to query.");

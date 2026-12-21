@@ -161,6 +161,8 @@ private:
     int32_t ProcessDuplicatePhoto(const CloudMediaPullDataDto &pullData, const DuplicatePhotoInfo &duplicateInfo,
         std::set<std::string> &refreshAlbums, std::vector<NativeRdb::ValuesBucket> &updateFiles);
     AssetBucketType GetBucketType();
+    int32_t HandleSharePhotoHighRisk(
+        const PhotosDto &photo, std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh);
 
 private:
     CloudMediaPhotoServiceProcessor processor_;

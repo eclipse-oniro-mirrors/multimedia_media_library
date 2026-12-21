@@ -1113,6 +1113,10 @@ int32_t CloudMediaPhotosService::OnRecordFailedErrorDetails(
         if (errorDetailcode == ErrorDetailCode::CONTENT_NOT_FIND) {
             return HandleInvalidCloudResource(photo, photoRefresh);
         }
+        if (errorDetailcode == ErrorDetailCode::SHARE_CONTENT_NOT_EXISTS) {
+            MEDIA_ERR_LOG("share photo is blocked by risk control, high risk, upload fail");
+            return HandleSharePhotoHighRisk(photo, photoRefresh);
+        }
         if (errorType != ErrorType::TYPE_NOT_NEED_RETRY) {
             MEDIA_ERR_LOG("unknown error code record failed, errorDetailcode = %{public}d", errorDetailcode);
             return HandleDetailcode(errorDetailcode);
@@ -1634,6 +1638,24 @@ int32_t CloudMediaPhotosService::HandleInvalidCloudResource(
         MediaPathUtils::DesensitizePath(cloudPath).c_str(), errno);
     std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::NO);
     CloudMediaSyncUtils::RemoveThmParentPath(photosData, cloudFilesDir);
+    return E_DATA;
+}
+
+/**
+ * @brief 共享资产上云端云返回4050:
+ *        置 share_risk_status = SUSPICIOUS(2)、photo_visibility = 1 (不可见)，
+ *        走 assetRefresh 精准刷新记录变更，由上层统一 RefreshAlbum + Notify 精准通知图库
+ * @return never return E_OK. E_DATA when process success, only one record failed, not stop sync.
+ */
+int32_t CloudMediaPhotosService::HandleSharePhotoHighRisk(
+    const PhotosDto &photo, std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh)
+{
+    // Mark asset suspicious and invisible, update via assetRefresh to record change data for notify.
+    int32_t ret = photosDao_.MarkSharePhotoRiskBlocked(photo.fileId, photoRefresh);
+    CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_DATA,
+        "HandleSharePhotoHighRisk mark risk blocked failed, fileId=%{public}d, ret=%{public}d",
+        photo.fileId, ret);
+    MEDIA_INFO_LOG("HandleSharePhotoHighRisk finished, fileId: %{public}d", photo.fileId);
     return E_DATA;
 }
 
