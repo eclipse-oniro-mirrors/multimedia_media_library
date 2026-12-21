@@ -29,12 +29,12 @@ class RdbStore;
 namespace OHOS {
 namespace Media {
 
-// Init 结果：打开失败时按 master/temp区分损坏来源，调用方据此决定重置那个 rdb 的缩略图标记
+// Report which stores failed to open, even if rebuilding the thumbnails succeeds.
 enum class ReverseCloneKvStoreAbsorbResult {
     SUCCESS = 0,
-    MASTER_CORRUPTED, // master 库（MEDIA_KVDB_DIR）损坏，已删除
-    TEMP_CORRUPTED, // temp 库损坏（REVERSE_KVDB_TEMP_DIR）损坏，已删除
-    BOTH_CORRUPTED, // master 与 temp 库均损坏，均已删除
+    MASTER_CORRUPTED,
+    TEMP_CORRUPTED,
+    BOTH_CORRUPTED,
     FAILED,
 };
 
@@ -66,7 +66,8 @@ public:
         const std::vector<ReverseCloneResourcePlan> &duplicatePlans);
 
 private:
-    void DeleteCorruptedStore(const std::string &storeId, const std::string &baseDir);
+    ReverseCloneKvStoreAbsorbResult InitStores();
+    void RefreshThumbnail();
     void Close();
     void ResetThumbnailStatus(const std::shared_ptr<NativeRdb::RdbStore> &rdb, int32_t fileId);
     int32_t AbsorbRetainedPhotos(const std::shared_ptr<NativeRdb::RdbStore> &destRdb,

@@ -51,7 +51,7 @@ ohos_unittest("medialibrary_backup_clone_test") {
     "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/reverse_clone_restore",
     "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/field_config",
     "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/field_config/tables",
-    "${MEDIALIB_SERVICES_PATH}/media_kv_db/include",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_kv_db/include",
     "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/utils",
     "${MEDIALIB_NEW_SERVICES_PATH}/media_scanner/src/scanner/include",
     "${MEDIALIB_UTILS_PATH}/include",
@@ -209,11 +209,10 @@ ohos_unittest("medialibrary_backup_clone_test") {
     "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/reverse_clone_restore/anco_reverse_clone_adapter.cpp",
     "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/reverse_clone_restore/kvstore_swap_operator.cpp",
     "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/reverse_clone_restore/reverse_clone_kvstore_absorber.cpp",
-    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/reverse_clone_restore/reverse_clone_restore_marker.cpp",
     "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/reverse_clone_reliability_marker.cpp",
     "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/reverse_clone_restore_resume.cpp",
-    "${MEDIALIB_SERVICES_PATH}/media_kv_db/src/medialibrary_kvstore.cpp",
-    "${MEDIALIB_SERVICES_PATH}/media_kv_db/src/medialibrary_kvstore_manager.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_kv_db/src/medialibrary_kvstore.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_kv_db/src/medialibrary_kvstore_manager.cpp",
     "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/src/reverse_clone_restore_marker.cpp",
     "${MEDIALIB_UTILS_PATH}/src/settings_data_manager.cpp",
   ]
@@ -274,7 +273,8 @@ ohos_unittest("medialibrary_backup_clone_test") {
     "googletest:gmock_main",
   ]
 
-  defines = []
+  # Keep the real swap, rollback and marker operations inside the test directory.
+  defines = [ "MEDIALIBRARY_KVDB_TEST_ROOT=\"/data/test/kvdb_swap_ut/database\"" ]
 
   if (defined(global_parts_info) &&
       defined(global_parts_info.filemanagement_dfs_service)) {

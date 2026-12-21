@@ -32,14 +32,34 @@
 #include "datashare_values_bucket.h"
 
 #include <gtest/hwext/gtest-ext.h>
-#include <atomic>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
-#include <thread>
+#include <system_error>
 #include <variant>
+#include <vector>
 
 using namespace testing::ext;
+
+namespace {
+const std::string KVDB_CLOSE_STATUS_KEY = "media_reverse_backup_close_kvdb";
+std::mutex g_kvdbStatusSeqMutex;
+std::vector<std::string> g_kvdbStatusSequence;
+
+void SetKvdbStatusSequence(const std::vector<std::string> &sequence)
+{
+    std::lock_guard<std::mutex> lock(g_kvdbStatusSeqMutex);
+    g_kvdbStatusSequence = sequence;
+}
+
+void ClearKvdbStatusSequence()
+{
+    std::lock_guard<std::mutex> lock(g_kvdbStatusSeqMutex);
+    g_kvdbStatusSequence.clear();
+}
+}
 
 namespace OHOS {
 namespace DataShare {
@@ -56,7 +76,7 @@ static std::string GetKeyFromUri(const Uri &uri)
     if (pos == std::string::npos) {
         return "";
     }
-    return uriStr.substr(pos + marker.size();
+    return uriStr.substr(pos + marker.size());
 }
 
 static std::string ValueToString(const DataShareValueObject::Type &type)
@@ -139,6 +159,16 @@ public:
     {
         if (columnIndex != 0) {
             return E_ERROR;
+        }
+        if (key_ == KVDB_CLOSE_STATUS_KEY) {
+            std::lock_guard<std::mutex> seqLock(g_kvdbStatusSeqMutex);
+            if (!g_kvdbStatusSequence.empty()) {
+                value = g_kvdbStatusSequence.front();
+                if (g_kvdbStatusSequence.size() > 1) {
+                    g_kvdbStatusSequence.erase(g_kvdbStatusSequence.begin());
+                }
+                return E_OK;
+            }
         }
         std::lock_guard<std::mutex> lock(g_settingsDataMutex);
         auto it = g_settingsData.find(key_);
@@ -400,52 +430,79 @@ std::shared_ptr<DataShareHelper> DataShareHelper::Creator(const std::string &str
 namespace OHOS {
 namespace Media {
 
-static const std::string BACKUP_ROOT = "/storage/media/local/files/.backup/restore";
-static const std::string TEMP_OLD = BACKUP_ROOT + "/old";
-static const std::string TEMP_NEW = BACKUP_ROOT + "/new";
-static const std::string TEMP_DIR = BACKUP_ROOT + "/temp";
+static const std::string TEST_KVDB_ROOT = "/data/test/kvdb_swap_ut";
+static const std::string TEST_BACKUP_ROOT = TEST_KVDB_ROOT + "/backup";
+static const std::string TEST_OLD_ROOT = TEST_KVDB_ROOT + "/old";
+static const std::string TEST_NEW_ROOT = TEST_KVDB_ROOT + "/new";
+static const std::string TEST_TEMP_ROOT = TEST_KVDB_ROOT + "/temp";
+static constexpr size_t KVDB_PAIR_COUNT = 2;
+static constexpr int INVALID_SWAP_STEP = 99;
 static const std::string HASH_A = "hashA";
 static const std::string HASH_B = "hashB";
 static const std::string OLD_YEAR_HASH = "5f796bfa83fcd52d" "829a2304cb7194119a6e6e84b8efdde115b26fbd424b8541";
 static const std::string NEW_YEAR_HASH = "d1fceec62f61bcc5d3b48e9b01c80384ba4ab9c91eb68b13a573ccea03803e43";
 static const std::string OLD_MONTH_HASH = "1bd52423fd08d9b97e0c93366e3f9747b17e5dc321a3f0e328273cbd3dca611a";
 static const std::string NEW_MONTH_HASH = "3ddb6fb8b2fcb38d2f431e86bfb806dab771637860d6e86bb9430fa15df04248";
-static constexpr int32_t SIM_REOPEN_DELAY_MS = 200;
-static constexpr int32_t SIM_THREAD_POLL_MS = 50;
+
+static const std::string PROD_NEW_KVDB_DIR = MEDIA_KVDB_DIR + "/kvdb";
+static const std::string PROD_TEMP_ROOT_DIR = REVERSE_KVDB_TEMP_DIR;
+static const std::string PROD_TEMP_KVDB_DIR = REVERSE_KVDB_TEMP_DIR + "/kvdb";
+static const std::string PROD_KVDB_MARKER_PATH = PROD_NEW_KVDB_DIR + "/kvdb_reverse_restore_marker.xml";
+static void RemoveTree(const std::string &path)
+{
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+}
 
 void KvStoreSwapOperatorTest::SetUpTestCase()
 {
-    MediaPureFileUtils::CreateDirectory(BACKUP_ROOT);
+    ASSERT_TRUE(MediaPureFileUtils::CreateDirectory(TEST_KVDB_ROOT));
 }
 
 void KvStoreSwapOperatorTest::TearDownTestCase()
 {
-    MediaFileUtils::DeleteDir(BACKUP_ROOT);
-    MediaFileUtils::DeleteDir(REVERSE_KVDB_TEMP_DIR);
+    RemoveTree(TEST_KVDB_ROOT);
 }
 
 void KvStoreSwapOperatorTest::SetUp()
 {
-    MediaFileUtils::DeleteDir(BACKUP_ROOT);
-    MediaPureFileUtils::CreateDirectory(BACKUP_ROOT);
-    MediaFileUtils::DeleteDir(REVERSE_KVDB_TEMP_DIR);
+    ASSERT_EQ(MEDIA_KVDB_DIR, TEST_KVDB_ROOT + "/database");
+    ASSERT_EQ(REVERSE_KVDB_TEMP_DIR, MEDIA_KVDB_DIR + "/media_kvdb_temp");
+    ASSERT_EQ(ReverseCloneRestoreMarker::GetMarkerPath(ReverseCloneMarkerType::KVDB), PROD_KVDB_MARKER_PATH);
+    RemoveTree(TEST_KVDB_ROOT);
+    ASSERT_TRUE(MediaPureFileUtils::CreateDirectory(PROD_NEW_KVDB_DIR));
+    ClearKvdbStatusSequence();
+    ASSERT_EQ(SettingsDataManager::SetKvDbCloseStatus("0"), E_OK);
 }
 
 void KvStoreSwapOperatorTest::TearDown()
 {
-    MediaFileUtils::DeleteDir(BACKUP_ROOT);
-    MediaFileUtils::DeleteDir(REVERSE_KVDB_TEMP_DIR);
+    ClearKvdbStatusSequence();
+    std::error_code ec;
+    if (PROD_KVDB_MARKER_PATH == TEST_KVDB_ROOT + "/database/kvdb/kvdb_reverse_restore_marker.xml" &&
+        ReverseCloneRestoreMarker::GetMarkerPath(ReverseCloneMarkerType::KVDB) == PROD_KVDB_MARKER_PATH &&
+        std::filesystem::is_regular_file(PROD_KVDB_MARKER_PATH, ec)) {
+        EXPECT_TRUE(ReverseCloneRestoreMarker::Delete(ReverseCloneMarkerType::KVDB));
+    }
+    RemoveTree(TEST_KVDB_ROOT);
+    SettingsDataManager::SetKvDbCloseStatus("0");
+}
+
+static void CreateFileAt(const std::string &path)
+{
+    size_t lastSlash = path.find_last_of('/');
+    if (lastSlash != std::string::npos) {
+        ASSERT_TRUE(MediaPureFileUtils::CreateDirectory(path.substr(0, lastSlash)));
+    }
+    std::ofstream file(path);
+    ASSERT_TRUE(file.is_open());
+    file << "test";
+    ASSERT_TRUE(file.good());
 }
 
 static void CreateSingleVer(const std::string &base, const std::string &hash)
 {
-    std::string dir = base + "/" + hash + "/single_ver/main";
-    MediaPureFileUtils::CreateDirectory(dir);
-    FILE *f = fopen((dir + "/gen_natural_store.db").c_str(), "w");
-    if (f != nullptr) {
-        fputs("test", f);
-        fclose(f);
-    }
+    CreateFileAt(base + "/" + hash + "/single_ver/main/gen_natural_store.db");
 }
 
 static bool FileExists(const std::string &base, const std::string &hash)
@@ -455,7 +512,29 @@ static bool FileExists(const std::string &base, const std::string &hash)
 
 static void CreateHashDir(const std::string &base, const std::string &hash)
 {
-    MediaPureFileUtils::CreateDirectory(base + "/" + hash);
+    ASSERT_TRUE(MediaPureFileUtils::CreateDirectory(base + "/" + hash));
+}
+
+static void SetTestBaseDirs(KvStoreSwapOperator &op)
+{
+    op.oldBaseDir_ = TEST_OLD_ROOT + "/kvdb";
+    op.newBaseDir_ = TEST_NEW_ROOT + "/kvdb";
+    op.tempBaseDir_ = TEST_TEMP_ROOT + "/kvdb";
+}
+
+static bool PathExists(const std::string &path)
+{
+    return MediaPureFileUtils::IsFileExists(path);
+}
+
+static bool SimulateSwapOnTestDirs(KvStoreSwapOperator &op)
+{
+    SetTestBaseDirs(op);
+    CreateSingleVer(op.oldBaseDir_, OLD_YEAR_HASH);
+    CreateSingleVer(op.oldBaseDir_, OLD_MONTH_HASH);
+    CreateSingleVer(op.newBaseDir_, NEW_YEAR_HASH);
+    CreateSingleVer(op.newBaseDir_, NEW_MONTH_HASH);
+    return op.MatchHashDirectories() && op.RenameNewKvDbToTemp() && op.MoveOldKvDbToMaster();
 }
 
 HWTEST_F(KvStoreSwapOperatorTest, CleanupTempDir_NotExist_001, TestSize.Level1)
@@ -464,170 +543,64 @@ HWTEST_F(KvStoreSwapOperatorTest, CleanupTempDir_NotExist_001, TestSize.Level1)
     EXPECT_TRUE(op.CleanupTempDir());
 }
 
-HWTEST_F(KvStoreSwapOperatorTest, CleanupTempDir_Exist_001, TestSize.Level1)
-{
-    CreateSingleVer(REVERSE_KVDB_TEMP_DIR + "/kvdb", HASH_A);
-    KvStoreSwapOperator op;
-    EXPECT_TRUE(op.CleanupTempDir());
-    EXPECT_FALSE(MediaPureFileUtils::IsFileExists(REVERSE_KVDB_TEMP_DIR));
-}
-
 HWTEST_F(KvStoreSwapOperatorTest, Swap_OldDirsEmpty_001, TestSize.Level1)
 {
     KvStoreSwapOperator op;
-    EXPECT_FALSE(op.Swap(BACKUP_ROOT));
+    EXPECT_FALSE(op.Swap(TEST_BACKUP_ROOT));
 }
 
 HWTEST_F(KvStoreSwapOperatorTest, Swap_NewDirsEmpty_001, TestSize.Level1)
 {
-    CreateHashDir(BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb", HASH_A);
-    CreateHashDir(BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb", HASH_B);
+    CreateHashDir(TEST_BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb", HASH_A);
+    CreateHashDir(TEST_BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb", HASH_B);
     KvStoreSwapOperator op;
-    EXPECT_FALSE(op.Swap(BACKUP_ROOT));
+    EXPECT_FALSE(op.Swap(TEST_BACKUP_ROOT));
 }
 
 HWTEST_F(KvStoreSwapOperatorTest, Swap_NoMatch_001, TestSize.Level1)
 {
-    CreateHashDir(BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb", HASH_A);
-    CreateHashDir(BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb", HASH_B);
-    CreateHashDir(std::string(MEDIA_KVDB_DIR) + "/kvdb", "hashC");
-    CreateHashDir(std::string(MEDIA_KVDB_DIR) + "/kvdb", "hashD");
     KvStoreSwapOperator op;
-    EXPECT_FALSE(op.Swap(BACKUP_ROOT));
-    MediaFileUtils::DeleteDir(std::string(MEDIA_KVDB_DIR) + "/kvdb/hashC");
-    MediaFileUtils::DeleteDir(std::string(MEDIA_KVDB_DIR) + "/kvdb/hashD");
+    SetTestBaseDirs(op);
+    CreateHashDir(op.oldBaseDir_, HASH_A);
+    CreateHashDir(op.oldBaseDir_, HASH_B);
+    CreateHashDir(op.newBaseDir_, "hashC");
+    CreateHashDir(op.newBaseDir_, "hashD");
+    EXPECT_FALSE(op.MatchHashDirectories());
+    EXPECT_TRUE(op.hashPairs_.empty());
 }
 
 HWTEST_F(KvStoreSwapOperatorTest, Swap_AllSuccess_001, TestSize.Level1)
 {
-    const std::string oldBase = BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb";
-    const std::string newBase = std::string(MEDIA_KVDB_DIR) + "/kvdb";
-    const std::string tempBase = std::string(REVERSE_KVDB_TEMP_DIR) + "/kvdb";
-
-    int32_t ret = SettingsDataManager::SetKvDbCloseStatus("0");
-    ASSERT_EQ(ret, E_OK) << "SettingsDataManager unavailable, skip Swap success test";
-
-    std::atomic<bool> stopFlag{false};
-    std::thread simThread([&stopFlag]() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(SIM_REOPEN_DELAY_MS));
-        SettingsDataManager::SetKvDbCloseStatus("1");
-        while (!stopFlag.load(std::memory_order_relaxed)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(SIM_THREAD_POLL_MS));
-        }
-    });
-
-    CreateSingleVer(oldBase, OLD_YEAR_HASH);
-    CreateSingleVer(oldBase, OLD_MONTH_HASH);
-    CreateSingleVer(newBase, NEW_YEAR_HASH);
-    CreateSingleVer(newBase, NEW_MONTH_HASH);
-
     KvStoreSwapOperator op;
-    bool result = op.Swap(BACKUP_ROOT);
+    ASSERT_TRUE(SimulateSwapOnTestDirs(op));
 
-    stopFlag.store(true, std::memory_order_relaxed);
-    simThread.join();
-
-    EXPECT_TRUE(result);
-    EXPECT_TRUE(FileExists(newBase, NEW_YEAR_HASH));
-    EXPECT_TRUE(FileExists(tempBase, OLD_YEAR_HASH));
-    EXPECT_FALSE(FileExists(oldBase, OLD_YEAR_HASH));
-    EXPECT_TRUE(ReverseCloneRestoreMarker::Exists(ReverseCloneMarkerType::KVDB));
-
-    ReverseCloneRestoreMarker::Delete(ReverseCloneMarkerType::KVDB);
-    MediaFileUtils::DeleteDir(newBase + "/" + NEW_YEAR_HASH);
-    MediaFileUtils::DeleteDir(newBase + "/" + NEW_MONTH_HASH);
-    MediaFileUtils::DeleteDir(tempBase + "/" + OLD_YEAR_HASH);
-    MediaFileUtils::DeleteDir(tempBase + "/" + OLD_MONTH_HASH);
-    MediaFileUtils::DeleteDir(oldBase);
-    SettingsDataManager::SetKvDbCloseStatus("0");
+    ASSERT_EQ(SettingsDataManager::SetKvDbCloseStatus("1"), E_OK);
+    EXPECT_TRUE(op.NotifyMainProcessReopen());
+    EXPECT_TRUE(FileExists(op.newBaseDir_, NEW_YEAR_HASH));
+    EXPECT_TRUE(FileExists(op.tempBaseDir_, OLD_YEAR_HASH));
+    EXPECT_FALSE(FileExists(op.oldBaseDir_, OLD_YEAR_HASH));
 }
 
 HWTEST_F(KvStoreSwapOperatorTest, Rollback_FromNone_Empty_001, TestSize.Level1)
 {
     KvStoreSwapOperator op;
-    EXPECT_TRUE(op.Rollback());
-}
-
-HWTEST_F(KvStoreSwapOperatorTest, Rollback_FromNone_WithTemp_001, TestSize.Level1)
-{
-    CreateSingleVer(REVERSE_KVDB_TEMP_DIR + "/kvdb", HASH_A);
-    KvStoreSwapOperator op;
-    EXPECT_TRUE(op.Rollback());
-    EXPECT_FALSE(MediaPureFileUtils::IsFileExists(REVERSE_KVDB_TEMP_DIR));
-}
-
-static bool DoSwapWithSimulatedHandshake()
-{
-    if (SettingsDataManager::SetKvDbCloseStatus("0") != E_OK) {
-        return false;
-    }
-    std::atomic<bool> stopFlag{false};
-    std::thread simThread([&stopFlag]() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(SIM_REOPEN_DELAY_MS));
-        SettingsDataManager::SetKvDbCloseStatus("1");
-        while (!stopFlag.load(std::memory_order_relaxed)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(SIM_THREAD_POLL_MS));
-        }
-    });
-    KvStoreSwapOperator op;
-    bool result = op.Swap(BACKUP_ROOT);
-    stopFlag.store(true, std::memory_order_relaxed);
-    simThread.join();
-    return result;
-}
-
-static void CleanupSwapArtifacts()
-{
-    const std::string oldBase = BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb";
-    const std::string newBase = std::string(MEDIA_KVDB_DIR) + "/kvdb";
-    const std::string tempBase = std::string(REVERSE_KVDB_TEMP_DIR) + "/kvdb";
-    MediaFileUtils::DeleteDir(newBase + "/" + NEW_YEAR_HASH);
-    MediaFileUtils::DeleteDir(newBase + "/" + NEW_MONTH_HASH);
-    MediaFileUtils::DeleteDir(tempBase + "/" + OLD_YEAR_HASH);
-    MediaFileUtils::DeleteDir(tempBase + "/" + OLD_MONTH_HASH);
-    MediaFileUtils::DeleteDir(oldBase + "/" + OLD_YEAR_HASH);
-    MediaFileUtils::DeleteDir(oldBase + "/" + OLD_MONTH_HASH);
-    ReverseCloneRestoreMarker::Delete(ReverseCloneMarkerType::KVDB);
-    SettingsDataManager::SetKvDbCloseStatus("0");
+    SetTestBaseDirs(op);
+    op.hashPairs_.clear();
+    EXPECT_TRUE(op.RestoreKvDbToInitialPosition());
 }
 
 HWTEST_F(KvStoreSwapOperatorTest, Rollback_AfterSwap_001, TestSize.Level1)
 {
-    const std::string oldBase = BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb";
-    const std::string masterBase = std::string(MEDIA_KVDB_DIR) + "/kvdb";
-    const std::string tempBase = std::string(REVERSE_KVDB_TEMP_DIR) + "/kvdb";
-
-    CreateSingleVer(oldBase, OLD_YEAR_HASH);
-    CreateSingleVer(oldBase, OLD_MONTH_HASH);
-    CreateSingleVer(masterBase, NEW_YEAR_HASH);
-    CreateSingleVer(masterBase, NEW_MONTH_HASH);
-
-    int32_t ret = SettingsDataManager::SetKvDbCloseStatus("0");
-    ASSERT_EQ(ret, E_OK) << "SettingsDataManager unavailable, skip Rollback test";
-    std::atomic<bool> stopFlag{false};
-    std::thread simThread([&stopFlag]() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(SIM_REOPEN_DELAY_MS));
-        SettingsDataManager::SetKvDbCloseStatus("1");
-        while (!stopFlag.load(std::memory_order_relaxed)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(SIM_THREAD_POLL_MS));
-        }
-    });
-
     KvStoreSwapOperator op;
-    ASSERT_TRUE(op.Swap(BACKUP_ROOT)) << "Swap failed, skip Rollback test";
+    ASSERT_TRUE(SimulateSwapOnTestDirs(op));
 
-    stopFlag.store(true, std::memory_order_relaxed);
-    simThread.join();
+    EXPECT_FALSE(FileExists(op.oldBaseDir_, OLD_YEAR_HASH));
+    EXPECT_TRUE(FileExists(op.tempBaseDir_, OLD_YEAR_HASH));
 
-    EXPECT_FALSE(FileExists(oldBase, OLD_YEAR_HASH));
-    EXPECT_TRUE(FileExists(tempBase, OLD_YEAR_HASH));
-
-    EXPECT_TRUE(op.Rollback());
-    EXPECT_TRUE(FileExists(oldBase, OLD_YEAR_HASH));
-    EXPECT_TRUE(FileExists(masterBase, NEW_YEAR_HASH));
-    EXPECT_FALSE(FileExists(tempBase, OLD_YEAR_HASH));
-
-    CleanupSwapArtifacts();
+    EXPECT_TRUE(op.RestoreKvDbToInitialPosition());
+    EXPECT_TRUE(FileExists(op.oldBaseDir_, OLD_YEAR_HASH));
+    EXPECT_TRUE(FileExists(op.newBaseDir_, NEW_YEAR_HASH));
+    EXPECT_FALSE(FileExists(op.tempBaseDir_, OLD_YEAR_HASH));
 }
 
 HWTEST_F(KvStoreSwapOperatorTest, Probe_SettingsDataStub_001, TestSize.Level1)
@@ -650,106 +623,573 @@ HWTEST_F(KvStoreSwapOperatorTest, Probe_SettingsDataStub_001, TestSize.Level1)
 
 HWTEST_F(KvStoreSwapOperatorTest, Probe_SwapWithSettingsDataStub_001, TestSize.Level1)
 {
-    const std::string oldBase = BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb";
-    const std::string newBase = std::string(MEDIA_KVDB_DIR) + "/kvdb";
-    const std::string tempBase = std::string(REVERSE_KVDB_TEMP_DIR) + "/kvdb";
+    ASSERT_EQ(SettingsDataManager::SetKvDbCloseStatus("0"), E_OK);
+    KvStoreSwapOperator op;
+    EXPECT_TRUE(op.NotifyMainProcessClose());
 
-    CreateSingleVer(oldBase, OLD_YEAR_HASH);
-    CreateSingleVer(oldBase, OLD_MONTH_HASH);
-    CreateSingleVer(newBase, NEW_YEAR_HASH);
-    CreateSingleVer(newBase, NEW_MONTH_HASH);
-
-    ASSERT_TRUE(DoSwapWithSimulatedHandshake()) << "Swap failed with settingsdata stub";
-
-    EXPECT_TRUE(FileExists(newBase, NEW_YEAR_HASH));
-    EXPECT_TRUE(FileExists(tempBase, OLD_YEAR_HASH));
-    EXPECT_FALSE(FileExists(oldBase, OLD_YEAR_HASH));
-    EXPECT_TRUE(ReverseCloneRestoreMarker::Exists(ReverseCloneMarkerType::KVDB));
-
-    CleanupSwapArtifacts();
+    ASSERT_EQ(SettingsDataManager::SetKvDbCloseStatus("1"), E_OK);
+    EXPECT_TRUE(op.NotifyMainProcessReopen());
 }
 
-HWTEST_F(KvStoreSwapOperatorTest, Resume_AfterSwap_FullRestore_001, TestSize.Level1)
+HWTEST_F(KvStoreSwapOperatorTest, MatchHashDirectories_EmptyOld_001, TestSize.Level1)
 {
-    const std::string oldBase = BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb";
-    const std::string newBase = std::string(MEDIA_KVDB_DIR) + "/kvdb";
-    const std::string tempBase = std::string(REVERSE_KVDB_TEMP_DIR) + "/kvdb";
-
-    CreateSingleVer(oldBase, OLD_YEAR_HASH);
-    CreateSingleVer(oldBase, OLD_MONTH_HASH);
-    CreateSingleVer(newBase, NEW_YEAR_HASH);
-    CreateSingleVer(newBase, NEW_MONTH_HASH);
-    ASSERT_TRUE(DoSwapWithSimulatedHandshake()) << "Swap failed, skip Resume test";
-
-    KvStoreSwapOperator resumeOp;
-    EXPECT_TRUE(resumeOp.RestoreOriginalPositionsForResume(BACKUP_ROOT));
-    EXPECT_TRUE(FileExists(oldBase, OLD_YEAR_HASH));
-    EXPECT_TRUE(FileExists(newBase, NEW_YEAR_HASH));
-    EXPECT_FALSE(FileExists(tempBase, OLD_YEAR_HASH));
-
-    CleanupSwapArtifacts();
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    CreateHashDir(op.newBaseDir_, HASH_A);
+    EXPECT_FALSE(op.MatchHashDirectories());
 }
 
-HWTEST_F(KvStoreSwapOperatorTest, Resume_AfterSwap_MasterLost_001, TestSize.Level1)
+HWTEST_F(KvStoreSwapOperatorTest, MatchHashDirectories_EmptyNew_001, TestSize.Level1)
 {
-    const std::string oldBase = BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb";
-    const std::string newBase = std::string(MEDIA_KVDB_DIR) + "/kvdb";
-    const std::string tempBase = std::string(REVERSE_KVDB_TEMP_DIR) + "/kvdb";
-
-    CreateSingleVer(oldBase, OLD_YEAR_HASH);
-    CreateSingleVer(oldBase, OLD_MONTH_HASH);
-    CreateSingleVer(newBase, NEW_YEAR_HASH);
-    CreateSingleVer(newBase, NEW_MONTH_HASH);
-    ASSERT_TRUE(DoSwapWithSimulatedHandshake()) << "Swap failed, skip Resume test";
-
-    MediaFileUtils::DeleteDir(newBase + "/" + NEW_YEAR_HASH);
-    MediaFileUtils::DeleteDir(newBase + "/" + NEW_MONTH_HASH);
-    KvStoreSwapOperator resumeOp;
-    EXPECT_TRUE(resumeOp.RestoreOriginalPositionsForResume(BACKUP_ROOT));
-    EXPECT_TRUE(FileExists(newBase, NEW_YEAR_HASH));
-    EXPECT_FALSE(FileExists(tempBase, OLD_YEAR_HASH));
-
-    CleanupSwapArtifacts();
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    CreateHashDir(op.oldBaseDir_, HASH_A);
+    EXPECT_FALSE(op.MatchHashDirectories());
 }
 
-HWTEST_F(KvStoreSwapOperatorTest, Resume_AfterSwap_AlreadyRestored_001, TestSize.Level1)
+HWTEST_F(KvStoreSwapOperatorTest, MatchHashDirectories_EqualSet_001, TestSize.Level1)
 {
-    const std::string oldBase = BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb";
-    const std::string newBase = std::string(MEDIA_KVDB_DIR) + "/kvdb";
-
-    CreateSingleVer(oldBase, OLD_YEAR_HASH);
-    CreateSingleVer(oldBase, OLD_MONTH_HASH);
-    CreateSingleVer(newBase, NEW_YEAR_HASH);
-    CreateSingleVer(newBase, NEW_MONTH_HASH);
-    ASSERT_TRUE(DoSwapWithSimulatedHandshake()) << "Swap failed, skip Resume test";
-
-    CreateSingleVer(oldBase, OLD_YEAR_HASH);
-    KvStoreSwapOperator resumeOp;
-    EXPECT_TRUE(resumeOp.RestoreOriginalPositionsForResume(BACKUP_ROOT));
-    EXPECT_TRUE(FileExists(newBase, NEW_YEAR_HASH));
-    EXPECT_TRUE(FileExists(oldBase, OLD_YEAR_HASH));
-
-    CleanupSwapArtifacts();
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    CreateHashDir(op.oldBaseDir_, HASH_A);
+    CreateHashDir(op.oldBaseDir_, HASH_B);
+    CreateHashDir(op.newBaseDir_, HASH_A);
+    CreateHashDir(op.newBaseDir_, HASH_B);
+    EXPECT_TRUE(op.MatchHashDirectories());
+    EXPECT_EQ(op.hashPairs_.size(), KVDB_PAIR_COUNT);
 }
 
-HWTEST_F(KvStoreSwapOperatorTest, Resume_AfterSwap_AllLost_001, TestSize.Level1)
+HWTEST_F(KvStoreSwapOperatorTest, MatchHashDirectories_KnownHashes_001, TestSize.Level1)
 {
-    const std::string oldBase = BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb";
-    const std::string newBase = std::string(MEDIA_KVDB_DIR) + "/kvdb";
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    CreateHashDir(op.oldBaseDir_, OLD_YEAR_HASH);
+    CreateHashDir(op.oldBaseDir_, OLD_MONTH_HASH);
+    CreateHashDir(op.newBaseDir_, NEW_YEAR_HASH);
+    CreateHashDir(op.newBaseDir_, NEW_MONTH_HASH);
+    EXPECT_TRUE(op.MatchHashDirectories());
+    EXPECT_EQ(op.hashPairs_.size(), KVDB_PAIR_COUNT);
+}
 
-    CreateSingleVer(oldBase, OLD_YEAR_HASH);
-    CreateSingleVer(oldBase, OLD_MONTH_HASH);
-    CreateSingleVer(newBase, NEW_YEAR_HASH);
-    CreateSingleVer(newBase, NEW_MONTH_HASH);
-    ASSERT_TRUE(DoSwapWithSimulatedHandshake()) << "Swap failed, skip Resume test";
+HWTEST_F(KvStoreSwapOperatorTest, MatchHashDirectories_SizeMismatch_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    CreateHashDir(op.oldBaseDir_, HASH_A);
+    CreateHashDir(op.newBaseDir_, "hashC");
+    EXPECT_FALSE(op.MatchHashDirectories());
+}
 
-    MediaFileUtils::DeleteDir(newBase + "/" + NEW_YEAR_HASH);
-    MediaFileUtils::DeleteDir(newBase + "/" + NEW_MONTH_HASH);
-    MediaFileUtils::DeleteDir(REVERSE_KVDB_TEMP_DIR);
-    KvStoreSwapOperator resumeOp;
-    EXPECT_TRUE(resumeOp.RestoreOriginalPositionsForResume(BACKUP_ROOT));
+HWTEST_F(KvStoreSwapOperatorTest, MatchHashDirectories_PartialKnownHashes_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    CreateHashDir(op.oldBaseDir_, OLD_YEAR_HASH);
+    CreateHashDir(op.newBaseDir_, NEW_YEAR_HASH);
+    EXPECT_FALSE(op.MatchHashDirectories());
+    EXPECT_TRUE(op.hashPairs_.empty());
+}
 
-    CleanupSwapArtifacts();
+HWTEST_F(KvStoreSwapOperatorTest, MoveKvDbDirectory_SrcMissing_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    std::string src = TEST_KVDB_ROOT + "/missing";
+    std::string dst = TEST_KVDB_ROOT + "/dst/single_ver";
+    EXPECT_FALSE(MediaPureFileUtils::IsFileExists(src));
+    EXPECT_FALSE(op.MoveKvDbDirectory(src, dst));
+    EXPECT_FALSE(MediaPureFileUtils::IsFileExists(dst));
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, MoveKvDbDirectory_DstParentCreateFail_001, TestSize.Level1)
+{
+    std::string blocked = TEST_KVDB_ROOT + "/blocked";
+    CreateFileAt(blocked);
+    std::string src = TEST_KVDB_ROOT + "/src/single_ver";
+    CreateFileAt(src + "/main/gen_natural_store.db");
+
+    KvStoreSwapOperator op;
+    EXPECT_FALSE(op.MoveKvDbDirectory(src, blocked + "/child/single_ver"));
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, MoveKvDbDirectory_CopyFallback_001, TestSize.Level1)
+{
+    std::string src = TEST_KVDB_ROOT + "/src/single_ver";
+    std::string dst = TEST_KVDB_ROOT + "/dst/single_ver";
+    CreateFileAt(src + "/main/gen_natural_store.db");
+    CreateFileAt(dst + "/main/old.db");
+
+    KvStoreSwapOperator op;
+    EXPECT_TRUE(op.MoveKvDbDirectory(src, dst));
+    EXPECT_FALSE(MediaPureFileUtils::IsFileExists(src));
+    EXPECT_TRUE(MediaPureFileUtils::IsFileExists(dst + "/main/gen_natural_store.db"));
+    EXPECT_FALSE(MediaPureFileUtils::IsFileExists(dst + "/main/old.db"));
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, RenameNewKvDbToTemp_MoveFail_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    op.hashPairs_ = { { OLD_YEAR_HASH, NEW_YEAR_HASH } };
+
+    EXPECT_FALSE(op.RenameNewKvDbToTemp());
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, RenameNewKvDbToTemp_CreateTempFail_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    op.hashPairs_ = { { OLD_YEAR_HASH, NEW_YEAR_HASH } };
+    CreateSingleVer(op.newBaseDir_, NEW_YEAR_HASH);
+    CreateFileAt(op.tempBaseDir_);
+
+    EXPECT_FALSE(op.RenameNewKvDbToTemp());
+    EXPECT_TRUE(FileExists(op.newBaseDir_, NEW_YEAR_HASH));
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, MoveOldKvDbToMaster_MoveFail_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    op.hashPairs_ = { { OLD_YEAR_HASH, NEW_YEAR_HASH } };
+
+    EXPECT_FALSE(op.MoveOldKvDbToMaster());
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, RestoreKvDbFromTempToMaster_MoveBack_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    op.hashPairs_ = { { OLD_YEAR_HASH, NEW_YEAR_HASH } };
+    CreateSingleVer(op.newBaseDir_, NEW_YEAR_HASH);
+    CreateSingleVer(op.tempBaseDir_, OLD_YEAR_HASH);
+
+    EXPECT_TRUE(op.RestoreKvDbFromTempToMaster());
+    EXPECT_TRUE(FileExists(op.oldBaseDir_, OLD_YEAR_HASH));
+    EXPECT_TRUE(FileExists(op.newBaseDir_, NEW_YEAR_HASH));
+    EXPECT_FALSE(FileExists(op.tempBaseDir_, OLD_YEAR_HASH));
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, RestoreKvDbFromTempToMaster_Fail_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    op.hashPairs_ = { { OLD_YEAR_HASH, NEW_YEAR_HASH } };
+
+    EXPECT_FALSE(op.RestoreKvDbFromTempToMaster());
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, RestoreKvDbToInitialPosition_Fail_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    op.hashPairs_ = { { OLD_YEAR_HASH, NEW_YEAR_HASH } };
+
+    EXPECT_FALSE(op.RestoreKvDbToInitialPosition());
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, MatchHashDirectories_EqualSetSwapped_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    // Directory enumeration order is unspecified. Pass the reversed list explicitly.
+    ASSERT_TRUE(op.MatchHashDirectoriesByEqualSet({ HASH_A, HASH_B }, { HASH_B, HASH_A }));
+    ASSERT_EQ(op.hashPairs_.size(), KVDB_PAIR_COUNT);
+    EXPECT_EQ(op.hashPairs_[0].oldHash, op.hashPairs_[0].newHash);
+    EXPECT_EQ(op.hashPairs_[1].oldHash, op.hashPairs_[1].newHash);
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, RestoreKvDbFromTempToMaster_MoveBackFail_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    op.hashPairs_ = { { OLD_YEAR_HASH, NEW_YEAR_HASH } };
+    CreateSingleVer(op.newBaseDir_, NEW_YEAR_HASH);
+    CreateSingleVer(op.tempBaseDir_, OLD_YEAR_HASH);
+    CreateFileAt(op.oldBaseDir_ + "/" + OLD_YEAR_HASH);
+
+    EXPECT_FALSE(op.RestoreKvDbFromTempToMaster());
+    EXPECT_TRUE(FileExists(op.tempBaseDir_, OLD_YEAR_HASH));
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, RestoreKvDbToInitialPosition_PartialFail_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    op.hashPairs_ = { { OLD_YEAR_HASH, NEW_YEAR_HASH } };
+    CreateSingleVer(op.newBaseDir_, NEW_YEAR_HASH);
+
+    EXPECT_FALSE(op.RestoreKvDbToInitialPosition());
+    EXPECT_TRUE(FileExists(op.oldBaseDir_, OLD_YEAR_HASH));
+    EXPECT_FALSE(FileExists(op.newBaseDir_, NEW_YEAR_HASH));
+    EXPECT_FALSE(FileExists(op.tempBaseDir_, OLD_YEAR_HASH));
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, Rollback_FromMoveOldToMaster_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    op.hashPairs_ = { { OLD_YEAR_HASH, NEW_YEAR_HASH } };
+    CreateSingleVer(op.newBaseDir_, NEW_YEAR_HASH);
+    CreateSingleVer(op.tempBaseDir_, OLD_YEAR_HASH);
+    ASSERT_EQ(SettingsDataManager::SetKvDbCloseStatus("1"), E_OK);
+    op.failedStep_ = KvStoreSwapStep::MOVE_OLD_TO_MASTER;
+
+    EXPECT_TRUE(op.Rollback());
+    EXPECT_TRUE(FileExists(op.oldBaseDir_, OLD_YEAR_HASH));
+    EXPECT_TRUE(FileExists(op.newBaseDir_, NEW_YEAR_HASH));
+    EXPECT_FALSE(FileExists(op.tempBaseDir_, OLD_YEAR_HASH));
+    EXPECT_EQ(op.failedStep_, KvStoreSwapStep::NONE);
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, Rollback_FromNotifyMainReopen_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    op.hashPairs_ = { { OLD_YEAR_HASH, NEW_YEAR_HASH } };
+    CreateSingleVer(op.newBaseDir_, NEW_YEAR_HASH);
+    CreateSingleVer(op.tempBaseDir_, OLD_YEAR_HASH);
+    ASSERT_EQ(SettingsDataManager::SetKvDbCloseStatus("1"), E_OK);
+    op.failedStep_ = KvStoreSwapStep::NOTIFY_MAIN_REOPEN;
+
+    EXPECT_TRUE(op.Rollback());
+    // Reopening the main process does not trigger a second move of the isolated stores.
+    EXPECT_FALSE(FileExists(op.oldBaseDir_, OLD_YEAR_HASH));
+    EXPECT_TRUE(FileExists(op.newBaseDir_, NEW_YEAR_HASH));
+    EXPECT_TRUE(FileExists(op.tempBaseDir_, OLD_YEAR_HASH));
+    EXPECT_EQ(op.failedStep_, KvStoreSwapStep::NONE);
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, Rollback_FromNone_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    op.hashPairs_ = { { OLD_YEAR_HASH, NEW_YEAR_HASH } };
+    CreateSingleVer(op.newBaseDir_, NEW_YEAR_HASH);
+    CreateSingleVer(op.tempBaseDir_, OLD_YEAR_HASH);
+    op.failedStep_ = KvStoreSwapStep::NONE;
+
+    EXPECT_TRUE(op.Rollback());
+    EXPECT_TRUE(FileExists(op.oldBaseDir_, OLD_YEAR_HASH));
+    EXPECT_TRUE(FileExists(op.newBaseDir_, NEW_YEAR_HASH));
+    EXPECT_FALSE(FileExists(op.tempBaseDir_, OLD_YEAR_HASH));
+    EXPECT_EQ(op.failedStep_, KvStoreSwapStep::NONE);
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, Rollback_DefaultInvalidStep_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    SetTestBaseDirs(op);
+    op.hashPairs_ = { { OLD_YEAR_HASH, NEW_YEAR_HASH } };
+    CreateSingleVer(op.newBaseDir_, NEW_YEAR_HASH);
+    CreateSingleVer(op.tempBaseDir_, OLD_YEAR_HASH);
+    ASSERT_EQ(SettingsDataManager::SetKvDbCloseStatus("1"), E_OK);
+    op.failedStep_ = static_cast<KvStoreSwapStep>(INVALID_SWAP_STEP);
+
+    EXPECT_TRUE(op.Rollback());
+    EXPECT_TRUE(FileExists(op.newBaseDir_, NEW_YEAR_HASH));
+    EXPECT_TRUE(FileExists(op.tempBaseDir_, OLD_YEAR_HASH));
+    EXPECT_EQ(op.failedStep_, KvStoreSwapStep::NONE);
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+}
+
+static std::string BackupKvdbBase()
+{
+    return TEST_BACKUP_ROOT + CLONE_KVDB_BACKUP_DIR + "/kvdb";
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, Swap_MatchHashDirsFail_NoMatch_001, TestSize.Level1)
+{
+    CreateHashDir(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH);
+    CreateHashDir(PROD_NEW_KVDB_DIR, NEW_MONTH_HASH);
+    CreateHashDir(BackupKvdbBase(), HASH_A);
+    CreateHashDir(BackupKvdbBase(), HASH_B);
+
+    KvStoreSwapOperator op;
+    EXPECT_FALSE(op.Swap(TEST_BACKUP_ROOT));
+    EXPECT_TRUE(op.hashPairs_.empty());
+    EXPECT_EQ(op.failedStep_, KvStoreSwapStep::NONE);
+    EXPECT_EQ(op.oldBaseDir_, BackupKvdbBase());
+    EXPECT_EQ(op.newBaseDir_, MEDIA_KVDB_DIR + "/kvdb");
+    EXPECT_EQ(op.tempBaseDir_, REVERSE_KVDB_TEMP_DIR + "/kvdb");
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, Swap_MatchHashDirsFail_PartialOld_001, TestSize.Level1)
+{
+    CreateHashDir(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH);
+    CreateHashDir(PROD_NEW_KVDB_DIR, NEW_MONTH_HASH);
+    CreateHashDir(BackupKvdbBase(), OLD_YEAR_HASH);
+
+    KvStoreSwapOperator op;
+    EXPECT_FALSE(op.Swap(TEST_BACKUP_ROOT));
+    EXPECT_TRUE(op.hashPairs_.empty());
+    EXPECT_EQ(op.failedStep_, KvStoreSwapStep::NONE);
+}
+
+HWTEST_F(KvStoreSwapOperatorTest, Swap_MatchHashDirsFail_OldEmpty_NoSideEffect_001, TestSize.Level1)
+{
+    KvStoreSwapOperator op;
+    EXPECT_FALSE(op.Swap(TEST_BACKUP_ROOT));
+    EXPECT_TRUE(op.hashPairs_.empty());
+    EXPECT_EQ(op.failedStep_, KvStoreSwapStep::NONE);
+}
+
+static void CreateFileWithContent(const std::string &path, const std::string &content)
+{
+    size_t lastSlash = path.find_last_of('/');
+    if (lastSlash != std::string::npos) {
+        ASSERT_TRUE(MediaPureFileUtils::CreateDirectory(path.substr(0, lastSlash)));
+    }
+    std::ofstream file(path);
+    ASSERT_TRUE(file.is_open());
+    file << content;
+    ASSERT_TRUE(file.good());
+}
+
+static void CreateSingleVerWithContent(const std::string &base, const std::string &hash, const std::string &content)
+{
+    CreateFileWithContent(base + "/" + hash + "/single_ver/main/gen_natural_store.db", content);
+}
+
+static std::string ReadSingleVerContent(const std::string &base, const std::string &hash)
+{
+    std::string path = base + "/" + hash + "/single_ver/main/gen_natural_store.db";
+    std::ifstream ifs(path);
+    if (!ifs.is_open()) {
+        return "";
+    }
+    std::string content;
+    std::getline(ifs, content);
+    return content;
+}
+
+static std::string ProdOldKvdbBase(const std::string &backupRestorePath)
+{
+    return backupRestorePath + CLONE_KVDB_BACKUP_DIR + "/kvdb";
+}
+
+static void SetupProdSwapDirs(const std::string &backupRestorePath)
+{
+    std::string oldBase = ProdOldKvdbBase(backupRestorePath);
+    CreateSingleVerWithContent(oldBase, OLD_YEAR_HASH, "old_year");
+    CreateSingleVerWithContent(oldBase, OLD_MONTH_HASH, "old_month");
+    CreateSingleVerWithContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH, "new_year");
+    CreateSingleVerWithContent(PROD_NEW_KVDB_DIR, NEW_MONTH_HASH, "new_month");
+}
+
+static void SetupProdSwapDirsOldEmpty(const std::string &backupRestorePath)
+{
+    std::string oldBase = ProdOldKvdbBase(backupRestorePath);
+    CreateHashDir(oldBase, OLD_YEAR_HASH);
+    CreateHashDir(oldBase, OLD_MONTH_HASH);
+    CreateSingleVerWithContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH, "new_year");
+    CreateSingleVerWithContent(PROD_NEW_KVDB_DIR, NEW_MONTH_HASH, "new_month");
+}
+
+class KvStoreSwapOperatorProdDirTest : public KvStoreSwapOperatorTest {
+};
+
+HWTEST_F(KvStoreSwapOperatorProdDirTest, Swap_ProdDirs_Success_001, TestSize.Level1)
+{
+    std::string backupRoot = TEST_BACKUP_ROOT;
+    RemoveTree(backupRoot);
+    SetupProdSwapDirs(backupRoot);
+    SetKvdbStatusSequence({ "0", "1" });
+
+    KvStoreSwapOperator op;
+    EXPECT_TRUE(op.Swap(backupRoot));
+    EXPECT_EQ(op.failedStep_, KvStoreSwapStep::NONE);
+
+    std::string oldBase = ProdOldKvdbBase(backupRoot);
+    EXPECT_EQ(ReadSingleVerContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH), "old_year");
+    EXPECT_EQ(ReadSingleVerContent(PROD_NEW_KVDB_DIR, NEW_MONTH_HASH), "old_month");
+    EXPECT_EQ(ReadSingleVerContent(PROD_TEMP_KVDB_DIR, OLD_YEAR_HASH), "new_year");
+    EXPECT_EQ(ReadSingleVerContent(PROD_TEMP_KVDB_DIR, OLD_MONTH_HASH), "new_month");
+    EXPECT_FALSE(PathExists(oldBase + "/" + OLD_YEAR_HASH + "/single_ver"));
+    EXPECT_FALSE(PathExists(oldBase + "/" + OLD_MONTH_HASH + "/single_ver"));
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+}
+
+HWTEST_F(KvStoreSwapOperatorProdDirTest, Swap_ProdDirs_RenameNewToTempFail_001, TestSize.Level1)
+{
+    std::string backupRoot = TEST_BACKUP_ROOT;
+    RemoveTree(backupRoot);
+    SetupProdSwapDirs(backupRoot);
+    CreateFileWithContent(PROD_TEMP_KVDB_DIR, "block");
+    SetKvdbStatusSequence({ "0", "1" });
+
+    KvStoreSwapOperator op;
+    EXPECT_FALSE(op.Swap(backupRoot));
+    EXPECT_EQ(op.failedStep_, KvStoreSwapStep::NONE);
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+
+    std::string oldBase = ProdOldKvdbBase(backupRoot);
+    EXPECT_EQ(ReadSingleVerContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH), "new_year");
+    EXPECT_EQ(ReadSingleVerContent(oldBase, OLD_YEAR_HASH), "old_year");
+    EXPECT_FALSE(PathExists(PROD_TEMP_KVDB_DIR));
+}
+
+HWTEST_F(KvStoreSwapOperatorProdDirTest, Swap_ProdDirs_MoveOldToMasterFail_001, TestSize.Level1)
+{
+    std::string backupRoot = TEST_BACKUP_ROOT;
+    RemoveTree(backupRoot);
+    SetupProdSwapDirsOldEmpty(backupRoot);
+    SetKvdbStatusSequence({ "0", "1" });
+
+    KvStoreSwapOperator op;
+    EXPECT_FALSE(op.Swap(backupRoot));
+    EXPECT_EQ(op.failedStep_, KvStoreSwapStep::NONE);
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+
+    std::string oldBase = ProdOldKvdbBase(backupRoot);
+    EXPECT_EQ(ReadSingleVerContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH), "new_year");
+    EXPECT_FALSE(PathExists(oldBase + "/" + OLD_YEAR_HASH + "/single_ver"));
+    EXPECT_FALSE(PathExists(PROD_TEMP_KVDB_DIR));
+}
+
+HWTEST_F(KvStoreSwapOperatorProdDirTest, Swap_ProdDirs_WriteMarkerFail_001, TestSize.Level1)
+{
+    std::string backupRoot = TEST_BACKUP_ROOT;
+    RemoveTree(backupRoot);
+    SetupProdSwapDirs(backupRoot);
+    MediaPureFileUtils::CreateDirectory(PROD_KVDB_MARKER_PATH);
+    CreateFileWithContent(PROD_KVDB_MARKER_PATH + "/blocker", "block");
+    SetKvdbStatusSequence({ "0", "1" });
+
+    KvStoreSwapOperator op;
+    EXPECT_FALSE(op.Swap(backupRoot));
+    EXPECT_EQ(op.failedStep_, KvStoreSwapStep::NONE);
+
+    std::string oldBase = ProdOldKvdbBase(backupRoot);
+    EXPECT_EQ(ReadSingleVerContent(oldBase, OLD_YEAR_HASH), "old_year");
+    EXPECT_EQ(ReadSingleVerContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH), "new_year");
+    EXPECT_FALSE(PathExists(PROD_TEMP_KVDB_DIR));
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH + "/blocker"));
+}
+
+static std::string ProdNewSingleVer(const std::string &hash)
+{
+    return PROD_NEW_KVDB_DIR + "/" + hash + "/single_ver";
+}
+
+static std::string ProdTempSingleVer(const std::string &hash)
+{
+    return PROD_TEMP_KVDB_DIR + "/" + hash + "/single_ver";
+}
+
+HWTEST_F(KvStoreSwapOperatorProdDirTest, RestoreOriginalPositions_Success_001, TestSize.Level1)
+{
+    std::string backupRoot = TEST_BACKUP_ROOT;
+    RemoveTree(backupRoot);
+    SetupProdSwapDirs(backupRoot);
+    SetKvdbStatusSequence({ "0", "1" });
+
+    KvStoreSwapOperator op;
+    ASSERT_TRUE(op.Swap(backupRoot));
+    EXPECT_TRUE(op.RestoreOriginalPositions());
+
+    EXPECT_EQ(ReadSingleVerContent(ProdOldKvdbBase(backupRoot), OLD_YEAR_HASH), "old_year");
+    EXPECT_EQ(ReadSingleVerContent(ProdOldKvdbBase(backupRoot), OLD_MONTH_HASH), "old_month");
+    EXPECT_EQ(ReadSingleVerContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH), "new_year");
+    EXPECT_EQ(ReadSingleVerContent(PROD_NEW_KVDB_DIR, NEW_MONTH_HASH), "new_month");
+    EXPECT_FALSE(PathExists(PROD_TEMP_ROOT_DIR));
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+    EXPECT_EQ(op.oldBaseDir_, ProdOldKvdbBase(backupRoot));
+    EXPECT_EQ(op.newBaseDir_, PROD_NEW_KVDB_DIR);
+    EXPECT_EQ(op.tempBaseDir_, PROD_TEMP_KVDB_DIR);
+}
+
+HWTEST_F(KvStoreSwapOperatorProdDirTest, RestoreOriginalPositions_RestoreFail_StillFinalizes_001, TestSize.Level1)
+{
+    std::string backupRoot = TEST_BACKUP_ROOT;
+    RemoveTree(backupRoot);
+    SetupProdSwapDirs(backupRoot);
+    SetKvdbStatusSequence({ "0", "1" });
+
+    KvStoreSwapOperator op;
+    ASSERT_TRUE(op.Swap(backupRoot));
+    RemoveTree(ProdTempSingleVer(OLD_YEAR_HASH));
+    ASSERT_FALSE(PathExists(ProdTempSingleVer(OLD_YEAR_HASH)));
+    EXPECT_FALSE(op.RestoreOriginalPositions());
+
+    EXPECT_EQ(ReadSingleVerContent(ProdOldKvdbBase(backupRoot), OLD_YEAR_HASH), "old_year");
+    EXPECT_FALSE(PathExists(ProdNewSingleVer(NEW_YEAR_HASH)));
+    EXPECT_FALSE(PathExists(PROD_TEMP_ROOT_DIR));
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+}
+
+HWTEST_F(KvStoreSwapOperatorProdDirTest, RestoreOriginalPositionsForResume_TempMissing_001, TestSize.Level1)
+{
+    std::string backupRoot = TEST_BACKUP_ROOT;
+    RemoveTree(backupRoot);
+    CreateSingleVerWithContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH, "master_old");
+    CreateSingleVerWithContent(ProdOldKvdbBase(backupRoot), OLD_YEAR_HASH, "old_year");
+    ASSERT_TRUE(ReverseCloneRestoreMarker::Recreate(ReverseCloneMarkerType::KVDB));
+
+    KvStoreSwapOperator op;
+    EXPECT_TRUE(op.RestoreOriginalPositionsForResume(backupRoot));
+
+    EXPECT_EQ(ReadSingleVerContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH), "master_old");
+    EXPECT_EQ(ReadSingleVerContent(ProdOldKvdbBase(backupRoot), OLD_YEAR_HASH), "old_year");
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+    EXPECT_FALSE(PathExists(PROD_TEMP_ROOT_DIR));
+}
+
+HWTEST_F(KvStoreSwapOperatorProdDirTest, RestoreOriginalPositionsForResume_OldExists_001, TestSize.Level1)
+{
+    std::string backupRoot = TEST_BACKUP_ROOT;
+    RemoveTree(backupRoot);
+    CreateSingleVerWithContent(PROD_TEMP_KVDB_DIR, OLD_YEAR_HASH, "new_year");
+    CreateSingleVerWithContent(ProdOldKvdbBase(backupRoot), OLD_YEAR_HASH, "old_year");
+    CreateSingleVerWithContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH, "master_old");
+    ASSERT_TRUE(ReverseCloneRestoreMarker::Recreate(ReverseCloneMarkerType::KVDB));
+
+    KvStoreSwapOperator op;
+    EXPECT_TRUE(op.RestoreOriginalPositionsForResume(backupRoot));
+
+    // Both master and old already exist. A leftover temp store must not replace the master.
+    EXPECT_EQ(ReadSingleVerContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH), "master_old");
+    EXPECT_EQ(ReadSingleVerContent(ProdOldKvdbBase(backupRoot), OLD_YEAR_HASH), "old_year");
+    EXPECT_FALSE(PathExists(ProdTempSingleVer(OLD_YEAR_HASH)));
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+    EXPECT_FALSE(PathExists(PROD_TEMP_ROOT_DIR));
+}
+
+HWTEST_F(KvStoreSwapOperatorProdDirTest, RestoreOriginalPositionsForResume_OldMissing_001, TestSize.Level1)
+{
+    std::string backupRoot = TEST_BACKUP_ROOT;
+    RemoveTree(backupRoot);
+    CreateSingleVerWithContent(PROD_TEMP_KVDB_DIR, OLD_YEAR_HASH, "new_year");
+    CreateSingleVerWithContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH, "master_old");
+    ASSERT_TRUE(ReverseCloneRestoreMarker::Recreate(ReverseCloneMarkerType::KVDB));
+
+    KvStoreSwapOperator op;
+    EXPECT_TRUE(op.RestoreOriginalPositionsForResume(backupRoot));
+
+    EXPECT_EQ(ReadSingleVerContent(ProdOldKvdbBase(backupRoot), OLD_YEAR_HASH), "master_old");
+    EXPECT_EQ(ReadSingleVerContent(PROD_NEW_KVDB_DIR, NEW_YEAR_HASH), "new_year");
+    EXPECT_FALSE(PathExists(ProdTempSingleVer(OLD_YEAR_HASH)));
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+    EXPECT_FALSE(PathExists(PROD_TEMP_ROOT_DIR));
+}
+
+HWTEST_F(KvStoreSwapOperatorProdDirTest, RestoreOriginalPositionsForResume_MoveTempToMasterFail_001,
+    TestSize.Level1)
+{
+    std::string backupRoot = TEST_BACKUP_ROOT;
+    RemoveTree(backupRoot);
+    CreateSingleVerWithContent(PROD_TEMP_KVDB_DIR, OLD_YEAR_HASH, "new_year");
+    CreateSingleVerWithContent(ProdOldKvdbBase(backupRoot), OLD_YEAR_HASH, "old_year");
+    CreateFileWithContent(PROD_NEW_KVDB_DIR + "/" + NEW_YEAR_HASH, "block");
+    ASSERT_TRUE(ReverseCloneRestoreMarker::Recreate(ReverseCloneMarkerType::KVDB));
+
+    KvStoreSwapOperator op;
+    EXPECT_FALSE(op.RestoreOriginalPositionsForResume(backupRoot));
+
+    EXPECT_EQ(ReadSingleVerContent(ProdOldKvdbBase(backupRoot), OLD_YEAR_HASH), "old_year");
+    EXPECT_TRUE(PathExists(PROD_KVDB_MARKER_PATH));
+    EXPECT_FALSE(PathExists(PROD_TEMP_ROOT_DIR));
 }
 } // namespace Media
 } // namespace OHOS

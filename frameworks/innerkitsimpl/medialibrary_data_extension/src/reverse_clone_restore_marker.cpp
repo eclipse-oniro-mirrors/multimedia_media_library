@@ -47,7 +47,11 @@ namespace {
 const std::string REVERSE_CLONE_RESTORE_RDB_MARKER_XML =
     "/data/storage/el2/database/rdb/media_library_reverse_restore_marker.xml";
 const std::string REVERSE_CLONE_RESTORE_KVDB_MARKER_XML =
+#ifdef MEDIALIBRARY_KVDB_TEST_ROOT
+    MEDIALIBRARY_KVDB_TEST_ROOT "/kvdb/kvdb_reverse_restore_marker.xml";
+#else
     "/data/storage/el2/database/kvdb/kvdb_reverse_restore_marker.xml";
+#endif
 const std::string REVERSE_CLONE_RESTORE_MARKER_TIME = "reverse_restore_marker_time";
 std::mutex g_rebuildMarkerMutex;
 const std::string REBUILD_MARKER_FILE = "media_library_rebuild_marker.xml";

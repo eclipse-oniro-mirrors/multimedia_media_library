@@ -69,7 +69,6 @@ public:
     EXPORT int32_t InitSingleKvstore(const KvStoreRoleType &roleType,
         const std::string &storeId, const std::string &baseDir);
     EXPORT int32_t PutAllValueToNewKvStore(std::shared_ptr<MediaLibraryKvStore> &newKvstore);
-    EXPORT int32_t DeleteKvStoreByStoreId(const std::string &storeId, const std::string &baseDir);
 
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
     EXPORT static std::string GetStoreId(const KvStoreValueType &valueType,
