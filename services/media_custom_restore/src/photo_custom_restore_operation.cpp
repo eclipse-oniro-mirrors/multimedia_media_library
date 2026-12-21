@@ -387,7 +387,7 @@ static int64_t GetPairedVideoCoverPositionUs(const string &videoPath)
         MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: fstat video failed, errno: %{public}d", errno);
         return coverPositionUs;
     }
-    shared_ptr<AVMediadataHelper> helper = AVMediadataHelperFactory::CreateAVMediadataHelper();
+    shared_ptr<AVMediadataHelper> helper = AVMediadataHelperFactory::CreateAVMetadataHelper();
     if (helper == nullptr) {
         MEDIA_WARN_LOG("GetPairedVideoCoverPositionUs: av mediadaya helper is null");
         return coverPositionUs;
