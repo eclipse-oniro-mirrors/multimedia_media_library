@@ -5747,7 +5747,7 @@ int32_t MediaLibraryAlbumOperations::SetShareCoverUri(const int32_t &albumId, co
     CHECK_AND_RETURN_RET_LOG(QueryAlbumInfo(albumId, albumInfo) == E_OK, E_HAS_DB_ERROR,
         "query album info failed, albumId=%{public}d", albumId);
 
-    CloudShareSyncFoundationService::TryStopSync();        
+    CloudShareSyncFoundationService::TryStopSync();
     auto dateModified = MediaFileUtils::UTCTimeMilliSeconds();
     string coverCloudId;
     bool isManualCloudCover = IsManunalCloudCover(fileId, coverCloudId);
