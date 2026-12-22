@@ -59,8 +59,21 @@ LivePhoto4dClipRange LivePhoto4dClipFormula::CalcHitchcockGrammy(int64_t frontMo
     if (frontMotionDuration < 0 || totalDuration < 0) {
         return range;
     }
+    // 封面帧位置为 0（高光帧缺失）：从后往前截取 3.1s 兜底，
+    // 兜底高光帧字段（transcodeCoverPosition）由上层填 0
+    if (frontMotionDuration == 0) {
+        // 边界保护：totalDuration 小于 3.1s 时取全部动图
+        if (totalDuration < ROTATE_SHRINK_CLIP_DURATION_US) {
+            range.startTime = 0;
+            range.endTime = totalDuration;
+            return range;
+        }
+        range.startTime = totalDuration - ROTATE_SHRINK_CLIP_DURATION_US;
+        range.endTime = totalDuration;
+        return range;
+    }
     // 原则：尽可能从高光帧前取 1s 到动图结束：
-    // startTime = max(高光帧位置 - 1s, 0)（高光帧缺失 cover_position=0 时从 0 开始），
+    // startTime = max(高光帧位置 - 1s, 0)
     // endTime = 动图结束位置（totalDuration）
     int64_t rawStart = frontMotionDuration - HITCHCOCK_GRAMMY_FRONT_CLIP_US;
     range.startTime = std::max(rawStart, static_cast<int64_t>(0));
