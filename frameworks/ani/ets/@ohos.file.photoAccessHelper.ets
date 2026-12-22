@@ -6420,6 +6420,10 @@ export class ContextRecoveryInfo {
 
     native setSupportedWatermarkType(watermarkType: WatermarkType): void;
 
+    native setSupportedDeferredEffects(deferredEffects: int): void;
+
+    native setDeferredEffectsStatus(deferredEffectStatus: int): void;
+
     static deleteLocalAssetsPermanently(context: Context, assets: Array<PhotoAsset>): Promise<void> {
       return new Promise<void>((resolve: (v: undefined) => void, reject: (e: BusinessError<void>) => void): void => {
         let cb = (): MediaLibraryAniError | undefined => {

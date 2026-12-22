@@ -50,5 +50,18 @@ int32_t DatabaseAdapter::Update(MediaLibraryCommand &cmd)
     }
     return E_OK;
 }
+
+int32_t DatabaseAdapter::UpdateInternal(NativeRdb::RdbPredicates &predicates, NativeRdb::ValuesBucket &values)
+{
+    auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(uniStore != nullptr, E_DB_FAIL, "uniStore is nullptr! failed update for set album name");
+    int32_t changedRows = E_ERR;
+    auto ret = uniStore->Update(changedRows, values, predicates);
+    if (ret != NativeRdb::E_OK || changedRows <= 0) {
+        MEDIA_ERR_LOG("Update DB failed. ret: %{public}d", ret);
+        return E_HAS_DB_ERROR;
+    }
+    return E_OK;
+}
 } // namespace Media
 } // namespace OHOS

@@ -128,6 +128,8 @@ const std::string PERM_READ_IMAGEVIDEO_FOR_URI_CHECK = "ohos.permission.READ_IMA
 const std::string JPEG_MIME_TYPE = "image/jpeg";
 constexpr size_t MAX_SUPPORTED_COMPATIBLE_MIME_TYPES = 2;
 constexpr int32_t HIGH_QUALITY_IMAGE = 0;
+static const string IS_ORIGINAL_IMAGE_RESOURCE = "is_original_image_resource";
+static const string ORIGINAL_IMAGE_RESOURCE = "1";
 constexpr int32_t PROGRESS_TIMER_INTERVAL_MS = 1000;
 enum class PhotoPermissionState : int32_t {
     URI_FORMAT_ERROR = 0,
@@ -435,12 +437,17 @@ int32_t MediaAssetsService::AssetChangeSetEditData(const NativeRdb::ValuesBucket
 
 int32_t MediaAssetsService::AssetChangeSubmitCache(SubmitCacheDto &dto)
 {
-    MEDIA_INFO_LOG("SubmitCache isWriteGpsAdvanced: %{public}d", dto.isWriteGpsAdvanced);
+    MEDIA_INFO_LOG("AssetChangeSubmitCache dto.isWriteGpsAdvanced: %{public}d isOriginalImageResource: %{public}d",
+        dto.isWriteGpsAdvanced, dto.isOriginalImageResource);
 
     MediaLibraryCommand cmd(
         OperationObject::FILESYSTEM_PHOTO, OperationType::SUBMIT_CACHE, dto.values, MediaLibraryApi::API_10);
     if (dto.isWriteGpsAdvanced) {
         cmd.SetApiParam(SET_LOCATION_KEY, SET_LOCATION_VALUE);
+    }
+
+    if (dto.isOriginalImageResource) {
+        cmd.SetApiParam(IS_ORIGINAL_IMAGE_RESOURCE, ORIGINAL_IMAGE_RESOURCE);
     }
 
     cmd.SetDeviceName(GetLocalDeviceName());
@@ -1041,6 +1048,18 @@ std::shared_ptr<DataShare::DataShareResultSet> MediaAssetsService::GetDuplicateA
     CHECK_AND_RETURN_RET_LOG(resultSet, nullptr, "Failed to query duplicate assets for delete");
     auto resultSetBridge = RdbDataShareAdapter::RdbUtils::ToResultSetBridge(resultSet);
     return make_shared<DataShare::DataShareResultSet>(resultSetBridge);
+}
+
+int32_t MediaAssetsService::SetSupportedDeferredEffects(const int32_t fileId, const int32_t deferredEffects)
+{
+    // rdbpredricts
+    return this->rdbOperation_.UpdateSupportedDeferredEffects(fileId, deferredEffects);
+}
+
+int32_t MediaAssetsService::SetDeferredEffectsStatus(const int32_t fileId, const int32_t deferredEffectStatus)
+{
+    // rdbpredricts
+    return this->rdbOperation_.UpdateDeferredEffectsStatus(fileId, deferredEffectStatus);
 }
 
 int32_t MediaAssetsService::CreateAsset(CreateAssetDto& dto)

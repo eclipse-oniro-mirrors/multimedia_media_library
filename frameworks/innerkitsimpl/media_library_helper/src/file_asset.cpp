@@ -792,6 +792,26 @@ void FileAsset::SetCompositeDisplayStatus(int32_t compositeDisplayStatus)
     member_[PhotoColumn::PHOTO_COMPOSITE_DISPLAY_STATUS] = compositeDisplayStatus;
 }
 
+int32_t FileAsset::GetSupportedDeferredEffects() const
+{
+    return GetInt32Member(PhotoColumn::SUPPORTED_DEFERRED_EFFECTS);
+}
+
+void FileAsset::SetSupportedDeferredEffects(int32_t deferredEffects)
+{
+    member_[PhotoColumn::SUPPORTED_DEFERRED_EFFECTS] = deferredEffects;
+}
+
+int32_t FileAsset::GetDeferredEffectsStatus() const
+{
+    return GetInt32Member(PhotoColumn::DEFERRED_EFFECT_STATUS);
+}
+
+void FileAsset::SetDeferredEffectsStatus(int32_t deferredEffectsStatus)
+{
+    member_[PhotoColumn::DEFERRED_EFFECT_STATUS] = deferredEffectsStatus;
+}
+
 int32_t FileAsset::GetIsAuto() const
 {
     return GetInt32Member(PhotoColumn::PHOTO_IS_AUTO);

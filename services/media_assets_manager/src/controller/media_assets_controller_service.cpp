@@ -305,6 +305,14 @@ const std::map<uint32_t, RequestHandle> HANDLERS = {
         &MediaAssetsControllerService::GetDuplicateAssetsToDelete
     },
     {
+        static_cast<uint32_t>(MediaLibraryBusinessCode::ASSET_CHANGE_SET_SUPPORTED_DEFERRED_EFFECTS),
+        &MediaAssetsControllerService::SetSupportedDeferredEffects
+    },
+    {
+        static_cast<uint32_t>(MediaLibraryBusinessCode::ASSET_CHANGE_SET_DEFERRED_EFFECTS_STATUS),
+        &MediaAssetsControllerService::SetDeferredEffectsStatus
+    },
+    {
         static_cast<uint32_t>(MediaLibraryBusinessCode::PAH_PUBLIC_CREATE_ASSET),
         &MediaAssetsControllerService::PublicCreateAsset
     },
@@ -4062,5 +4070,45 @@ int32_t MediaAssetsControllerService::ValidateLatestPair(MessageParcel &data, Me
 
     ret = MediaAssetsService::GetInstance().ValidateLatestPair(reqBody.uniqueId, respBody.assetExists);
     return IPC::UserDefineIPC().WriteResponseBody(reply, respBody, ret);
+}
+
+int32_t MediaAssetsControllerService::SetSupportedDeferredEffects(MessageParcel &data, MessageParcel &reply)
+{
+    MEDIA_INFO_LOG("enter SetSupportedDeferredEffects");
+    AssetChangeReqBody reqBody;
+
+    int32_t ret = IPC::UserDefineIPC().ReadRequestBody(data, reqBody);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("SetSupportedDeferredEffects Read Request Error");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+    }
+
+    ret = ParameterUtils::CheckDeferredEffects(reqBody);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("params is invalid");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+    }
+    ret = MediaAssetsService::GetInstance().SetSupportedDeferredEffects(reqBody.fileId, reqBody.deferredEffects);
+    return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+}
+
+int32_t MediaAssetsControllerService::SetDeferredEffectsStatus(MessageParcel &data, MessageParcel &reply)
+{
+    MEDIA_INFO_LOG("enter SetDeferredEffectsStatus");
+    AssetChangeReqBody reqBody;
+
+    int32_t ret = IPC::UserDefineIPC().ReadRequestBody(data, reqBody);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("SetDeferredEffectsStatus Read Request Error");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+    }
+
+    ret = ParameterUtils::CheckDeferredEffects(reqBody);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("params is invalid");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+    }
+    ret = MediaAssetsService::GetInstance().SetDeferredEffectsStatus(reqBody.fileId, reqBody.deferredEffectsStatus);
+    return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
 }
 } // namespace OHOS::Media

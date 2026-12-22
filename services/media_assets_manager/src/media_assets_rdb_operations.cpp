@@ -782,4 +782,46 @@ int32_t MediaAssetsRdbOperations::SetPhotoCritical(int32_t fileId, int32_t photo
     MEDIA_INFO_LOG("SetPhotoCritical completed, updatedRows: %{public}d", updatedRows);
     return E_OK;
 }
+
+int32_t MediaAssetsRdbOperations::UpdateSupportedDeferredEffects(const int32_t fileId, const int32_t deferredEffects)
+{
+    // 更新一拍多得字段值
+    NativeRdb::RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_ID, fileId);
+    NativeRdb::ValuesBucket values;
+    MEDIA_INFO_LOG("UpdateSupportedDeferredEffects, deferredEffects: %{public}d ", deferredEffects);
+    values.PutInt(PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, deferredEffects);
+
+    auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(uniStore != nullptr, E_DB_FAIL, "uniStore is nullptr! failed update for set album name");
+    int32_t changedRows = E_ERR;
+    auto ret = uniStore->Update(changedRows, values, predicates);
+    if (ret != NativeRdb::E_OK || changedRows <= 0) {
+        MEDIA_ERR_LOG("Update DB failed. ret: %{public}d changedRows: %{public}d", ret, changedRows);
+        return E_HAS_DB_ERROR;
+    }
+
+    return changedRows;
+}
+
+int32_t MediaAssetsRdbOperations::UpdateDeferredEffectsStatus(const int32_t fileId, const int32_t deferredEffectStatus)
+{
+    // 更新一拍多得字段值
+    NativeRdb::RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_ID, fileId);
+    NativeRdb::ValuesBucket values;
+    MEDIA_INFO_LOG("UpdateDeferredEffectsStatus, deferredEffectStatus: %{public}d ", deferredEffectStatus);
+    values.PutInt(PhotoColumn::DEFERRED_EFFECT_STATUS, deferredEffectStatus);
+
+    auto uniStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(uniStore != nullptr, E_DB_FAIL, "uniStore is nullptr! failed update for set album name");
+    int32_t changedRows = E_ERR;
+    auto ret = uniStore->Update(changedRows, values, predicates);
+    if (ret != NativeRdb::E_OK || changedRows <= 0) {
+        MEDIA_ERR_LOG("Update DB failed. ret: %{public}d changedRows: %{public}d", ret, changedRows);
+        return E_HAS_DB_ERROR;
+    }
+
+    return changedRows;
+}
 } // namespace OHOS::Media

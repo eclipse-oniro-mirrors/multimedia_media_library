@@ -3421,6 +3421,8 @@ namespace {
             PhotoColumn::PHOTO_SHARE_RISK_TYPE,
             PhotoColumn::PHOTO_SHARE_DATE_DAY,
             PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER,
+            PhotoColumn::SUPPORTED_DEFERRED_EFFECTS,
+            PhotoColumn::DEFERRED_EFFECT_STATUS,
         };
         return SYSTEM_API_KEYS;
     }

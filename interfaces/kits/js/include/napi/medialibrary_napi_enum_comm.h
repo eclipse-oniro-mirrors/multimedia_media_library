@@ -140,7 +140,7 @@ const std::vector<std::string> requestPhotoTypeEnum {
 
 const std::vector<std::string> resourceTypeEnum {
     "IMAGE_RESOURCE", "VIDEO_RESOURCE", "PHOTO_PROXY", "PRIVATE_MOVING_PHOTO_RESOURCE",
-    "PRIVATE_MOVING_PHOTO_METADATA"
+    "PRIVATE_MOVING_PHOTO_METADATA", "ORIGINAL_IMAGE_RESOURCE"
 };
 
 const std::vector<std::string> dynamicRangeTypeEnum {
@@ -182,6 +182,10 @@ const std::vector<std::string> videoEnhancementTypeEnum {
 
 const std::vector<std::string> compositeDisplayModeEnum {
     "DEFAULT", "CLOUD_ENHANCEMENT"
+};
+
+const std::vector<std::string> deferredEffectStatusEnum {
+    "ASSET_NOT_SUPPORT", "ASSET_SUPPORT"
 };
 
 const std::vector<std::string> cloudMediaDownloadTypeEnum {

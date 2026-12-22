@@ -113,6 +113,10 @@ const std::array mediaAssetChangeMethods = {
         reinterpret_cast<void *>(MediaAssetChangeRequestAni::SetOrientation)},
     ani_native_function {"setSupportedWatermarkType", nullptr,
         reinterpret_cast<void *>(MediaAssetChangeRequestAni::SetSupportedWatermarkType)},
+    ani_native_function {"setSupportedDeferredEffects", nullptr,
+        reinterpret_cast<void *>(MediaAssetChangeRequestAni::SetSupportedDeferredEffects)},
+    ani_native_function {"setDeferredEffectsStatus", nullptr,
+        reinterpret_cast<void *>(MediaAssetChangeRequestAni::SetDeferredEffectsStatus)},
     ani_native_function {"setVideoEnhancementAttr", nullptr,
         reinterpret_cast<void *>(MediaAssetChangeRequestAni::SetVideoEnhancementAttr)},
     ani_native_function {"getWriteCacheHandlerInner", nullptr,
@@ -3143,6 +3147,59 @@ static bool SetLivePhoto4dStatusExecute(MediaAssetChangeRequestAniContext &conte
     return true;
 }
 
+static bool SetDeferredEffectsStatusExecute(MediaAssetChangeRequestAniContext &context)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("SetDeferredEffectsStatusExecute");
+
+    auto changeRequest = context.objectInfo;
+    CHECK_COND_RET(changeRequest != nullptr, false, "changeRequest is nullptr");
+    auto fileAsset = changeRequest->GetFileAssetInstance();
+    CHECK_COND_RET(fileAsset != nullptr, false, "fileAsset is nullptr");
+    ANI_INFO_LOG("enter SetDeferredEffectsStatusExecute: %{public}d", fileAsset->GetDeferredEffectsStatus());
+
+    AssetChangeReqBody reqBody;
+    reqBody.fileId = fileAsset->GetId();
+    reqBody.deferredEffectsStatus = fileAsset->GetDeferredEffectsStatus();
+    uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::ASSET_CHANGE_SET_DEFERRED_EFFECTS_STATUS);
+    std::unordered_map<std::string, std::string> headerMap{
+        {MediaColumn::MEDIA_ID, to_string(fileAsset->GetId())}, {URI_TYPE, TYPE_PHOTOS}};
+    int32_t changedRows = IPC::UserDefineIPCClient().SetHeader(headerMap).Call(businessCode, reqBody);
+    if (changedRows < 0) {
+        context.SaveError(changedRows);
+        ANI_ERR_LOG("Failed to update deferred_effects_status of asset, err: %{public}d", changedRows);
+        return false;
+    }
+    return true;
+}
+
+static bool SetSupportedDeferredEffectsExecute(MediaAssetChangeRequestAniContext &context)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("SetSupportedDeferredEffectsExecute");
+
+    auto changeRequest = context.objectInfo;
+    CHECK_COND_RET(changeRequest != nullptr, false, "changeRequest is nullptr");
+    auto fileAsset = changeRequest->GetFileAssetInstance();
+    CHECK_COND_RET(fileAsset != nullptr, false, "fileAsset is nullptr");
+    ANI_INFO_LOG("enter SetSupportedDeferredEffectsExecute: %{public}d", fileAsset->GetSupportedDeferredEffects());
+
+    AssetChangeReqBody reqBody;
+    reqBody.fileId = fileAsset->GetId();
+    reqBody.deferredEffects = fileAsset->GetSupportedDeferredEffects();
+    uint32_t businessCode = static_cast<uint32_t>(
+        MediaLibraryBusinessCode::ASSET_CHANGE_SET_SUPPORTED_DEFERRED_EFFECTS);
+    std::unordered_map<std::string, std::string> headerMap{
+        {MediaColumn::MEDIA_ID, to_string(fileAsset->GetId())}, {URI_TYPE, TYPE_PHOTOS}};
+    int32_t changedRows = IPC::UserDefineIPCClient().SetHeader(headerMap).Call(businessCode, reqBody);
+    if (changedRows < 0) {
+        context.SaveError(changedRows);
+        ANI_ERR_LOG("Failed to update supported_deferred_effects of asset, err: %{public}d", changedRows);
+        return false;
+    }
+    return true;
+}
+
 static const unordered_map<AssetChangeOperation, bool (*)(MediaAssetChangeRequestAniContext&)> EXECUTE_MAP = {
     { AssetChangeOperation::CREATE_FROM_URI, CreateFromFileUriExecute },
     { AssetChangeOperation::ADD_RESOURCE, AddResourceExecute },
@@ -3163,6 +3220,8 @@ static const unordered_map<AssetChangeOperation, bool (*)(MediaAssetChangeReques
     { AssetChangeOperation::SET_HIDDEN_ATTRIBUTE, SetHiddenAttributeExecute },
     { AssetChangeOperation::SET_DISPLAY_NAME_BY_FILE, SetDisplayNameByFileExecute },
     { AssetChangeOperation::SET_LIVEPHOTO_4D_STATUS, SetLivePhoto4dStatusExecute },
+    { AssetChangeOperation::SET_SUPPORTED_DEFERRED_EFFECTS, SetSupportedDeferredEffectsExecute },
+    { AssetChangeOperation::SET_DEFERRED_EFFECTS_STATUS, SetDeferredEffectsStatusExecute },
 };
 
 static void ApplyAssetChangeRequestExecute(std::unique_ptr<MediaAssetChangeRequestAniContext> &context)
@@ -3362,6 +3421,57 @@ ani_object MediaAssetChangeRequestAni::SetSupportedWatermarkType(ani_env *env, a
     CHECK_COND_WITH_MESSAGE(env, fileAsset != nullptr, "fileAsset is null");
     fileAsset->SetSupportedWatermarkType(watermarkType);
     changeRequest->RecordChangeOperation(AssetChangeOperation::SET_SUPPORTED_WATERMARK_TYPE);
+    return ReturnAniUndefined(env);
+}
+
+ani_object MediaAssetChangeRequestAni::SetSupportedDeferredEffects(ani_env *env, ani_object aniObject,
+    ani_int deferredEffects)
+{
+    if (!MediaLibraryAniUtils::IsSystemApp()) {
+        AniError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system apps");
+        return nullptr;
+    }
+    auto context = std::make_unique<MediaAssetChangeRequestAniContext>();
+    CHECK_COND_WITH_MESSAGE(env, context != nullptr, "context is null");
+    context->objectInfo = MediaAssetChangeRequestAni::Unwrap(env, aniObject);
+    CHECK_COND_WITH_MESSAGE(env, context->objectInfo != nullptr, "objectInfo is null");
+    int32_t deferredEffectsValue = 0;
+    CHECK_COND_WITH_MESSAGE(env, MediaLibraryAniUtils::GetInt32(env, deferredEffects, deferredEffectsValue) == ANI_OK,
+        "Failed to get deferredEffects");
+    ANI_INFO_LOG("SetSupportedDeferredEffects: %{public}d", deferredEffectsValue);
+    CHECK_COND_WITH_MESSAGE(env, MediaFileUtils::CheckSupportedDeferredEffects(deferredEffectsValue),
+        "Failed to check deferredEffects");
+    auto changeRequest = context->objectInfo;
+    auto fileAsset = changeRequest->GetFileAssetInstance();
+    CHECK_COND_WITH_MESSAGE(env, fileAsset != nullptr, "fileAsset is null");
+    fileAsset->SetSupportedDeferredEffects(deferredEffectsValue);
+    changeRequest->RecordChangeOperation(AssetChangeOperation::SET_SUPPORTED_DEFERRED_EFFECTS);
+    return ReturnAniUndefined(env);
+}
+
+ani_object MediaAssetChangeRequestAni::SetDeferredEffectsStatus(ani_env *env, ani_object aniObject,
+    ani_int deferredEffectStatus)
+{
+    if (!MediaLibraryAniUtils::IsSystemApp()) {
+        AniError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system apps");
+        return nullptr;
+    }
+    auto context = std::make_unique<MediaAssetChangeRequestAniContext>();
+    CHECK_COND_WITH_MESSAGE(env, context != nullptr, "context is null");
+    context->objectInfo = MediaAssetChangeRequestAni::Unwrap(env, aniObject);
+    CHECK_COND_WITH_MESSAGE(env, context->objectInfo != nullptr, "objectInfo is null");
+    int32_t deferredEffectStatusValue = 0;
+    CHECK_COND_WITH_MESSAGE(env,
+        MediaLibraryAniUtils::GetInt32(env, deferredEffectStatus, deferredEffectStatusValue) == ANI_OK,
+        "Failed to get deferredEffectStatus");
+    ANI_INFO_LOG("SetDeferredEffectsStatus: %{public}d", deferredEffectStatusValue);
+    CHECK_COND_WITH_MESSAGE(env, MediaFileUtils::CheckDeferredEffectsStatus(deferredEffectStatusValue),
+        "Failed to check deferredEffectStatus");
+    auto changeRequest = context->objectInfo;
+    auto fileAsset = changeRequest->GetFileAssetInstance();
+    CHECK_COND_WITH_MESSAGE(env, fileAsset != nullptr, "fileAsset is null");
+    fileAsset->SetDeferredEffectsStatus(deferredEffectStatusValue);
+    changeRequest->RecordChangeOperation(AssetChangeOperation::SET_DEFERRED_EFFECTS_STATUS);
     return ReturnAniUndefined(env);
 }
 

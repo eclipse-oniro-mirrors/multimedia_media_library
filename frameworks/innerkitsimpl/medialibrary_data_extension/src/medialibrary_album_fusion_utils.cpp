@@ -159,6 +159,8 @@ static unordered_map<string, ResultSetDataType> commonColumnTypeMap = {
     {PhotoColumn::PHOTO_DATE_ADDED_YEAR, ResultSetDataType::TYPE_STRING},
     {PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_STATUS, ResultSetDataType::TYPE_INT32},
     {PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_LATEST_PAIR, ResultSetDataType::TYPE_STRING},
+    {PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, ResultSetDataType::TYPE_INT32},
+    {PhotoColumn::DEFERRED_EFFECT_STATUS, ResultSetDataType::TYPE_INT32},
 };
 
 static unordered_map<string, ResultSetDataType> thumbnailColumnTypeMap = {

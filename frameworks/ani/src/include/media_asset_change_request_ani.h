@@ -52,6 +52,8 @@ enum class AssetChangeOperation {
     SET_DISPLAY_NAME_BY_FILE,
     SET_CAMERA_EDIT_DATA,
     SET_LIVEPHOTO_4D_STATUS,
+    SET_SUPPORTED_DEFERRED_EFFECTS,
+    SET_DEFERRED_EFFECTS_STATUS,
 };
 
 enum class AddResourceMode {
@@ -155,6 +157,8 @@ public:
     static ani_object SetOrientation(ani_env *env, ani_object aniObject, ani_int orientation);
     static ani_object SetSupportedWatermarkType(ani_env *env, ani_object aniObject,
         ani_enum_item watermarkTypeAni);
+    static ani_object SetSupportedDeferredEffects(ani_env *env, ani_object aniObject, ani_int deferredEffects);
+    static ani_object SetDeferredEffectsStatus(ani_env *env, ani_object aniObject, ani_int deferredEffectStatus);
     static ani_object SetVideoEnhancementAttr(ani_env *env, ani_object aniObject,
         ani_enum_item videoEnhancementType, ani_string photoId);
     static ani_object SetLivePhoto4dStatus(ani_env *env, ani_object object, ani_int livePhoto4dStatus,

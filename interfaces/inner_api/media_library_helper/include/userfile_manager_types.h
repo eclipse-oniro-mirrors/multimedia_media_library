@@ -52,6 +52,7 @@ enum class ResourceType {
     PHOTO_PROXY,
     PRIVATE_MOVING_PHOTO_RESOURCE,
     PRIVATE_MOVING_PHOTO_METADATA,
+    ORIGINAL_IMAGE_RESOURCE,
 };
 
 enum AnalysisType : int32_t {

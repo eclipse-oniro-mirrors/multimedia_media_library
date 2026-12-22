@@ -192,6 +192,8 @@ napi_value MediaAssetChangeRequestNapi::Init(napi_env env, napi_value exports)
             DECLARE_NAPI_FUNCTION("discardCameraPhoto", JSDiscardCameraPhoto),
             DECLARE_NAPI_FUNCTION("setOrientation", JSSetOrientation),
             DECLARE_NAPI_FUNCTION("setSupportedWatermarkType", JSSetSupportedWatermarkType),
+            DECLARE_NAPI_FUNCTION("setSupportedDeferredEffects", JSSetSupportedDeferredEffects),
+            DECLARE_NAPI_FUNCTION("setDeferredEffectsStatus", JSSetDeferredEffectsStatus),
             DECLARE_NAPI_FUNCTION("setVideoEnhancementAttr", JSSetVideoEnhancementAttr),
             DECLARE_NAPI_FUNCTION("setHasAppLink", JSSetHasAppLink),
             DECLARE_NAPI_FUNCTION("setAppLinkState", JSSetAppLinkState),
@@ -736,6 +738,16 @@ bool MediaAssetChangeRequestNapi::GetIsSingleFileSource()
     return isSingleFileSource_;
 }
 
+void MediaAssetChangeRequestNapi::SetIsOriginalImageResource(bool val)
+{
+    isOriginalImageResource_ = val;
+}
+
+bool MediaAssetChangeRequestNapi::GetIsOriginalImageResource()
+{
+    return isOriginalImageResource_;
+}
+
 napi_value MediaAssetChangeRequestNapi::JSGetAsset(napi_env env, napi_callback_info info)
 {
     auto asyncContext = make_unique<MediaAssetChangeRequestAsyncContext>();
@@ -1051,6 +1063,9 @@ static napi_value ParseFileUri(napi_env env, napi_value arg, MediaType mediaType
     AppFileService::ModuleFileUri::FileUri fileUri(fileUriStr);
     string path = fileUri.GetRealPath();
     CHECK_COND(env, PathToRealPath(path, context->realPath), JS_ERR_NO_SUCH_FILE);
+    NAPI_INFO_LOG("ParseFileUri context->realPath %{public}d",
+        static_cast<int32_t>(MediaFileUtils::GetMediaType(context->realPath)));
+    NAPI_INFO_LOG("ParseFileUri input media type %{public}d", static_cast<int32_t>(mediaType));
 
     CHECK_COND_WITH_MESSAGE(env, mediaType == MediaFileUtils::GetMediaType(context->realPath),
         "The file type does not match the expected type");
@@ -1294,6 +1309,7 @@ napi_value MediaAssetChangeRequestNapi::JSDeleteAssets(napi_env env, napi_callba
 
 napi_value MediaAssetChangeRequestNapi::JSSetEditData(napi_env env, napi_callback_info info)
 {
+    NAPI_INFO_LOG("JSSetEditData enter");
     if (!MediaLibraryNapiUtils::IsSystemApp()) {
         NapiError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system apps");
         return nullptr;
@@ -1866,6 +1882,58 @@ napi_value MediaAssetChangeRequestNapi::JSSetCompositeDisplayMode(napi_env env, 
     return result;
 }
 
+napi_value MediaAssetChangeRequestNapi::JSSetDeferredEffectsStatus(napi_env env, napi_callback_info info)
+{
+    NAPI_INFO_LOG("JSSetDeferredEffectsStatus enter");
+    if (!MediaLibraryNapiUtils::IsSystemApp()) {
+        NapiError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system apps");
+        return nullptr;
+    }
+
+    auto asyncContext = make_unique<MediaAssetChangeRequestAsyncContext>();
+    int32_t deferredEffectStatus = 0;
+    CHECK_COND_WITH_MESSAGE(env,
+        MediaLibraryNapiUtils::ParseArgsNumberCallback(env, info, asyncContext, deferredEffectStatus) ==
+        napi_ok,
+        "Failed to parse deferredEffectStatus type");
+    NAPI_INFO_LOG("JSSetDeferredEffectsStatus, deferredEffectStatus: %{public}d", deferredEffectStatus);
+    CHECK_COND_WITH_MESSAGE(env, asyncContext->argc == ARGS_ONE, "Number of args is invalid!");
+    CHECK_COND_WITH_MESSAGE(env, MediaFileUtils::CheckDeferredEffectsStatus(deferredEffectStatus),
+        "Failed to check deferredEffectStatus type");
+
+    auto changeRequest = asyncContext->objectInfo;
+    CHECK_COND(env, changeRequest->GetFileAssetInstance() != nullptr, JS_INNER_FAIL);
+    changeRequest->GetFileAssetInstance()->SetDeferredEffectsStatus(deferredEffectStatus);
+    changeRequest->RecordChangeOperation(AssetChangeOperation::SET_DEFERRED_EFFECTS_STATUS);
+    RETURN_NAPI_UNDEFINED(env);
+}
+
+napi_value MediaAssetChangeRequestNapi::JSSetSupportedDeferredEffects(napi_env env, napi_callback_info info)
+{
+    NAPI_INFO_LOG("JSSetSupportedDeferredEffects enter");
+    if (!MediaLibraryNapiUtils::IsSystemApp()) {
+        NapiError::ThrowError(env, E_CHECK_SYSTEMAPP_FAIL, "This interface can be called only by system apps");
+        return nullptr;
+    }
+
+    auto asyncContext = make_unique<MediaAssetChangeRequestAsyncContext>();
+    int32_t deferredEffects = 0;
+    CHECK_COND_WITH_MESSAGE(env,
+        MediaLibraryNapiUtils::ParseArgsNumberCallback(env, info, asyncContext, deferredEffects) == napi_ok,
+        "Failed to parse deferredEffects type");
+    NAPI_INFO_LOG("JSSetSupportedDeferredEffects, deferredEffects: %{public}d", deferredEffects);
+    CHECK_COND_WITH_MESSAGE(env, asyncContext->argc == ARGS_ONE, "Number of args is invalid!");
+    CHECK_COND_WITH_MESSAGE(env, MediaFileUtils::CheckSupportedDeferredEffects(deferredEffects),
+        "Failed to check deferredEffects type");
+
+    auto changeRequest = asyncContext->objectInfo;
+    CHECK_COND_WITH_MESSAGE(env, changeRequest != nullptr, "changeRequest is null");
+    CHECK_COND(env, changeRequest->GetFileAssetInstance() != nullptr, JS_INNER_FAIL);
+    changeRequest->GetFileAssetInstance()->SetSupportedDeferredEffects(deferredEffects);
+    changeRequest->RecordChangeOperation(AssetChangeOperation::SET_SUPPORTED_DEFERRED_EFFECTS);
+    RETURN_NAPI_UNDEFINED(env);
+}
+
 static int32_t OpenWriteCacheHandler(MediaAssetChangeRequestAsyncContext& context, bool isMovingPhotoVideo = false)
 {
     auto changeRequest = context.objectInfo;
@@ -1950,6 +2018,7 @@ static ResourceType GetResourceType(int32_t value)
         case static_cast<int32_t>(ResourceType::VIDEO_RESOURCE):
         case static_cast<int32_t>(ResourceType::PHOTO_PROXY):
         case static_cast<int32_t>(ResourceType::PRIVATE_MOVING_PHOTO_RESOURCE):
+        case static_cast<int32_t>(ResourceType::ORIGINAL_IMAGE_RESOURCE):
             result = static_cast<ResourceType>(value);
             break;
         default:
@@ -3879,6 +3948,59 @@ static bool SetMovingPhotoVersionExecute(MediaAssetChangeRequestAsyncContext& co
     return true;
 }
 
+static bool SetDeferredEffectsStatusExecute(MediaAssetChangeRequestAsyncContext &context)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("SetDeferredEffectsStatusExecute");
+
+    auto changeRequest = context.objectInfo;
+    CHECK_COND_RET(changeRequest != nullptr, false, "changeRequest is nullptr");
+    auto fileAsset = changeRequest->GetFileAssetInstance();
+    CHECK_COND_RET(fileAsset != nullptr, false, "fileAsset is nullptr");
+    NAPI_INFO_LOG("enter SetDeferredEffectsStatusExecute: %{public}d", fileAsset->GetDeferredEffectsStatus());
+
+    AssetChangeReqBody reqBody;
+    reqBody.fileId = fileAsset->GetId();
+    reqBody.deferredEffectsStatus = fileAsset->GetDeferredEffectsStatus();
+    uint32_t businessCode = static_cast<uint32_t>(MediaLibraryBusinessCode::ASSET_CHANGE_SET_DEFERRED_EFFECTS_STATUS);
+    std::unordered_map<std::string, std::string> headerMap{
+        {MediaColumn::MEDIA_ID, to_string(fileAsset->GetId())}, {URI_TYPE, TYPE_PHOTOS}};
+    int32_t changedRows = IPC::UserDefineIPCClient().SetHeader(headerMap).Call(businessCode, reqBody);
+    if (changedRows < 0) {
+        context.SaveError(changedRows);
+        NAPI_ERR_LOG("Failed to update deferred_effects_status of asset, err: %{public}d", changedRows);
+        return false;
+    }
+    return true;
+}
+
+static bool SetSupportedDeferredEffectsExecute(MediaAssetChangeRequestAsyncContext &context)
+{
+    MediaLibraryTracer tracer;
+    tracer.Start("SetSupportedDeferredEffectsExecute");
+
+    auto changeRequest = context.objectInfo;
+    CHECK_COND_RET(changeRequest != nullptr, false, "changeRequest is nullptr");
+    auto fileAsset = changeRequest->GetFileAssetInstance();
+    CHECK_COND_RET(fileAsset != nullptr, false, "fileAsset is nullptr");
+    NAPI_INFO_LOG("enter SetSupportedDeferredEffectsExecute: %{public}d", fileAsset->GetSupportedDeferredEffects());
+
+    AssetChangeReqBody reqBody;
+    reqBody.fileId = fileAsset->GetId();
+    reqBody.deferredEffects = fileAsset->GetSupportedDeferredEffects();
+    uint32_t businessCode = static_cast<uint32_t>(
+        MediaLibraryBusinessCode::ASSET_CHANGE_SET_SUPPORTED_DEFERRED_EFFECTS);
+    std::unordered_map<std::string, std::string> headerMap{
+        {MediaColumn::MEDIA_ID, to_string(fileAsset->GetId())}, {URI_TYPE, TYPE_PHOTOS}};
+    int32_t changedRows = IPC::UserDefineIPCClient().SetHeader(headerMap).Call(businessCode, reqBody);
+    if (changedRows < 0) {
+        context.SaveError(changedRows);
+        NAPI_ERR_LOG("Failed to update supported_deferred_effects of asset, err: %{public}d", changedRows);
+        return false;
+    }
+    return true;
+}
+
 static const unordered_map<AssetChangeOperation, bool (*)(MediaAssetChangeRequestAsyncContext&)> EXECUTE_MAP = {
     { AssetChangeOperation::CREATE_FROM_URI, CreateFromFileUriExecute },
     { AssetChangeOperation::GET_WRITE_CACHE_HANDLER, SubmitCacheExecute },
@@ -3906,6 +4028,8 @@ static const unordered_map<AssetChangeOperation, bool (*)(MediaAssetChangeReques
     { AssetChangeOperation::SET_HIDDEN_ATTRIBUTE, SetHiddenAttributeExecute },
     { AssetChangeOperation::SET_DISPLAY_NAME_BY_FILE, SetDisplayNameByFileExecute },
     { AssetChangeOperation::SET_MOVING_PHOTO_VERSION, SetMovingPhotoVersionExecute },
+    { AssetChangeOperation::SET_SUPPORTED_DEFERRED_EFFECTS, SetSupportedDeferredEffectsExecute },
+    { AssetChangeOperation::SET_DEFERRED_EFFECTS_STATUS, SetDeferredEffectsStatusExecute },
 };
 
 static void RecordAddResourceAndSetLocation(MediaAssetChangeRequestAsyncContext& context)

@@ -2652,6 +2652,19 @@ bool MediaFileUtils::CheckCompositeDisplayMode(int32_t compositeDisplayMode)
         compositeDisplayMode <= static_cast<int32_t>(CompositeDisplayMode::CLOUD_ENHANCEMENT);
 }
 
+bool MediaFileUtils::CheckSupportedDeferredEffects(int32_t deferredEffects)
+{
+    return deferredEffects >= static_cast<int32_t>(DeferredEffects::DEFAULT) &&
+        deferredEffects <= static_cast<int32_t>(DeferredEffects::BLUR_SNAP_REMOTE);
+}
+
+bool MediaFileUtils::CheckDeferredEffectsStatus(int32_t deferredEffectStatus)
+{
+    MEDIA_INFO_LOG("CheckDeferredEffectsStatus deferredEffectStatus %{public}d", deferredEffectStatus);
+    return deferredEffectStatus >= static_cast<int32_t>(DeferredEffectsStatus::ASSET_NOT_SUPPORT) &&
+        deferredEffectStatus <= static_cast<int32_t>(DeferredEffectsStatus::USER_DEFINE_STATUS_END);
+}
+
 bool MediaFileUtils::IsCalledBySelf()
 {
     if (IPCSkeleton::GetCallingFullTokenID() == IPCSkeleton::GetSelfTokenID()) {

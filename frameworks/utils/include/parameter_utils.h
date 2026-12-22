@@ -73,6 +73,8 @@ public:
     static bool CheckPhotoUri(const std::string &uri);
     static int32_t CheckRestore(const RestoreReqBody &reqBody);
     static int32_t CheckCancelRequest(const CancelRequestReqBody &reqBody);
+    static int32_t CheckDeferredEffects(const AssetChangeReqBody &reqBody);
+    static int32_t CheckDeferredEffectsStatus(const AssetChangeReqBody &reqBody);
     static int32_t CheckCreateFileMgrAsset(const CreateFileMgrAssetReqBody &reqBody);
     static int32_t CheckAddShareMember(const AddShareMemberReqBody &reqBody);
     static int32_t CheckUpdateShareMemberStatus(const UpdateShareMemberStatusReqBody &reqBody);

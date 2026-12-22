@@ -1218,5 +1218,117 @@ HWTEST_F(MediaLibraryMultiStagesPhotoCaptureTest, CheckMovingPhotoFlag_test_001,
     delete callback;
     MEDIA_INFO_LOG("CheckMovingPhotoFlag_test_001 End");
 }
+
+HWTEST_F(MediaLibraryMultiStagesPhotoCaptureTest, UpdateMultiShotValues_Test_002, TestSize.Level1)
+{
+    // SUPPORTED_DEFERRED_EFFECTS=1, DEFERRED_EFFECT_STATUS=0
+    MEDIA_INFO_LOG("UpdateMultiShotValues_Test_002 Start");
+    auto fileId = PrepareForFirstVisit();
+    EXPECT_GT(fileId, 0);
+    MultiStagesCaptureDeferredPhotoProcSessionCallback *callback =
+        new MultiStagesCaptureDeferredPhotoProcSessionCallback();
+    uint32_t supportedDeferredEffects = 1;
+    callback->UpdateMultiShotValues(PHOTO_ID_FOR_TEST, supportedDeferredEffects);
+    delete callback;
+    vector<string> columns = { PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, PhotoColumn::DEFERRED_EFFECT_STATUS };
+    MediaLibraryCommand cmd(OperationObject::FILESYSTEM_PHOTO, OperationType::QUERY, MediaLibraryApi::API_10);
+    cmd.GetAbsRdbPredicates()->EqualTo(PhotoColumn::MEDIA_ID, to_string(fileId));
+    ASSERT_NE(g_rdbStore, nullptr);
+    auto resultSet = g_rdbStore->Query(cmd, columns);
+    ASSERT_NE(resultSet, nullptr);
+    ASSERT_EQ(resultSet->GoToFirstRow(), NativeRdb::E_OK);
+    EXPECT_EQ(GetInt32Val(PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, resultSet), supportedDeferredEffects);
+    EXPECT_EQ(GetInt32Val(PhotoColumn::DEFERRED_EFFECT_STATUS, resultSet), 0);
+    MEDIA_INFO_LOG("UpdateMultiShotValues_002 End");
+}
+
+HWTEST_F(MediaLibraryMultiStagesPhotoCaptureTest, UpdateMultiShotValues_Test_003, TestSize.Level1)
+{
+    // SUPPORTED_DEFERRED_EFFECTS=100, DEFERRED_EFFECT_STATUS=-1
+    MEDIA_INFO_LOG("UpdateMultiShotValues_Test_003 Start");
+    auto fileId = PrepareForFirstVisit();
+    EXPECT_GT(fileId, 0);
+    MultiStagesCaptureDeferredPhotoProcSessionCallback *callback =
+        new MultiStagesCaptureDeferredPhotoProcSessionCallback();
+    uint32_t supportedDeferredEffects = 100;
+    callback->UpdateMultiShotValues(PHOTO_ID_FOR_TEST, supportedDeferredEffects);
+    delete callback;
+    vector<string> columns = { PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, PhotoColumn::DEFERRED_EFFECT_STATUS };
+    MediaLibraryCommand cmd(OperationObject::FILESYSTEM_PHOTO, OperationType::QUERY, MediaLibraryApi::API_10);
+    cmd.GetAbsRdbPredicates()->EqualTo(PhotoColumn::MEDIA_ID, to_string(fileId));
+    ASSERT_NE(g_rdbStore, nullptr);
+    auto resultSet = g_rdbStore->Query(cmd, columns);
+    ASSERT_NE(resultSet, nullptr);
+    ASSERT_EQ(resultSet->GoToFirstRow(), NativeRdb::E_OK);
+    EXPECT_EQ(GetInt32Val(PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, resultSet), supportedDeferredEffects);
+    EXPECT_EQ(GetInt32Val(PhotoColumn::DEFERRED_EFFECT_STATUS, resultSet), -1);
+    MEDIA_INFO_LOG("UpdateMultiShotValues_003 End");
+}
+
+HWTEST_F(MediaLibraryMultiStagesPhotoCaptureTest, UpdateHighQualityPictureInfo_Test_002, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("UpdateHighQualityPictureInfo_Test_002 Start");
+    auto fileId = PrepareForFirstVisit();
+    EXPECT_GT(fileId, 0);
+    MultiStagesCaptureDeferredPhotoProcSessionCallback *callback =
+        new MultiStagesCaptureDeferredPhotoProcSessionCallback();
+    uint32_t captureEnhancementFlag = 0;
+    callback->UpdateHighQualityPictureInfo(PHOTO_ID_FOR_TEST, 1, 1, captureEnhancementFlag);
+    delete callback;
+    vector<string> columns = { PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, PhotoColumn::DEFERRED_EFFECT_STATUS };
+    MediaLibraryCommand cmd(OperationObject::FILESYSTEM_PHOTO, OperationType::QUERY, MediaLibraryApi::API_10);
+    cmd.GetAbsRdbPredicates()->EqualTo(PhotoColumn::MEDIA_ID, to_string(fileId));
+    ASSERT_NE(g_rdbStore, nullptr);
+    auto resultSet = g_rdbStore->Query(cmd, columns);
+    ASSERT_NE(resultSet, nullptr);
+    ASSERT_EQ(resultSet->GoToFirstRow(), NativeRdb::E_OK);
+    EXPECT_EQ(GetInt32Val(PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, resultSet), captureEnhancementFlag);
+    EXPECT_EQ(GetInt32Val(PhotoColumn::DEFERRED_EFFECT_STATUS, resultSet), -1);
+    MEDIA_INFO_LOG("UpdateHighQualityPictureInfo_002 End");
+}
+
+HWTEST_F(MediaLibraryMultiStagesPhotoCaptureTest, UpdateHighQualityPictureInfo_Test_003, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("UpdateHighQualityPictureInfo_Test_003 Start");
+    auto fileId = PrepareForFirstVisit();
+    EXPECT_GT(fileId, 0);
+    MultiStagesCaptureDeferredPhotoProcSessionCallback *callback =
+        new MultiStagesCaptureDeferredPhotoProcSessionCallback();
+    uint32_t captureEnhancementFlag = 1;
+    callback->UpdateHighQualityPictureInfo(PHOTO_ID_FOR_TEST, 1, 1, captureEnhancementFlag);
+    delete callback;
+    vector<string> columns = { PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, PhotoColumn::DEFERRED_EFFECT_STATUS };
+    MediaLibraryCommand cmd(OperationObject::FILESYSTEM_PHOTO, OperationType::QUERY, MediaLibraryApi::API_10);
+    cmd.GetAbsRdbPredicates()->EqualTo(PhotoColumn::MEDIA_ID, to_string(fileId));
+    ASSERT_NE(g_rdbStore, nullptr);
+    auto resultSet = g_rdbStore->Query(cmd, columns);
+    ASSERT_NE(resultSet, nullptr);
+    ASSERT_EQ(resultSet->GoToFirstRow(), NativeRdb::E_OK);
+    EXPECT_EQ(GetInt32Val(PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, resultSet), captureEnhancementFlag);
+    EXPECT_EQ(GetInt32Val(PhotoColumn::DEFERRED_EFFECT_STATUS, resultSet), 0);
+    MEDIA_INFO_LOG("UpdateHighQualityPictureInfo_003 End");
+}
+
+HWTEST_F(MediaLibraryMultiStagesPhotoCaptureTest, UpdateHighQualityPictureInfo_Test_004, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("UpdateHighQualityPictureInfo_004 Start");
+    auto fileId = PrepareForFirstVisit();
+    EXPECT_GT(fileId, 0);
+    MultiStagesCaptureDeferredPhotoProcSessionCallback *callback =
+        new MultiStagesCaptureDeferredPhotoProcSessionCallback();
+    uint32_t captureEnhancementFlag = 100;
+    callback->UpdateHighQualityPictureInfo(PHOTO_ID_FOR_TEST, 1, 1, captureEnhancementFlag);
+    delete callback;
+    vector<string> columns = { PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, PhotoColumn::DEFERRED_EFFECT_STATUS };
+    MediaLibraryCommand cmd(OperationObject::FILESYSTEM_PHOTO, OperationType::QUERY, MediaLibraryApi::API_10);
+    cmd.GetAbsRdbPredicates()->EqualTo(PhotoColumn::MEDIA_ID, to_string(fileId));
+    ASSERT_NE(g_rdbStore, nullptr);
+    auto resultSet = g_rdbStore->Query(cmd, columns);
+    ASSERT_NE(resultSet, nullptr);
+    ASSERT_EQ(resultSet->GoToFirstRow(), NativeRdb::E_OK);
+    EXPECT_EQ(GetInt32Val(PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, resultSet), captureEnhancementFlag);
+    EXPECT_EQ(GetInt32Val(PhotoColumn::DEFERRED_EFFECT_STATUS, resultSet), -1);
+    MEDIA_INFO_LOG("UpdateHighQualityPictureInfo_004 End");
+}
 }
 }

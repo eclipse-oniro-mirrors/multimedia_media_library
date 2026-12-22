@@ -427,6 +427,27 @@ int32_t ParameterUtils::CheckCancelRequest(const CancelRequestReqBody &reqBody)
     return E_OK;
 }
 
+int32_t ParameterUtils::CheckDeferredEffects(const AssetChangeReqBody &reqBody)
+{
+    // 校验fileId、deferredEffects0-7
+    CHECK_AND_RETURN_RET_LOG(reqBody.fileId > 0, EINVAL, "fileId is invalid");
+    CHECK_AND_RETURN_RET_LOG(
+        MediaFileUtils::CheckSupportedDeferredEffects(reqBody.deferredEffects), EINVAL, "Invalid deferredEffects");
+
+    return E_OK;
+}
+
+int32_t ParameterUtils::CheckDeferredEffectsStatus(const AssetChangeReqBody &reqBody)
+{
+    // 校验fileId、deferredEffectsStatus -1-1024
+    CHECK_AND_RETURN_RET_LOG(reqBody.fileId > 0, EINVAL, "fileId is invalid");
+    CHECK_AND_RETURN_RET_LOG(MediaFileUtils::CheckDeferredEffectsStatus(reqBody.deferredEffectsStatus),
+        -EINVAL,
+        "Invalid CheckDeferredEffectsStatus");
+
+    return E_OK;
+}
+
 int32_t ParameterUtils::CheckCreateFileMgrAsset(const CreateFileMgrAssetReqBody &reqBody)
 {
     CHECK_AND_RETURN_RET_LOG(!reqBody.displayName.empty(), -EINVAL, "Invalid displayName");

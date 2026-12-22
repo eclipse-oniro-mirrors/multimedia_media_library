@@ -49,7 +49,9 @@ bool AssetChangeReqBody::Unmarshalling(MessageParcel &parcel)
         livePhoto4dLatestPair,
         movingPhotoVersion,
         fileHidden,
-        displayName);
+        displayName,
+        deferredEffects,
+        deferredEffectsStatus);
 }
 
 bool AssetChangeReqBody::Marshalling(MessageParcel &parcel) const
@@ -78,7 +80,9 @@ bool AssetChangeReqBody::Marshalling(MessageParcel &parcel) const
         livePhoto4dLatestPair,
         movingPhotoVersion,
         fileHidden,
-        displayName);
+        displayName,
+        deferredEffects,
+        deferredEffectsStatus);
 }
 
 bool AssetChangeRespBody::Unmarshalling(MessageParcel &parcel)

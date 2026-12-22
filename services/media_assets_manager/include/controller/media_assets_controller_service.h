@@ -135,6 +135,8 @@ public:
     EXPORT int32_t Restore(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t StopRestore(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t CancelRequest(MessageParcel &data, MessageParcel &reply);
+    EXPORT int32_t SetSupportedDeferredEffects(MessageParcel &data, MessageParcel &reply);
+    EXPORT int32_t SetDeferredEffectsStatus(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t HeifTranscodingCheck(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t SetCompositeDisplayMode(MessageParcel &data, MessageParcel &reply);
     EXPORT int32_t AcquireDebugDatabase(MessageParcel &data, MessageParcel &reply);
