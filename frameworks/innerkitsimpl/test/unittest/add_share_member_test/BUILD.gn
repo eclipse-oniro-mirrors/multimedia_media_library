@@ -63,6 +63,7 @@ ohos_unittest("add_share_member_test") {
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/album_change_set_album_name_by_file_vo.cpp",
     "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/dto/album_change_set_album_name_by_file_dto.cpp",
     "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/src/medialibrary_album_operations.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_assets_manager/src/service/cloud_share_sync_foundation_service.cpp",
     "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/src/attribute/is_removed/portrait_is_removed_service.cpp",
     "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/src/attribute/nickname/portrait_nickname_merge_plan.cpp",
     "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/src/attribute/nickname/portrait_nickname_relation_resolver.cpp",

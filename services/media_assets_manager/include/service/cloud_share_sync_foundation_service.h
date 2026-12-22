@@ -31,6 +31,8 @@ public:
 
     // 停止端云同步
     int32_t StopSync();
+    // 共享相册优先同步: 尝试暂停端云同步(为共享相册同步让路, 尽力而为不阻断调用方);
+    static int32_t TryStopSync();
     // 尝试启动端云同步
     int32_t TryToStartSync();
     int32_t ResetCursor();
