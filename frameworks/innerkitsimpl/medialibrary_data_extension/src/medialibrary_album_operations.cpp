@@ -81,6 +81,7 @@
 #include "share_member_column.h"
 #include "userfile_manager_types.h"
 #include "cloud_sync_helper.h"
+#include "cloud_share_sync_foundation_service.h"
 #include "media_path_utils.h"
 
 using namespace std;
@@ -5181,6 +5182,8 @@ int32_t MediaLibraryAlbumOperations::SetShareAlbumName(const int32_t &albumId, c
     int32_t ownerRet = CheckShareAlbumAndOwner(rdbStore, owner, albumIds);
     CHECK_AND_RETURN_RET_LOG(ownerRet == E_OK, ownerRet, "owner check failed");
 
+    // 共享相册优先同步: 先停止端云同步为共享相册让路, 再更新数据库触发同步
+    CloudShareSyncFoundationService::TryStopSync();
     NativeRdb::ValuesBucket values;
     values.PutString(PhotoAlbumColumns::ALBUM_NAME, albumName);
     NativeRdb::RdbPredicates predicates(PhotoAlbumColumns::TABLE);
@@ -5273,6 +5276,7 @@ int32_t MediaLibraryAlbumOperations::DeleteSharePhotoAlbum(const std::string &ow
 
     int32_t ret = CheckShareAlbumAndOwner(rdbStore, owner, albumIds);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "check share album and owner failed");
+    CloudShareSyncFoundationService::TryStopSync();
     ret = DeleteShareLocalPhotos(albumIds);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "delete share local photos failed");
     ret = MarkShareCloudPhotosDirty(albumIds);
@@ -5743,6 +5747,7 @@ int32_t MediaLibraryAlbumOperations::SetShareCoverUri(const int32_t &albumId, co
     CHECK_AND_RETURN_RET_LOG(QueryAlbumInfo(albumId, albumInfo) == E_OK, E_HAS_DB_ERROR,
         "query album info failed, albumId=%{public}d", albumId);
 
+    CloudShareSyncFoundationService::TryStopSync();
     auto dateModified = MediaFileUtils::UTCTimeMilliSeconds();
     string coverCloudId;
     bool isManualCloudCover = IsManunalCloudCover(fileId, coverCloudId);
@@ -5794,6 +5799,7 @@ int32_t MediaLibraryAlbumOperations::ResetShareCoverUri(const int32_t &albumId, 
     CHECK_AND_RETURN_RET_LOG(QueryAlbumInfo(albumId, albumInfo) == E_OK, E_HAS_DB_ERROR,
         "query album info failed, albumId=%{public}d", albumId);
 
+    CloudShareSyncFoundationService::TryStopSync();
     auto dateModified = MediaFileUtils::UTCTimeMilliSeconds();
     NativeRdb::ValuesBucket values;
     values.PutLong(PhotoAlbumColumns::ALBUM_DATE_MODIFIED, dateModified);

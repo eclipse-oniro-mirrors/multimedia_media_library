@@ -32,6 +32,15 @@ int32_t CloudShareSyncFoundationService::StopSync()
     return E_OK;
 }
 
+int32_t CloudShareSyncFoundationService::TryStopSync()
+{
+    MEDIA_INFO_LOG("cloud sync manager try stop share album sync");
+    // TryStopSync 为尽力而为的暂停: 暂停失败不阻断调用方
+    int32_t ret = FileManagement::CloudSync::CloudSyncManager::GetInstance().TryStopSync(SHARED_ALBUM_BUNDLE_NAME);
+    CHECK_AND_PRINT_LOG(ret == E_OK, "cloud sync manager try stop share album sync err %{public}d", ret);
+    return E_OK;
+}
+
 int32_t CloudShareSyncFoundationService::TryToStartSync()
 {
     if (!CloudSyncUtils::IsSharedAlbumCloudSyncSwitchOn()) {

@@ -49,6 +49,17 @@ HWTEST_F(MediaShareAssetsServiceTest, StopSync_ReturnsOk, TestSize.Level1)
 }
 
 /**
+ * @tc.name: TryStopSync_ReturnsOk
+ * @tc.desc: 共享相册资产变更场景尝试暂停端云同步(共享相册优先同步)
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaShareAssetsServiceTest, TryStopSync_ReturnsOk, TestSize.Level1)
+{
+    CloudShareSyncFoundationService service;
+    EXPECT_EQ(service.TryStopSync(), E_OK);
+}
+
+/**
  * @tc.name: TryToStartSync_SwitchOff_ReturnsOk
  * @tc.desc: 共享相册同步开关关闭时不启动同步(覆盖开关为关闭的分支)
  * @tc.type: FUNC

@@ -52,6 +52,7 @@
 #include "media_file_notify_info.h"
 #include "file_manager_scanner.h"
 #include "medialibrary_unistore_manager.h"
+#include "cloud_share_sync_foundation_service.h"
 #include "medialibrary_tracer.h"
 #include "file_management_utils.h"
 #include "photo_album.h"
@@ -434,6 +435,10 @@ int32_t CloneToAlbumService::StartCopy(uint64_t totalSize, uint32_t totalCount, 
     timer.Setup();
     uint32_t timerId = timer.Register(timerCallback, COPY_WORKER_TIME_INTERVAL, false);
 
+    // 共享相册优先同步: 克隆写入共享相册前先停止端云同步为共享相册让路, 落库由触发器触发同步
+    if (cloneTaskInfo.isShareAlbumTarget) {
+        CloudShareSyncFoundationService::TryStopSync();
+    }
     for (const auto &asset : cloneTaskInfo.cloneAssetInfo) {
         if (cloneTaskInfo.isShareAlbumTarget || cloneTaskInfo.isSupportCloudClone) {
             int64_t freeSize = MediaFileUtils::GetFreeSize();
