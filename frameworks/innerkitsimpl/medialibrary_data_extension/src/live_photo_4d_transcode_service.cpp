@@ -38,6 +38,7 @@ namespace Media {
 namespace {
 // 单位换算：毫秒 → 微秒
 constexpr int64_t MS_TO_US = 1000LL;
+constexpr int64_t US_TO_MS = 1000LL;
 constexpr const char *PHOTOS_TABLE = "Photos";
 // 查询列索引：与 FillConfigFromAsset 中 columns 顺序保持一致
 constexpr int32_t INDEX_LIVE_PHOTO_4D_STATUS = 0;
@@ -119,8 +120,21 @@ int32_t LivePhoto4dTranscodeService::GenerateDuplicateAndRecord(int32_t fileId,
     // supportedLivePhoto4d 决定视频部分取兜底视频还是原视频，extraData 恒取原文件
     record.transcodeFileSize = LivePhoto4dTranscodeOperations::QueryDuplicateFileSize(photoPath, userId, config);
     record.existCompatibleDuplicate = 1;
-    // 存储统一为微秒 int64（与 PHOTO_COVER_POSITION 一致）：config.coverPosition 即微秒，原值透传
-    record.transcodeCoverPosition = config.coverPosition;
+    int64_t startMs = range.startTime / US_TO_MS;
+    int64_t endMs = range.endTime / US_TO_MS;
+    int64_t transcodeCoverPosition = config.coverPosition;
+    if (endMs > startMs) {
+        int64_t croppedDuration = range.endTime - range.startTime;
+        int64_t relCoverPosition = config.coverPosition - range.startTime;
+        if (relCoverPosition < 0) {
+            relCoverPosition = 0;
+        }
+        if (relCoverPosition > croppedDuration) {
+            relCoverPosition = croppedDuration;
+        }
+        transcodeCoverPosition = relCoverPosition;
+    }
+    record.transcodeCoverPosition = transcodeCoverPosition;
     record.fileActive = static_cast<int32_t>(LivePhoto4dFileActive::VALID);
     ret = LivePhoto4dTranscodeRecordHelper::UpdateRecord(fileId, record);
     if (ret != E_OK) {
