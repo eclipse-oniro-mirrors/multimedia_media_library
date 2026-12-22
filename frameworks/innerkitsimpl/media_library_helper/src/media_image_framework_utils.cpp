@@ -57,12 +57,25 @@ int32_t MediaImageFrameWorkUtils::GetOrientationKey(const std::unique_ptr<ImageS
     std::string &orientationKey)
 {
     CHECK_AND_RETURN_RET_LOG(imageSource != nullptr, E_ERR, "ImageSource is nullptr");
-    auto exifMetadata = imageSource->GetExifMetadata();
-    CHECK_AND_RETURN_RET_LOG(exifMetadata != nullptr, E_ERR, "ExifMetadata is nullptr");
 
-    int32_t err = exifMetadata->GetValue(PHOTO_DATA_IMAGE_ORIENTATION, orientationKey);
-    CHECK_AND_RETURN_RET_LOG(err == E_OK, err, "Get exif rotate value failed, err:%{public}d", err);
-    return E_OK;
+    int32_t exifErr = E_ERR;
+    bool getFromExif = false;
+    auto exifMetadata = imageSource->GetExifMetadata();
+    if (exifMetadata != nullptr) {
+        exifErr = exifMetadata->GetValue(PHOTO_DATA_IMAGE_ORIENTATION, orientationKey);
+        getFromExif = (exifErr == E_OK) && !orientationKey.empty();
+    }
+    if (getFromExif) {
+        return E_OK;
+    }
+
+    uint32_t err = imageSource->GetRawPreviewOrientation(orientationKey);
+    if (err == E_OK && !orientationKey.empty()) {
+        MEDIA_DEBUG_LOG("Get orientation from raw preview, exif err:%{public}d", exifErr);
+        return E_OK;
+    }
+    MEDIA_ERR_LOG("Get orientation failed, exifErr:%{public}d, rawPreviewErr:%{public}u", exifErr, err);
+    return E_ERR;
 }
 
 int32_t MediaImageFrameWorkUtils::GetExifRotate(
