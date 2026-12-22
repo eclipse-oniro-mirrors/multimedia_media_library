@@ -158,6 +158,7 @@ void CloudBackupRestore::SetValueFromMetaData(FileInfo &fileInfo, NativeRdb::Val
     value.PutInt(PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER, data->GetXtStyleTemplateNumber());
     value.PutInt(PhotoColumn::PHOTO_DYNAMIC_RANGE_TYPE, data->GetDynamicRangeType());
     value.PutInt(PhotoColumn::PHOTO_HDR_MODE, data->GetHdrMode());
+    value.PutInt(PhotoColumn::MUSIC_MASTER_MODE, data->GetMusicMasterMode());
     value.PutString(PhotoColumn::PHOTO_USER_COMMENT, data->GetUserComment());
     BaseRestore::SetOrientationAndExifRotate(fileInfo, value, data);
 
