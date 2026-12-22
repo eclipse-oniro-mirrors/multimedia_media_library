@@ -2430,7 +2430,8 @@ bool MediaAssetChangeRequestAni::ParseSingleFileArrayBuffer(void *data, size_t s
     CHECK_COND_RET(SingleFileMovingPhotoUtils::NormalizeOutputDir(cacheDir, normalizedCacheDir) == E_OK, false,
         "cacheDir is invalid");
     tmpContainerPath_ = normalizedCacheDir + "/" + SINGLE_FILE_TEMP_PREFIX +
-        std::to_string(MediaTimeUtils::UTCTimeNanoSeconds()) + "." + SINGLE_FILE_DEFAULT_EXTENSION;
+        std::to_string(MediaTimeUtils::UTCTimeNanoSeconds()) + "_" +
+        std::to_string(FetchAddCacheFileId()) + "." + SINGLE_FILE_DEFAULT_EXTENSION;
     int32_t tmpFd = open(tmpContainerPath_.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     CHECK_COND_RET(tmpFd >= 0, false, "Failed to create temp container file");
     UniqueFd uniqueTmpFd(tmpFd);
