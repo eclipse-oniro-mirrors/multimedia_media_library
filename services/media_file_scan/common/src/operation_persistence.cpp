@@ -16,8 +16,7 @@
 
 #include "operation_persistence.h"
 
-#include <mutex>
-#include <set>
+#include <nlohmann/json.hpp>
 
 #include "media_log.h"
 #include "medialibrary_errno.h"
@@ -35,74 +34,83 @@ static std::shared_ptr<NativePreferences::Preferences> GetPrefs()
     return prefs;
 }
 
-std::string OperationPersistence::Serialize(const std::vector<std::string> &fileIds)
+std::string OperationPersistence::Serialize(const TaskFileIdsMap &map)
 {
-    std::string result;
-    for (size_t i = 0; i < fileIds.size(); i++) {
-        result += (i > 0 ? "," + fileIds[i] : fileIds[i]);
+    nlohmann::json taskFileIdsJson = nlohmann::json::object();
+    for (const auto &[taskId, fileIds] : map) {
+        taskFileIdsJson[taskId] = fileIds;
     }
-    return result;
+    return taskFileIdsJson.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
-std::vector<std::string> OperationPersistence::Deserialize(const std::string &str)
+OperationPersistence::TaskFileIdsMap OperationPersistence::Deserialize(const std::string &str)
 {
-    std::vector<std::string> fileIds;
-    CHECK_AND_RETURN_RET(!str.empty(), fileIds);
-    size_t start = 0;
-    size_t pos;
-    while ((pos = str.find(',', start)) != std::string::npos) {
-        fileIds.push_back(str.substr(start, pos - start));
-        start = pos + 1;
+    TaskFileIdsMap map;
+    CHECK_AND_RETURN_RET(!str.empty(), map);
+    nlohmann::json taskFileIdsJson = nlohmann::json::parse(str, nullptr, false);
+    CHECK_AND_RETURN_RET_LOG(!taskFileIdsJson.is_discarded() && taskFileIdsJson.is_object(), map,
+        "Deserialize: invalid JSON");
+    for (auto it = taskFileIdsJson.begin(); it != taskFileIdsJson.end(); ++it) {
+        CHECK_AND_CONTINUE_INFO_LOG(it.value().is_array(),
+            "Deserialize: taskId %{public}s value is not an array, skip", it.key().c_str());
+        map[it.key()] = it.value().get<std::vector<std::string>>();
     }
-    fileIds.push_back(str.substr(start));
-    return fileIds;
+    return map;
 }
 
-int32_t OperationPersistence::Save(const std::string &scene, const std::vector<std::string> &fileIds)
+int32_t OperationPersistence::Save(const std::string &scene, const std::string &taskId,
+    const std::vector<std::string> &fileIds)
+{
+    CHECK_AND_RETURN_RET_LOG(!fileIds.empty(), E_OK, "Save: empty fileIds, skip");
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto prefs = GetPrefs();
+    CHECK_AND_RETURN_RET_LOG(prefs != nullptr, E_ERR, "GetPreferences failed");
+    auto map = Deserialize(prefs->GetString(scene, ""));
+    map[taskId] = fileIds;
+    CHECK_AND_RETURN_RET_LOG(prefs->PutString(scene, Serialize(map)) == NativePreferences::E_OK, E_ERR,
+        "Save: PutString failed, scene=%{public}s, taskId=%{public}s, fileIds=%{public}zu, tasks=%{public}zu",
+        scene.c_str(), taskId.c_str(), fileIds.size(), map.size());
+    CHECK_AND_RETURN_RET_LOG(prefs->FlushSync() == NativePreferences::E_OK, E_ERR,
+        "Save: FlushSync failed, scene=%{public}s, taskId=%{public}s, fileIds=%{public}zu, tasks=%{public}zu",
+        scene.c_str(), taskId.c_str(), fileIds.size(), map.size());
+    MEDIA_INFO_LOG("Save: scene=%{public}s, taskId=%{public}s, fileIds=%{public}zu, tasks=%{public}zu",
+        scene.c_str(), taskId.c_str(), fileIds.size(), map.size());
+    return E_OK;
+}
+
+int32_t OperationPersistence::Remove(const std::string &scene, const std::string &taskId)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     auto prefs = GetPrefs();
     CHECK_AND_RETURN_RET_LOG(prefs != nullptr, E_ERR, "GetPreferences failed");
-    auto existing = Deserialize(prefs->GetString(scene, ""));
-    existing.insert(existing.end(), fileIds.begin(), fileIds.end());
-    prefs->PutString(scene, Serialize(existing));
-    prefs->FlushSync();
-    MEDIA_INFO_LOG("Save: scene=%{public}s, append=%{public}zu, total=%{public}zu",
-        scene.c_str(), fileIds.size(), existing.size());
+    auto map = Deserialize(prefs->GetString(scene, ""));
+    auto erased = map.erase(taskId);
+    int32_t errorCode = map.empty() ? prefs->Delete(scene) : prefs->PutString(scene, Serialize(map));
+    CHECK_AND_RETURN_RET_LOG(errorCode == NativePreferences::E_OK, E_ERR,
+        "Remove: Delete/PutString failed, scene=%{public}s, taskId=%{public}s, erased=%{public}zu, tasks=%{public}zu",
+        scene.c_str(), taskId.c_str(), erased, map.size());
+    errorCode = prefs->FlushSync();
+    CHECK_AND_RETURN_RET_LOG(errorCode == NativePreferences::E_OK, E_ERR,
+        "Remove: FlushSync failed, scene=%{public}s, taskId=%{public}s, erased=%{public}zu, tasks=%{public}zu",
+        scene.c_str(), taskId.c_str(), erased, map.size());
+    MEDIA_INFO_LOG("Remove: scene=%{public}s, taskId=%{public}s, erased=%{public}zu, tasks=%{public}zu",
+        scene.c_str(), taskId.c_str(), erased, map.size());
     return E_OK;
 }
 
-int32_t OperationPersistence::Remove(const std::string &scene, const std::vector<std::string> &fileIds)
-{
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto prefs = GetPrefs();
-    CHECK_AND_RETURN_RET_LOG(prefs != nullptr, E_ERR, "GetPreferences failed");
-    auto existing = Deserialize(prefs->GetString(scene, ""));
-    std::set<std::string> toRemove(fileIds.begin(), fileIds.end());
-    std::vector<std::string> remaining;
-    for (const auto &id : existing) {
-        CHECK_AND_CONTINUE(toRemove.find(id) == toRemove.end());
-        remaining.push_back(id);
-    }
-    if (remaining.empty()) {
-        prefs->Delete(scene);
-    } else {
-        prefs->PutString(scene, Serialize(remaining));
-    }
-    prefs->FlushSync();
-    MEDIA_INFO_LOG("Remove: scene=%{public}s, remove=%{public}zu, remaining=%{public}zu",
-        scene.c_str(), fileIds.size(), remaining.size());
-    return E_OK;
-}
-
-std::vector<std::string> OperationPersistence::Load(const std::string &scene)
+OperationPersistence::TaskFileIdsMap OperationPersistence::LoadAll(const std::string &scene)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     auto prefs = GetPrefs();
     CHECK_AND_RETURN_RET_LOG(prefs != nullptr, {}, "GetPreferences failed");
-    auto fileIds = Deserialize(prefs->GetString(scene, ""));
-    MEDIA_INFO_LOG("Load: scene=%{public}s, count=%{public}zu", scene.c_str(), fileIds.size());
-    return fileIds;
+    auto map = Deserialize(prefs->GetString(scene, ""));
+    size_t total = 0;
+    for (const auto &[taskId, fileIds] : map) {
+        total += fileIds.size();
+    }
+    MEDIA_INFO_LOG("LoadAll: scene=%{public}s, tasks=%{public}zu, totalFileIds=%{public}zu",
+        scene.c_str(), map.size(), total);
+    return map;
 }
 
 int32_t OperationPersistence::Clear(const std::string &scene)

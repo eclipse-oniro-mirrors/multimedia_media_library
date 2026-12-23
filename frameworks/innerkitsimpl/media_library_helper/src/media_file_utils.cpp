@@ -3021,7 +3021,7 @@ bool MediaFileUtils::GetFileStat(const std::string &path, FileStatInfo &out)
 {
     struct stat statbuf;
     if (lstat(path.c_str(), &statbuf) == -1) {
-        MEDIA_WARN_LOG("Failed to get file stat, errno: %{public}d, path: %{private}s", errno,
+        MEDIA_DEBUG_LOG("Failed to get file stat, errno: %{public}d, path: %{private}s", errno,
             MediaPathUtils::DesensitizePath(path).c_str());
         out = FileStatInfo{};
         return false;

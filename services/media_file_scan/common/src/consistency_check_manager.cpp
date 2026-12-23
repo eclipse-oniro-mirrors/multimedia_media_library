@@ -238,7 +238,7 @@ void ConsistencyCheckManager::ExecuteScene(CheckScene scene)
         "Condition of %{public}d no longer statisfied, %{public}s",
         static_cast<int32_t>(scene), deviceStatus.ToString().c_str());
 
-    Task::TaskId taskId = 0;
+    Task::TaskId taskId;
     CHECK_AND_RETURN_LOG(Task::TaskCoordinator::GetInstance().TryStartTask(Task::TaskType::CONSISTENCY_CHECK,
         taskId), "blocked by TaskCoordinator, scene: %{public}d", static_cast<int32_t>(scene));
     MEDIA_INFO_LOG("Execute scene: %{public}d", static_cast<int32_t>(scene));

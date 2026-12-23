@@ -20,8 +20,6 @@
 
 #include "analysis_album_accurate_refresh.h"
 #include "asset_accurate_refresh.h"
-#include "check_audit_reporter.h"
-#include "check_scene.h"
 #include "lake_check_decision.h"
 #include "media_column.h"
 #include "media_file_utils.h"
@@ -30,6 +28,7 @@
 #include "medialibrary_db_const.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_notify.h"
+#include "medialibrary_rdb_helper.h"
 #include "medialibrary_type_const.h"
 #include "moving_photo_file_utils.h"
 #include "photo_album_column.h"
@@ -50,6 +49,8 @@ struct RepairContext {
     int32_t repairedCount {0};
     int32_t skippedCount {0};
     int32_t failedCount {0};
+    std::unordered_map<LakeRepairAction, int32_t> actionCounts;
+    std::unordered_map<int64_t, int32_t> timePendingCounts;
 };
 
 static void AuditLakePhotoAction(const ConsistencyCheck::PhotoRecord &record, LakeRepairAction action)
@@ -67,7 +68,6 @@ static void AuditLakePhotoAction(const ConsistencyCheck::PhotoRecord &record, La
     auto it = actionInfoMap.find(action);
     CHECK_AND_RETURN_LOG(it != actionInfoMap.end(), "unknown action: %{public}d", static_cast<int32_t>(action));
     const auto &[type, reason] = it->second;
-    CheckAuditReporter::ReportPhoto(record, type, std::to_string(static_cast<int32_t>(CheckScene::LAKE)));
     MEDIA_INFO_LOG("audit %{public}s, type: %{public}s", record.ToString().c_str(), type.c_str());
 }
 
@@ -108,7 +108,9 @@ static int32_t BatchUpdateGroup(std::shared_ptr<NativeRdb::RdbStore> rdbStore,
     NativeRdb::AbsRdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
     predicates.In(MediaColumn::MEDIA_ID, fileIdStrs);
     changedRows = 0;
-    int32_t ret = rdbStore->Update(changedRows, values, predicates);
+    int32_t ret = MediaLibraryRdbHelper::ExecSqlWithRetry([&]() {
+        return rdbStore->Update(changedRows, values, predicates);
+    });
     MEDIA_INFO_LOG("BatchUpdateGroup: count=%{public}zu, changedRows=%{public}d, ret=%{public}d",
         fileIds.size(), changedRows, ret);
     return ret;
@@ -193,6 +195,8 @@ static RepairContext ClassifyAndDeleteFiles(std::shared_ptr<NativeRdb::RdbStore>
         LakeFileStatus dataPathStatus = CheckPhotoFileStatus(record.data, record.size, isMovingPhoto);
         LakeFileStatus storagePathStatus = CheckPhotoFileStatus(record.storagePath, record.size, false);
         LakeRepairAction action = DecideLakeAction(dataPathStatus, storagePathStatus, record);
+        context.actionCounts[action]++;
+        context.timePendingCounts[record.timePending]++;
 
         MEDIA_INFO_LOG("repair id: %{public}d, dataStatus: %{public}d, storageStatus: %{public}d, action: %{public}d",
             record.fileId, static_cast<int32_t>(dataPathStatus), static_cast<int32_t>(storagePathStatus),
@@ -236,6 +240,8 @@ RepairBatchResult LakeRepairExecutor::RepairBatch(std::shared_ptr<NativeRdb::Rdb
     result.repairedCount = context.repairedCount;
     result.skippedCount = context.skippedCount;
     result.failedCount = context.failedCount;
+    result.actionCounts = context.actionCounts;
+    result.timePendingCounts = context.timePendingCounts;
     if (notify && !result.repairedRecords.empty()) {
         SendNotifications(result.repairedRecords);
     }
