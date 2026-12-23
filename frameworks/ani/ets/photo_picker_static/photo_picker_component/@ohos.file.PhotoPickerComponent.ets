@@ -815,6 +815,7 @@ export type MovingPhotoBadgeStateChangedCallback =
 export type ScrollStopAtStartCallback = () => void;
 export type ScrollStopAtEndCallback = () => void;
 export type ItemClickedNotifyCallback = (itemInfo: ItemInfo, clickType: ClickType) => void;
+export type ItemLongPressedCallback = (longPressedItemInfo: BaseItemInfo) => void;
 export type PinchGridSwitchedCallback = (gridLevel: photoAccessHelper.GridLevel) => void;
 export type PhotoBrowserChangeStartCallback = (targetPhotoInfo: BaseItemInfo) => void;
 export type ErrorCallback = (pickerError: PickerError) => void;
@@ -840,6 +841,7 @@ export struct PhotoPickerComponent {
   onMovingPhotoBadgeStateChanged?: MovingPhotoBadgeStateChangedCallback;
   onPhotoBrowserChangeStart?: PhotoBrowserChangeStartCallback;
   onItemClickedNotify?: ItemClickedNotifyCallback;
+  onItemLongPressed?: ItemLongPressedCallback;
   onScrollStopAtStart?: ScrollStopAtStartCallback;
   onScrollStopAtEnd?: ScrollStopAtEndCallback;
   onPinchGridSwitched?: PinchGridSwitchedCallback;
@@ -1222,6 +1224,18 @@ export struct PhotoPickerComponent {
     }
   }
 
+  private handleItemLongPress(wantParam: Record<string, RecordData>): void {
+    if (this.onItemLongPressed) {
+      let uri: string | undefined = checkValueRetUndefined<string>(wantParam['uri']);
+      if (uri !== undefined) {
+        let longPressedItemInfo: BaseItemInfo = new BaseItemInfo();
+        longPressedItemInfo.uri = uri;
+        this.onItemLongPressed!(longPressedItemInfo);
+        console.info('PhotoPickerComponent onReceive: onItemLongPressed');
+      }
+    }
+  }
+
   private handleEnterOrExitPhotoBrowser(wantParam: Record<string, RecordData>): void {
     let isEnter: boolean = wantParam['isEnter'] as boolean;
     let photoBrowserInfo: PhotoBrowserInfo = new PhotoBrowserInfo();
@@ -1520,6 +1534,8 @@ export struct PhotoPickerComponent {
       this.handleItemClick(wantParam);
     } else if (dataType === 'itemClickedNotify') {
       this.handleItemClickedNotify(wantParam);
+    } else if (dataType === 'itemLongPress') {
+      this.handleItemLongPress(wantParam);
     } else if (dataType === 'onPhotoBrowserStateChanged') {
       this.handleEnterOrExitPhotoBrowser(wantParam);
     } else if (dataType === 'remoteReady') {
@@ -1745,6 +1761,7 @@ export struct PhotoPickerComponent {
             'contextRecoveryInfo': this.pickerOptions?.contextRecoveryInfo,
             'sortType': this.pickerOptions?.sortType,
             'isOnItemClickedNotifySet': this.onItemClickedNotify ? true : false,
+            'isOnItemLongPressedSet': this.onItemLongPressed ? true : false,
             'isOnScrollStopAtStartSet': this.onScrollStopAtStart ? true : false,
             'isOnScrollStopAtEndSet': this.onScrollStopAtEnd ? true : false,
             'isUnSelectableItemClickedSet': this.onUnselectableItemClicked ? true : false,

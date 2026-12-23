@@ -127,6 +127,7 @@ export struct PhotoPickerComponent {
   onDeselectEx?: (assetUri: AssetUri) => void;
   onItemClicked?: (itemInfo: ItemInfo, clickType: ClickType) => boolean;
   onItemClickedNotify?: (itemInfo: ItemInfo, clickType: ClickType) => void;
+  onItemLongPressed?: (longPressedItemInfo: BaseItemInfo) => void;
   onUnselectableItemClicked?: (unselectableItemInfo: UnselectableItemInfo) => void;
   onEnterPhotoBrowser?: (photoBrowserInfo: PhotoBrowserInfo) => boolean;
   onExitPhotoBrowser?: (photoBrowserInfo: PhotoBrowserInfo) => boolean;
@@ -449,6 +450,7 @@ export struct PhotoPickerComponent {
             maxVideoSelectNumber: this.pickerOptions?.maxVideoSelectNumber as number,
             isOnItemClickedSet: this.onItemClicked ? true : false,
             isOnItemClickedNotifySet: this.onItemClickedNotify ? true : false,
+            isOnItemLongPressedSet: this.onItemLongPressed ? true : false,
             isOnRecommendedLabelClickedSet: this.onRecommendedLabelClicked ? true : false,
             isUnSelectableItemClickedSet: this.onUnselectableItemClicked ? true : false,
             isPreviewForSingleSelectionSupported: this.pickerOptions?.isPreviewForSingleSelectionSupported as boolean,
@@ -533,6 +535,8 @@ export struct PhotoPickerComponent {
       this.handleItemClick(wantParam);
     } else if (dataType === 'itemClickedNotify') {
       this.handleItemClickedNotify(wantParam); 
+    } else if (dataType === 'itemLongPress') {
+      this.handleItemLongPress(wantParam);
     } else if (dataType === 'unSelectableItemClicked') {
       this.handleUnselectableItemClicked(wantParam);
     } else if (dataType === 'onPhotoBrowserStateChanged') {
@@ -754,6 +758,18 @@ export struct PhotoPickerComponent {
       let itemInfo: ItemInfo = this.getItemInfo(wantParam);
       this.onItemClickedNotify(itemInfo, clickType);
       console.info('PhotoPickerComponent onReceive: onItemClickNotify = ' + clickType);
+    }
+  }
+
+  private handleItemLongPress(wantParam: Record<string, Object>): void {
+    if (this.onItemLongPressed) {
+      let uri = wantParam['uri'] as string;
+      if (uri) {
+        let longPressedItemInfo: BaseItemInfo = new BaseItemInfo();
+        longPressedItemInfo.uri = uri;
+        this.onItemLongPressed(longPressedItemInfo);
+        console.info('PhotoPickerComponent onReceive: onItemLongPressed');
+      }
     }
   }
 
