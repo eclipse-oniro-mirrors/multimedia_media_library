@@ -159,6 +159,8 @@
 #include "rebuild_vo.h"
 #include <nlohmann/json.hpp>
 
+#include "parameters.h"
+
 using namespace std;
 using namespace OHOS::AppExecFwk;
 using namespace OHOS::NativeRdb;
@@ -15288,7 +15290,11 @@ static bool IsPcPicker(napi_env env, unique_ptr<MediaLibraryAsyncContext> &Async
     CHECK_COND_RET(status == napi_ok, false, "failed to get named property of isPc");
     bool isPcPicker;
     napi_get_value_bool(env, isPc, &isPcPicker);
-    return isPcPicker;
+    if (!isPcPicker) {
+        return false;
+    }
+    // PC 的 pad 模式（persist.sceneboard.ispcmode=false）不走 PC 挂载方式
+    return OHOS::system::GetParameter("persist.sceneboard.ispcmode", "true") == "true";
 }
 
 Ace::UIContent *GetUIContent(napi_env env, napi_callback_info info,
