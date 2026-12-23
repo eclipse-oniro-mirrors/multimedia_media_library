@@ -167,6 +167,10 @@ const int32_t PACKOPTION_QUALITY = 90;
 const int32_t PACKOPTION_QUALITY_HEIF = 95;
 const int32_t PACKOPTION_FULL_QUALITY = 100;
 
+// 单批 IN 数量控制在 30000 (配合谓词附加条件仍低于 SQLITE_MAX_VARIABLE_NUMBER=32766) ，
+// 防止 IN 条件超限导致整批查询/更新失败
+static constexpr size_t TRASH_PHOTOS_BATCH_SIZE = 30000;
+
 enum ImageFileType : int32_t {
     JPEG = 1,
     HEIF = 2
@@ -1722,10 +1726,19 @@ static int32_t TrashPhotosDbUpdateAndRefreshAlbum(AccurateRefresh::AssetAccurate
         BurstDao::CompleteBurstFileIds(fileIds, uris);
     }
     CHECK_AND_PRINT_LOG(!fileIds.empty(), "get burst member photo failed. fileIds is empty.");
-    rdbPredicate.Clear();
-    rdbPredicate.In(PhotoColumn::MEDIA_ID, fileIds);
-    rdbPredicate.EqualTo(MediaColumn::MEDIA_DATE_TRASHED, to_string(0));
-    int32_t updatedRows = assetRefresh.UpdateWithDateTime(values, rdbPredicate);
+    // 获取完连拍成员后，按 30000 分批更新，避免 IN 条件绑定变量超限
+    int32_t updatedRows = 0;
+    for (size_t begin = 0; begin < fileIds.size(); begin += TRASH_PHOTOS_BATCH_SIZE) {
+        size_t end = min(begin + TRASH_PHOTOS_BATCH_SIZE, fileIds.size());
+        vector<string> batchIds(fileIds.begin() + begin, fileIds.begin() + end);
+        rdbPredicate.Clear();
+        rdbPredicate.In(PhotoColumn::MEDIA_ID, batchIds);
+        rdbPredicate.EqualTo(MediaColumn::MEDIA_DATE_TRASHED, to_string(0));
+        int32_t batchUpdated = assetRefresh.UpdateWithDateTime(values, rdbPredicate);
+        CHECK_AND_RETURN_RET_LOG(batchUpdated >= 0, batchUpdated,
+            "Trash photo batch failed. Result %{public}d.", batchUpdated);
+        updatedRows += batchUpdated;
+    }
     MEDIA_DEBUG_LOG("TrashPhotos updatedRows: %{public}d.", updatedRows);
     // 3、AssetRefresh -> RefreshAlbums()
     assetRefresh.RefreshAlbum(NotifyAlbumType::SYS_ALBUM);

@@ -19,6 +19,7 @@
 #include "medialibrary_album_operations.h"
 #include "media_library_error_code.h"
 
+#include <algorithm>
 #include <climits>
 #include <filesystem>
 #include <thread>
@@ -2220,37 +2221,37 @@ static void PreparePredicatesForBurstRecovery(RdbPredicates &rdbPredicates, std:
     rdbPredicates.In(PhotoColumn::MEDIA_ID, fileIds);
 }
 
-int32_t MediaLibraryAlbumOperations::RecoverPhotoAssets(const DataSharePredicates &predicates)
+static int32_t UpdateRecoverPhotoAssets(AssetAccurateRefresh &assetRefresh, const std::vector<std::string> &fileIds)
 {
-    RdbPredicates rdbPredicates = RdbUtils::ToPredicates(predicates, PhotoColumn::PHOTOS_TABLE);
-    vector<string> whereArgs = rdbPredicates.GetWhereArgs();
-    MediaLibraryRdbHelper::ReplacePredicatesUriToId(rdbPredicates);
-    MEDIA_INFO_LOG("Start recover %{public}d assets from trash", static_cast<int32_t>(whereArgs.size()));
-
-    // 恢复适配连拍照片
-    std::vector<std::string> fileIds = rdbPredicates.GetWhereArgs();
-    PreparePredicatesForBurstRecovery(rdbPredicates, fileIds, whereArgs);
-    rdbPredicates.GreaterThan(MediaColumn::MEDIA_DATE_TRASHED, to_string(0));
-
-    MediaLibraryAlbumOperations::DealwithNoAlbumAssets(rdbPredicates.GetWhereArgs());
-    // notify deferred processing session to restore image
-    MultiStagesCaptureManager::RestorePhotos(rdbPredicates);
-
     ValuesBucket rdbValues;
     rdbValues.PutInt(MediaColumn::MEDIA_DATE_TRASHED, 0);
-
-    AssetAccurateRefresh assetRefresh(AccurateRefresh::RECOVER_ASSETS_BUSSINESS_NAME);
-    int32_t changedRows = assetRefresh.UpdateWithDateTime(rdbValues, rdbPredicates);
-    MEDIA_DEBUG_LOG("RecoverPhotoAssets changeRow: %{public}d.", changedRows);
-    CHECK_AND_RETURN_RET(changedRows >= 0, changedRows);
-    HandleLakeAndFileManager(assetRefresh, rdbPredicates.GetWhereArgs());
-    // set cloud enhancement to available
+    int32_t changedRows = 0;
+    // 分批恢复，单批 IN 数量控制在 30000（配合谓词附加条件仍低于 SQLITE_MAX_VARIABLE_NUMBER=32766）
+    constexpr size_t BATCH_SIZE = 30000;
+    for (size_t begin = 0; begin < fileIds.size(); begin += BATCH_SIZE) {
+        size_t end = std::min(begin + BATCH_SIZE, fileIds.size());
+        vector<string> batchIds(fileIds.begin() + begin, fileIds.begin() + end);
+        RdbPredicates batchPredicates(PhotoColumn::PHOTOS_TABLE);
+        batchPredicates.In(PhotoColumn::MEDIA_ID, batchIds);
+        batchPredicates.GreaterThan(MediaColumn::MEDIA_DATE_TRASHED, to_string(0));
+        MediaLibraryAlbumOperations::DealwithNoAlbumAssets(batchIds);
+        // notify deferred processing session to restore image
+        MultiStagesCaptureManager::RestorePhotos(batchPredicates);
+        int32_t batchChangedRows = assetRefresh.UpdateWithDateTime(rdbValues, batchPredicates);
+        MEDIA_DEBUG_LOG("RecoverPhotoAssets batch changeRow: %{public}d.", batchChangedRows);
+        CHECK_AND_RETURN_RET(batchChangedRows >= 0, batchChangedRows);
+        changedRows += batchChangedRows;
+        HandleLakeAndFileManager(assetRefresh, batchIds);
+        // set cloud enhancement to available
 #ifdef MEDIALIBRARY_FEATURE_CLOUD_ENHANCEMENT
-    EnhancementManager::GetInstance().RecoverTrashUpdateInternal(rdbPredicates.GetWhereArgs());
+        EnhancementManager::GetInstance().RecoverTrashUpdateInternal(batchIds);
 #endif
-    assetRefresh.RefreshAlbum(NotifyAlbumType::SYS_ALBUM);
-    MediaAnalysisHelper::StartMediaAnalysisServiceAsync(
-        static_cast<int32_t>(MediaAnalysisProxy::ActivateServiceType::START_UPDATE_INDEX), fileIds);
+    }
+    return changedRows;
+}
+
+static int32_t NotifyRecoverPhotoAssets(const vector<string> &whereArgs, AssetAccurateRefresh &assetRefresh)
+{
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_HAS_DB_ERROR, "Failed to get rdbStore");
     std::set<string> hiddenSet = GetHiddenUri(whereArgs);
@@ -2274,6 +2275,28 @@ int32_t MediaLibraryAlbumOperations::RecoverPhotoAssets(const DataSharePredicate
         }
     }
     assetRefresh.Notify();
+    return E_OK;
+}
+
+int32_t MediaLibraryAlbumOperations::RecoverPhotoAssets(const DataSharePredicates &predicates)
+{
+    RdbPredicates rdbPredicates = RdbUtils::ToPredicates(predicates, PhotoColumn::PHOTOS_TABLE);
+    vector<string> whereArgs = rdbPredicates.GetWhereArgs();
+    MediaLibraryRdbHelper::ReplacePredicatesUriToId(rdbPredicates);
+    MEDIA_INFO_LOG("Start recover %{public}d assets from trash", static_cast<int32_t>(whereArgs.size()));
+
+    // 恢复适配连拍照片
+    std::vector<std::string> fileIds = rdbPredicates.GetWhereArgs();
+    PreparePredicatesForBurstRecovery(rdbPredicates, fileIds, whereArgs);
+
+    AssetAccurateRefresh assetRefresh(AccurateRefresh::RECOVER_ASSETS_BUSSINESS_NAME);
+    int32_t changedRows = UpdateRecoverPhotoAssets(assetRefresh, fileIds);
+    CHECK_AND_RETURN_RET(changedRows >= 0, changedRows);
+    assetRefresh.RefreshAlbum(NotifyAlbumType::SYS_ALBUM);
+    MediaAnalysisHelper::StartMediaAnalysisServiceAsync(
+        static_cast<int32_t>(MediaAnalysisProxy::ActivateServiceType::START_UPDATE_INDEX), fileIds);
+    int32_t ret = NotifyRecoverPhotoAssets(whereArgs, assetRefresh);
+    CHECK_AND_RETURN_RET(ret == E_OK, ret);
     return changedRows;
 }
 

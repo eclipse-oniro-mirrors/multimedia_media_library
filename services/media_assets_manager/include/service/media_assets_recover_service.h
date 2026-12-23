@@ -71,6 +71,9 @@ private:
     int32_t RecoverPackageName(const PhotosPo &sourcePhotoInfo, const PhotosPo &targetPhotoInfo,
         std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh);
     int32_t MoveAssetFileFromMediaToFileManager(const PhotosPo &photoInfo, const PhotosPo &targetPhotoInfo);
+    int32_t RecoverAssetBatch(std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh,
+        std::vector<std::string> &batchFileIds, std::vector<std::string> &targetFileIds,
+        std::unordered_map<std::string, std::string> &recoveredUris);
     // Builds one result per input fileId, so that the results are aligned with the input assets.
     int32_t FillRecoverResults(const std::vector<std::string> &fileIds,
         const std::unordered_map<std::string, std::string> &recoveredUris,

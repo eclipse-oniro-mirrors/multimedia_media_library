@@ -16,6 +16,7 @@
 #define MLOG_TAG "Media_Dao"
 
 #include "media_assets_dao.h"
+#include <algorithm>
 
 #include "media_log.h"
 #include "medialibrary_unistore_manager.h"
@@ -36,13 +37,20 @@ int32_t MediaAssetsDao::QueryAssets(const std::vector<std::string> &fileIds, std
     CHECK_AND_RETURN_RET_LOG(fileIds.size() > 0, E_INVALID_ARGUMENTS, "Empty query condition.");
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_RDB_STORE_NULL, "Failed to get rdbStore.");
-    NativeRdb::AbsRdbPredicates predicates = NativeRdb::AbsRdbPredicates(PhotoColumn::PHOTOS_TABLE);
-    predicates.In(PhotoColumn::MEDIA_ID, fileIds);
-    predicates.EqualTo(PhotoColumn::PHOTO_IS_SHARED, to_string(static_cast<int32_t>(PhotoSharedType::NOT_SHARED)));
-    /* query */
-    auto resultSet = rdbStore->Query(predicates, {});
-    /* results to records */
-    return ResultSetReader<PhotosPoWriter, PhotosPo>(resultSet).ReadRecords(queryResult);
+    // 分批查询，单批 IN 数量控制在 30000（配合谓词附加条件仍低于 SQLITE_MAX_VARIABLE_NUMBER=32766）
+    constexpr size_t BATCH_SIZE = 30000;
+    for (size_t begin = 0; begin < fileIds.size(); begin += BATCH_SIZE) {
+        size_t end = std::min(begin + BATCH_SIZE, fileIds.size());
+        NativeRdb::AbsRdbPredicates predicates = NativeRdb::AbsRdbPredicates(PhotoColumn::PHOTOS_TABLE);
+        predicates.In(PhotoColumn::MEDIA_ID, std::vector<std::string>(fileIds.begin() + begin, fileIds.begin() + end));
+        predicates.EqualTo(PhotoColumn::PHOTO_IS_SHARED, to_string(static_cast<int32_t>(PhotoSharedType::NOT_SHARED)));
+        /* query */
+        auto resultSet = rdbStore->Query(predicates, {});
+        /* results to records */
+        int32_t ret = ResultSetReader<PhotosPoWriter, PhotosPo>(resultSet).ReadRecords(queryResult);
+        CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "Query batch assets failed, ret: %{public}d", ret);
+    }
+    return E_OK;
 }
 
 int32_t MediaAssetsDao::CreateNewAsset(std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh,
