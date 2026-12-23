@@ -4809,7 +4809,7 @@ static void HandleCloneAssetResult(napi_env env, FileAssetAsyncContext* context,
 {
     int64_t assetId = context->assetId;
     int32_t userId = -1;
-    userId = context->objectInfo != nullptr ? context->objectInfo->GetFileAssetInstance()->GetUserId() : userId;
+    userId = context->objectPtr != nullptr ? context->objectPtr->GetUserId() : userId;
     if (assetId == 0) {
         MediaLibraryNapiUtils::CreateNapiErrorObject(env, jsContext->error, ERR_INVALID_OUTPUT,
             "Clone file asset failed");
