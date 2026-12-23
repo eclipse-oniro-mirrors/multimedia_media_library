@@ -897,8 +897,8 @@ napi_value MediaLibraryNotifyUtils::BuildSinglePhotoAssetChangeInfos(napi_env en
     NAPI_INFO_LOG("MediaLibraryNotifyUtils::BuildSinglePhotoAssetChangeInfos");
     MediaLibraryTracer tracer;
     tracer.Start("BuildSinglePhotoAssetChangeInfos");
-    if (changeInfo == nullptr) {
-        NAPI_ERR_LOG("Invalid changeInfo");
+    if (changeInfo == nullptr || changeInfos == nullptr) {
+        NAPI_ERR_LOG("Invalid changeInfo or changeInfos");
         return nullptr;
     }
     napi_value result = nullptr;
@@ -956,8 +956,8 @@ napi_value MediaLibraryNotifyUtils::BuildSingleAlbumChangeInfos(napi_env env,
     NAPI_INFO_LOG("MediaLibraryNotifyUtils::BuildSingleAlbumChangeInfos");
     MediaLibraryTracer tracer;
     tracer.Start("BuildSingleAlbumChangeInfos");
-    if (changeInfo == nullptr) {
-        NAPI_ERR_LOG("Invalid changeInfo");
+    if (changeInfo == nullptr || changeInfos == nullptr) {
+        NAPI_ERR_LOG("Invalid changeInfo or changeInfos");
         return nullptr;
     }
     napi_value result = nullptr;

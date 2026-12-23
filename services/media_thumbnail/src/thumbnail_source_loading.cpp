@@ -161,6 +161,10 @@ std::string GetLocalThumbnailPath(const std::string &path, const std::string &ke
         MEDIA_ERR_LOG("Path:%{public}s is invalid", DfxUtils::GetSafePath(path).c_str());
         return "";
     }
+    if (("/" + path + "/").find("/../") != std::string::npos) {
+        MEDIA_ERR_LOG("path:%{public}s contains path traversal", DfxUtils::GetSafePath(path).c_str());
+        return "";
+    }
     std::string suffix = (key == "") ? "" : "/" + key + ".jpg";
     return MediaPathUtils::GetDir(MediaPathType::LOCAL_FILES, AdaptAccount::YES) + ((key == "") ? "" : ".thumbs/")
         + path.substr(ROOT_MEDIA_DIR.length()) + suffix;
@@ -169,7 +173,9 @@ std::string GetLocalThumbnailPath(const std::string &path, const std::string &ke
 std::string GetLocalKeyFrameThumbnailPath(const std::string &path, const std::string &key, const std::string &timeStamp)
 {
     std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
-    if (path.length() < cloudFilesDir.length()) {
+    if (path.length() < cloudFilesDir.length() ||
+        path.substr(0, cloudFilesDir.length()) != cloudFilesDir ||
+        ("/" + path + "/").find("/../") != std::string::npos) {
         return "";
     }
     std::string suffix = (key == "") ? "" : "/" + key + ".jpg";
@@ -180,7 +186,9 @@ std::string GetLocalKeyFrameThumbnailPath(const std::string &path, const std::st
 std::string GetLcdExPath(const std::string &path)
 {
     std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
-    if (path.length() < cloudFilesDir.length()) {
+    if (path.length() < cloudFilesDir.length() ||
+        path.substr(0, cloudFilesDir.length()) != cloudFilesDir ||
+        ("/" + path + "/").find("/../") != std::string::npos) {
         return "";
     }
     std::string suffix = "/THM_EX/" + THUMBNAIL_LCD_SUFFIX + ".jpg";

@@ -25,9 +25,9 @@ bool ChangeRequestMoveAssetsReqBody::Unmarshalling(MessageParcel &parcel)
 {
     bool status = IPC::ITypeMediaUtil::UnmarshalStrVec(this->assets, parcel);
     CHECK_AND_RETURN_RET(status, status);
-    parcel.ReadInt32(this->albumId);
+    status = parcel.ReadInt32(this->albumId);
     CHECK_AND_RETURN_RET(status, status);
-    parcel.ReadInt32(this->targetAlbumId);
+    status = parcel.ReadInt32(this->targetAlbumId);
     CHECK_AND_RETURN_RET(status, status);
 
     return true;

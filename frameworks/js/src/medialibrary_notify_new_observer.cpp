@@ -596,12 +596,8 @@ void MediaOnNotifyNewObserver::OnJsCallbackEvent(std::unique_ptr<NewJsOnChangeCa
 
 shared_ptr<ChangeInfoTaskWorker> ChangeInfoTaskWorker::GetInstance()
 {
-    if (changeInfoTaskWorker_ == nullptr) {
-        lock_guard<mutex> lockGuard(instanceMtx_);
-        if (changeInfoTaskWorker_ == nullptr) {
-            changeInfoTaskWorker_ = make_shared<ChangeInfoTaskWorker>();
-        }
-    }
+    static once_flag once;
+    call_once(once, [] { changeInfoTaskWorker_ = make_shared<ChangeInfoTaskWorker>(); });
     return changeInfoTaskWorker_;
 }
 

@@ -304,9 +304,7 @@ napi_value AttachFileAssetFunc(napi_env env, void *value, void *)
     }
     auto transferFileAsset = reinterpret_cast<TransferFileAsset*>(value);
     std::shared_ptr<FileAsset> fileAsset = std::move(transferFileAsset->fileAsset);
-    if (!transferFileAsset) {
-        delete transferFileAsset;
-    }
+    delete transferFileAsset;
     NAPI_ASSERT(env, fileAsset != nullptr, "AttachFileAssetFunc fileAsset is null");
     napi_value result = FileAssetNapi::AttachCreateFileAsset(env, fileAsset);
     NAPI_ASSERT(env, result != nullptr, "AttachFileAssetFunc result is null");
@@ -1673,12 +1671,12 @@ static void JSCloseExecute(FileAssetAsyncContext *context)
     if (!CheckFileOpenStatus(context, mediaFd)) {
         return;
     }
+    UniqueFd uniFd(mediaFd);
     if (context->objectPtr->GetIsShared() == static_cast<int32_t>(PhotoSharedType::SHARED)) {
         context->SaveError(E_SHARE_ASSET_NOT_SUPPORT_PARAM_ERR);
         NAPI_ERR_LOG("This operation is not supported for assets in shared albums");
         return;
     }
-    UniqueFd uniFd(mediaFd);
 
     string fileUri = context->valuesBucket.Get(CONST_MEDIA_DATA_DB_URI, isValid);
     if (!isValid) {
@@ -4806,14 +4804,49 @@ static shared_ptr<FileAsset> getFileAsset(const std::string fileAssetId, const i
     return newFileAsset;
 }
 
+static void HandleCloneAssetResult(napi_env env, FileAssetAsyncContext* context,
+    unique_ptr<JSAsyncContextOutput> &jsContext)
+{
+    int64_t assetId = context->assetId;
+    int32_t userId = -1;
+    userId = context->objectInfo != nullptr ? context->objectInfo->GetFileAssetInstance()->GetUserId() : userId;
+    if (assetId == 0) {
+        MediaLibraryNapiUtils::CreateNapiErrorObject(env, jsContext->error, ERR_INVALID_OUTPUT,
+            "Clone file asset failed");
+        napi_get_undefined(env, &jsContext->data);
+        return;
+    }
+    shared_ptr<FileAsset> newFileAsset = getFileAsset(to_string(assetId), userId);
+    if (newFileAsset == nullptr) {
+        NAPI_ERR_LOG("newFileAsset is null.");
+        MediaLibraryNapiUtils::CreateNapiErrorObject(env, jsContext->error, JS_INNER_FAIL,
+            "Obtain file asset failed");
+        napi_get_undefined(env, &jsContext->data);
+        return;
+    }
+    newFileAsset->SetResultNapiType(ResultNapiType::TYPE_PHOTOACCESS_HELPER);
+    napi_value jsFileAsset = FileAssetNapi::CreatePhotoAsset(env, newFileAsset);
+    if (jsFileAsset == nullptr) {
+        NAPI_ERR_LOG("Failed to clone file asset napi object");
+        napi_get_undefined(env, &jsContext->data);
+        MediaLibraryNapiUtils::CreateNapiErrorObject(env, jsContext->error, JS_INNER_FAIL,
+            "System inner fail");
+        return;
+    }
+    NAPI_DEBUG_LOG("JSCreateAssetCompleteCallback jsFileAsset != nullptr");
+    jsContext->data = jsFileAsset;
+    napi_get_undefined(env, &jsContext->error);
+    jsContext->status = true;
+}
+
 static void CloneAssetHandlerCompleteCallback(napi_env env, napi_status status, void* data)
 {
     auto* context = static_cast<FileAssetAsyncContext*>(data);
     CHECK_NULL_PTR_RETURN_VOID(context, "Async context is null");
     auto jsContext = make_unique<JSAsyncContextOutput>();
     jsContext->status = false;
-    int32_t userId = -1;
     if (context->error == ERR_DEFAULT) {
+        HandleCloneAssetResult(env, context, jsContext);
         napi_value jsFileAsset = nullptr;
         int64_t assetId = context->assetId;
         userId = context->objectPtr != nullptr ? context->objectPtr->GetUserId() : userId;
@@ -4842,7 +4875,6 @@ static void CloneAssetHandlerCompleteCallback(napi_env env, napi_status status, 
         context->HandleError(env, jsContext->error);
         napi_get_undefined(env, &jsContext->data);
     }
-
     if (context->work != nullptr) {
         MediaLibraryNapiUtils::InvokeJSAsyncMethod(
             env, context->deferred, context->callbackRef, context->work, *jsContext);

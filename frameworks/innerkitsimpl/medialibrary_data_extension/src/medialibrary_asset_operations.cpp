@@ -286,8 +286,8 @@ int32_t MediaLibraryAssetOperations::HandleInsertOperation(MediaLibraryCommand &
             errCode = MediaLibraryPhotoOperations::RevertToOrigin(cmd);
 #ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
             CHECK_AND_EXECUTE(errCode != E_SUCCESS, MediaLibraryVisionOperations::EditCommitOperation(cmd));
-            break;
 #endif
+            break;
         case OperationType::SUBMIT_CACHE:
             errCode = MediaLibraryPhotoOperations::SubmitCache(cmd);
             break;
@@ -4061,6 +4061,9 @@ int32_t MediaLibraryAssetOperations::DeletePermanentlyWithUri(AbsRdbPredicates &
     MediaLibraryPhotoOperations::FilterSharedAssets(fileIds, true);
     MEDIA_INFO_LOG("Start delete permanently %{public}zu photos", fileIds.size());
     CHECK_AND_RETURN_RET_LOG(!fileIds.empty(), 0, "fileIds is empty.");
+    for (const auto &fileId : fileIds) {
+        CHECK_AND_RETURN_RET_LOG(MediaLibraryDataManagerUtils::IsNumber(fileId), 0, "invalid file id");
+    }
     string inClause = MediaStringUtils::ToStringWithComma(fileIds);
     string sql = GenSqlForDeletePermanently(inClause);
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();

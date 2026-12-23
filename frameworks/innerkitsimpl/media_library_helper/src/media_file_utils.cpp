@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 #include <charconv>
+#include <cstdlib>
 #include <cstdint>
 #define MLOG_TAG "FileUtils"
 
@@ -651,6 +652,23 @@ static int32_t CheckFilePathAndGetFd(const string &filePath)
     return open(absFilePath.c_str(), O_RDONLY);
 }
 
+static bool IsForbiddenDestPath(const std::string &path)
+{
+    static const std::vector<std::string> forbiddenDirs = {
+        "/etc", "/proc", "/sys", "/dev", "/system", "/vendor", "/bin", "/sbin", "/usr", "/boot"
+    };
+    for (const auto &dir : forbiddenDirs) {
+        if (path == dir) {
+            return true;
+        }
+        if (path.length() > dir.length() && path.compare(0, dir.length(), dir) == 0 &&
+            path[dir.length()] == '/') {
+                return true;
+            }
+    }
+    return false;
+}
+
 static int32_t CheckDestPathAndGetFd(const string &destPath)
 {
     auto normalizedPath = std::filesystem::absolute(destPath).lexically_normal();
@@ -659,7 +677,26 @@ static int32_t CheckDestPathAndGetFd(const string &destPath)
             MediaPathUtils::DesensitizePath(destPath).c_str());
         return -1;
     }
-    return open(normalizedPath.c_str(), O_WRONLY | O_CREAT, CHOWN_RO_USR_GRP);
+    string fileName = normalizedPath.filename().string();
+    if (fileName.empty() || fileName == "." || fileName == ".." || fileName.find('/') != string::npos) {
+        MEDIA_ERR_LOG("Invalid dest file name:%{public}s",
+            MediaPathUtils::DesensitizePath(destPath).c_str());
+        return -1;
+    }
+    string finalPath = normalizedPath.string();
+    string parentPath = normalizedPath.parent_path().string();
+    if (!parentPath.empty()) {
+        char realParent[PATH_MAX] = {0};
+        if (realpath(parentPath.c_str(), realParent) != nullptr) {
+            finalPath = string(realParent) + "/" + fileName;
+        }
+    }
+    if (IsForbiddenDestPath(finalPath)) {
+        MEDIA_ERR_LOG("IsForbidden dest path:%{public}s",
+            MediaPathUtils::DesensitizePath(destPath).c_str());
+        return -1;
+    }
+    return open(finalPath.c_str(), O_WRONLY | O_CREAT, CHOWN_RO_USR_GRP);
 }
 
 bool MediaFileUtils::CheckCancelCopy(const std::string &requestId)
@@ -2841,7 +2878,8 @@ int64_t MediaFileUtils::GetFileModificationTime(const std::string &path)
     struct stat fileStat;
 
     if (stat(path.c_str(), &fileStat) == -1) {
-        MEDIA_ERR_LOG("stat failed. File path: %{public}s, err: %{public}s", path.c_str(), strerror(errno));
+        MEDIA_ERR_LOG("stat failed. File path: %{public}s, err: %{public}s",
+            MediaPathUtils::DesensitizePath(path).c_str(), strerror(errno));
         return 0;
     }
     struct tm* timeInfo = localtime(&fileStat.st_mtime);

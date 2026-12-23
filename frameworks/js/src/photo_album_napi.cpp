@@ -173,8 +173,16 @@ napi_value PhotoAlbumNapi::CreatePhotoAlbumNapi(napi_env env, unique_ptr<PhotoAl
 
     napi_value result = nullptr;
     pAlbumData_ = albumData.release();
-    CHECK_ARGS(env, napi_new_instance(env, constructor, 0, nullptr, &result), JS_INNER_FAIL);
-    pAlbumData_ = nullptr;
+    napi_status status = napi_new_instance(env, constructor, 0, nullptr, &result);
+    if (pAlbumData_ != nullptr) {
+        delete pAlbumData_;
+        pAlbumData_ = nullptr;
+    }
+    if (status != napi_ok) {
+        NAPI_ERR_LOG("napi_new_instance failed, status: %{public}d", status);
+        NapiError::ThrowError(env, JS_INNER_FAIL);
+        return nullptr;
+    }
     return result;
 }
 
@@ -341,6 +349,7 @@ int32_t PhotoAlbumNapi::GetHidden() const
 void PhotoAlbumNapi::SetPhotoAlbumNapiProperties()
 {
     photoAlbumPtr = shared_ptr<PhotoAlbum>(pAlbumData_);
+    pAlbumData_ = nullptr;
 }
 
 // Constructor callback
@@ -946,6 +955,11 @@ static napi_value ParseArgsAddAssets(napi_env env, napi_callback_info info,
         JS_ERR_PARAMETER_INVALID, "The number of parameters is invalid");
 
     auto photoAlbum = context->objectInfo->GetPhotoAlbumInstance();
+    if (photoAlbum == nullptr) {
+        NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID,
+            "The current album object is invalid");
+        return nullptr;
+    }
     if (!PhotoAlbum::IsUserPhotoAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType())) {
         NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID,
             "The album is not a user album, only user albums support addAssets");
@@ -1137,6 +1151,11 @@ static napi_value ParseArgsRemoveAssets(napi_env env, napi_callback_info info,
         JS_ERR_PARAMETER_INVALID, "The number of parameters is invalid");
 
     auto photoAlbum = context->objectInfo->GetPhotoAlbumInstance();
+    if (photoAlbum == nullptr) {
+        NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID,
+            "The current album object is invalid");
+        return nullptr;
+    }
     if (!PhotoAlbum::IsUserPhotoAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType())) {
         NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID,
             "The album is not a user album, only user albums support removeAssets");

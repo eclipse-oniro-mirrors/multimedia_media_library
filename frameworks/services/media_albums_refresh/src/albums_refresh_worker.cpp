@@ -204,7 +204,8 @@ void AlbumsRefreshWorker::GetSystemAlbumIds(SyncNotifyInfo &info, std::vector<st
 
 void AlbumsRefreshWorker::TryDeleteAlbum(SyncNotifyInfo &info, std::vector<std::string> &albumIds)
 {
-    bool cond = (info.notifyType != NOTIFY_REMOVE || CheckCloudIdIsEmpty(info.uris.front().ToString()));
+    bool cond = (info.notifyType != NOTIFY_REMOVE || info.uris.empty() ||
+        CheckCloudIdIsEmpty(info.uris.front().ToString()));
     CHECK_AND_RETURN(!cond);
     CloudAlbumHandler::DeleteOrUpdateCloudAlbums(albumIds);
 }

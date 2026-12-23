@@ -351,6 +351,7 @@ int32_t FolderScanner::HandleRecoverAsset(FileParser &fileParser)
 void FolderScanner::UpdateAndNotifyAlbumInfos(bool isNeedUpdateSystemAlbum)
 {
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_LOG(rdbStore != nullptr, "rdbStore is null");
 
     if (notifyFileUris_.size() > 0) {
         std::vector<std::string> fileUris(notifyFileUris_.begin(), notifyFileUris_.end());

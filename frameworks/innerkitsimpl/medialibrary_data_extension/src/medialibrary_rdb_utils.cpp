@@ -1940,14 +1940,21 @@ static vector<string> QueryAlbumId(const shared_ptr<MediaLibraryRdbStore> rdbSto
 {
     vector<string> albumIds;
     string idArgs;
+    vector<ValueObject> bindArgs;
     for (size_t i = 0; i < uris.size(); i++) {
         string fileId = GetPhotoId(uris[i]);
-        CHECK_AND_EXECUTE(fileId.size() <= 0, idArgs.append("'").append(fileId).append("'").append(","));
+        if (fileId.size() > 0) {
+            idArgs.append("?,");
+            bindArgs.emplace_back(fileId);
+        }
         bool cond = ((i == 0 || i % ALBUM_UPDATE_THRESHOLD != 0) && i < uris.size() - 1);
-        CHECK_AND_CONTINUE(!cond);
-        CHECK_AND_CONTINUE(idArgs.size() != 0);
-
-        idArgs = idArgs.substr(0, idArgs.size() - 1);
+        if (cond) {
+            continue;
+        }
+        if (idArgs.empty()) {
+            continue;
+        }
+        idArgs.pop_back();
         const string sql = ""
             "WITH PhotoAlbumIds AS ( SELECT album_id FROM PhotoAlbum WHERE album_type = " +
             to_string(photoAlbumType) +
@@ -1960,13 +1967,14 @@ static vector<string> QueryAlbumId(const shared_ptr<MediaLibraryRdbStore> rdbSto
             "WHERE"
             "  file_id IN ( " +
             idArgs + " );";
-        auto resultSet = rdbStore->QueryByStep(sql);
+        auto resultSet = rdbStore->QuerySql(sql, bindArgs);
         CHECK_AND_CONTINUE_ERR_LOG(resultSet != nullptr, "Failed to Query AlbumId");
         while (resultSet->GoToNextRow() == E_OK) {
             albumIds.push_back(to_string(GetIntValFromColumn(resultSet, 0)));
         }
         resultSet->Close();
         idArgs.clear();
+        bindArgs.clear();
     }
     return albumIds;
 }
@@ -1975,26 +1983,29 @@ static vector<string> QueryAlbumId(const shared_ptr<MediaLibraryRdbStore> rdbSto
 {
     vector<string> albumIds;
     string idArgs;
+    vector<ValueObject> bindArgs;
     for (size_t i = 0; i < uris.size(); i++) {
         string fileId = GetPhotoId(uris[i]);
         if (fileId.size() > 0) {
-            idArgs.append("'").append(fileId).append("'").append(",");
+            idArgs.append("?,");
+            bindArgs.emplace_back(fileId);
         }
         bool cond = ((i == 0 || i % ALBUM_UPDATE_THRESHOLD != 0) && i < uris.size() - 1);
         CHECK_AND_CONTINUE(!cond);
         CHECK_AND_CONTINUE(idArgs.size() != 0);
 
-        idArgs = idArgs.substr(0, idArgs.size() - 1);
+        idArgs.pop_back();
         const string sql = ""
             "SELECT DISTINCT owner_album_id FROM Photos WHERE "
             "file_id IN ( " + idArgs + " ); ";
-        auto resultSet = rdbStore->QueryByStep(sql);
+        auto resultSet = rdbStore->QuerySql(sql, bindArgs);
         CHECK_AND_CONTINUE_ERR_LOG(resultSet != nullptr, "Failed to Query AlbumId");
         while (resultSet->GoToNextRow() == E_OK) {
             albumIds.push_back(to_string(GetIntValFromColumn(resultSet, 0)));
         }
         resultSet->Close();
         idArgs.clear();
+        bindArgs.clear();
     }
     return albumIds;
 }
@@ -2493,9 +2504,10 @@ int32_t MediaLibraryRdbUtils::UpdateTrashedAssetOnAlbum(const shared_ptr<MediaLi
     for (auto albumId: predicates.GetWhereArgs()) {
         MEDIA_INFO_LOG("Start trashed album, album id is: %{public}s", albumId.c_str());
         const std::string QUERY_FILE_ASSET_INFO = "SELECT file_id, data, display_name FROM"
-            " Photos WHERE owner_album_id = " + albumId +
+            " Photos WHERE owner_album_id = ?"
             " AND clean_flag = 0 AND hidden = 0 AND sync_status = 0 AND date_trashed = 0";
-        shared_ptr<NativeRdb::ResultSet> resultSet = rdbStore->QuerySql(QUERY_FILE_ASSET_INFO);
+        vector<ValueObject> bindArgs = { ValueObject(albumId) };
+        shared_ptr<NativeRdb::ResultSet> resultSet = rdbStore->QuerySql(QUERY_FILE_ASSET_INFO, bindArgs);
         vector<string> fileAssetsIds, fileAssetsUri;
         while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
             int32_t fileId = -1;
@@ -2542,10 +2554,11 @@ int32_t MediaLibraryRdbUtils::UpdateHighlightPlayInfo(const shared_ptr<MediaLibr
     const string &albumId)
 {
     MEDIA_INFO_LOG("Start update highlight play info");
-    const std::string UPDATE_HIGHLIGHT_PLAY_INFO = "UPDATE tab_highlight_play_info SET status = 1 "
-        "WHERE album_id = (SELECT id FROM tab_highlight_album WHERE album_id = " + albumId + " LIMIT 1)";
+    std::string UPDATE_HIGHLIGHT_PLAY_INFO = "UPDATE tab_highlight_play_info SET status = 1 "
+        "WHERE album_id = (SELECT id FROM tab_highlight_album WHERE album_id = ? LIMIT 1)";
 
-    int32_t ret = rdbStore->ExecuteSql(UPDATE_HIGHLIGHT_PLAY_INFO);
+    vector<ValueObject> bindArgs = { ValueObject(albumId) };
+    int32_t ret = rdbStore->ExecuteSql(UPDATE_HIGHLIGHT_PLAY_INFO, bindArgs);
     CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, ret, "Failed to execute sql:%{public}s",
         UPDATE_HIGHLIGHT_PLAY_INFO.c_str());
     return ret;
@@ -2907,7 +2920,9 @@ int32_t MediaLibraryRdbUtils::GetAlbumSubtypeArgument(const RdbPredicates &predi
             argsIndex++;
         }
     }
-    CHECK_AND_RETURN_RET(argsIndex <= whereArgs.size() - 1, E_ERR);
+    // argIndex 是当前 '?' 在 whereClause 中的下标.
+        // 当 whereArgs 为空时 size() - 1 会无符号下溢为最大值, 导致越界; 改用>= size() 规避
+    CHECK_AND_RETURN_RET(argsIndex < whereArgs.size(), E_ERR);
     const string &subtype = whereArgs[argsIndex];
     bool cond = subtype.empty() || !MediaLibraryDataManagerUtils::IsNumber(subtype);
     CHECK_AND_RETURN_RET(!cond, E_ERR);
