@@ -414,6 +414,7 @@ thread_local napi_ref MediaLibraryNapi::sCloudEnhancementTaskStageEnumRef_ = nul
 thread_local napi_ref MediaLibraryNapi::sCloudEnhancementStateEnumRef_ = nullptr;
 thread_local napi_ref MediaLibraryNapi::sSupportedWatermarkTypeEnumRef_ = nullptr;
 thread_local napi_ref MediaLibraryNapi::sVideoEnhancementTypeEnumRef_ = nullptr;
+thread_local napi_ref MediaLibraryNapi::sDeferredEffectStatusEnumRef_ = nullptr;
 thread_local napi_ref MediaLibraryNapi::sCloudMediaDownloadTypeEnumRef_ = nullptr;
 thread_local napi_ref MediaLibraryNapi::sCloudMediaRetainTypeEnumRef_ = nullptr;
 thread_local napi_ref MediaLibraryNapi::sCloudMediaAssetTaskStatusEnumRef_ = nullptr;
@@ -714,6 +715,7 @@ napi_value MediaLibraryNapi::PhotoAccessHelperInit(napi_env env, napi_value expo
         DECLARE_NAPI_PROPERTY("CloudEnhancementState", CreateCloudEnhancementStateEnum(env)),
         DECLARE_NAPI_PROPERTY("AuthorizationMode", CreateAuthorizationModeEnum(env)),
         DECLARE_NAPI_PROPERTY("WatermarkType", CreateSupportedWatermarkTypeEnum(env)),
+        DECLARE_NAPI_PROPERTY("DeferredEffectStatus", CreateDeferredEffectStatusEnum(env)),
         DECLARE_NAPI_PROPERTY("VideoEnhancementType", CreateVideoEnhancementTypeEnum(env)),
         DECLARE_NAPI_PROPERTY("CloudMediaDownloadType", CreateCloudMediaDownloadTypeEnum(env)),
         DECLARE_NAPI_PROPERTY("CloudMediaRetainType", CreateCloudMediaRetainTypeEnum(env)),
@@ -10249,6 +10251,11 @@ napi_value MediaLibraryNapi::CreateMovingPhotoEffectModeEnum(napi_env env)
 napi_value MediaLibraryNapi::CreateSupportedWatermarkTypeEnum(napi_env env)
 {
     return CreateNumberEnumProperty(env, watermarkTypeEnum, sSupportedWatermarkTypeEnumRef_);
+}
+
+napi_value MediaLibraryNapi::CreateDeferredEffectStatusEnum(napi_env env)
+{
+    return CreateNumberEnumProperty(env, deferredEffectStatusEnum, sDeferredEffectStatusEnumRef_);
 }
 
 napi_value MediaLibraryNapi::CreateCloudMediaDownloadTypeEnum(napi_env env)

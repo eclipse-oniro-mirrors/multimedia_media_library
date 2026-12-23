@@ -1681,6 +1681,7 @@ export default {
   NotifyChangeType: photoAccessHelper.NotifyChangeType,
   ThumbnailChangeStatus: photoAccessHelper.ThumbnailChangeStatus,
   StrongAssociationType: photoAccessHelper.StrongAssociationType,
+  DeferredEffectStatus: photoAccessHelper.DeferredEffectStatus,
   CompositeDisplayMode: photoAccessHelper.CompositeDisplayMode,
   SupportedImageFormat: photoAccessHelper.SupportedImageFormat,
   HdrMode: photoAccessHelper.HdrMode,

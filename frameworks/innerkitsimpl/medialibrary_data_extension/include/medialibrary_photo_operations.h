@@ -174,6 +174,8 @@ public:
     EXPORT static int32_t ProcessCustomRestore(MediaLibraryCommand &cmd);
     EXPORT static int32_t CancelCustomRestore(MediaLibraryCommand &cmd);
     EXPORT static int32_t UpdateSupportedWatermarkType(MediaLibraryCommand &cmd);
+    EXPORT static int32_t UpdateSupportedDeferredEffects(const int32_t fileId, const int32_t deferredEffects);
+    EXPORT static int32_t UpdateDeferredEffectsStatus(const int32_t fileId, const int32_t deferredEffectStatus);
     EXPORT static int32_t UpdateAppLink(MediaLibraryCommand &cmd);
     EXPORT static int32_t BatchSetOwnerAlbumId(MediaLibraryCommand &cmd);
     EXPORT static int32_t GetCompressAssetSize(const std::vector<std::string> &uris, int64_t &size);
@@ -265,6 +267,7 @@ private:
     static int32_t SaveSourceAndEditData(const std::shared_ptr<FileAsset> &fileAsset, const std::string &editData);
     static int32_t AddFiltersExecute(MediaLibraryCommand& cmd, const std::shared_ptr<FileAsset>& fileAsset,
         const std::string &cachePath);
+    static int32_t HandleNonEditAddResourceOperation(MediaLibraryCommand &cmd, MoveCacheFileInfo &moveCacheFileInfo);
     static int32_t SaveCameraPhotoWithFilters(MediaLibraryCommand& cmd, const shared_ptr<FileAsset>& fileAsset);
     static int32_t SubmitEditCacheExecute(MediaLibraryCommand &cmd,
         const std::shared_ptr<FileAsset> &fileAsset, const std::string &cachePath, bool isWriteGpsAdvanced);

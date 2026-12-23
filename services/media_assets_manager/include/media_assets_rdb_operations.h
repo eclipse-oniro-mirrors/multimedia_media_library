@@ -76,6 +76,8 @@ public:
     std::shared_ptr<DataShare::DataShareResultSet> GetUrisByOldUrisInner(MediaLibraryCommand &cmd,
         const DataShare::DataSharePredicates &predicates, const std::vector<std::string> &columns);
 std::shared_ptr<DataShare::DataShareResultSet> QueryAssetByStoragePath(const std::string &path);
+    int32_t UpdateSupportedDeferredEffects(const int32_t fileId, const int32_t deferredEffects);
+    int32_t UpdateDeferredEffectsStatus(const int32_t fileId, const int32_t deferredEffectStatus);
     int32_t BatchUpdateMetaDataModified(const std::vector<std::string> &fileIds);
     int32_t SetPhotoCritical(int32_t fileId, int32_t photoRiskStatus, int32_t isCritical);
 

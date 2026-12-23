@@ -476,6 +476,7 @@ private:
     EXPORT static napi_value CreateCloudEnhancementTaskStageEnum(napi_env env);
     EXPORT static napi_value CreateCloudEnhancementStateEnum(napi_env env);
     EXPORT static napi_value CreateSupportedWatermarkTypeEnum(napi_env env);
+    EXPORT static napi_value CreateDeferredEffectStatusEnum(napi_env env);
     EXPORT static napi_value CreateVideoEnhancementTypeEnum(napi_env env);
     EXPORT static napi_value CreateCloudMediaDownloadTypeEnum(napi_env env);
     EXPORT static napi_value CreateCloudMediaRetainTypeEnum(napi_env env);
@@ -595,6 +596,7 @@ private:
     static thread_local napi_ref sCloudEnhancementStateEnumRef_;
     static thread_local napi_ref sAuthorizationModeEnumRef_;
     static thread_local napi_ref sSupportedWatermarkTypeEnumRef_;
+    static thread_local napi_ref sDeferredEffectStatusEnumRef_;
     static thread_local napi_ref sVideoEnhancementTypeEnumRef_;
     static thread_local napi_ref sCloudMediaDownloadTypeEnumRef_;
     static thread_local napi_ref sCloudMediaRetainTypeEnumRef_;

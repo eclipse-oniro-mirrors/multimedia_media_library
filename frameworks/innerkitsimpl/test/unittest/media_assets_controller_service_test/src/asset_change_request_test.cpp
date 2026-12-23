@@ -453,6 +453,78 @@ static int32_t QueryPhotoQualityByDisplayName(const string &displayName)
     return photoQuality;
 }
 
+static int32_t SetSupportedDeferredEffects(int32_t fileId, int32_t deferredEffects)
+{
+    AssetChangeReqBody reqBody;
+    reqBody.fileId = fileId;
+    reqBody.deferredEffects = deferredEffects;
+    MessageParcel data;
+    if (reqBody.Marshalling(data) != true) {
+        MEDIA_ERR_LOG("reqBody.Marshalling failed");
+        return -1;
+    }
+    MessageParcel reply;
+    auto service = make_shared<MediaAssetsControllerService>();
+    service->SetSupportedDeferredEffects(data, reply);
+    IPC::MediaRespVo<IPC::MediaEmptyObjVo> respVo;
+    if (respVo.Unmarshalling(reply) != true) {
+        MEDIA_ERR_LOG("respVo.Unmarshalling failed");
+        return -1;
+    }
+    MEDIA_INFO_LOG("SetSupportedDeferredEffects ErrCode:%{public}d", respVo.GetErrCode());
+    return respVo.GetErrCode();
+}
+
+static int32_t SetDeferredEffectsStatus(int32_t fileId, int32_t deferredEffectsStatus)
+{
+    AssetChangeReqBody reqBody;
+    reqBody.fileId = fileId;
+    reqBody.deferredEffectsStatus = deferredEffectsStatus;
+    MessageParcel data;
+    if (reqBody.Marshalling(data) != true) {
+        MEDIA_ERR_LOG("reqBody.Marshalling failed");
+        return -1;
+    }
+    MessageParcel reply;
+    auto service = make_shared<MediaAssetsControllerService>();
+    service->SetDeferredEffectsStatus(data, reply);
+    IPC::MediaRespVo<IPC::MediaEmptyObjVo> respVo;
+    if (respVo.Unmarshalling(reply) != true) {
+        MEDIA_ERR_LOG("respVo.Unmarshalling failed");
+        return -1;
+    }
+    MEDIA_INFO_LOG("SetDeferredEffectsStatus ErrCode:%{public}d", respVo.GetErrCode());
+    return respVo.GetErrCode();
+}
+
+static int32_t QuerySupportedDeferredEffectsByFileId(const int32_t &fileId)
+{
+    vector<string> columns = { PhotoColumn::SUPPORTED_DEFERRED_EFFECTS };
+    RdbPredicates rdbPredicates(PhotoColumn::PHOTOS_TABLE);
+    rdbPredicates.EqualTo(MediaColumn::MEDIA_ID, to_string(fileId));
+    auto resultSet = MediaLibraryRdbStore::Query(rdbPredicates, columns);
+    if (resultSet == nullptr || resultSet->GoToFirstRow() != NativeRdb::E_OK) {
+        MEDIA_ERR_LOG("Can not get photoQuality");
+        return -1;
+    }
+    int32_t supportedDeferredEffects = GetInt32Val(PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, resultSet);
+    return supportedDeferredEffects;
+}
+
+static int32_t QueryDeferredEffectsStatusByFileId(const int32_t &fileId)
+{
+    vector<string> columns = { PhotoColumn::DEFERRED_EFFECT_STATUS };
+    RdbPredicates rdbPredicates(PhotoColumn::PHOTOS_TABLE);
+    rdbPredicates.EqualTo(MediaColumn::MEDIA_ID, to_string(fileId));
+    auto resultSet = MediaLibraryRdbStore::Query(rdbPredicates, columns);
+    if (resultSet == nullptr || resultSet->GoToFirstRow() != NativeRdb::E_OK) {
+        MEDIA_ERR_LOG("Can not get photoQuality");
+        return -1;
+    }
+    int32_t deferredEffectsStatus = GetInt32Val(PhotoColumn::DEFERRED_EFFECT_STATUS, resultSet);
+    return deferredEffectsStatus;
+}
+
 HWTEST_F(AssetChangeRequestTest, AssetChangeRequest_Test_001, TestSize.Level0)
 {
     MEDIA_INFO_LOG("AssetChangeRequest_Test_001 for SetEffectMode Begin");
@@ -914,6 +986,68 @@ HWTEST_F(AssetChangeRequestTest, AssetChangeRequest_SetCompositeDisplayMode_Test
     system("rm -rf /storage/cloud/files/.editData/Photo/16/IMG_1501924305_000.jpg/source.jpg");
     system("rm -rf /storage/cloud/files/.editData/Photo/16/IMG_1501924305_000.jpg/source_back.jpg");
     system("rm -rf /storage/cloud/files/.editData/Photo/16/IMG_1501924305_000.jpg/editdata_camera");
+}
+
+HWTEST_F(AssetChangeRequestTest, AssetChangeRequest_SetSupportedDeferredEffects_Test_001,
+    TestSize.Level0)
+{
+    MEDIA_INFO_LOG("AssetChangeRequest_SetSupportedDeferredEffects_Test_001 Begin");
+    InsertAsset();
+    int32_t fileId = QueryFileIdByDisplayName("cam_pic.jpg");
+    ASSERT_GT(fileId, 0);
+    int32_t supportedDeferredEffects = QuerySupportedDeferredEffectsByFileId(fileId);
+    ASSERT_EQ(supportedDeferredEffects, 0);
+    int32_t result = SetSupportedDeferredEffects(fileId, 1);
+    ASSERT_EQ(result, 1);
+    supportedDeferredEffects = QuerySupportedDeferredEffectsByFileId(fileId);
+    ASSERT_EQ(supportedDeferredEffects, 1);
+    int32_t deferredEffectsStatus = QueryDeferredEffectsStatusByFileId(fileId);
+    ASSERT_EQ(deferredEffectsStatus, -1);
+}
+
+HWTEST_F(AssetChangeRequestTest, AssetChangeRequest_SetSupportedDeferredEffects_Test_002,
+    TestSize.Level0)
+{
+    MEDIA_INFO_LOG("AssetChangeRequest_SetSupportedDeferredEffects_Test_002 Begin");
+    InsertAsset();
+    int32_t fileId = QueryFileIdByDisplayName("cam_pic.jpg");
+    ASSERT_GT(fileId, 0);
+    int32_t supportedDeferredEffects = QuerySupportedDeferredEffectsByFileId(fileId);
+    ASSERT_EQ(supportedDeferredEffects, 0);
+    int32_t result = SetSupportedDeferredEffects(fileId, 100);
+    ASSERT_EQ(result, -EINVAL);
+    supportedDeferredEffects = QuerySupportedDeferredEffectsByFileId(fileId);
+    ASSERT_EQ(supportedDeferredEffects, 0);
+    int32_t deferredEffectsStatus = QueryDeferredEffectsStatusByFileId(fileId);
+    ASSERT_EQ(deferredEffectsStatus, -1);
+}
+
+HWTEST_F(AssetChangeRequestTest, AssetChangeRequest_SetDeferredEffectsStatus_Test_001, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("AssetChangeRequest_SetDeferredEffectsStatus_Test_001 Begin");
+    InsertAsset();
+    int32_t fileId = QueryFileIdByDisplayName("cam_pic.jpg");
+    ASSERT_GT(fileId, 0);
+    int32_t deferredEffectsStatus = QueryDeferredEffectsStatusByFileId(fileId);
+    ASSERT_EQ(deferredEffectsStatus, -1);
+    int32_t result = SetDeferredEffectsStatus(fileId, 1);
+    ASSERT_EQ(result, 1);
+    deferredEffectsStatus = QueryDeferredEffectsStatusByFileId(fileId);
+    ASSERT_EQ(deferredEffectsStatus, 1);
+}
+
+HWTEST_F(AssetChangeRequestTest, AssetChangeRequest_SetDeferredEffectsStatus_Test_002, TestSize.Level0)
+{
+    MEDIA_INFO_LOG("AssetChangeRequest_SetDeferredEffectsStatus_Test_002 Begin");
+    InsertAsset();
+    int32_t fileId = QueryFileIdByDisplayName("cam_pic.jpg");
+    ASSERT_GT(fileId, 0);
+    int32_t deferredEffectsStatus = QueryDeferredEffectsStatusByFileId(fileId);
+    ASSERT_EQ(deferredEffectsStatus, -1);
+    int32_t result = SetDeferredEffectsStatus(fileId, 100);
+    ASSERT_EQ(result, 1);
+    deferredEffectsStatus = QueryDeferredEffectsStatusByFileId(fileId);
+    ASSERT_EQ(deferredEffectsStatus, 100);
 }
 
 }  // namespace OHOS::Media

@@ -245,6 +245,11 @@ public:
     EXPORT int32_t GetSupportedWatermarkType() const;
     EXPORT void SetSupportedWatermarkType(int32_t watermarkType);
 
+    EXPORT int32_t GetSupportedDeferredEffects() const;
+    EXPORT void SetSupportedDeferredEffects(int32_t deferredEffects);
+    EXPORT int32_t GetDeferredEffectsStatus() const;
+    EXPORT void SetDeferredEffectsStatus(int32_t deferredEffectStatus);
+
     EXPORT int32_t GetHasAppLink() const;
     EXPORT void SetHasAppLink(int32_t hasAppLink);
  

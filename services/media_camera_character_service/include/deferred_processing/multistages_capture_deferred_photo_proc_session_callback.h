@@ -36,6 +36,21 @@ using namespace Notification;
 class Picture;
 #define EXPORT __attribute__ ((visibility ("default")))
 using ProcessDoneHandler = std::function<void(bool, const std::string &)>;
+
+struct PictureExtraInfo {
+    std::string imageId;
+    uint32_t cloudImageEnhanceFlag;
+    int32_t modifyType;
+    uint32_t captureEnhancementFlag;
+    PictureExtraInfo() : imageId(""), cloudImageEnhanceFlag(0), modifyType(0), captureEnhancementFlag(0)
+    {}
+    PictureExtraInfo(
+        std::string imageId, uint32_t cloudImageEnhanceFlag, int32_t modifyType, uint32_t captureEnhancementFlag)
+        : imageId(imageId), cloudImageEnhanceFlag(cloudImageEnhanceFlag), modifyType(modifyType),
+          captureEnhancementFlag(captureEnhancementFlag)
+    {}
+};
+
 class MultiStagesCaptureDeferredPhotoProcSessionCallback : public CameraStandard::IDeferredPhotoProcSessionCallback {
 public:
     EXPORT MultiStagesCaptureDeferredPhotoProcSessionCallback();

@@ -52,6 +52,8 @@ enum class AssetChangeOperation {
     DISCARD_CAMERA_PHOTO,
     SET_ORIENTATION,
     SET_SUPPORTED_WATERMARK_TYPE,
+    SET_SUPPORTED_DEFERRED_EFFECTS,
+    SET_DEFERRED_EFFECTS_STATUS,
     SET_HAS_APPLINK,
     SET_APPLINK,
     SET_VIDEO_ENHANCEMENT_ATTR,
@@ -139,6 +141,8 @@ public:
 
     void SetIsWriteGpsAdvanced(bool val);
     bool GetIsWriteGpsAdvanced();
+    void SetIsOriginalImageResource(bool val);
+    bool GetIsOriginalImageResource();
     void SetCompositeDisplayMode(int32_t val);
     int32_t GetCompositeDisplayMode();
 
@@ -184,6 +188,8 @@ private:
     EXPORT static napi_value JSDiscardCameraPhoto(napi_env env, napi_callback_info info);
     EXPORT static napi_value JSSetOrientation(napi_env env, napi_callback_info info);
     EXPORT static napi_value JSSetSupportedWatermarkType(napi_env env, napi_callback_info info);
+    EXPORT static napi_value JSSetSupportedDeferredEffects(napi_env env, napi_callback_info info);
+    EXPORT static napi_value JSSetDeferredEffectsStatus(napi_env env, napi_callback_info info);
     EXPORT static napi_value JSSetHasAppLink(napi_env env, napi_callback_info info);
     EXPORT static napi_value JSSetAppLinkState(napi_env env, napi_callback_info info);
     EXPORT static napi_value JSSetAppLink(napi_env env, napi_callback_info info);
@@ -192,6 +198,8 @@ private:
     EXPORT static napi_value JSAddResourceForPicker(napi_env env, napi_callback_info info);
     EXPORT static napi_value JSDeleteLocalAssetsPermanently(napi_env env, napi_callback_info info);
     EXPORT static napi_value JSDeleteLocalAssetsPermanentlyWithUri(napi_env env, napi_callback_info info);
+    EXPORT static napi_value HandleResourceDataProcessing(napi_env env, napi_callback_info info,
+        std::unique_ptr<MediaAssetChangeRequestAsyncContext> &asyncContext, int32_t resourceType);
     EXPORT static napi_value JSDeleteLocalAssetsWithUri(napi_env env, napi_callback_info info);
     EXPORT static napi_value JSDeleteCloudAssetsWithUri(napi_env env, napi_callback_info info);
     EXPORT static napi_value JSDeleteAssetsPermanentlyWithUri(napi_env env, napi_callback_info info);
@@ -241,6 +249,7 @@ private:
     std::vector<AssetChangeOperation> assetChangeOperations_;
     int32_t imageFileType_;
     bool isWriteGpsAdvanced_{false};
+    bool isOriginalImageResource_{false};
     int32_t compositeDisplayMode_ {0};
     uint32_t movingPhotoVersion_{0};
 };

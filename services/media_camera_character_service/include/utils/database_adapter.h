@@ -17,6 +17,7 @@
 #define FRAMEWORKS_SERVICES_MEDIA_MULTI_STAGES_CAPTURE_INCLUDE_DATABASE_ADAPTER_H
 
 #include "medialibrary_photo_operations.h"
+#include "rdb_predicates.h"
 
 namespace OHOS {
 namespace Media {
@@ -26,6 +27,7 @@ public:
     EXPORT static std::shared_ptr<NativeRdb::ResultSet> Query(MediaLibraryCommand &cmd,
         const std::vector<std::string> &columns);
     EXPORT static int32_t Update(MediaLibraryCommand &cmd);
+    EXPORT static int32_t UpdateInternal(NativeRdb::RdbPredicates &predicates, NativeRdb::ValuesBucket &values);
 };
 } // namespace Media
 } // namespace OHOS

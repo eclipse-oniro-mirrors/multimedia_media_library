@@ -2799,6 +2799,8 @@ const std::unordered_map<std::string, std::vector<VerifyFunction>>
     { PhotoColumn::UNIQUE_ID, { IsString } },
     { PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_STATUS, { IsInt32 } },
     { PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER, { IsInt32 } },
+    { PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, {IsInt32 } },
+    { PhotoColumn::DEFERRED_EFFECT_STATUS, {IsInt32 } },
 };
 
 bool AssetInputParamVerification::CheckParamForUpdate(MediaLibraryCommand &cmd)

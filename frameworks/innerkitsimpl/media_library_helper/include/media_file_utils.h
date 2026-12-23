@@ -241,6 +241,8 @@ public:
     EXPORT static int32_t CopyDirectory(const std::string &srcDir, const std::string &dstDir);
     EXPORT static bool CheckCompositeDisplayMode(int32_t compositeDisplayMode);
     EXPORT static bool GenerateKvStoreKey(const std::string &fileId, const std::string &dateKey, std::string &key);
+    EXPORT static bool CheckSupportedDeferredEffects(int32_t deferredEffects);
+    EXPORT static bool CheckDeferredEffectsStatus(int32_t deferredEffectsStatus);
     EXPORT static bool IsCalledBySelf();
     EXPORT static std::vector<std::string> GetAllTypes(const int32_t extension);
     EXPORT static bool IsParamNullish(void *env, void *arg);

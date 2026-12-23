@@ -137,6 +137,8 @@ public:
     int32_t SetAppLinkState(const int32_t fileId, const int32_t appLinkState);
     int32_t SetAppLink(const int32_t fileId, const std::string appLink);
     int32_t SetSupportedWatermarkType(const int32_t fileId, const int32_t watermarkType);
+    int32_t SetSupportedDeferredEffects(const int32_t fileId, const int32_t deferredEffects);
+    int32_t SetDeferredEffectsStatus(const int32_t fileId, const int32_t deferredEffectStatus);
     std::shared_ptr<DataShare::DataShareResultSet> GetAssets(GetAssetsDto &dto, int32_t passCode = 0);
     std::shared_ptr<DataShare::DataShareResultSet> GetBurstAssets(GetAssetsDto &dto, int32_t passCode = 0);
     std::shared_ptr<DataShare::DataShareResultSet> GetAllDuplicateAssets(GetAssetsDto &dto);

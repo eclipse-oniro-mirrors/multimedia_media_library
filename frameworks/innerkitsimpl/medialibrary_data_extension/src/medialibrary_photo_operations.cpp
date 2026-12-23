@@ -6207,6 +6207,16 @@ int32_t MediaLibraryPhotoOperations::ValidateAndExtractFileAssetParams(MediaLibr
     return E_OK;
 }
 
+int32_t MediaLibraryPhotoOperations::HandleNonEditAddResourceOperation(MediaLibraryCommand& cmd,
+    MoveCacheFileInfo& moveCacheFileInfo)
+{
+    int32_t errCode = MoveCacheFile(cmd, moveCacheFileInfo);
+    CHECK_AND_RETURN_RET_LOG(errCode == E_OK, E_FILE_OPER_FAIL,
+        "Failed to move %{private}s to %{private}s, errCode: %{public}d",
+        moveCacheFileInfo.cachePath.c_str(), moveCacheFileInfo.destPath.c_str(), errCode);
+    return errCode;
+}
+
 int32_t MediaLibraryPhotoOperations::SaveSourceVideoFile(const string& assetPath, const bool& isTemp)
 {
     HILOG_COMM_INFO("%{public}s:{%{public}s:%{public}d} "
