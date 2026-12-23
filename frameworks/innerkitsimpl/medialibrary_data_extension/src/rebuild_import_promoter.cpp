@@ -273,7 +273,7 @@ static bool RecheckExhaustedBusyImport(NativeRdb::RdbStore &main, const string &
         return ConfirmRecoveryImport(*reopened, imported, progress, context.statusPath, failureCode);
     }
     CHECK_AND_RETURN_RET(imported.empty() && saved["staging"] == ReadRecoveryFileIdentity(stagePath, true), false);
-    // Drop only the in-memory intent. A crash before cleanup must still force receipt verification.
+    // Keep the on-disk flag so a restart before cleanup still checks the import marker.
     progress["import_attempted"] = false;
     MEDIA_WARN_LOG("[REBUILD] import busy exhausted without receipt task=%{public}s rc=%{public}d",
         taskId.c_str(), failureCode);
