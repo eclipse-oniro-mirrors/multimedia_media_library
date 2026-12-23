@@ -49,11 +49,15 @@ export class AlbumPickerComponent extends ViewPU {
         void 0 !== e.onEmptyAreaClick && (this.onEmptyAreaClick = e.onEmptyAreaClick);
         this.__albumPickerController.set(e.albumPickerController);
         void 0 !== e.proxy && (this.proxy = e.proxy);
-        const displayName = display.getDefaultDisplaySync().name;
-        console.info(`displayName = ${displayName}`);
-        if (cooperation_multi_name.includes(displayName)) {
-            this.dpiFollowStrategy = SecurityDpiFollowStrategy.FOLLOW_HOST_DPI;
-            console.info(`dpiFollowStrategy = ${this.dpiFollowStrategy}`);
+        try {
+            const displayName = display.getDefaultDisplaySync().name;
+            console.info(`displayName = ${displayName}`);
+            if (cooperation_multi_name.includes(displayName)) {
+                this.dpiFollowStrategy = SecurityDpiFollowStrategy.FOLLOW_HOST_DPI;
+                console.info(`dpiFollowStrategy = ${this.dpiFollowStrategy}`);
+            }
+        } catch (err) {
+            console.error('AlbumPickerComponent getDefaultDisplaySync failed: ' + (err && err.message ? err.message : err));
         }
         if (e.revokeIndex !== undefined) { 
             this.revokeIndex = e.revokeIndex; 
