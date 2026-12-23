@@ -13547,7 +13547,7 @@ static void AvailabilityRegisterComplete(napi_env env, napi_status status, void 
     NAPI_INFO_LOG("Availability register complete success");
     tracer.Finish();
     if (context->work != nullptr) {
-        napi_delete_async_work(env, context->work)
+        napi_delete_async_work(env, context->work);
     }
     delete context;
 }
