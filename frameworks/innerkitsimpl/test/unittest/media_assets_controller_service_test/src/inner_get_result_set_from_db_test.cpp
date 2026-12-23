@@ -33,6 +33,7 @@
 #include "medialibrary_unistore_manager.h"
 #include "result_set_utils.h"
 #include "media_file_uri.h"
+#include "medialibrary_errno.h"
 
 namespace OHOS::Media {
 using namespace std;
@@ -143,24 +144,51 @@ static std::shared_ptr<DataShare::DataShareResultSet> GetResultSetFromDb(string 
     return resp.GetBody().resultSet;
 }
 
+static int32_t GetResultSetFromDbErrCode(string columnName, const string &value, vector<string> &columns)
+{
+    GetResultSetFromDbReqBody reqBody;
+    reqBody.columnName = columnName;
+    reqBody.value = value;
+    reqBody.columns = columns;
+
+    MessageParcel data;
+    if (reqBody.Marshalling(data) != true) {
+        MEDIA_ERR_LOG("reqBody.Marshalling failed");
+        return E_FAIL;
+    }
+
+    MessageParcel reply;
+    auto service = make_shared<MediaAssetsControllerService>();
+    service->GetResultSetFromDb(data, reply);
+
+    IPC::MediaRespVo<GetResultSetFromDbRespBody> resp;
+    if (resp.Unmarshalling(reply) != true) {
+        MEDIA_ERR_LOG("resp.Unmarshalling failed");
+        return E_FAIL;
+    }
+    return resp.GetErrCode();
+}
+
 HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_001, TestSize.Level0)
 {
     MEDIA_INFO_LOG("Start GetResultSetFromDbTest_Test_001");
+    // Accept path: a whitelisted column proceeds to the DB query and returns a non-null result set.
     string columnName = "file_id";
     string value = "1";
     vector<string> columns;
     std::shared_ptr<DataShare::DataShareResultSet> ptr = GetResultSetFromDb(columnName, value, columns);
     EXPECT_NE(ptr, nullptr);
 
+    // Rejection path: non-whitelisted column names are blocked by the where-clause gate.
     string columnName2 = "MEDIA_DATA_DB_URI";
     string value2 = "test";
-    ptr = GetResultSetFromDb(columnName2, value2, columns);
-    EXPECT_NE(ptr, nullptr);
+    int32_t errCode = GetResultSetFromDbErrCode(columnName2, value2, columns);
+    EXPECT_EQ(errCode, E_INVALID_VALUES);
 
     string columnName3 = "file_id_test";
     string value3 = "test";
-    ptr = GetResultSetFromDb(columnName3, value3, columns);
-    EXPECT_NE(ptr, nullptr);
+    errCode = GetResultSetFromDbErrCode(columnName3, value3, columns);
+    EXPECT_EQ(errCode, E_INVALID_VALUES);
     MEDIA_INFO_LOG("end GetResultSetFromDbTest_Test_001");
 }
 
@@ -176,5 +204,33 @@ HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_002, TestSize.Level
     ASSERT_EQ(resp.Unmarshalling(reply), true);
     ASSERT_LT(resp.GetErrCode(), 0);
     MEDIA_INFO_LOG("end GetResultSetFromDbTest_Test_002");
+}
+
+HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_003, TestSize.Level0)
+{
+    // CVE-1 (trash bypass): columnName = "date_trashed > 0 OR 1" makes the hardcoded
+    // is_trash filter ineffective and returns trashed assets. The where-clause gate must
+    // reject it with E_INVALID_VALUES.
+    MEDIA_INFO_LOG("Start GetResultSetFromDbTest_Test_003");
+    string columnName = "date_trashed > 0 OR 1";
+    string value = "0";
+    vector<string> columns;
+    int32_t errCode = GetResultSetFromDbErrCode(columnName, value, columns);
+    EXPECT_EQ(errCode, E_INVALID_VALUES);
+    MEDIA_INFO_LOG("end GetResultSetFromDbTest_Test_003");
+}
+
+HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_004, TestSize.Level0)
+{
+    // CVE-2 (boolean blind SQL injection): columnName embeds a subquery against
+    // sqlite_master, allowing arbitrary subqueries in the WHERE clause. The where-clause
+    // gate must reject it with E_INVALID_VALUES.
+    MEDIA_INFO_LOG("Start GetResultSetFromDbTest_Test_004");
+    string columnName = "file_id < 0 OR (SELECT count(*) FROM sqlite_master) > 0 OR 1";
+    string value = "1";
+    vector<string> columns;
+    int32_t errCode = GetResultSetFromDbErrCode(columnName, value, columns);
+    EXPECT_EQ(errCode, E_INVALID_VALUES);
+    MEDIA_INFO_LOG("end GetResultSetFromDbTest_Test_004");
 }
 }  // namespace OHOS::Media

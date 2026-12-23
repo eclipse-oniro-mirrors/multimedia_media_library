@@ -2991,6 +2991,14 @@ int32_t MediaAssetsControllerService::GetResultSetFromDb(MessageParcel &data, Me
         MEDIA_ERR_LOG("GetResultSetFromDb Read Request Error");
         return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
     }
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(reqBody.columnName, reqBody.value);
+    bool valid = ParameterUtils::CheckWhereClause(predicates.GetWhereClause()) == E_OK &&
+        ParameterUtils::HandleIllegalKey(predicates) == E_OK;
+    if (!valid) {
+        MEDIA_ERR_LOG("CheckWhereClause fialed");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, E_INVALID_VALUES);
+     }
 
     GetResultSetFromDbDto getResultSetFromDbDto;
     getResultSetFromDbDto.columnName = reqBody.columnName;
