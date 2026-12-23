@@ -611,6 +611,7 @@ export class SingleLineConfig {
   public itemDisplayRatio?: ItemDisplayRatio;
   public itemBorderRadius?: Length | BorderRadiuses | LocalizedBorderRadiuses;
   public itemGap?: Length;
+  public maxDisplayCount?: int;
 
   constructor() {
     this.itemDisplayRatio = ItemDisplayRatio.SQUARE_RATIO;
