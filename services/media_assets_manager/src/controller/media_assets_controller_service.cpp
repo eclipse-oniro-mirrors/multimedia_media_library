@@ -75,8 +75,6 @@
 #include "query_photo_vo.h"
 #include "get_analysis_process_vo.h"
 #include "medialibrary_rdb_utils.h"
-#include "rdb_utils.h"
-#include "medialibrary_db_const.h"
 #include "permission_common.h"
 #include "convert_format_vo.h"
 #include "convert_format_dto.h"
@@ -147,6 +145,8 @@
 #include "medialibrary_bundle_manager.h"
 #include "live_photo_4d_capability_vo.h"
 #include "thumbnail_power_notification_helper.h"
+#include "medialibrary_db_const.h"
+#include "rdb_utils.h"
 
 namespace OHOS::Media {
 using namespace std;
