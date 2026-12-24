@@ -16,7 +16,6 @@
 #include "medialibrary_transcode_data_aging_operation.h"
 
 #include <algorithm>
-#include <chrono>
 #include <dirent.h>
 #include <memory>
 #include <mutex>
@@ -287,9 +286,8 @@ static bool IsUriTranscoded(std::shared_ptr<FileAsset> &fileAsset, const string 
  * 2. 只读模式（写模式不改写）
  * 3. fileAsset 中 4D 转码字段有效（exist_livephoto_4d_compatible_duplicate=1 且 file_active 有效；
  *    4D 字段随 GetFileAssetByUri 一次查询带出，免独立 DB 查询）
- * 4. 24h 老化窗口内（时钟回拨按过期处理）
- * 5. 调用方包名在 4D 黑名单内（黑名单内才兜底）
- * 6. 兜底视频文件物理存在
+ * 4. 调用方包名在 4D 黑名单内（黑名单内才兜底）
+ * 5. 兜底视频文件物理存在
  *
  * @param fileAsset 资产（path 可能已被动图视频请求改写为 .mp4 子路径）
  * @param mode 打开模式
@@ -304,7 +302,6 @@ static bool TryLivePhoto4dFallback(std::shared_ptr<FileAsset> &fileAsset,
     if (!isMovingPhotoVideo) {
         return false;
     }
-    constexpr int64_t cleanupThresholdMs = 24LL * 60 * 60 * 1000;
     // 1. 只读模式 + 入参校验
     if (fileAsset == nullptr || mode != MEDIA_FILEMODE_READONLY || photoPath.empty()) {
         return false;
@@ -319,18 +316,7 @@ static bool TryLivePhoto4dFallback(std::shared_ptr<FileAsset> &fileAsset,
         fileAsset->GetLivePhoto4dTranscodeFileActive() != static_cast<int32_t>(LivePhoto4dFileActive::VALID)) {
         return false;
     }
-    // 3. 24h 老化窗口：超期/时钟回拨不兜底，等待清理任务处理
-    int64_t transcodeTime = fileAsset->GetLivePhoto4dTranscodeTime();
-    if (transcodeTime <= 0) {
-        return false;
-    }
-    auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-    if (nowMs < transcodeTime || nowMs - transcodeTime >= cleanupThresholdMs) {
-        MEDIA_INFO_LOG("TryLivePhoto4dFallback expired, fileId=%{public}d", fileId);
-        return false;
-    }
-    // 4. 4D 支持能力校验：CanSupportedLivePhoto4d 返回 true=应用支持 4D（无需兜底，直接原样返回）；
+    // 3. 4D 支持能力校验：CanSupportedLivePhoto4d 返回 true=应用支持 4D（无需兜底，直接原样返回）；
     //    返回 false=应用不支持 4D（在黑名单内）→ 需要兜底转码
     string clientBundle = MediaLibraryBundleManager::GetInstance()->GetClientBundleName();
     if (HeifTranscodingCheckUtils::CanSupportedLivePhoto4d(clientBundle)) {
@@ -338,7 +324,7 @@ static bool TryLivePhoto4dFallback(std::shared_ptr<FileAsset> &fileAsset,
             clientBundle.c_str());
         return false;
     }
-    // 5. 兜底视频路径（.editData/<照片相对路径>/livephoto_4d_transcode_video.mp4）与物理存在校验
+    // 4. 兜底视频路径（.editData/<照片相对路径>/livephoto_4d_transcode_video.mp4）与物理存在校验
     string editDataDir = MediaEditUtils::GetEditDataDirForCloud(photoPath);
     static const string duplicateVideoName = "livephoto_4d_transcode_video.mp4";
     string fallbackPath = editDataDir + "/" + duplicateVideoName;
@@ -346,7 +332,7 @@ static bool TryLivePhoto4dFallback(std::shared_ptr<FileAsset> &fileAsset,
         MEDIA_INFO_LOG("TryLivePhoto4dFallback video not exist, fileId=%{public}d", fileId);
         return false;
     }
-    // 6. 命中：改写路径 + 推进 file_active 状态机（VALID→ACCESSED_VIDEO）
+    // 5. 命中：改写路径 + 推进 file_active 状态机（VALID→ACCESSED_VIDEO）
     MEDIA_INFO_LOG("TryLivePhoto4dFallback hit, fileId=%{public}d, fallback=%{private}s",
         fileId, fallbackPath.c_str());
     fileAsset->SetPath(fallbackPath);
