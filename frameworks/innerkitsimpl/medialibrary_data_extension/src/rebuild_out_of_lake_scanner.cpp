@@ -237,7 +237,8 @@ static int32_t ScanRecoveryOriginalBucket(MediaScannerDb &scannerDb, const files
     if (counters.counts != nullptr) {
         vector<filesystem::path> files;
         for (filesystem::directory_iterator file(bucket, error), end; !error && file != end; file.increment(error)) {
-            if (filesystem::is_regular_file(file->symlink_status(error))) {
+            std::error_code statusError;
+            if (filesystem::is_regular_file(file->symlink_status(statusError))) {
                 files.push_back(file->path());
             }
         }
@@ -254,7 +255,8 @@ static int32_t ScanRecoveryOriginalBucket(MediaScannerDb &scannerDb, const files
         return E_OK;
     }
     for (filesystem::directory_iterator file(bucket, error), end; !error && file != end; file.increment(error)) {
-        if (!filesystem::is_regular_file(file->symlink_status(error))) {
+        std::error_code statusError;
+        if (!filesystem::is_regular_file(file->symlink_status(statusError))) {
             continue;
         }
         const auto rc = RestoreMissingOriginal(scannerDb, file->path().string(),
@@ -301,7 +303,8 @@ static int32_t RestoreLocalOriginals(const string &cloudPhotoRoot, int32_t &inse
     std::error_code error;
     for (filesystem::directory_iterator bucket(root, error), end; !error && bucket != end; bucket.increment(error)) {
         const string name = bucket->path().filename().string();
-        if (!IsNormalPhotoBucket(name) || !filesystem::is_directory(bucket->symlink_status(error))) {
+        std::error_code statusError;
+        if (!IsNormalPhotoBucket(name) || !filesystem::is_directory(bucket->symlink_status(statusError))) {
             continue;
         }
         sortedBuckets.emplace_back(atoi(name.c_str()), bucket->path());

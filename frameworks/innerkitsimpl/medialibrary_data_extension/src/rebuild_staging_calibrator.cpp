@@ -27,6 +27,7 @@
 #include "medialibrary_unistore_manager.h"
 #include "media_log.h"
 #include "medialibrary_errno.h"
+#include "medialibrary_type_const.h"
 #include "photo_album_column.h"
 #include "rdb_predicates.h"
 
@@ -140,6 +141,17 @@ int32_t CalibrateUniqueNumberInStagingDb(NativeRdb::RdbStore &stage)
     MEDIA_INFO_LOG("CalibrateUniqueNumber done: image=%{public}d video=%{public}d audio=%{public}d",
         imageWatermark, videoWatermark, audioWatermark);
     return E_OK;
+}
+
+static int32_t RestoreCloudEnhancementAssociation(NativeRdb::RdbStore &store)
+{
+    // A composite photo carries both versions itself. Never re-use the old paired photo's file_id.
+    return store.ExecuteSql("UPDATE Photos SET strong_association=? "
+        "WHERE media_type=? AND composite_display_status BETWEEN ? AND ?",
+        {NativeRdb::ValueObject(static_cast<int32_t>(StrongAssociationType::CLOUD_ENHANCEMENT)),
+        NativeRdb::ValueObject(static_cast<int32_t>(MEDIA_TYPE_IMAGE)),
+        NativeRdb::ValueObject(static_cast<int32_t>(CompositeDisplayStatus::ORIGINAL)),
+        NativeRdb::ValueObject(static_cast<int32_t>(CompositeDisplayStatus::ENHANCED_EDIT))});
 }
 
 int32_t RefreshLegacyAlbumCount()
@@ -296,6 +308,8 @@ int32_t FinalizeRecoveryStaging(NativeRdb::RdbStore &store, const string &taskId
     rc = RemoveRecoveryEmptyCloudAlbums(store);
     CHECK_AND_RETURN_RET_LOG(rc == E_OK, rc,
         "[REBUILD] stage_finalize RemoveRecoveryEmptyCloudAlbums rc=%{public}d", rc);
+    rc = RestoreCloudEnhancementAssociation(store);
+    CHECK_AND_RETURN_RET_LOG(rc == E_OK, rc, "[REBUILD] restore composite associations rc=%{public}d", rc);
     CHECK_AND_RETURN_RET(RefreshLegacyAlbumCount() == E_OK, E_HAS_DB_ERROR);
     rc = VerifyRefreshedAlbumCounts(store);
     CHECK_AND_RETURN_RET_LOG(rc == E_OK, rc, "[REBUILD] stage_finalize album verification rc=%{public}d", rc);

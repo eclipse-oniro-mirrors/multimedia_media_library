@@ -687,6 +687,38 @@ static AbsRdbPredicates GetMoveAssetsFromLakePredicates(const std::vector<std::s
     return predicates;
 }
 
+static bool MoveOneAssetFromLake(AccurateRefreshBase &refresh, shared_ptr<NativeRdb::ResultSet> &resultSet,
+    const HiddenStateInfo &hiddenInfo)
+{
+    int32_t mediaId = GetInt32Val(MediaColumn::MEDIA_ID, resultSet);
+    std::string innerLakePath = GetStringVal(PhotoColumn::PHOTO_STORAGE_PATH, resultSet);
+    std::string outerLakePath = GetStringVal(MediaColumn::MEDIA_FILE_PATH, resultSet);
+    CHECK_AND_RETURN_RET(!outerLakePath.empty() && !innerLakePath.empty(), false);
+
+    // 1. 先更新hidden状态
+    int32_t hiddenRet = UpdateAssetHiddenState(refresh, mediaId, hiddenInfo);
+    if (hiddenRet != E_OK) {
+        RollbackTimePending(refresh, mediaId);
+        return false;
+    }
+    // 2. 移动湖内文件到湖外
+    const int32_t ret = hiddenInfo.NeedUpdate() ? MoveLakeFileWithTemp(innerLakePath, outerLakePath) :
+        LakeFileOperations::MoveLakeFile(innerLakePath, outerLakePath);
+    if (ret != E_OK) {
+        RollbackHiddenState(refresh, mediaId, hiddenInfo);
+        return false;
+    }
+    // Keep single-file photos intact in trash when the album treats them as still images.
+    if (hiddenInfo.NeedUpdate() || GetInt64Val(MediaColumn::MEDIA_DATE_TRASHED, resultSet) <= 0 ||
+        MovingPhotoFileUtils::IsMovingPhoto(GetInt32Val(PhotoColumn::PHOTO_SUBTYPE, resultSet),
+            GetInt32Val(PhotoColumn::MOVING_PHOTO_EFFECT_MODE, resultSet),
+            GetInt32Val(PhotoColumn::PHOTO_ORIGINAL_SUBTYPE, resultSet))) {
+        ConvertToMovingPhoto(outerLakePath);
+    }
+    // 3. 更新file_source_type
+    return UpdateAssetAfterMoveFromLake(refresh, mediaId, FileSourceType::MEDIA) == E_OK;
+}
+
 int32_t LakeFileOperations::MoveAssetsFromLake(AccurateRefreshBase &refresh,
     const std::vector<std::string> &ids, const HiddenStateInfo &hiddenInfo)
 {
@@ -698,7 +730,9 @@ int32_t LakeFileOperations::MoveAssetsFromLake(AccurateRefreshBase &refresh,
 
     AbsRdbPredicates predicates = GetMoveAssetsFromLakePredicates(ids);
     auto resultSet = MediaLibraryRdbStore::Query(predicates,
-        { MediaColumn::MEDIA_ID, MediaColumn::MEDIA_FILE_PATH, PhotoColumn::PHOTO_STORAGE_PATH });
+        { MediaColumn::MEDIA_ID, MediaColumn::MEDIA_FILE_PATH, PhotoColumn::PHOTO_STORAGE_PATH,
+            MediaColumn::MEDIA_DATE_TRASHED, PhotoColumn::PHOTO_SUBTYPE, PhotoColumn::MOVING_PHOTO_EFFECT_MODE,
+            PhotoColumn::PHOTO_ORIGINAL_SUBTYPE });
     CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_RDB, "query storage path error");
     int32_t rowCount = -1;
     int32_t ret = resultSet->GetRowCount(rowCount);
@@ -717,28 +751,9 @@ int32_t LakeFileOperations::MoveAssetsFromLake(AccurateRefreshBase &refresh,
     int32_t batchRet = UpdateTimePendingAsHideInProgress(predicates, hiddenInfo);
     CHECK_AND_RETURN_RET_LOG(batchRet == E_OK, successCount, "batch update time_pending failed");
     while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
-        int32_t mediaId = GetInt32Val(MediaColumn::MEDIA_ID, resultSet);
-        std::string innerLakePath = GetStringVal(PhotoColumn::PHOTO_STORAGE_PATH, resultSet);
-        std::string outerLakePath = GetStringVal(MediaColumn::MEDIA_FILE_PATH, resultSet);
-        CHECK_AND_CONTINUE(!outerLakePath.empty() && !innerLakePath.empty());
-
-        // 1. 先更新hidden状态
-        int32_t hiddenRet = UpdateAssetHiddenState(refresh, mediaId, hiddenInfo);
-        if (hiddenRet != E_OK) {
-            RollbackTimePending(refresh, mediaId);
-            continue;
+        if (MoveOneAssetFromLake(refresh, resultSet, hiddenInfo)) {
+            ++successCount;
         }
-        // 2. 移动湖内文件到湖外
-        ret = hiddenInfo.NeedUpdate() ? MoveLakeFileWithTemp(innerLakePath, outerLakePath)
-                                      : LakeFileOperations::MoveLakeFile(innerLakePath, outerLakePath);
-        if (ret != E_OK) {
-            RollbackHiddenState(refresh, mediaId, hiddenInfo);
-            continue;
-        }
-        ConvertToMovingPhoto(outerLakePath);
-        // 3. 更新file_source_type
-        int32_t dbRet = UpdateAssetAfterMoveFromLake(refresh, mediaId, FileSourceType::MEDIA);
-        successCount += (dbRet == E_OK ? 1 : 0);
     }
     resultSet->Close();
     int64_t endTime = MediaFileUtils::UTCTimeMilliSeconds();

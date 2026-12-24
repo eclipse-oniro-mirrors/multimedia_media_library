@@ -260,7 +260,8 @@ static int32_t RestoreLakeOriginals(const string &metaDir, json &progress, const
     int32_t &inserted, int32_t &skipped, const std::unordered_set<string> &extraExcluded,
     const std::function<void(int32_t)> &onDirInserted)
 {
-    CHECK_AND_RETURN_RET(IsLakeRecoveryRequired(), E_OK);
+    CHECK_AND_RETURN_RET(IsLakeRecoveryRequired() && !(g_forceContext && g_forceContext->skipLake), E_OK);
+    CHECK_AND_RETURN_RET_LOG(IsLakeRecoveryMounted(), E_HAS_FS_ERROR, "[REBUILD] lake unavailable before scan");
     std::unordered_set<string> excluded = extraExcluded;
     const int32_t excludeRc = CollectExcludedLakeOriginals(metaDir, excluded);
     CHECK_AND_RETURN_RET(excludeRc == E_OK, excludeRc);
@@ -316,6 +317,12 @@ int32_t MediaLibraryMetaRecovery::RestoreRebuildMetaPhase(RebuildSessionContext 
     for (const auto &bucket : progress["meta_buckets"].items()) {
         metaStatus.insert(stoi(bucket.key()));
     }
+    auto stageStore = MediaLibraryRdbStore::GetRawChecked();
+    CHECK_AND_RETURN_RET(stageStore != nullptr, E_HAS_DB_ERROR);
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+    const int32_t indexRc = GlobalScanner::CreateLakeRecoveryIndex(*stageStore);
+    CHECK_AND_RETURN_RET_LOG(indexRc == E_OK, indexRc, "Cannot create temporary lake recovery index");
+#endif
     const int32_t mapsRc = LoadAlbumMaps(albumPath);
     CHECK_AND_RETURN_RET(mapsRc == E_OK, mapsRc);
     MEDIA_INFO_LOG("Photo recovery start");
@@ -331,8 +338,6 @@ int32_t MediaLibraryMetaRecovery::RestoreRebuildMetaPhase(RebuildSessionContext 
     CHECK_AND_RETURN_RET(metaResult == E_OK, metaResult);
 
     // Calibrate UniqueNumber right after Meta recovery before scanning missing originals.
-    auto stageStore = MediaLibraryRdbStore::GetRawChecked();
-    CHECK_AND_RETURN_RET(stageStore != nullptr, E_HAS_DB_ERROR);
     const int32_t calibrationRc = CalibrateUniqueNumberInStagingDb(*stageStore);
     CHECK_AND_RETURN_RET(calibrationRc == E_OK, calibrationRc);
 
@@ -430,7 +435,7 @@ bool MediaLibraryMetaRecovery::RestoreRecoveryRecords(RebuildSessionContext &con
     auto &progress = *context.progress;
     const auto &statusPath = context.statusPath;
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
-    if (progress["phase"] != PHASE_VERIFYING && IsLakeRecoveryRequired() && !IsLakeRecoveryMounted()) {
+    if (progress["phase"] != PHASE_VERIFYING && !context.skipLake && !IsLakeRecoveryMounted()) {
         MEDIA_ERR_LOG("Rebuild lake mount not ready, keep recovery progress");
         return RecordRecoveryPhaseResult(context, failureCode, E_HAS_FS_ERROR);
     }
@@ -685,13 +690,24 @@ static int32_t HandleMetaWriteError(int32_t rc, ForceUnitStats *counts)
     return E_OK;
 }
 
-static void LogSkippedMetaRead(int32_t rc)
+static int32_t HandleMetaReadError(int32_t rc, ForceUnitStats *counts, std::atomic<int64_t> &legacySkipped)
 {
+    if (rc == E_HAS_FS_ERROR) {
+        MEDIA_ERR_LOG("ScanMetaDir: ReadRecoveryMetaJson fs error, rc=%{public}d", rc);
+        return rc;
+    }
     if (rc == E_INVALID_VALUES || rc == E_SYSCALL || rc == E_NO_SUCH_FILE) {
         MEDIA_DEBUG_LOG("ScanMetaDir: skip meta by policy or missing original, rc=%{public}d", rc);
     } else {
         MEDIA_WARN_LOG("ScanMetaDir: skip invalid or unreadable meta file, rc=%{public}d", rc);
     }
+    if (counts != nullptr) {
+        ++counts->skipped;
+        ++counts->metaSkipped;
+    } else {
+        legacySkipped.fetch_add(1);
+    }
+    return E_OK;
 }
 
 int32_t MediaLibraryMetaRecovery::RestoreOneMetaFile(const string &currentPath,
@@ -708,21 +724,25 @@ int32_t MediaLibraryMetaRecovery::RestoreOneMetaFile(const string &currentPath,
     RecoveryValues fields;
     const int32_t read = ReadRecoveryMetaJson(currentPath, metadata, mediaPath, excludedLakePath, fields);
     if (read != E_OK) {
-        if (read == E_HAS_FS_ERROR) {
-            MEDIA_ERR_LOG("ScanMetaDir: ReadRecoveryMetaJson fs error, rc=%{public}d", read);
-            return read;
-        }
-        LogSkippedMetaRead(read);
-        if (counts != nullptr) {
-            ++counts->skipped;
-            ++counts->metaSkipped;
-        } else {
-            metaSkippedCnt_.fetch_add(1);
-        }
-        return E_OK;
+        return HandleMetaReadError(read, counts, metaSkippedCnt_);
     }
     const int32_t existing = CountRecoveryPhotos(mediaPath);
     CHECK_AND_RETURN_RET(existing >= 0, existing);
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+    if (counts != nullptr && existing == 0 &&
+        metadata.at(PhotoColumn::PHOTO_FILE_SOURCE_TYPE) == static_cast<int32_t>(FileSourceTypes::MEDIA_HO_LAKE)) {
+        const auto &storagePath = metadata.at(PhotoColumn::PHOTO_STORAGE_PATH).get_ref<const string &>();
+        const int32_t lakeRows = GlobalScanner::CountLakeRecoveryPhotos(*g_forceContext->unitStore, storagePath);
+        CHECK_AND_RETURN_RET(lakeRows >= 0, E_HAS_DB_ERROR);
+        if (lakeRows > 0) {
+            MEDIA_WARN_LOG("ScanMetaDir: skip duplicate lake storage_path meta, existing=%{public}d path=%{private}s",
+                lakeRows, mediaPath.c_str());
+            ++counts->skipped;
+            ++counts->metaSkipped;
+            return E_OK;
+        }
+    }
+#endif
     const int32_t write = existing == 1 ? UpdateExistingRecoveryPhoto(mediaPath, fields) :
         (counts == nullptr ? InsertMetadataJsonInDbRetry(mediaPath, metadata, fields, photoSchema) :
             InsertMetadataJsonInDb(mediaPath, metadata, fields, photoSchema));
@@ -946,27 +966,58 @@ static bool IsForceSourceDirectory(const string &path)
     return stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode) && access(path.c_str(), R_OK | X_OK) == 0;
 }
 
-bool ForceSourcesReady()
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+static bool CheckLakeSource(RebuildSessionContext &context, bool lastProbe)
+{
+    if (!IsLakeRecoveryRequired()) {
+        context.skipLake = true;
+        return true;
+    }
+    const auto &pending = context.progress->at("lake_pending");
+    context.lakeObserved = context.lakeObserved || !pending.at("dirs").empty() || pending.at("overflow").get<bool>() ||
+        !context.progress->at("excluded_lake_paths").empty();
+    context.skipLake = false;
+    if (access(LAKE_SCAN_DIR.c_str(), R_OK | X_OK) == 0) {
+        context.lakeObserved = true;
+        return IsLakeRecoveryMounted();
+    }
+    const int error = errno;
+    // On restart the parent directory can appear before the lake is mounted.
+    const bool absent = error == ENOENT && !context.lakeObserved &&
+        access(FILE_MANAGER_SCAN_DIR.c_str(), R_OK | X_OK) == 0;
+    if (lastProbe && (absent || error == EACCES)) {
+        context.skipLake = true;
+        MEDIA_WARN_LOG("[REBUILD] skip unavailable lake root, errno=%{public}d", error);
+        return true;
+    }
+    return false;
+}
+#endif
+
+static bool ForceSourcesReady(RebuildSessionContext &context, bool lastProbe)
 {
     const string root = MediaPathUtils::ConvertCloudPathToLocalPath(
         MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES));
     if (!IsForceSourceDirectory(root + ".meta") || !IsForceSourceDirectory(root + "Photo")) { return false; }
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
-    if (IsLakeRecoveryRequired() && !IsLakeRecoveryMounted()) { return false; }
-#endif
+    return CheckLakeSource(context, lastProbe);
+#else
     return true;
+#endif
 }
 
-bool WaitForceSourcesReady()
+bool WaitForceSourcesReady(RebuildSessionContext &context)
 {
-    if (ForceSourcesReady()) { return true; }
     constexpr std::array<int32_t, 4> waits = {1, 2, 4, 8};
     for (int32_t seconds : waits) {
+        if (ForceSourcesReady(context, !context.resumed)) {
+            return true;
+        }
         MEDIA_WARN_LOG("[REBUILD] source storage not ready; retry in %{public}d s", seconds);
         this_thread::sleep_for(chrono::seconds(seconds));
-        if (ForceSourcesReady()) { return true; }
     }
-    MEDIA_ERR_LOG("[REBUILD] source storage unavailable after startup retries");
-    return false;
+    CHECK_AND_RETURN_RET_LOG(ForceSourcesReady(context, true), false,
+        "[REBUILD] source storage unavailable after startup retries");
+    return true;
 }
 } // namespace OHOS::Media

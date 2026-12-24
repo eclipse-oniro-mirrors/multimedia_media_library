@@ -255,6 +255,31 @@ static shared_ptr<NativeRdb::RdbStore> ReopenImportMainStore(NativeRdb::RdbStore
     return reopened;
 }
 
+static bool RecheckExhaustedBusyImport(NativeRdb::RdbStore &main, const string &stagePath,
+    RebuildSessionContext &context, int32_t &failureCode)
+{
+    auto &progress = *context.progress;
+    const auto &taskId = progress["task_id"].get_ref<const string &>();
+    int32_t reopenRc = E_OK;
+    auto reopened = ReopenImportMainStore(main, taskId, reopenRc);
+    string imported;
+    CHECK_AND_RETURN_RET(reopened != nullptr && ReadImportedTask(*reopened, imported), false);
+    auto saved = progress;
+    CHECK_AND_RETURN_RET(ReloadForceProgress(context.statusPath, saved) == ForceDatabaseMatch::MATCHED &&
+        saved["phase"] == PHASE_PROMOTING && saved.value("import_attempted", false) &&
+        saved["staging"] == progress["staging"] && saved["database"] == ReadRecoveryFileIdentity(reopened->GetPath()) &&
+        MediaLibraryRdbStore::GetRawChecked() == reopened, false);
+    if (imported == taskId) {
+        return ConfirmRecoveryImport(*reopened, imported, progress, context.statusPath, failureCode);
+    }
+    CHECK_AND_RETURN_RET(imported.empty() && saved["staging"] == ReadRecoveryFileIdentity(stagePath, true), false);
+    // Keep the on-disk flag so a restart before cleanup still checks the import marker.
+    progress["import_attempted"] = false;
+    MEDIA_WARN_LOG("[REBUILD] import busy exhausted without receipt task=%{public}s rc=%{public}d",
+        taskId.c_str(), failureCode);
+    return RecordPromoterFailure(context, failureCode, __LINE__);
+}
+
 static bool ExecutePreparedRecoveryImport(NativeRdb::RdbStore &main, const string &stagePath,
     RebuildSessionContext &context, int64_t importStart, int32_t &failureCode)
 {
@@ -279,6 +304,11 @@ static bool ExecutePreparedRecoveryImport(NativeRdb::RdbStore &main, const strin
 
     string importedTask;
     const bool markerReadable = ReadImportedTask(main, importedTask);
+    if (IsForceDatabaseBusy(rc) && context.retryAttempt == FORCE_RETRY_BACKOFF_MS.size() &&
+        markerReadable && importedTask.empty()) {
+        failureCode = rc;
+        return RecheckExhaustedBusyImport(main, stagePath, context, failureCode);
+    }
     if (!markerReadable || importedTask != taskId) {
         MEDIA_WARN_LOG("[REBUILD] import receipt not confirmed; retain task=%{public}s rc=%{public}d "
             "readable=%{public}d", taskId.c_str(), rc, markerReadable);

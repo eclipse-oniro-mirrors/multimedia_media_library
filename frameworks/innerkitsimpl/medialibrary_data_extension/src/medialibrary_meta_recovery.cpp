@@ -369,7 +369,7 @@ static int32_t PrepareForceRecoveryPrereqs(const string &mainPath, RebuildSessio
     if (progress["phase"] == PHASE_PROMOTING) {
         return E_OK;
     }
-    if (progress["phase"] != PHASE_VERIFYING && !WaitForceSourcesReady()) {
+    if (progress["phase"] != PHASE_VERIFYING && !WaitForceSourcesReady(context)) {
         context.failReason = static_cast<uint8_t>(RebuildDfxReason::SOURCE_UNAVAILABLE);
         context.errFile = "medialibrary_meta_recovery.cpp";
         context.errLine = static_cast<uint32_t>(__LINE__);
@@ -627,7 +627,9 @@ static bool CleanupFailedForceRebuild(NativeRdb::RdbStore *main, const string &p
     }
     const string mainPath = main != nullptr ? main->GetPath() :
         (filesystem::path(path).parent_path() / "media_library.db").string();
-    CHECK_AND_RETURN_RET_LOG(RemoveForceStaging(mainPath, progress), false, "[REBUILD] failed staging cleanup");
+    const bool failedBeforeImport = !IsForceImportUnsettled(progress) && imported != taskId;
+    CHECK_AND_RETURN_RET_LOG(RemoveForceStaging(mainPath, progress, failedBeforeImport), false,
+        "[REBUILD] failed staging cleanup");
     CHECK_AND_RETURN_RET(ClearOwnedForceFlag(), false);
     if (!RemoveRecoveryStatus(path)) {
         CHECK_AND_PRINT_LOG(WriteRecoveryStatus(path, progress), "[REBUILD] cannot retain failed task for cleanup");

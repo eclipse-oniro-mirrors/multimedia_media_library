@@ -57,7 +57,7 @@ std::string ReadStoredForceRebuildInfo(const std::string &statusPath = "");
 nlohmann::json BuildCompletedForceProgress(const nlohmann::json &progress, int64_t count);
 bool PersistCompletedForceRebuild(const std::string &statusPath, const nlohmann::json &progress, int64_t count);
 bool RemoveCompletedForceRebuild(const std::string &statusPath);
-bool RemoveForceStaging(const std::string &mainPath, const nlohmann::json &progress);
+bool RemoveForceStaging(const std::string &mainPath, const nlohmann::json &progress, bool failedBeforeImport = false);
 ForceDatabaseMatch MatchForceDatabase(const std::string &path, nlohmann::json &progress, bool rebuilt);
 bool ClearOwnedForceFlag();
 bool CleanInvalidForceStatus(const std::string &path, const nlohmann::json &progress);

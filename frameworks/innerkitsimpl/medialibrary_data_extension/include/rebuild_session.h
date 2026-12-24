@@ -53,6 +53,8 @@ struct RebuildSessionContext {
     bool resumed {false};
     bool reporting {false};
     bool cloudStopped {false};
+    bool skipLake {false};
+    bool lakeObserved {false};
     int32_t callerUid {-1};
     int32_t callerPid {-1};
     uint64_t callerToken {0};
