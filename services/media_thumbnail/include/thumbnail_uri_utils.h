@@ -29,7 +29,7 @@ public:
     EXPORT static bool ParseFileUri(const std::string &uriString, std::string &outFileId,
         std::string &outNetworkId, std::string &outTableName);
     EXPORT static bool ParseThumbnailInfo(const std::string &uriString, std::string &outFileId,
-        Size &outSize, std::string &outNetworkId, std::string &outTableName);
+        Size &outSize, std::string &outNetworkId);
     EXPORT static bool ParseKeyFrameThumbnailInfo(const std::string &uriString, std::string &outFileId,
         int32_t &outBeginStamp, int32_t &outType, std::string &outPath);
     EXPORT static std::string GetDateTakenFromUri(const std::string &uri);

@@ -39,7 +39,6 @@ struct ThumbRdbOpt {
     EXPORT std::string dateModified;
     EXPORT std::string fileUri;
     EXPORT std::string fileId;
-    EXPORT Size screenSize;
 };
 
 #define EXPORT __attribute__ ((visibility ("default")))
