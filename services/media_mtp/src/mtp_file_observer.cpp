@@ -15,6 +15,7 @@
 
 #define MLOG_TAG "MtpFileObserver"
 #include "mtp_file_observer.h"
+#include <functional>
 #include <memory>
 #include <securec.h>
 #include <string>
@@ -35,6 +36,30 @@ std::queue<std::pair<uint16_t, uint32_t>> MtpFileObserver::eventQueue_;
 std::atomic<bool> MtpFileObserver::isEventThreadRunning_ = false;
 std::mutex MtpFileObserver::mutex_;
 std::condition_variable MtpFileObserver::cv_;
+namespace {
+struct SendEventThreadHolder {
+    std::mutex threadMutex;
+    std::thread worker;
+    std::function<void()> stopEventThread;
+    ~SendEventThreadHolder()
+    {
+        if (!worker.joinable() || worker.get_id() == std::this_thread::get_id()) {
+            return;
+        }
+        // 进程退出时先置停再 join, 避免 detach 后 worker 继续访问已析构的静态 mutex_/cv_ 或 driver
+        if (stopEventThread != nullptr) {
+            stopEventThread();
+        }
+        worker.join();
+    }
+};
+
+SendEventThreadHolder &GetSendEventThreadHolder()
+{
+    static SendEventThreadHolder holder;
+    return holder;
+}
+} // namespace
 constexpr uint16_t EVENT_CONTAINER_TYPE = 4;
 constexpr uint32_t EVENT_LENGTH = 16;
 const int BUF_SIZE = 1024;
@@ -240,19 +265,28 @@ bool MtpFileObserver::WatchPathThread(const ContextSptr &context)
 
 void MtpFileObserver::AddFileInotify(const std::string &path, const std::string &realPath, const ContextSptr &context)
 {
-    if (inotifySuccess_) {
+    bool needStartSendEventThread = false;
+    {
         lock_guard<mutex> lock(eventLock_);
+        // inotifySuccess_ / inotifyFd_ 由 StopFileInotify 在同一把锁内修改，读取必须持锁，
+        // 否则可能对已关闭/复用的 fd 调 inotify_add_watch，插入 {-1, path} 的垃圾表项
+        CHECK_AND_RETURN_LOG(inotifySuccess_, "MtpFileObserver inotify is not ready");
         if (!path.empty() && !realPath.empty()) {
             int ret = inotify_add_watch(inotifyFd_, path.c_str(),
                 IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_ISDIR);
             watchMap_.insert(make_pair(ret, path));
         }
         if (!startThread_) {
-            std::thread watchThread([&context] { WatchPathThread(context); });
+             std::thread watchThread([context] { WatchPathThread(context); });
             watchThread.detach();
             startThread_ = true;
-            StartSendEventThread(context);
+            needStartSendEventThread = true;
         }
+    }
+    // StartSendEventThread 内部会 join 旧事件线程, 不能在持有 eventLock_ 时调用,
+    // 否则与 StopFileInotify 形成 eventLock_/threadMutex 的锁序反转, 可能导致 MTP 建链卡死。
+    if (needStartSendEventThread) {
+        StartSendEventThread(context);
     }
 }
 
@@ -284,17 +318,16 @@ void MtpFileObserver::SendEventThread(const ContextSptr &context)
 {
     MEDIA_DEBUG_LOG("MtpFileObserver:SendEventThread Start.");
     while (isEventThreadRunning_.load()) {
+        std::pair<uint16_t, uint32_t> event;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             cv_.wait(lock, [&] {
                 return !isEventThreadRunning_.load() || !eventQueue_.empty();
             });
-        }
-        CHECK_AND_RETURN_LOG(isEventThreadRunning_.load(), "MTP:MtpFileObserver SendEventThread Exit.");
-
-        std::pair<uint16_t, uint32_t> event;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
+            CHECK_AND_RETURN_LOG(isEventThreadRunning_.load(), "MTP:MtpFileObserver SendEventThread Exit.");
+            if (eventQueue_.empty()) {
+                continue;
+            }
             event = eventQueue_.front();
             eventQueue_.pop();
         }
@@ -318,25 +351,53 @@ void MtpFileObserver::StartSendEventThread(const ContextSptr &context)
 {
     MEDIA_DEBUG_LOG("MTP:MtpFileObserver StartSendEventThread is called.");
     CHECK_AND_RETURN_LOG(context != nullptr, "MTP:StartSendEventThread context is null");
-    if (isEventThreadRunning_.load()) {
-        StopSendEventThread();
+    auto &holder = GetSendEventThreadHolder();
+    std::lock_guard<std::mutex> threadLock(holder.threadMutex);
+    // 不能在事件线程自身重入启动：既不能 join 自己，也不能覆盖仍 joinable 的 thread，否则 std::terminate。
+    // 放在任何状态变更之前，避免留下「已停未启」的中间态。
+    if (holder.worker.joinable() && holder.worker.get_id() == std::this_thread::get_id()) {
+        return;
     }
-    isEventThreadRunning_.store(true);
+    if (isEventThreadRunning_.load() || holder.worker.joinable()) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            isEventThreadRunning_.store(false);
+            std::queue<std::pair<uint16_t, uint32_t>>().swap(eventQueue_);
+        }
+        cv_.notify_all();
+        if (holder.worker.joinable()) {
+            holder.worker.join();
+        }
+    }
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        isEventThreadRunning_.store(true);
         std::queue<std::pair<uint16_t, uint32_t>>().swap(eventQueue_);
     }
-    std::thread([&context] { SendEventThread(context); }).detach();
+    holder.stopEventThread = []() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            isEventThreadRunning_.store(false);
+            std::queue<std::pair<uint16_t, uint32_t>>().swap(eventQueue_);
+        }
+        cv_.notify_all();
+    };
+    holder.worker = std::thread([context] { SendEventThread(context); });
 }
 
 void MtpFileObserver::StopSendEventThread()
 {
     MEDIA_DEBUG_LOG("MTP:MtpFileObserver StopSendEventThread is called.");
-    isEventThreadRunning_.store(false);
-    cv_.notify_all();
+    auto &holder = GetSendEventThreadHolder();
+    std::lock_guard<std::mutex> threadLock(holder.threadMutex);
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        isEventThreadRunning_.store(false);
         std::queue<std::pair<uint16_t, uint32_t>>().swap(eventQueue_);
+    }
+    cv_.notify_all();
+    if (holder.worker.joinable() && holder.worker.get_id() != std::this_thread::get_id()) {
+        holder.worker.join();
     }
 }
 } // namespace Media

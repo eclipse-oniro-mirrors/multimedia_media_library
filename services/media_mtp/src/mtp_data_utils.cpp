@@ -692,6 +692,36 @@ int32_t MtpDataUtils::GetPropValueForVideoOfMovingPhoto(const std::string &path,
     return MTP_SUCCESS;
 }
 
+static void SetPropValueFromColumn(const std::string &column, ResultSetDataType type,
+    const shared_ptr<DataShare::DataShareResultSet> &resultSet, PropertyValue &outPropValue)
+{
+    variant<int32_t, std::string, int64_t, double> columnValue =
+        ResultSetUtils::GetValFromColumn(column, resultSet, type);
+    switch (type) {
+        case TYPE_STRING:
+            outPropValue.outStrVal = get<std::string>(columnValue);
+            break;
+        case TYPE_INT32:
+            if (column.compare(CONST_MEDIA_DATA_DB_PARENT_ID) == 0) {
+                outPropValue.outIntVal =
+                    static_cast<uint64_t>(MtpDataUtils::HandleConvertToDeleted(get<int32_t>(columnValue)));
+                break;
+            }
+            outPropValue.outIntVal = static_cast<uint64_t>(get<int32_t>(columnValue));
+            break;
+        case TYPE_INT64:
+            if (column.compare(CONST_MEDIA_DATA_DB_DATE_MODIFIED) == 0) {
+                std::string timeFormat = "%Y-%m-%d %H:%M:%S";
+                outPropValue.outStrVal = Strftime(timeFormat, (get<int64_t>(columnValue) / MILLI_TO_SECOND));
+            } else {
+                outPropValue.outIntVal = static_cast<uint64_t>(get<int64_t>(columnValue));
+            }
+            break;
+        default:
+            break;
+    }
+}
+
 int32_t MtpDataUtils::GetPropValueBySet(const uint32_t property,
     const shared_ptr<DataShare::DataShareResultSet> &resultSet, PropertyValue &outPropValue, bool isVideoOfMovingPhoto)
 {
@@ -712,8 +742,23 @@ int32_t MtpDataUtils::GetPropValueBySet(const uint32_t property,
         outPropValue.outIntVal = static_cast<uint64_t>(statInfo.st_size);
         return MTP_SUCCESS;
     }
+    int32_t parentId = GetInt32Val(PARENT, resultSet);
+    if (property == MTP_PROPERTY_OBJECT_SIZE_CODE &&
+        parentId != PARENT_ROOT_ID && parentId != FILE_MANAGER_IN_PTP_ID) {
+        // 与 GetOneRowPropList 保持一致：属性查询优先使用实际文件大小，避免 DB MEDIA_SIZE 尚未更新时返回 0 字节；
+        // stat 失败再回退 DB 查询
+        int32_t fileSourceType = GetInt32Val(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, resultSet);
+        string filePath = IsUseStoragePath(fileSourceType) ? GetStringVal(PhotoColumn::PHOTO_STORAGE_PATH, resultSet) :
+            GetStringVal(MediaColumn::MEDIA_FILE_PATH, resultSet);
+        struct stat statInfo;
+        if (!filePath.empty() && stat(filePath.c_str(), &statInfo) == 0) {
+            outPropValue.outIntVal = static_cast<uint64_t>(statInfo.st_size);
+            return MTP_SUCCESS;
+        }
+    }
     if (PropColumnMap.find(property) != PropColumnMap.end()) {
         std::string column = PropColumnMap.at(property);
+        SetPropValueFromColumn(column, ColumnTypeMap.at(column), resultSet, outPropValue);
         ResultSetDataType type = ColumnTypeMap.at(column);
         variant<int32_t, std::string, int64_t, double> columnValue =
             ResultSetUtils::GetValFromColumn(column, resultSet, type);
@@ -1132,6 +1177,15 @@ bool MtpDataUtils::IsMtpMovingPhoto(int32_t subtype, int32_t effectMode)
 {
     return (subtype == static_cast<int32_t>(PhotoSubType::MOVING_PHOTO) ||
         effectMode == static_cast<int32_t>(MovingPhotoEffectMode::IMAGE_ONLY));
+}
+
+bool MtpDataUtils::IsMovingPhotoVideoReady(const std::string &imagePath)
+{
+    CHECK_AND_RETURN_RET(!imagePath.empty(), false);
+    std::string videoPath = MovingPhotoFileUtils::GetMovingPhotoVideoPath(imagePath);
+    CHECK_AND_RETURN_RET(!videoPath.empty(), false);
+    struct stat statInfo;
+    return stat(videoPath.c_str(), &statInfo) == 0 && statInfo.st_size > 0;
 }
 } // namespace Media
 } // namespace OHOS

@@ -96,6 +96,45 @@ std::vector<std::string> g_photoColumns = {
     PhotoColumn::PHOTO_BURST_COVER_LEVEL,
 };
 const std::string ZERO = "0";
+int32_t GetObjectSize(const unique_ptr<FileAsset> &fileAsset, uint32_t &outSize)
+{
+    if (MtpDataUtils::IsMtpMovingPhoto(fileAsset->GetPhotoSubType(), fileAsset->GetMovingPhotoEffectMode()) &&
+        fileAsset->GetMediaType() != MEDIA_TYPE_ALBUM) {
+        struct stat statInfo;
+        CHECK_AND_RETURN_RET_LOG(stat(fileAsset->GetPath().c_str(), &statInfo) == 0,
+            MtpErrorUtils::SolveGetObjectInfoError(E_NO_SUCH_FILE), "SetObjectInfo stat failed");
+        outSize = statInfo.st_size > std::numeric_limits<uint32_t>::max() ?
+            std::numeric_limits<uint32_t>::max() : static_cast<uint32_t>(statInfo.st_size);
+        return MtpErrorUtils::SolveGetObjectInfoError(E_SUCCESS);
+    }
+    uint32_t dbSize = static_cast<uint32_t>(fileAsset->GetSize()); // need support larger than 4GB file
+    if (dbSize == 0) {
+        // 文件刚插入时 DB MEDIA_SIZE 可能还未被扫描更新，用实际文件大小兜底，避免 PC 显示 0 字节
+        struct stat statInfo;
+        if (!fileAsset->GetPath().empty() && stat(fileAsset->GetPath().c_str(), &statInfo) == 0) {
+            dbSize = statInfo.st_size > std::numeric_limits<uint32_t>::max() ?
+                std::numeric_limits<uint32_t>::max() : static_cast<uint32_t>(statInfo.st_size);
+        }
+    }
+    outSize = dbSize;
+    return MtpErrorUtils::SolveGetObjectInfoError(E_SUCCESS);
+}
+ 
+void AppendMovingPhotoVideoHandle(uint32_t id, const shared_ptr<DataShare::DataShareResultSet> &resultSet,
+    const shared_ptr<UInt32List> &out)
+{
+    int32_t subtype = GetInt32Val(PhotoColumn::PHOTO_SUBTYPE, resultSet);
+    int32_t effectMode = GetInt32Val(PhotoColumn::MOVING_PHOTO_EFFECT_MODE, resultSet);
+    if (!MtpDataUtils::IsMtpMovingPhoto(subtype, effectMode)) {
+        return;
+    }
+    uint32_t videoId = id + (COMMON_MOVING_OFFSET - COMMON_PHOTOS_OFFSET);
+    if (MtpDataUtils::IsMovingPhotoVideoReady(GetStringVal(MediaColumn::MEDIA_FILE_PATH, resultSet))) {
+        out->push_back(videoId);
+    } else {
+        MEDIA_WARN_LOG("moving photo video not ready, skip video handle, id:%{public}u", id);
+    }
+}
 } // namespace
 
 std::shared_ptr<MtpMedialibraryManager> MtpMedialibraryManager::instance_ = nullptr;
@@ -583,7 +622,11 @@ int32_t MtpMedialibraryManager::HaveMovingPhotesHandle(const shared_ptr<DataShar
         int32_t effectMode = GetInt32Val(PhotoColumn::MOVING_PHOTO_EFFECT_MODE, resultSet);
         if (MtpDataUtils::IsMtpMovingPhoto(subtype, effectMode)) {
             uint32_t videoId = id + (COMMON_MOVING_OFFSET - COMMON_PHOTOS_OFFSET);
-            outHandles->push_back(videoId);
+            if (MtpDataUtils::IsMovingPhotoVideoReady(GetStringVal(MediaColumn::MEDIA_FILE_PATH, resultSet))) {
+                outHandles->push_back(videoId);
+            } else {
+                MEDIA_WARN_LOG("moving photo video not ready, skip video handle, id:%{public}u", id);
+            }
             fileCountInfo.livePhotoCount++;
         } else if (subtype == static_cast<int32_t>(PhotoSubType::BURST)) {
             int32_t burstCoverLevel = GetInt32Val(PhotoColumn::PHOTO_BURST_COVER_LEVEL, resultSet);
@@ -685,12 +728,7 @@ int32_t MtpMedialibraryManager::GetAllHandles(
         if (id < COMMON_PHOTOS_OFFSET) {
             continue;
         }
-        int32_t subtype = GetInt32Val(PhotoColumn::PHOTO_SUBTYPE, resultSet);
-        int32_t effectMode = GetInt32Val(PhotoColumn::MOVING_PHOTO_EFFECT_MODE, resultSet);
-        if (MtpDataUtils::IsMtpMovingPhoto(subtype, effectMode)) {
-            uint32_t videoId = id + (COMMON_MOVING_OFFSET - COMMON_PHOTOS_OFFSET);
-            out->push_back(videoId);
-        }
+        AppendMovingPhotoVideoHandle(id, resultSet, out);
     } while (resultSet->GoToNextRow() == NativeRdb::E_OK);
     resultSet->Close();
     return MtpErrorUtils::SolveGetHandlesError(E_SUCCESS);
@@ -785,15 +823,10 @@ int32_t MtpMedialibraryManager::SetObjectInfo(const unique_ptr<FileAsset> &fileA
         MtpErrorUtils::SolveGetObjectInfoError(E_HAS_DB_ERROR), "outObjectInfo is nullptr");
     outObjectInfo->handle = static_cast<uint32_t>(fileAsset->GetId());
     outObjectInfo->name = fileAsset->GetDisplayName();
-    if (MtpDataUtils::IsMtpMovingPhoto(fileAsset->GetPhotoSubType(), fileAsset->GetMovingPhotoEffectMode()) &&
-        fileAsset->GetMediaType() != MEDIA_TYPE_ALBUM) {
-        struct stat statInfo;
-        CHECK_AND_RETURN_RET_LOG(stat(fileAsset->GetPath().c_str(), &statInfo) == 0,
-            MtpErrorUtils::SolveGetObjectInfoError(E_NO_SUCH_FILE), "SetObjectInfo stat failed");
-        outObjectInfo->size = GetSizeFromOfft(statInfo.st_size);
-    } else {
-        outObjectInfo->size = static_cast<uint32_t>(fileAsset->GetSize()); // need support larger than 4GB file
-    }
+    uint32_t size = 0;
+    int32_t sizeErr = GetObjectSize(fileAsset, size);
+    CHECK_AND_RETURN_RET_LOG(sizeErr == MTP_SUCCESS, sizeErr, "SetObjectInfo get size failed");
+    outObjectInfo->size = size;
     outObjectInfo->parent = HandleConvertToAdded(static_cast<uint32_t>(fileAsset->GetParent()));
     outObjectInfo->dateCreated = fileAsset->GetDateAdded() / MILLI_TO_SECOND;
     outObjectInfo->dateModified = fileAsset->GetDateModified() / MILLI_TO_SECOND;
