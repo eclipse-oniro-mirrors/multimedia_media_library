@@ -759,31 +759,6 @@ int32_t MtpDataUtils::GetPropValueBySet(const uint32_t property,
     if (PropColumnMap.find(property) != PropColumnMap.end()) {
         std::string column = PropColumnMap.at(property);
         SetPropValueFromColumn(column, ColumnTypeMap.at(column), resultSet, outPropValue);
-        ResultSetDataType type = ColumnTypeMap.at(column);
-        variant<int32_t, std::string, int64_t, double> columnValue =
-            ResultSetUtils::GetValFromColumn(column, resultSet, type);
-        switch (type) {
-            case TYPE_STRING:
-                outPropValue.outStrVal = get<std::string>(columnValue);
-                break;
-            case TYPE_INT32:
-                if (column.compare(CONST_MEDIA_DATA_DB_PARENT_ID) == 0) {
-                    outPropValue.outIntVal = static_cast<uint64_t>(HandleConvertToDeleted(get<int32_t>(columnValue)));
-                    break;
-                }
-                outPropValue.outIntVal = static_cast<uint64_t>(get<int32_t>(columnValue));
-                break;
-            case TYPE_INT64:
-                if (column.compare(CONST_MEDIA_DATA_DB_DATE_MODIFIED) == 0) {
-                    std::string timeFormat = "%Y-%m-%d %H:%M:%S";
-                    outPropValue.outStrVal = Strftime(timeFormat, (get<int64_t>(columnValue) / MILLI_TO_SECOND));
-                } else {
-                    outPropValue.outIntVal = static_cast<uint64_t>(get<int64_t>(columnValue));
-                }
-                break;
-            default:
-                break;
-        }
     }
     return MTP_SUCCESS;
 }
