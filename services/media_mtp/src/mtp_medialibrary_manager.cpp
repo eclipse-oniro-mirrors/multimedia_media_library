@@ -96,6 +96,7 @@ std::vector<std::string> g_photoColumns = {
     PhotoColumn::PHOTO_BURST_COVER_LEVEL,
 };
 const std::string ZERO = "0";
+
 int32_t GetObjectSize(const unique_ptr<FileAsset> &fileAsset, uint32_t &outSize)
 {
     if (MtpDataUtils::IsMtpMovingPhoto(fileAsset->GetPhotoSubType(), fileAsset->GetMovingPhotoEffectMode()) &&
