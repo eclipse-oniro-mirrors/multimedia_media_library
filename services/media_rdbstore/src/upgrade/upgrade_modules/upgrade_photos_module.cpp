@@ -264,5 +264,15 @@ static vector<pair<int32_t, int32_t>> AddPhotoAccountIdColumn(NativeRdb::RdbStor
     return UpgradeHelper::ExecuteCommands(commands, store, true);
 }
 REGISTER_SYNC_UPGRADE_MODULE_TASK(VERSION_ADD_PHOTO_ACCOUNT_ID_COLUMN, PHOTOS_MODULE_NAME, AddPhotoAccountIdColumn);
+
+static vector<pair<int32_t, int32_t>> AddMultiShotColumns(NativeRdb::RdbStore &store)
+{
+    SqlBuilder builder;
+    auto commands = builder.AddColumn(TABLE_PHOTOS, COLUMN_SUPPORTED_DEFERRED_EFFECTS, "INT NOT NULL DEFAULT 0")
+                        .AddColumn(TABLE_PHOTOS, COLUMN_DEFERRED_EFFECT_STATUS, "INT NOT NULL DEFAULT -1")
+                        .Build();
+    return UpgradeHelper::ExecuteCommands(commands, store, true);
+}
+REGISTER_SYNC_UPGRADE_MODULE_TASK(VERSION_ADD_MULTISHOT_COLUMNS, PHOTOS_MODULE_NAME, AddMultiShotColumns);
 } // namespace Media
 } // namespace OHOS

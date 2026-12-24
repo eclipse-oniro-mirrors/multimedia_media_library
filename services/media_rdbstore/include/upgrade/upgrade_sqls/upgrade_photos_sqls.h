@@ -38,6 +38,9 @@
 #define COLUMN_PHOTO_ACCOUNT_ID "account_id"
 #define COLUMN_LOCAL_ENHANCEMENT_ABILITY "local_enhancement_ability"
 #define COLUMN_LOCAL_ENHANCEMENT_STATUS "local_enhancement_status"
+// multishot deferred effects columns
+#define COLUMN_SUPPORTED_DEFERRED_EFFECTS "supported_deferred_effects"
+#define COLUMN_DEFERRED_EFFECT_STATUS "deferred_effect_status"
 // index name should be added here
 #define INDEX_PHOTO_SORT_IN_ALBUM_DATE_ADDED_INDEX "idx_photo_sort_in_album_date_added"
 #define INDEX_PHOTO_SORT_IN_ALBUM_DATE_TAKEN_INDEX "idx_photo_sort_in_album_date_taken"
