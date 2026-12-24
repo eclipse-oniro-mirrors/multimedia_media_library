@@ -4847,30 +4847,6 @@ static void CloneAssetHandlerCompleteCallback(napi_env env, napi_status status, 
     jsContext->status = false;
     if (context->error == ERR_DEFAULT) {
         HandleCloneAssetResult(env, context, jsContext);
-        napi_value jsFileAsset = nullptr;
-        int64_t assetId = context->assetId;
-        userId = context->objectPtr != nullptr ? context->objectPtr->GetUserId() : userId;
-        if (assetId == 0) {
-            MediaLibraryNapiUtils::CreateNapiErrorObject(env, jsContext->error, ERR_INVALID_OUTPUT,
-                "Clone file asset failed");
-            napi_get_undefined(env, &jsContext->data);
-        } else {
-            shared_ptr<FileAsset> newFileAsset = getFileAsset(to_string(assetId), userId);
-            CHECK_NULL_PTR_RETURN_VOID(newFileAsset, "newFileAset is null.");
-
-            newFileAsset->SetResultNapiType(ResultNapiType::TYPE_PHOTOACCESS_HELPER);
-            jsFileAsset = FileAssetNapi::CreatePhotoAsset(env, newFileAsset);
-            if (jsFileAsset == nullptr) {
-                NAPI_ERR_LOG("Failed to clone file asset napi object");
-                napi_get_undefined(env, &jsContext->data);
-                MediaLibraryNapiUtils::CreateNapiErrorObject(env, jsContext->error, JS_INNER_FAIL, "System inner fail");
-            } else {
-                NAPI_DEBUG_LOG("JSCreateAssetCompleteCallback jsFileAsset != nullptr");
-                jsContext->data = jsFileAsset;
-                napi_get_undefined(env, &jsContext->error);
-                jsContext->status = true;
-            }
-        }
     } else {
         context->HandleError(env, jsContext->error);
         napi_get_undefined(env, &jsContext->data);
