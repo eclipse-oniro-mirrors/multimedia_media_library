@@ -32,8 +32,6 @@ public:
         const std::map<std::string, std::string> &values);
     EXPORT static int32_t ModifyExifByPicture(const std::shared_ptr<Media::Picture> &picture,
         const std::map<std::string, std::string> &values);
-
-private:
     EXPORT static std::string LocationValueToString(double value);
 };
 

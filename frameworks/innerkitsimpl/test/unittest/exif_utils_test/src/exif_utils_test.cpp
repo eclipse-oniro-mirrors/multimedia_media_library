@@ -36,9 +36,7 @@
 #include "picture.h"
 #include "pixel_map.h"
 
-#define PRIVATE public
 #include "exif_utils.h"
-#undef PRIVATE
 
 using namespace std;
 using namespace testing::ext;
