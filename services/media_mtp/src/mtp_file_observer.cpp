@@ -277,7 +277,7 @@ void MtpFileObserver::AddFileInotify(const std::string &path, const std::string 
             watchMap_.insert(make_pair(ret, path));
         }
         if (!startThread_) {
-             std::thread watchThread([context] { WatchPathThread(context); });
+            std::thread watchThread([context] { WatchPathThread(context); });
             watchThread.detach();
             startThread_ = true;
             needStartSendEventThread = true;
