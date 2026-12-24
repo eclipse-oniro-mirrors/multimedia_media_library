@@ -28,6 +28,8 @@
 #include "result_set_utils.h"
 #include "cloud_media_common.h"
 #include "media_string_utils.h"
+#include "medialibrary_data_manager_utils.h"
+#include <algorithm>
 
 namespace OHOS::Media {
 /**
@@ -48,10 +50,12 @@ namespace OHOS::Media {
 void BurstDao::CompleteBurstFileIds(std::vector<std::string> &fileIds, std::vector<std::string> &uris)
 {
     CHECK_AND_RETURN_LOG(!fileIds.empty(), "CompleteBurstFileIds fileIds is empty");
-    
+    CHECK_AND_RETURN_LOG(std::all_of(fileIds.begin(), fileIds.end(),
+        MediaLibraryDataManagerUtils::IsNumber), "invalid file id");
+
     std::string inClause = MediaStringUtils::ToStringWithComma(fileIds);
     MEDIA_DEBUG_LOG("input fileIds: %{public}s.", inClause.c_str());
-    
+
     std::string sql = "SELECT p." + MediaColumn::MEDIA_ID + ", p." + MediaColumn::MEDIA_FILE_PATH
         + ", p." + MediaColumn::MEDIA_TYPE + ", p." + MediaColumn::MEDIA_NAME
         + " FROM " + PhotoColumn::PHOTOS_TABLE + " p "
@@ -69,13 +73,13 @@ void BurstDao::CompleteBurstFileIds(std::vector<std::string> &fileIds, std::vect
         + " AND p." + PhotoColumn::PHOTO_OWNER_ALBUM_ID + " = cover_info." + PhotoColumn::PHOTO_OWNER_ALBUM_ID
         + " WHERE p." + PhotoColumn::PHOTO_BURST_COVER_LEVEL + " = "
         + std::to_string(static_cast<int32_t>(BurstCoverLevelType::MEMBER));
-    
+
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_LOG(rdbStore != nullptr, "get rdb store fail");
-    
+
     auto resultSet = rdbStore->QuerySql(sql);
     CHECK_AND_RETURN_LOG(resultSet != nullptr, "Failed to query selected files!");
-    
+
     while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
         int32_t fileId =
             std::get<int32_t>(ResultSetUtils::GetValFromColumn(MediaColumn::MEDIA_ID, resultSet, TYPE_INT32));
