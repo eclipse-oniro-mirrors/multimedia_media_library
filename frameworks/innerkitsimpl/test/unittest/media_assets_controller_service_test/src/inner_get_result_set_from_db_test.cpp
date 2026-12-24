@@ -208,9 +208,7 @@ HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_002, TestSize.Level
 
 HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_003, TestSize.Level0)
 {
-    // CVE-1 (trash bypass): columnName = "date_trashed > 0 OR 1" makes the hardcoded
-    // is_trash filter ineffective and returns trashed assets. The where-clause gate must
-    // reject it with E_INVALID_VALUES.
+    // Reject crafted columnName that would bypass the trash filter.
     MEDIA_INFO_LOG("Start GetResultSetFromDbTest_Test_003");
     string columnName = "date_trashed > 0 OR 1";
     string value = "0";
@@ -222,9 +220,7 @@ HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_003, TestSize.Level
 
 HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_004, TestSize.Level0)
 {
-    // CVE-2 (boolean blind SQL injection): columnName embeds a subquery against
-    // sqlite_master, allowing arbitrary subqueries in the WHERE clause. The where-clause
-    // gate must reject it with E_INVALID_VALUES.
+    // Reject crafted columnName containing a subquery.
     MEDIA_INFO_LOG("Start GetResultSetFromDbTest_Test_004");
     string columnName = "file_id < 0 OR (SELECT count(*) FROM sqlite_master) > 0 OR 1";
     string value = "1";

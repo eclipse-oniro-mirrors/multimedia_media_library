@@ -75,6 +75,8 @@
 #include "query_photo_vo.h"
 #include "get_analysis_process_vo.h"
 #include "medialibrary_rdb_utils.h"
+#include "rdb_utils.h"
+#include "medialibrary_db_const.h"
 #include "permission_common.h"
 #include "convert_format_vo.h"
 #include "convert_format_dto.h"
@@ -2993,7 +2995,9 @@ int32_t MediaAssetsControllerService::GetResultSetFromDb(MessageParcel &data, Me
     }
     DataShare::DataSharePredicates predicates;
     predicates.EqualTo(reqBody.columnName, reqBody.value);
-    bool valid = ParameterUtils::CheckWhereClause(predicates.GetWhereClause()) == E_OK &&
+    NativeRdb::RdbPredicates rdbPredicate =
+        RdbDataShareAdapter::RdbUtils::ToPredicates(predicates, CONST_MEDIALIBRARY_TABLE);
+    bool valid = ParameterUtils::CheckWhereClause(rdbPredicate.GetWhereClause()) == E_OK &&
         ParameterUtils::HandleIllegalKey(predicates) == E_OK;
     if (!valid) {
         MEDIA_ERR_LOG("CheckWhereClause fialed");
