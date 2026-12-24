@@ -55,6 +55,7 @@
 #include "cloud_enhancement_uri.h"
 #include "album_operation_uri.h"
 #include "data_secondary_directory_uri.h"
+#include "media_app_uri_permission_column.h"
 #include "medialibrary_upgrade_utils.h"
 #include "media_upgrade.h"
 #include "medialibrary_mock_tocken.h"
@@ -437,6 +438,49 @@ static void ClearClientAppIdCache()
 {
     MediaLibraryBundleManager::GetInstance()->Clear();
     PermissionUtils::ClearBundleInfoInCache();
+}
+
+static constexpr int32_t GRANT_URI_TEST_FILE_ID = 999;
+static constexpr int64_t GRANT_URI_TEST_TARGET_TOKEN = 999999;
+static const string GRANT_URI_TEST_BUNDLE = "com.example.grantperm";
+
+static void SetupNonSystemCaller(const string &bundleName)
+{
+    g_shellToken = IPCSkeleton::GetSelfTokenID();
+    MediaLibraryMockTokenUtils::RestoreShellToken(g_shellToken);
+    vector<string> perms;
+    g_mockToken = new MediaLibraryMockHapToken(bundleName, perms, false);
+    SetupClientAppIdCache(bundleName, bundleName);
+}
+
+static void RestoreSystemCaller()
+{
+    delete g_mockToken;
+    g_mockToken = nullptr;
+    SetSelfTokenID(g_shellToken);
+    ClearClientAppIdCache();
+}
+
+static string MakeGrantUriPermissionUri()
+{
+    return string(CONST_MEDIALIBRARY_GRANT_URIPERM_URI) + "?" + CONST_OPRN_CREATE_COMPONENT + "=1";
+}
+
+static DataShare::DataShareValuesBucket MakeGrantUriPermissionBucket()
+{
+    DataShare::DataShareValuesBucket bucket;
+    bucket.Put(AppUriPermissionColumn::FILE_ID, GRANT_URI_TEST_FILE_ID);
+    bucket.Put(AppUriPermissionColumn::TARGET_TOKENID, GRANT_URI_TEST_TARGET_TOKEN);
+    bucket.Put(AppUriPermissionColumn::URI_TYPE, AppUriPermissionColumn::URI_PHOTO);
+    bucket.Put(AppUriPermissionColumn::PERMISSION_TYPE, AppUriPermissionColumn::PERMISSION_PERSIST_READ_WRITE);
+    return bucket;
+}
+
+static DataShare::DataSharePredicates MakeGrantUriPermissionPredicates()
+{
+    DataShare::DataSharePredicates predicates;
+    predicates.EqualTo(AppUriPermissionColumn::FILE_ID, GRANT_URI_TEST_FILE_ID);
+    return predicates;
 }
 
 HWTEST_F(MediaDatashareExtAbilityTest, Extension_Insert_001, TestSize.Level1)
@@ -1214,6 +1258,88 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_Update_OwnerCheck_OtherAsset_Wi
     EXPECT_EQ(QueryPhotoName(victimFileId), "OwnerCheck_UriValue_Victim_001.jpg");
     EXPECT_NE(ret, E_OK);
     MEDIA_INFO_LOG("Extension_Update_OwnerCheck_OtherAsset_WithUriInValue_Denied_001::End ret=%{public}d", ret);
+}
+
+/**
+ * @tc.name: Extension_GrantUriPermission_Insert_NonSystemApp_Denied_001
+ * @tc.desc: Non-system-app caller Insert on grant-uri-permission URI is denied.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Insert_NonSystemApp_Denied_001, TestSize.Level1)
+{
+    SetupNonSystemCaller(GRANT_URI_TEST_BUNDLE);
+    auto extension = Init();
+    extension.InitPermissionHandler();
+    Uri grantUri(MakeGrantUriPermissionUri());
+    int ret = extension.Insert(grantUri, MakeGrantUriPermissionBucket());
+    RestoreSystemCaller();
+    EXPECT_EQ(ret, E_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.name: Extension_GrantUriPermission_InsertExt_NonSystemApp_Denied_001
+ * @tc.desc: Non-system-app caller InsertExt on grant-uri-permission URI is denied.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_InsertExt_NonSystemApp_Denied_001, TestSize.Level1)
+{
+    SetupNonSystemCaller(GRANT_URI_TEST_BUNDLE);
+    auto extension = Init();
+    extension.InitPermissionHandler();
+    Uri grantUri(MakeGrantUriPermissionUri());
+    string result;
+    int ret = extension.InsertExt(grantUri, MakeGrantUriPermissionBucket(), result);
+    RestoreSystemCaller();
+    EXPECT_EQ(ret, E_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.name: Extension_GrantUriPermission_Update_NonSystemApp_Denied_001
+ * @tc.desc: Non-system-app caller Update on grant-uri-permission URI is denied.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Update_NonSystemApp_Denied_001, TestSize.Level1)
+{
+    SetupNonSystemCaller(GRANT_URI_TEST_BUNDLE);
+    auto extension = Init();
+    extension.InitPermissionHandler();
+    Uri grantUri(MakeGrantUriPermissionUri());
+    int ret = extension.Update(grantUri, MakeGrantUriPermissionPredicates(), MakeGrantUriPermissionBucket());
+    RestoreSystemCaller();
+    EXPECT_EQ(ret, E_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.name: Extension_GrantUriPermission_Delete_NonSystemApp_Denied_001
+ * @tc.desc: Non-system-app caller Delete on grant-uri-permission URI is denied.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Delete_NonSystemApp_Denied_001, TestSize.Level1)
+{
+    SetupNonSystemCaller(GRANT_URI_TEST_BUNDLE);
+    auto extension = Init();
+    extension.InitPermissionHandler();
+    Uri grantUri(MakeGrantUriPermissionUri());
+    int ret = extension.Delete(grantUri, MakeGrantUriPermissionPredicates());
+    RestoreSystemCaller();
+    EXPECT_EQ(ret, E_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.name: Extension_GrantUriPermission_BatchInsert_NonSystemApp_Denied_001
+ * @tc.desc: Non-system-app caller BatchInsert on grant-uri-permission URI is denied.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_BatchInsert_NonSystemApp_Denied_001, TestSize.Level1)
+{
+    SetupNonSystemCaller(GRANT_URI_TEST_BUNDLE);
+    auto extension = Init();
+    extension.InitPermissionHandler();
+    Uri grantUri(MakeGrantUriPermissionUri());
+    vector<DataShare::DataShareValuesBucket> values = { MakeGrantUriPermissionBucket() };
+    int ret = extension.BatchInsert(grantUri, values);
+    RestoreSystemCaller();
+    EXPECT_EQ(ret, E_PERMISSION_DENIED);
 }
 } // namespace Media
 } // namespace OHOS
