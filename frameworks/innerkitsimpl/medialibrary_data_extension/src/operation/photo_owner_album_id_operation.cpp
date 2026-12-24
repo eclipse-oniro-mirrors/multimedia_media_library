@@ -395,6 +395,7 @@ int32_t PhotoOwnerAlbumIdOperation::CheckAndUpdateAlbumName(std::string &albumNa
         std::vector<NativeRdb::ValueObject> bindArgs = {val};
         std::string sql = this->SQL_QUERY_ALBUM_NAME_UNIQUE;
         auto resultSet = rdbStore->QuerySql(sql, bindArgs);
+        CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_ERR, "QuerySql failed when checking album name unique");
         if (resultSet->GoToNextRow() == NativeRdb::E_OK) {
             val = albumName + " " + std::to_string(sequence);
             sequence++;

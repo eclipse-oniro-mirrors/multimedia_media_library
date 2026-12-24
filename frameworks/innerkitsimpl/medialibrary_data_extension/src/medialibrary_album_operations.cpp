@@ -3720,8 +3720,17 @@ int32_t MediaLibraryAlbumOperations::SetHighlightCoverUri(const ValuesBucket &va
     int32_t currentCoverStatus = 0;
     GetHighlightCoverStatus(targetAlbumId, currentCoverStatus);
     int32_t newCoverStatus = static_cast<uint32_t>(currentCoverStatus) | HIGHLIGHT_COVER_STATUS_COVER;
-    std::string updateAnalysisAlbum = "UPDATE " + ANALYSIS_ALBUM_TABLE + " SET " + COVER_URI + " = '" + coverUri +
-        "', " + IS_COVER_SATISFIED + " = 2 WHERE " + ALBUM_ID + " = " + targetAlbumId;
+    // 已知例外：UpdateAnalysisAlbum 经 UpdateAnalysisAlbum(vector<string>)下发, 该路径不支持bindArgs,
+    // 因此这里使用 SQLite 单引号转义(' -> '') 防注入; 如需参数化需先扩展该接口
+    std::string escapedCoverUri = coverUri;
+    constexpr size_t ESCAPE_QUOTE_STEP = 2;
+    size_t escapePos = 0;
+    while ((escapePos = escapedCoverUri.find('\'', escapePos)) != std::string::npos) {
+        escapedCoverUri.insert(escapePos, 1, '\'');
+        escapePos += ESCAPE_QUOTE_STEP;
+    }
+    std::string updateAnalysisAlbum = "UPDATE " + ANALYSIS_ALBUM_TABLE + " SET " + COVER_URI + " = '" +
+        escapedCoverUri + "', " + IS_COVER_SATISFIED + " = 2 WHERE " + ALBUM_ID + " = " + targetAlbumId;
     std::string updateCoverInfoTable = "UPDATE " + HIGHLIGHT_COVER_INFO_TABLE +
         " SET " + COVER_STATUS + " = " + to_string(newCoverStatus) +
         " WHERE " + ALBUM_ID + " = (SELECT id FROM tab_highlight_album WHERE album_id = " + targetAlbumId + " LIMIT 1)";
@@ -3837,13 +3846,16 @@ int32_t SetAnalysisAlbumRelationship(const ValuesBucket &values, const DataShare
     if (relationship.empty()) {
         sql << " = NULL";
     } else {
-        sql << " = \"" << relationship << "\"";
+        sql << " = ?";
     }
     RdbPredicates rdbPredicates = RdbUtils::ToPredicates(predicates, ANALYSIS_ALBUM_TABLE);
     sql << " WHERE " << rdbPredicates.GetWhereClause();
     string sqlStr = sql.str();
 
     auto bindArgs = rdbPredicates.GetBindArgs();
+    if (!relationship.empty()) {
+        bindArgs.insert(bindArgs.begin(), NativeRdb::ValueObject(relationship));
+    }
 
     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_HAS_DB_ERROR, "Failed to get rdbStore.");
@@ -3884,13 +3896,16 @@ int32_t MediaLibraryAlbumOperations::SetPortraitAlbumRelationship(const ValuesBu
     if (relationship.empty()) {
         sql << " = NULL";
     } else {
-        sql << " = \"" << relationship << "\"";
+        sql << " = ?";
     }
     RdbPredicates rdbPredicates = RdbUtils::ToPredicates(predicates, ANALYSIS_ALBUM_TABLE);
     sql << " WHERE " << GROUP_TAG + " IN(SELECT " +
         GROUP_TAG + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " + rdbPredicates.GetWhereClause() + ")";
     string sqlStr = sql.str();
     auto bindArgs = rdbPredicates.GetBindArgs();
+    if (!relationship.empty()) {
+        bindArgs.insert(bindArgs.begin(), NativeRdb::ValueObject(relationship));
+    }
     QueryAlbumIdsByPredicate(needUpdateSearchAlbumIds, rdbPredicates, rdbStore);
     int ret = rdbStore->ExecuteSql(sqlStr, bindArgs);
     CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK, ret, "Update relationship failed, error id: %{public}d", ret);
@@ -4220,8 +4235,8 @@ int32_t MediaLibraryAlbumOperations::SetCoverUri(const ValuesBucket &values, con
     }
     MEDIA_INFO_LOG("Set analysis album cover uri, album id: %{public}s, cover uri: %{public}s",
         targetAlbumId.c_str(), DfxUtils::GetSafeUri(coverUri).c_str());
-    std::string updateForSetCoverUri = "UPDATE " + ANALYSIS_ALBUM_TABLE + " SET " + COVER_URI + " = '" + coverUri +
-        "', " + IS_COVER_SATISFIED + " = " + to_string(static_cast<uint8_t>(CoverSatisfiedType::USER_SETTING)) +
+    std::string updateForSetCoverUri = "UPDATE " + ANALYSIS_ALBUM_TABLE + " SET " + COVER_URI + " = ?" +
+        ", " + IS_COVER_SATISFIED + " = " + to_string(static_cast<uint8_t>(CoverSatisfiedType::USER_SETTING)) +
         " WHERE " + GROUP_TAG + " IN(SELECT " + GROUP_TAG + " FROM " + ANALYSIS_ALBUM_TABLE + " WHERE " + ALBUM_ID +
         " = " + targetAlbumId + ")";
     std::string initAccurateRefreshSql = "SELECT " + ALBUM_ID + ", " + COVER_URI + ", " + IS_COVER_SATISFIED + ", "
@@ -4233,7 +4248,9 @@ int32_t MediaLibraryAlbumOperations::SetCoverUri(const ValuesBucket &values, con
     std::vector<NativeRdb::ValueObject> bindArgs;
     ret = albumRefresh.Init(initAccurateRefreshSql, bindArgs);
     CHECK_AND_PRINT_LOG(ret == E_OK, "SetCoverUri init failed");
-    ret = albumRefresh.ExecuteSql(updateForSetCoverUri, AccurateRefresh::RdbOperation::RDB_OPERATION_UPDATE);
+    std::vector<NativeRdb::ValueObject> updateBindArgs = { NativeRdb::ValueObject(coverUri) };
+    ret = albumRefresh.ExecuteSql(updateForSetCoverUri, updateBindArgs,
+        AccurateRefresh::RdbOperation::RDB_OPERATION_UPDATE);
     CHECK_AND_PRINT_LOG(ret == E_OK, "SetCoverUri execute sql failed");
     albumRefresh.Notify();
     if (err == E_OK) {

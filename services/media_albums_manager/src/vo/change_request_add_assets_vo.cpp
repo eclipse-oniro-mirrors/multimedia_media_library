@@ -25,11 +25,11 @@ bool ChangeRequestAddAssetsReqBody::Unmarshalling(MessageParcel &parcel)
 {
     bool status = IPC::ITypeMediaUtil::UnmarshalStrVec(this->assets, parcel);
     CHECK_AND_RETURN_RET(status, status);
-    parcel.ReadInt32(this->albumId);
+    status = parcel.ReadInt32(this->albumId);
     CHECK_AND_RETURN_RET(status, status);
-    parcel.ReadBool(this->isHighlight);
+    status = parcel.ReadBool(this->isHighlight);
     CHECK_AND_RETURN_RET(status, status);
-    parcel.ReadBool(this->isHiddenOnly);
+    status = parcel.ReadBool(this->isHiddenOnly);
     CHECK_AND_RETURN_RET(status, status);
 
     return true;

@@ -1991,7 +1991,9 @@ void MediaLibraryNapi::ReplaceSelection(string &selection, vector<string> &selec
                 argIndex++;
             }
         }
-        if (argIndex > selectionArgs.size() - 1) {
+        // argIndex 是当前 '?' 在 selection 中的下标。
+        // 当 selectionArgs 为空时 size() - 1 会无符号下溢为最大值, 导致越界; 改用>= size() 规避
+        if (argIndex >= selectionArgs.size()) {
             NAPI_WARN_LOG("SelectionArgs size is not valid, selection format maybe incorrect: %{private}s",
                 selection.c_str());
             break;
@@ -2740,7 +2742,9 @@ static void JSCreateAssetExecute(napi_env env, void *data)
 #else
             getFileAssetById(index, "", context);
 #endif
-            LogMedialibraryAPI(context->fileAsset->GetUri());
+            if (context->fileAsset != nullptr) {
+                LogMedialibraryAPI(context->fileAsset->GetUri());
+            }
         }
     }
 }
@@ -13549,13 +13553,12 @@ static void AvailabilityRegisterComplete(napi_env env, napi_status status, void 
     auto *context = static_cast<MediaLibraryAsyncContext *>(data);
     CHECK_NULL_PTR_RETURN_VOID(context, "AvailabilityRegisterComplete context is null");
 
-    auto jsContext = std::make_unique<JSAsyncContextOutput>();
-    jsContext->status = true;
-    napi_get_undefined(env, &jsContext->data);
-    napi_get_undefined(env, &jsContext->error);
-
     NAPI_INFO_LOG("Availability register complete success");
     tracer.Finish();
+    if (context->work != nullptr) {
+        napi_delete_async_work(env, context->work);
+    }
+    delete context;
 }
 
 napi_value MediaLibraryNapi::AvailabilityRegisterCallback(napi_env env, napi_callback_info info)

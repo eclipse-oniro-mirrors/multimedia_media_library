@@ -727,15 +727,22 @@ int32_t MediaLibraryObjectUtils::RenameDirObj(MediaLibraryCommand &cmd,
     }
 
     // Update the path, relative path and album Name for internal files
-    const string modifyAlbumInternalsStmt =
+    string modifyAlbumInternalsStmt =
         string("UPDATE ") + CONST_MEDIALIBRARY_TABLE + " SET " + CONST_MEDIA_DATA_DB_FILE_PATH + " = replace(" +
-        CONST_MEDIA_DATA_DB_FILE_PATH + ", '" + srcDirPath + "/' , '" + dstDirPath + "/'), " +
-        CONST_MEDIA_DATA_DB_RELATIVE_PATH + " = replace(" + CONST_MEDIA_DATA_DB_RELATIVE_PATH + ", '" +
-        srcDirPath + "', '" +
-        dstDirPath + "'), " + CONST_MEDIA_DATA_DB_ALBUM_NAME + " = replace(" + CONST_MEDIA_DATA_DB_ALBUM_NAME + ", '" +
-        MediaFileUtils::GetFileName(srcDirPath) + "', '" + dstDirName + "')" + "where " +
-        CONST_MEDIA_DATA_DB_FILE_PATH + " LIKE '" + srcDirPath + "/%'";
-    if (uniStore->ExecuteSql(modifyAlbumInternalsStmt) != NativeRdb::E_OK) {
+        CONST_MEDIA_DATA_DB_FILE_PATH + ", ?, ?), " +
+        CONST_MEDIA_DATA_DB_RELATIVE_PATH + " = replace(" + CONST_MEDIA_DATA_DB_RELATIVE_PATH + ", ?, ?), " +
+        CONST_MEDIA_DATA_DB_ALBUM_NAME + " = replace(" + CONST_MEDIA_DATA_DB_ALBUM_NAME + ", ?, ?) where " +
+        CONST_MEDIA_DATA_DB_FILE_PATH + " LIKE ?";
+    vector<ValueObject> bindArgs = {
+        ValueObject(srcDirPath + "/"),
+        ValueObject(dstDirPath + "/"),
+        ValueObject(srcDirPath),
+        ValueObject(dstDirPath),
+        ValueObject(MediaFileUtils::GetFileName(srcDirPath)),
+        ValueObject(dstDirName),
+        ValueObject(srcDirPath + "/%")
+    };
+    if (uniStore->ExecuteSql(modifyAlbumInternalsStmt, bindArgs) != NativeRdb::E_OK) {
         MEDIA_ERR_LOG("Album update sql failed");
         return E_HAS_DB_ERROR;
     }

@@ -3253,6 +3253,8 @@ int32_t MediaLibraryDataManager::RevertPendingByFileId(const std::string &fileId
     int32_t retVal = MediaLibraryObjectUtils::ModifyInfoByIdInDb(cmd, fileId);
     CHECK_AND_RETURN_RET_LOG(retVal > 0, retVal, "failed to revert pending error, fileId:%{private}s", fileId.c_str());
     auto fileAsset = MediaLibraryObjectUtils::GetFileAssetFromId(fileId);
+    CHECK_AND_RETURN_RET_LOG(fileAsset != nullptr, E_HAS_DB_ERROR,
+        "GetFileAssetFromId returns null, fileId:%{private}s", fileId.c_str());
     string srcPath = fileAsset->GetPath();
     MediaLibraryObjectUtils::ScanFileAsync(srcPath, fileId, MediaLibraryApi::API_10);
     return E_SUCCESS;

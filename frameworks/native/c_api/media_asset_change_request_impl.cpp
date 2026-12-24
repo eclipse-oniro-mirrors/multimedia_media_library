@@ -619,6 +619,10 @@ void MediaAssetChangeRequestImpl::DiscardHighQualityPhoto()
     int errCode = 0;
 
     auto fileAsset = mediaAsset_->GetFileAssetInstance();
+    if (fileAsset == nullptr) {
+        MEDIA_ERR_LOG("fileAsset is nullptr.");
+        return;
+    }
     vector<string> columns { to_string(fileAsset->GetId()) };
     UserFileClient::Query(uri, predicates, columns, errCode);
 }

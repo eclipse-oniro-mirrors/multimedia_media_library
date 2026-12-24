@@ -805,8 +805,9 @@ static int32_t GetEditPathAndEditTime(const std::string& fileUri, std::string& e
         PhotoColumn::PHOTO_EDIT_TIME + ", " +
         PhotoColumn::MEDIA_FILE_PATH +
         " FROM " + PhotoColumn::PHOTOS_TABLE +
-        " WHERE " + PhotoColumn::PHOTO_STORAGE_PATH + " = '" + storagePath + "'";
-    auto resultSet = rdbStore->QuerySql(sql);
+        " WHERE " + PhotoColumn::PHOTO_STORAGE_PATH + " = ?";
+    std::vector<std::string> args = {storagePath};
+    auto resultSet = rdbStore->QuerySql(sql, args);
     if (!resultSet || resultSet->GoToFirstRow() != NativeRdb::E_OK) {
         MEDIA_ERR_LOG("Failed to get result set");
         return -1;

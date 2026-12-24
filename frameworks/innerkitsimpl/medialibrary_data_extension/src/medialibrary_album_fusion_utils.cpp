@@ -2022,14 +2022,18 @@ static void QuerySourceAlbumLPath(const std::shared_ptr<MediaLibraryRdbStore> up
     std::string &lPath, const std::string bundle_name, const std::string album_name)
 {
     std::string queryExpiredAlbumInfo = "";
+    std::vector<NativeRdb::ValueObject> params;
     if (bundle_name.empty()) {
         queryExpiredAlbumInfo = "SELECT lPath FROM album_plugin WHERE "
-            "album_name = '" + album_name + "' AND priority = '1'";
+            "album_name = ? AND priority = '1'";
+        params.emplace_back(album_name);
     } else {
-        queryExpiredAlbumInfo = "SELECT lPath FROM album_plugin WHERE bundle_name = '" + bundle_name +
-            "' OR album_name = '" + album_name + "' AND priority = '1'";
+        queryExpiredAlbumInfo = "SELECT lPath FROM album_plugin WHERE bundle_name = ? "
+            "OR album_name = ? AND priority = '1'";
+        params.emplace_back(bundle_name);
+        params.emplace_back(album_name);
     }
-    shared_ptr<NativeRdb::ResultSet> albumPluginResultSet = upgradeStore->QuerySql(queryExpiredAlbumInfo);
+    shared_ptr<NativeRdb::ResultSet> albumPluginResultSet = upgradeStore->QuerySql(queryExpiredAlbumInfo, params);
     if (albumPluginResultSet == nullptr || albumPluginResultSet->GoToFirstRow() != NativeRdb::E_OK) {
         MEDIA_INFO_LOG("Query lpath data fails, bundleName is %{public}s and albumName is %{public}s",
             bundle_name.c_str(), MediaFileUtils::DesensitizeName(album_name).c_str());

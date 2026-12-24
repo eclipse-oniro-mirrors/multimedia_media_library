@@ -1050,12 +1050,28 @@ napi_value SmartAlbumNapi::JSCommitModify(napi_env env, napi_callback_info info)
     return result;
 }
 
+static bool GetSelectionArg(napi_env env, napi_value stringItem, char *buffer, size_t bufferSize)
+{
+    napi_valuetype valueType = napi_undefined;
+    napi_status status = napi_typeof(env, stringItem, &valueType);
+    if (status != napi_ok || valueType != napi_string) {
+        NAPI_ERR_LOG("selectionArgs element is not a string");
+        return false;
+    }
+    size_t res = 0;
+    status = napi_get_value_string_utf8(env, stringItem, buffer, bufferSize, &res);
+    if (status != napi_ok) {
+        NAPI_ERR_LOG("Failed to get selectionArgs string value");
+        return false;
+    }
+    return true;
+}
+
 static void GetFetchOptionsParam(napi_env env, napi_value arg, const SmartAlbumNapiAsyncContext &context, bool &err)
 {
     SmartAlbumNapiAsyncContext *asyncContext = const_cast<SmartAlbumNapiAsyncContext *>(&context);
     CHECK_NULL_PTR_RETURN_VOID(asyncContext, "Async context is null");
-    char buffer[PATH_MAX];
-    size_t res;
+    char buffer[PATH_MAX] = {0};
     uint32_t len = 0;
     napi_value property = nullptr;
     napi_value stringItem = nullptr;
@@ -1079,8 +1095,16 @@ static void GetFetchOptionsParam(napi_env env, napi_value arg, const SmartAlbumN
         napi_is_array(env, property, &boolResult) == napi_ok && boolResult) {
         napi_get_array_length(env, property, &len);
         for (size_t i = 0; i < len; i++) {
-            napi_get_element(env, property, i, &stringItem);
-            napi_get_value_string_utf8(env, stringItem, buffer, PATH_MAX, &res);
+            napi_status status = napi_get_element(env, property, i, &stringItem);
+            if (status != napi_ok || stringItem == nullptr) {
+                NAPI_ERR_LOG("Failed to get selectionArgs element");
+                err = true;
+                return;
+            }
+            if (!GetSelectionArg(env, stringItem, buffer, PATH_MAX)) {
+                err = true;
+                return;
+            }
             asyncContext->selectionArgs.push_back(std::string(buffer));
             CHECK_IF_EQUAL(memset_s(buffer, PATH_MAX, 0, sizeof(buffer)) == 0, "Memset for buffer failed");
         }

@@ -24,9 +24,11 @@
 
 namespace OHOS::Media {
 using namespace std;
+static constexpr size_t MAX_IPC_SIZE = 128 * 1024 * 1024;
 bool FormInfoReqBody::Unmarshalling(MessageParcel &parcel)
 {
     size_t size = static_cast<size_t>(parcel.ReadUint32());
+    CHECK_AND_RETURN_RET_LOG(size <= MAX_IPC_SIZE, false, "invalid size: %{public}zu", size);
     const char *buffer = reinterpret_cast<const char *>(parcel.ReadRawData(size));
     CHECK_AND_RETURN_RET_LOG(buffer, false, "ReadRawData failed, size: %{public}zu", size);
 

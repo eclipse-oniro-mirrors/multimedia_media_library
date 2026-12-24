@@ -67,6 +67,10 @@ int32_t ParameterUtils::CheckFormIds(const vector<string> &formIds)
 bool ParameterUtils::CheckHighlightAlbum(const DeleteHighLightAlbumsReqBody& reqBody,
     std::vector<std::string>& albumIds)
 {
+    if (reqBody.albumIds.size() != reqBody.photoAlbumTypes.size() ||
+        reqBody.albumIds.size() != reqBody.photoAlbumSubtypes.size()) {
+        return false;
+    }
     bool ret = false;
     for (size_t i = 0; i < reqBody.albumIds.size(); i++) {
         PhotoAlbumType photoAlbumType = static_cast<PhotoAlbumType>(reqBody.photoAlbumTypes[i]);

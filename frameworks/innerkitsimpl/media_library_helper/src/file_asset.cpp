@@ -577,6 +577,7 @@ bool FileAsset::IsFileHidden() const
 
 void FileAsset::SetFileHidden(bool isFileHidden)
 {
+    std::unique_lock<std::shared_mutex> sharedLock(memberMapMutex_);
     member_[PhotoColumn::PHOTO_FILE_HIDDEN] = isFileHidden;
 }
 

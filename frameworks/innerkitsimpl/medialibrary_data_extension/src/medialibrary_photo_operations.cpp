@@ -1509,14 +1509,17 @@ void MediaLibraryPhotoOperations::UpdateSourcePath(const vector<string> &whereAr
     CHECK_AND_RETURN_LOG(rdbStore != nullptr, "RdbStore is null");
 
     std::string inClause;
+    std::vector<ValueObject> bindArgs;
+    bindArgs.reserve(whereArgs.size());
     for (size_t i = 0; i < whereArgs.size(); ++i) {
         if (i > 0) {
             inClause += ",";
         }
-        inClause += whereArgs[i];
+        inClause += "?";
+        bindArgs.emplace_back(whereArgs[i]);
     }
 
-    const std::string updateSql = "UPDATE Photos "
+    std::string updateSql = "UPDATE Photos "
         "SET source_path = ("
             "SELECT "
                 "CASE "
@@ -1538,8 +1541,8 @@ void MediaLibraryPhotoOperations::UpdateSourcePath(const vector<string> &whereAr
             "LIMIT 1 "
         ") "
         "WHERE file_id IN (" + inClause + ")";
-    int32_t result = rdbStore->ExecuteSql(updateSql);
-    MEDIA_INFO_LOG("UpdateSourcePath completed, ret: %{public}d, inClause: %{public}s", result, inClause.c_str());
+    int32_t result = rdbStore->ExecuteSql(updateSql, bindArgs);
+    MEDIA_INFO_LOG("UpdateSourcePath completed, ret: %{public}d, count: %{public}zu", result, whereArgs.size());
 }
 
 static void GetAlbumNamesById(DeleteBehaviorParams &filesParams)
@@ -3057,6 +3060,7 @@ static void HandleFileManagerToFileManager(std::shared_ptr<AccurateRefresh::Asse
     CHECK_AND_RETURN_LOG(
         MediaDuplicateCheckerUtils::getAlbumActualPathByAlbumId(to_string(targetAlbumId), targetPath) == E_OK,
         "Failed to get album actual path");
+    CHECK_AND_RETURN_LOG(!targetPath.empty(), "targetPath is empty");
     vector<MoveInfo> moveInfos = BuildMoveInfo(idsToMove, assetRefresh);
     if (targetPath[targetPath.length() - 1] != '/') {
         targetPath += "/";
@@ -3096,6 +3100,7 @@ static void HandleLakeToFileManager(std::shared_ptr<AccurateRefresh::AssetAccura
     CHECK_AND_RETURN_LOG(
         MediaDuplicateCheckerUtils::getAlbumActualPathByAlbumId(to_string(targetAlbumId), targetPath) == E_OK,
         "Failed to get album actual path");
+    CHECK_AND_RETURN_LOG(!targetPath.empty(), "targetPath is empty");
     vector<MoveInfo> moveInfos = BuildMoveInfo(idsToMove, assetRefresh);
     if (targetPath[targetPath.length() - 1] != '/') {
         targetPath += "/";
@@ -3123,6 +3128,7 @@ static void HandleMediaToFileManager(std::shared_ptr<AccurateRefresh::AssetAccur
     CHECK_AND_RETURN_LOG(
         MediaDuplicateCheckerUtils::getAlbumActualPathByAlbumId(to_string(targetAlbumId), targetPath) == E_OK,
         "Failed to get album actual path");
+    CHECK_AND_RETURN_LOG(!targetPath.empty(), "targetPath is empty");
     vector<MoveInfo> moveInfos = BuildMoveInfo(idsToMove, assetRefresh);
     if (targetPath[targetPath.length() - 1] != '/') {
         targetPath += "/";

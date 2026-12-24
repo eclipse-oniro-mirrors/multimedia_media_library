@@ -17,6 +17,8 @@
 #include "medialibrary_napi_utils.h"
 
 #include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include "js_proxy.h"
 #include "cloud_enhancement_napi.h"
 #include "cloud_media_asset_manager_napi.h"
@@ -567,6 +569,54 @@ bool MediaLibraryNapiUtils::HandleSpecialPredicate(AsyncContext &context, shared
     return true;
 }
 
+constexpr double LOCATION_LATITUDE_MAX = 90.0;
+constexpr double LOCATION_LATITUDE_MIN = -90.0;
+constexpr double LOCATION_LONGITUDE_MAX = 180.0;
+constexpr double LOCATION_LONGITUDE_MIN = -180.0;
+static bool IsValidLocationValue(const string &param, const string &value)
+{
+    char *end = nullptr;
+    double numericValue = std::strtod(value.c_str(), &end);
+    if (end == value.c_str() || *end != '\0' || !std::isfinite(numericValue)) {
+        NAPI_ERR_LOG("invalid location predicate value");
+        return false;
+    }
+    if (param == DIAMETER) {
+        return numericValue > 0;
+    }
+    if (param == START_LATITUDE) {
+        return numericValue >= LOCATION_LATITUDE_MIN && numericValue <= LOCATION_LATITUDE_MAX;
+    }
+    if (param == START_LONGITUDE) {
+        return numericValue >= LOCATION_LONGITUDE_MIN && numericValue <= LOCATION_LONGITUDE_MAX;
+    }
+    return true;
+}
+
+template <class AsyncContext>
+static bool ApplyLocationPredicate(AsyncContext &context, const map<string, string> &locationMap)
+{
+    if (locationMap.count(DIAMETER) == 1 && locationMap.count(START_LATITUDE) == 1
+        && locationMap.count(START_LONGITUDE) == 1) {
+            if (!IsValidLocationValue(START_LATITUDE, locationMap.at(START_LATITUDE)) ||
+                !IsValidLocationValue(START_LONGITUDE, locationMap.at(START_LONGITUDE)) ||
+                !IsValidLocationValue(DIAMETER, locationMap.at(DIAMETER))) {
+                    return false;
+            }
+        // 0.5:Used for rounding down
+        string latitudeIndex = "round((latitude - " + locationMap.at(START_LATITUDE) + ") / " +
+            locationMap.at(DIAMETER) + " - 0.5)";
+        string longitudeIndex = "round((longitude - " + locationMap.at(START_LONGITUDE) + ") / " +
+            locationMap.at(DIAMETER) + " - 0.5)";
+        string albumName = LATITUDE + "||'_'||" + LONGITUDE + "||'_'||" + latitudeIndex + "||'_'||" +
+            longitudeIndex + " AS " + ALBUM_NAME;
+        context->fetchColumn.push_back(albumName);
+        string locationGroup = latitudeIndex + "," + longitudeIndex;
+        context->predicates.GroupBy({ locationGroup });
+    }
+    return true;
+}
+
 template <class AsyncContext>
 bool MediaLibraryNapiUtils::GetLocationPredicate(AsyncContext &context,
     shared_ptr<DataShareAbsPredicates> &predicate)
@@ -604,21 +654,7 @@ bool MediaLibraryNapiUtils::GetLocationPredicate(AsyncContext &context,
             }
         }
     }
-
-    if (locationMap.count(DIAMETER) == 1 && locationMap.count(START_LATITUDE) == 1
-        && locationMap.count(START_LONGITUDE) == 1) {
-        // 0.5:Used for rounding down
-        string latitudeIndex = "round((latitude - " + locationMap.at(START_LATITUDE) + ") / " +
-            locationMap.at(DIAMETER) + " - 0.5)";
-        string longitudeIndex = "round((longitude - " + locationMap.at(START_LONGITUDE) + ") / " +
-            locationMap.at(DIAMETER) + " - 0.5)";
-        string albumName = LATITUDE + "||'_'||" + LONGITUDE + "||'_'||" + latitudeIndex + "||'_'||" +
-            longitudeIndex + " AS " + ALBUM_NAME;
-        context->fetchColumn.push_back(albumName);
-        string locationGroup = latitudeIndex + "," + longitudeIndex;
-        context->predicates.GroupBy({ locationGroup });
-    }
-    return true;
+    return ApplyLocationPredicate(context, locationMap);
 }
 
 static bool CheckPublicKey(const std::string &inputKey, FetchOptionType fetchOptType)

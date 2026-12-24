@@ -136,6 +136,7 @@ napi_value AlbumNapi::PhotoAccessHelperInit(napi_env env, napi_value exports)
 void AlbumNapi::SetAlbumNapiProperties()
 {
     albumAssetPtr = std::shared_ptr<AlbumAsset>(sAlbumData_);
+    sAlbumData_ = nullptr;
 }
 
 // Constructor callback
@@ -189,8 +190,16 @@ napi_value AlbumNapi::CreateAlbumNapi(napi_env env, unique_ptr<AlbumAsset> &albu
 
     napi_value result = nullptr;
     sAlbumData_ = albumData.release();
-    NAPI_CALL(env, napi_new_instance(env, constructor, 0, nullptr, &result));
-    sAlbumData_ = nullptr;
+    napi_status status = napi_new_instance(env, constructor, 0, nullptr, &result);
+    if (sAlbumData_ != nullptr) {
+        delete sAlbumData_;
+        sAlbumData_ = nullptr;
+    }
+    if (status != napi_ok) {
+        NAPI_ERR_LOG("napi_new_instance failed, status: %{public}d", status);
+        NapiError::ThrowError(env, JS_INNER_FAIL);
+        return nullptr;
+    }
     return result;
 }
 

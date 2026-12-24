@@ -413,7 +413,9 @@ static void ReplaceSelectionAndArgsInQuery(string &selection, vector<string> &se
                 argIndex++;
             }
         }
-        if (argIndex > selectionArgs.size() - 1) {
+        // argIndex 是当前 '?' 在 selection 中的下标。
+        // 当 selectionArgs 为空时 size() - 1 会无符号下溢为最大值, 导致越界; 改用>= size() 规避
+        if (argIndex >= selectionArgs.size()) {
             MEDIA_INFO_LOG("SelectionArgs size is not valid, selection format maybe incorrect: %{private}s",
                 selection.c_str());
             break;

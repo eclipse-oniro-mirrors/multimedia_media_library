@@ -467,6 +467,11 @@ static napi_value ParseArgsSetShareAlbumName(napi_env env, napi_value argv[],
         return nullptr;
     }
     auto photoAlbum = changeRequest->GetPhotoAlbumInstance();
+    if (photoAlbum == nullptr) {
+        NAPI_ERR_LOG("setShareAlbumName: photoAlbum is null");
+        NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "photoAlbum is null");
+        return nullptr;
+    }
     if (!PhotoAlbum::IsShareAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType())) {
         NAPI_ERR_LOG("setShareAlbumName: the album is not a share album");
         NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "the album is not a share album");
@@ -607,6 +612,11 @@ static napi_value ParseArgsAddShareMember(napi_env env, napi_value argv[],
     ShareMemberParam &param, MediaShareAlbumChangeRequestNapi *request)
 {
     NAPI_INFO_LOG("enter ParseArgsAddShareMember");
+    if (request == nullptr) {
+        NAPI_ERR_LOG("AddShareMember: request is null");
+        NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "request is null");
+        return nullptr;
+    }
     auto photoAlbum = request->GetPhotoAlbumInstance();
     if (MediaLibraryNapiUtils::GetParamStringPathMax(env, argv[PARAM0], param.owner) != napi_ok) {
         NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "failed to get owner");
@@ -623,6 +633,11 @@ static napi_value ParseArgsAddShareMember(napi_env env, napi_value argv[],
     if (param.status < static_cast<int32_t>(ShareMemberStatus::INVITING) ||
         param.status > static_cast<int32_t>(ShareMemberStatus::REQUESTING)) {
         NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "invalid status");
+        return nullptr;
+    }
+    if (photoAlbum == nullptr) {
+        NAPI_ERR_LOG("AddShareMember: photoAlbum is null");
+        NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "photoAlbum is null");
         return nullptr;
     }
     if (!PhotoAlbum::IsShareAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType())) {
@@ -670,6 +685,11 @@ static napi_value ParseArgsUpdateShareMemberStatus(napi_env env, napi_value argv
     ShareMemberParam &param, MediaShareAlbumChangeRequestNapi *request)
 {
     NAPI_INFO_LOG("enter ParseArgsUpdateShareMemberStatus");
+    if (request == nullptr) {
+        NAPI_ERR_LOG("UpdateShareMemberStatus: request is null");
+        NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "request is null");
+        return nullptr;
+    }
     auto photoAlbum = request->GetPhotoAlbumInstance();
     if (MediaLibraryNapiUtils::GetParamStringPathMax(env, argv[PARAM0], param.owner) != napi_ok) {
         NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "failed to get owner");
@@ -686,6 +706,11 @@ static napi_value ParseArgsUpdateShareMemberStatus(napi_env env, napi_value argv
     if (param.status < static_cast<int32_t>(ShareMemberStatus::INVITING) ||
         param.status > static_cast<int32_t>(ShareMemberStatus::REQUESTING)) {
         NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "invalid status");
+        return nullptr;
+    }
+    if (photoAlbum == nullptr) {
+        NAPI_ERR_LOG("UpdateShareMemberStatus: photoAlbum is null");
+        NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "photoAlbum is null");
         return nullptr;
     }
     if (!PhotoAlbum::IsShareAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType())) {
@@ -733,6 +758,11 @@ static napi_value ParseArgsDeleteShareMember(napi_env env, napi_value argv[],
     ShareMemberTargetParam &param, MediaShareAlbumChangeRequestNapi *request)
 {
     NAPI_INFO_LOG("enter ParseArgsDeleteShareMember");
+    if (request == nullptr) {
+        NAPI_ERR_LOG("DeleteShareMember: request is null");
+        NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "request is null");
+        return nullptr;
+    }
     auto photoAlbum = request->GetPhotoAlbumInstance();
     if (MediaLibraryNapiUtils::GetParamStringPathMax(env, argv[PARAM0], param.owner) != napi_ok) {
         NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "failed to get owner");
@@ -740,6 +770,11 @@ static napi_value ParseArgsDeleteShareMember(napi_env env, napi_value argv[],
     }
     if (MediaLibraryNapiUtils::GetParamStringPathMax(env, argv[PARAM1], param.member) != napi_ok) {
         NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "failed to get member");
+        return nullptr;
+    }
+    if (photoAlbum == nullptr) {
+        NAPI_ERR_LOG("DeleteShareMember: photoAlbum is null");
+        NapiError::ThrowErrorWithIntCode(env, MEDIA_LIBRARY_INVALID_PARAMETER_ERROR, "photoAlbum is null");
         return nullptr;
     }
     if (!PhotoAlbum::IsShareAlbum(photoAlbum->GetPhotoAlbumType(), photoAlbum->GetPhotoAlbumSubType())) {

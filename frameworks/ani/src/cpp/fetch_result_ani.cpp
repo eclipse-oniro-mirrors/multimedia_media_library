@@ -1361,6 +1361,7 @@ ani_object FetchFileResultAni::GetObjectsByIndexSet(ani_env *env, [[maybe_unused
     ani_object returnObj {};
     std::vector<int32_t> indexSetArray;
     CHECK_COND_RET(env != nullptr, returnObj, "env is null");
+    std::lock_guard<std::mutex> lock(sObjectMutex_);
     auto aniContext = make_unique<FetchFileResultAniContext>();
     CHECK_COND_RET(aniContext != nullptr, returnObj, "aniContext is nullptr");
     aniContext->objectInfo = Unwrap(env, fetchFileResultHandle);
@@ -1614,7 +1615,7 @@ ani_object FetchFileResultAni::GetRangeObjects(ani_env *env, ani_object fetchFil
     MediaLibraryTracer tracer;
     tracer.Start("GetRangeObjects");
     CHECK_COND_RET(env != nullptr, nullptr, "env is nullptr");
-
+    std::lock_guard<std::mutex> lock(sObjectMutex_);
     auto aniContext = make_unique<FetchFileResultAniContext>();
     CHECK_COND_RET(aniContext != nullptr, nullptr, "aniContext is nullptr");
     aniContext->objectInfo = Unwrap(env, fetchFileResultHandle);

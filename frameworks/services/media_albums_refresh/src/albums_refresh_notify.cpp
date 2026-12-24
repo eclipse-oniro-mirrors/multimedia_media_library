@@ -33,6 +33,10 @@ void AlbumsRefreshNotify::SendBatchUris(NotifyType type, list<Uri> &uris, list<U
     void *data = extraUris.empty() ? nullptr : new list<Uri>(extraUris);
     MEDIA_DEBUG_LOG("#testSendBatchUris1, type: %{public}d", type);
     obsMgrClient->NotifyChangeExt({static_cast<ChangeType>(type), uris, data});
+    if (data != nullptr) {
+        delete static_cast<list<Uri>*>(data);
+        data = nullptr;
+    }
 }
 
 void AlbumsRefreshNotify::SendBatchUris(NotifyType type, list<Uri> &uris)

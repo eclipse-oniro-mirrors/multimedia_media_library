@@ -77,7 +77,6 @@ ani_object PhotoAssetCustomRecordAni::CreatePhotoAssetCustomRecordAni(ani_env *e
     ani_object result = PhotoAssetCustomRecordAniConstructor(env, photoAssetCustomRecordOperator);
     if (result != nullptr) {
         ANI_INFO_LOG("PhotoAssetCustomRecordAniConstructor success!");
-        delete cRecordData_;
     }
     cRecordData_ = nullptr;
     CHECK_COND_RET(result != nullptr, nullptr, "PhotoAssetCustomRecordAniConstructor return nullptr");
