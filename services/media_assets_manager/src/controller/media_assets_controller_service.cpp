@@ -3000,7 +3000,7 @@ int32_t MediaAssetsControllerService::GetResultSetFromDb(MessageParcel &data, Me
     bool valid = ParameterUtils::CheckWhereClause(rdbPredicate.GetWhereClause()) == E_OK &&
         ParameterUtils::HandleIllegalKey(predicates) == E_OK;
     if (!valid) {
-        MEDIA_ERR_LOG("CheckWhereClause fialed");
+        MEDIA_ERR_LOG("CheckWhereClause failed");
         return IPC::UserDefineIPC().WriteResponseBody(reply, E_INVALID_VALUES);
      }
 
