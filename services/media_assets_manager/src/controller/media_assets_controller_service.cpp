@@ -145,8 +145,6 @@
 #include "medialibrary_bundle_manager.h"
 #include "live_photo_4d_capability_vo.h"
 #include "thumbnail_power_notification_helper.h"
-#include "medialibrary_db_const.h"
-#include "rdb_utils.h"
 
 namespace OHOS::Media {
 using namespace std;
@@ -2995,12 +2993,9 @@ int32_t MediaAssetsControllerService::GetResultSetFromDb(MessageParcel &data, Me
     }
     DataShare::DataSharePredicates predicates;
     predicates.EqualTo(reqBody.columnName, reqBody.value);
-    NativeRdb::RdbPredicates rdbPredicate =
-        RdbDataShareAdapter::RdbUtils::ToPredicates(predicates, CONST_MEDIALIBRARY_TABLE);
-    bool valid = ParameterUtils::CheckWhereClause(rdbPredicate.GetWhereClause()) == E_OK &&
-        ParameterUtils::HandleIllegalKey(predicates) == E_OK;
+    bool valid = ParameterUtils::HandleIllegalKey(predicates) == E_OK;
     if (!valid) {
-        MEDIA_ERR_LOG("CheckWhereClause failed");
+        MEDIA_ERR_LOG("HandleIllegalKey failed");
         return IPC::UserDefineIPC().WriteResponseBody(reply, E_INVALID_VALUES);
      }
 

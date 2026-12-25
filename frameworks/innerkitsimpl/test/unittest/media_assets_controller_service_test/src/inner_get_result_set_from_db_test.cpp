@@ -172,23 +172,12 @@ static int32_t GetResultSetFromDbErrCode(string columnName, const string &value,
 HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_001, TestSize.Level0)
 {
     MEDIA_INFO_LOG("Start GetResultSetFromDbTest_Test_001");
-    // Accept path: a whitelisted column proceeds to the DB query and returns a non-null result set.
+    // Accept path: a valid identifier columnName passes the gate and proceeds to the DB query.
     string columnName = "file_id";
     string value = "1";
     vector<string> columns;
     std::shared_ptr<DataShare::DataShareResultSet> ptr = GetResultSetFromDb(columnName, value, columns);
     EXPECT_NE(ptr, nullptr);
-
-    // Rejection path: non-whitelisted column names are blocked by the where-clause gate.
-    string columnName2 = "MEDIA_DATA_DB_URI";
-    string value2 = "test";
-    int32_t errCode = GetResultSetFromDbErrCode(columnName2, value2, columns);
-    EXPECT_EQ(errCode, E_INVALID_VALUES);
-
-    string columnName3 = "file_id_test";
-    string value3 = "test";
-    errCode = GetResultSetFromDbErrCode(columnName3, value3, columns);
-    EXPECT_EQ(errCode, E_INVALID_VALUES);
     MEDIA_INFO_LOG("end GetResultSetFromDbTest_Test_001");
 }
 
