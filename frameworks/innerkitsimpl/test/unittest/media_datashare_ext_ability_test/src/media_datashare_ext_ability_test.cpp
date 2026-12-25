@@ -1267,6 +1267,7 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_Update_OwnerCheck_OtherAsset_Wi
  */
 HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Insert_NonSystemApp_Denied_001, TestSize.Level1)
 {
+    MEDIA_INFO_LOG("Extension_GrantUriPermission_Insert_NonSystemApp_Denied_001::Start");
     SetupNonSystemCaller(GRANT_URI_TEST_BUNDLE);
     auto extension = Init();
     extension.InitPermissionHandler();
@@ -1274,6 +1275,7 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Insert_NonSy
     int ret = extension.Insert(grantUri, MakeGrantUriPermissionBucket());
     RestoreSystemCaller();
     EXPECT_EQ(ret, E_PERMISSION_DENIED);
+    MEDIA_INFO_LOG("Extension_GrantUriPermission_Insert_NonSystemApp_Denied_001::End");
 }
 
 /**
@@ -1283,6 +1285,7 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Insert_NonSy
  */
 HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_InsertExt_NonSystemApp_Denied_001, TestSize.Level1)
 {
+    MEDIA_INFO_LOG("Extension_GrantUriPermission_InsertExt_NonSystemApp_Denied_001::Start");
     SetupNonSystemCaller(GRANT_URI_TEST_BUNDLE);
     auto extension = Init();
     extension.InitPermissionHandler();
@@ -1291,6 +1294,7 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_InsertExt_No
     int ret = extension.InsertExt(grantUri, MakeGrantUriPermissionBucket(), result);
     RestoreSystemCaller();
     EXPECT_EQ(ret, E_PERMISSION_DENIED);
+    MEDIA_INFO_LOG("Extension_GrantUriPermission_InsertExt_NonSystemApp_Denied_001::End");
 }
 
 /**
@@ -1300,6 +1304,7 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_InsertExt_No
  */
 HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Update_NonSystemApp_Denied_001, TestSize.Level1)
 {
+    MEDIA_INFO_LOG("Extension_GrantUriPermission_Update_NonSystemApp_Denied_001::Start");
     SetupNonSystemCaller(GRANT_URI_TEST_BUNDLE);
     auto extension = Init();
     extension.InitPermissionHandler();
@@ -1307,6 +1312,7 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Update_NonSy
     int ret = extension.Update(grantUri, MakeGrantUriPermissionPredicates(), MakeGrantUriPermissionBucket());
     RestoreSystemCaller();
     EXPECT_EQ(ret, E_PERMISSION_DENIED);
+    MEDIA_INFO_LOG("Extension_GrantUriPermission_Update_NonSystemApp_Denied_001::End");
 }
 
 /**
@@ -1316,6 +1322,7 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Update_NonSy
  */
 HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Delete_NonSystemApp_Denied_001, TestSize.Level1)
 {
+    MEDIA_INFO_LOG("Extension_GrantUriPermission_Delete_NonSystemApp_Denied_001::Start");
     SetupNonSystemCaller(GRANT_URI_TEST_BUNDLE);
     auto extension = Init();
     extension.InitPermissionHandler();
@@ -1323,6 +1330,7 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Delete_NonSy
     int ret = extension.Delete(grantUri, MakeGrantUriPermissionPredicates());
     RestoreSystemCaller();
     EXPECT_EQ(ret, E_PERMISSION_DENIED);
+    MEDIA_INFO_LOG("Extension_GrantUriPermission_Delete_NonSystemApp_Denied_001::End");
 }
 
 /**
@@ -1332,6 +1340,7 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Delete_NonSy
  */
 HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_BatchInsert_NonSystemApp_Denied_001, TestSize.Level1)
 {
+    MEDIA_INFO_LOG("Extension_GrantUriPermission_BatchInsert_NonSystemApp_Denied_001::Start");
     SetupNonSystemCaller(GRANT_URI_TEST_BUNDLE);
     auto extension = Init();
     extension.InitPermissionHandler();
@@ -1340,6 +1349,7 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_BatchInsert_
     int ret = extension.BatchInsert(grantUri, values);
     RestoreSystemCaller();
     EXPECT_EQ(ret, E_PERMISSION_DENIED);
+    MEDIA_INFO_LOG("Extension_GrantUriPermission_BatchInsert_NonSystemApp_Denied_001::End");
 }
 } // namespace Media
 } // namespace OHOS
