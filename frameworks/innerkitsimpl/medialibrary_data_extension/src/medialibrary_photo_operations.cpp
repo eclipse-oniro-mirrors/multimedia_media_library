@@ -6417,13 +6417,8 @@ static int32_t ProcessLivePhotoConversion(const string& assetPath,
 
 int32_t MediaLibraryPhotoOperations::SubmitEffectModeExecute(MediaLibraryCommand& cmd)
 {
-    // 50617 修复：effect-mode 分支会把资产原图+视频拷进攻击者可达的 cache 供转码，
-    // 非系统应用触发即可越权窃取动态照片源文件。服务端增加系统应用校验，与 NAPI 侧
-    // JSSetEffectMode 的 IsSystemApp 校验对齐，防止非系统应用通过 IPC 绕过。
-    if (!PermissionUtils::IsSystemApp()) {
-        MEDIA_ERR_LOG("SubmitEffectModeExecute caller is not system app");
-        return -E_CHECK_SYSTEMAPP_FAIL;
-    }
+    // 50617 修复：与 NAPI JSSetEffectMode 的系统应用校验对齐，防止非系统应用经 IPC 越权取动态照片源文件
+    CHECK_AND_RETURN_RET_LOG(PermissionUtils::IsSystemApp(), -E_CHECK_SYSTEMAPP_FAIL, "caller is not system app");
     int32_t id = -1;
     int32_t effectMode = -1;
     const ValuesBucket& values = cmd.GetValueBucket();
