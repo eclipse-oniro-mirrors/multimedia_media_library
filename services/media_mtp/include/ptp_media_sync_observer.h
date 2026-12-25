@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "datashare_helper.h"
+#include "datashare_result_set.h"
 #include "mtp_constants.h"
 #include "media_column.h"
 #include "mtp_packet_tools.h"
@@ -64,7 +65,10 @@ private:
     std::vector<std::string> GetAllDeleteHandles();
     void GetAlbumIdList(std::set<int32_t> &albumIds);
     void GetOwnerAlbumIdList(std::set<int32_t> &albumIds);
-    void GetAddEditPhotoHandles(int32_t handle);
+    bool GetAddEditPhotoHandles(int32_t handle);
+    std::shared_ptr<DataShare::DataShareResultSet> QueryAddEditPhotoRow(int32_t handle);
+    void SendAddEditPhotoEvents(int32_t handle,
+        const std::shared_ptr<DataShare::DataShareResultSet> &resultSet);
     int32_t GetAddEditAlbumHandle(int32_t handle);
     void AddBurstPhotoHandle(std::string burstKey);
     void AddDelayInfo(uint32_t handle, uint32_t ownerAlbumId, const std::string &burstKey, uint64_t delayMs);

@@ -367,23 +367,42 @@ void MediaSyncObserver::AddPhotoHandle(int32_t handle)
     resultSet->Close();
 }
 
-void MediaSyncObserver::GetAddEditPhotoHandles(int32_t handle)
+bool MediaSyncObserver::GetAddEditPhotoHandles(int32_t handle)
 {
     auto specialHandles = PtpSpecialHandles::GetInstance();
-    CHECK_AND_RETURN_LOG(specialHandles != nullptr, "specialHandles is nullptr");
+    if (specialHandles == nullptr) {
+        MEDIA_ERR_LOG("specialHandles is nullptr");
+        return false;
+    }
     if (FindRealHandle(handle + COMMON_PHOTOS_OFFSET)) {
+        // 对象已按删除句柄被 PC 知晓，此处已用 PC 认识的句柄补发 INFO_CHANGED，调用方无需再发一次
         uint32_t actualHandle = specialHandles->HandleConvertToDeleted(handle + COMMON_PHOTOS_OFFSET);
         SendEventPackets(actualHandle, MTP_EVENT_OBJECT_INFO_CHANGED_CODE);
-        return;
+        return true;
     }
-    vector<int32_t> handlesResult;
-    CHECK_AND_RETURN_LOG(dataShareHelper_ != nullptr, "Mtp GetAddEditPhotoHandles fail to get datasharehelper");
+    shared_ptr<DataShare::DataShareResultSet> resultSet = QueryAddEditPhotoRow(handle);
+    if (resultSet == nullptr) {
+        return false;
+    }
+    SendEventPackets(handle + COMMON_PHOTOS_OFFSET, MTP_EVENT_OBJECT_ADDED_CODE);
+    SendAddEditPhotoEvents(handle, resultSet);
+    resultSet->Close();
+    return false;
+}
+
+shared_ptr<DataShare::DataShareResultSet> MediaSyncObserver::QueryAddEditPhotoRow(int32_t handle)
+{
+    if (dataShareHelper_ == nullptr) {
+        MEDIA_ERR_LOG("Mtp GetAddEditPhotoHandles fail to get datasharehelper");
+        return nullptr;
+    }
     Uri uri(CONST_PAH_QUERY_PHOTO);
     vector<string> columns;
     DataShare::DataSharePredicates predicates;
     columns.push_back(PhotoColumn::PHOTO_SUBTYPE);
     columns.push_back(PhotoColumn::MOVING_PHOTO_EFFECT_MODE);
     columns.push_back(PhotoColumn::PHOTO_OWNER_ALBUM_ID);
+    columns.push_back(MediaColumn::MEDIA_FILE_PATH);
     predicates.EqualTo(MediaColumn::MEDIA_ID, to_string(handle));
     predicates.NotEqualTo(PhotoColumn::PHOTO_POSITION, to_string(static_cast<int32_t>(PhotoPositionType::CLOUD)));
     predicates.EqualTo(MediaColumn::MEDIA_DATE_TRASHED, "0");
@@ -391,15 +410,32 @@ void MediaSyncObserver::GetAddEditPhotoHandles(int32_t handle)
     predicates.EqualTo(MediaColumn::MEDIA_HIDDEN, "0");
     predicates.EqualTo(PhotoColumn::PHOTO_IS_TEMP, to_string(false));
     shared_ptr<DataShare::DataShareResultSet> resultSet = dataShareHelper_->Query(uri, predicates, columns);
-    CHECK_AND_RETURN_LOG(resultSet != nullptr, "Mtp GetAddEditPhotoHandles fail to get updated photo");
-    CHECK_AND_RETURN_LOG(resultSet->GoToFirstRow() == NativeRdb::E_OK, "Mtp GetAddEditPhotoHandles have no photo");
-    SendEventPackets(handle + COMMON_PHOTOS_OFFSET, MTP_EVENT_OBJECT_ADDED_CODE);
+    if (resultSet == nullptr) {
+        MEDIA_ERR_LOG("Mtp GetAddEditPhotoHandles fail to get updated photo");
+        return nullptr;
+    }
+    if (resultSet->GoToFirstRow() != NativeRdb::E_OK) {
+        MEDIA_ERR_LOG("Mtp GetAddEditPhotoHandles have no photo");
+        return nullptr;
+    }
+    return resultSet;
+}
+
+void MediaSyncObserver::SendAddEditPhotoEvents(int32_t handle,
+    const shared_ptr<DataShare::DataShareResultSet> &resultSet)
+{
     int32_t ownerAlbumId = GetInt32Val(PhotoColumn::PHOTO_OWNER_ALBUM_ID, resultSet);
     int32_t subType = GetInt32Val(PhotoColumn::PHOTO_SUBTYPE, resultSet);
     int32_t effectMode = GetInt32Val(PhotoColumn::MOVING_PHOTO_EFFECT_MODE, resultSet);
     if (MtpDataUtils::IsMtpMovingPhoto(subType, effectMode)) {
-        SendEventPackets(handle + COMMON_MOVING_OFFSET, MTP_EVENT_OBJECT_ADDED_CODE);
-        SendEventPackets(handle + COMMON_MOVING_OFFSET, MTP_EVENT_OBJECT_INFO_CHANGED_CODE);
+        // 与 GetAllHandles/HaveMovingPhotesHandle 的句柄门控保持一致：视频未就绪时不提前通知 PC，
+        // 避免 PC 建立动图视频的残缺/0KB 缓存项
+        if (MtpDataUtils::IsMovingPhotoVideoReady(GetStringVal(MediaColumn::MEDIA_FILE_PATH, resultSet))) {
+            SendEventPackets(handle + COMMON_MOVING_OFFSET, MTP_EVENT_OBJECT_ADDED_CODE);
+            SendEventPackets(handle + COMMON_MOVING_OFFSET, MTP_EVENT_OBJECT_INFO_CHANGED_CODE);
+        } else {
+            MEDIA_WARN_LOG("moving photo video not ready, skip video event, id:%{public}d", handle);
+        }
     } else if (subType == static_cast<int32_t>(PhotoSubType::DEFAULT)) {
         SendEventPackets(handle + COMMON_MOVING_OFFSET, MTP_EVENT_OBJECT_REMOVED_CODE);
     }
@@ -410,7 +446,6 @@ void MediaSyncObserver::GetAddEditPhotoHandles(int32_t handle)
         SendEventPacketAlbum(ownerAlbumId, MTP_EVENT_OBJECT_INFO_CHANGED_CODE);
         SendEventPacketAlbum(GetParentId(), MTP_EVENT_OBJECT_INFO_CHANGED_CODE);
     }
-    resultSet->Close();
 }
 
 int32_t MediaSyncObserver::GetAddEditAlbumHandle(int32_t handle)
@@ -497,11 +532,16 @@ void MediaSyncObserver::SendPhotoEvent(ChangeType changeType, string suffixStrin
             MEDIA_DEBUG_LOG("MtpMediaLibrary PHOTO ADD");
             AddPhotoHandle(atoi(suffixString.c_str()));
             break;
-        case static_cast<int32_t>(NotifyType::NOTIFY_UPDATE):
+        case static_cast<int32_t>(NotifyType::NOTIFY_UPDATE): {
             MEDIA_DEBUG_LOG("MtpMediaLibrary PHOTO UPDATE");
-            SendEventPackets(atoi(suffixString.c_str()) + COMMON_PHOTOS_OFFSET, MTP_EVENT_OBJECT_INFO_CHANGED_CODE);
-            GetAddEditPhotoHandles(atoi(suffixString.c_str()));
+            // 先让新对象补发 OBJECT_ADDED，再发 OBJECT_INFO_CHANGED，避免 PC 先收到未知 handle 的
+            // InfoChanged 而把它当成 rename，建立 size/uri 残缺的缓存项（后续刷新也不会修复）
+            int32_t handle = atoi(suffixString.c_str());
+            if (!GetAddEditPhotoHandles(handle)) {
+                SendEventPackets(handle + COMMON_PHOTOS_OFFSET, MTP_EVENT_OBJECT_INFO_CHANGED_CODE);
+            }
             break;
+        }
         case static_cast<int32_t>(NotifyType::NOTIFY_REMOVE):
             MEDIA_DEBUG_LOG("MtpMediaLibrary PHOTO REMOVE");
             SendPhotoRemoveEvent(suffixString);

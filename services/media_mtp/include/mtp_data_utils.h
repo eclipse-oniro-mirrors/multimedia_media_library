@@ -241,6 +241,7 @@ public:
         std::shared_ptr<std::vector<Property>> &outProps, const std::string &name, uint32_t handle = 0);
     static bool IsNumber(const std::string& str);
     static bool IsMtpMovingPhoto(int32_t subtype, int32_t effectMode);
+    static bool IsMovingPhotoVideoReady(const std::string &imagePath);
 private:
     static int32_t GetPropList(const std::shared_ptr<MtpOperationContext> &context,
         const std::shared_ptr<DataShare::DataShareResultSet> &resultSet,
