@@ -908,7 +908,7 @@ int32_t MediaLibraryPhotoOperations::Open(MediaLibraryCommand &cmd, const string
         return errCode;
     }
     bool isSkipEdit = true;
-    errCode = OpenEditOperation(cmd, isSkipEdit);
+    errCode = OpenEditOperation(cmd, mode, isSkipEdit);
     if (errCode != E_OK || !isSkipEdit) {
         return errCode;
     }
@@ -3741,7 +3741,7 @@ int32_t MediaLibraryPhotoOperations::OpenCache(MediaLibraryCommand& cmd, const s
     return OpenFileWithPrivacy(path, mode, fileId);
 }
 
-int32_t MediaLibraryPhotoOperations::OpenEditOperation(MediaLibraryCommand &cmd, bool &isSkip)
+int32_t MediaLibraryPhotoOperations::OpenEditOperation(MediaLibraryCommand &cmd, const string &mode, bool &isSkip)
 {
     isSkip = true;
     string operationKey = cmd.GetQuerySetParam(CONST_MEDIA_OPERN_KEYWORD);
@@ -3756,7 +3756,7 @@ int32_t MediaLibraryPhotoOperations::OpenEditOperation(MediaLibraryCommand &cmd,
         return RequestEditSource(cmd);
     } else if (operationKey == CONST_COMMIT_REQUEST) {
         isSkip = false;
-        return CommitEditOpen(cmd);
+        return CommitEditOpen(cmd, mode);
     }
 
     return E_OK;
@@ -3930,8 +3930,11 @@ int32_t MediaLibraryPhotoOperations::RequestEditSource(MediaLibraryCommand &cmd)
     return OpenFileWithPrivacy(sourcePath, "r", id);
 }
 
-int32_t MediaLibraryPhotoOperations::CommitEditOpen(MediaLibraryCommand &cmd)
+int32_t MediaLibraryPhotoOperations::CommitEditOpen(MediaLibraryCommand &cmd, const string &mode)
 {
+    // 提交编辑会移动源文件并以 rw 打开，授权模式必须同时含读写，否则可越权读或改存储
+    CHECK_AND_RETURN_RET_LOG(mode.find('r') != string::npos && mode.find('w') != string::npos,
+        E_PERMISSION_DENIED, "commit edit requires read-write mode");
     string uriString = cmd.GetUriStringWithoutSegment();
     string id = MediaFileUtils::GetIdFromUri(uriString);
     if (uriString.empty() || (!MediaLibraryDataManagerUtils::IsNumber(id))) {
@@ -6414,6 +6417,13 @@ static int32_t ProcessLivePhotoConversion(const string& assetPath,
 
 int32_t MediaLibraryPhotoOperations::SubmitEffectModeExecute(MediaLibraryCommand& cmd)
 {
+    // 50617 修复：effect-mode 分支会把资产原图+视频拷进攻击者可达的 cache 供转码，
+    // 非系统应用触发即可越权窃取动态照片源文件。服务端增加系统应用校验，与 NAPI 侧
+    // JSSetEffectMode 的 IsSystemApp 校验对齐，防止非系统应用通过 IPC 绕过。
+    if (!PermissionUtils::IsSystemApp()) {
+        MEDIA_ERR_LOG("SubmitEffectModeExecute caller is not system app");
+        return -E_CHECK_SYSTEMAPP_FAIL;
+    }
     int32_t id = -1;
     int32_t effectMode = -1;
     const ValuesBucket& values = cmd.GetValueBucket();

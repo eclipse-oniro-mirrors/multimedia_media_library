@@ -62,29 +62,6 @@ static const std::regex STORE_TABLE_COLNAME_OPTIONAL_BRACKETS(
     "^\\s*\"([a-zA-Z0-9_]+\\.[a-zA-Z0-9_]+\\.[a-zA-Z0-9_]+)\"\\s*$"
 );
 
-// ---- WhitelistStrategy ----
-WhitelistStrategy::WhitelistStrategy(const std::set<std::string> &whitelist) : whitelist_(whitelist) {}
-
-int32_t WhitelistStrategy::Validate(const DataShare::OperationItem &item)
-{
-    // Single-param operations: field is GetSingle(0)
-    if (!item.singleParams.empty()) {
-        if (whitelist_.find(item.GetSingle(0)) != whitelist_.end()) {
-            return E_OK; // Short-circuit: whitelist hit, skip all subsequent strategies
-        }
-    }
-    // Multi-param operations: fields are from multiParams[0]
-    if (!item.multiParams.empty()) {
-        std::vector<std::string> fields = DataShare::MutliValue(item.multiParams[0]);
-        for (const auto &field : fields) {
-            if (whitelist_.find(field) != whitelist_.end()) {
-                return E_OK;
-            }
-        }
-    }
-    return E_VERIFY_CONTINUE; // No whitelist hit, continue to next strategy
-}
-
 // ---- FieldFormatStrategy ----
 FieldFormatStrategy::FieldFormatStrategy(FieldCheckMode mode) : mode_(mode) {}
 
@@ -94,10 +71,12 @@ static bool VerifyField(const std::string &field)
         MEDIA_WARN_LOG("field is empty");
         return true;
     }
-    return (std::regex_match(field, COLNAME_OPTIONAL_BRACKETS) ||
-        std::regex_match(field, TABLENAME_DOT_COLNAME_OPTIONAL_BRACKETS) ||
-        std::regex_match(field, AMPERSAND_DOT_COLNAME_OPTIONAL_BRACKETS) ||
-        std::regex_match(field, STORE_TABLE_COLNAME_OPTIONAL_BRACKETS));
+    // Whitelisted expressions (e.g. "lower(lpath)") are legal even though they
+    // fail the column-name regexes. The whitelist check lives here per-field
+    // instead of in a short-circuiting strategy, so a whitelisted value in one
+    // param slot can no longer bypass validation of the real field in another
+    // slot (DTS2612160037101 / DTS2026121663899).
+    return ValidatorRegistry::IsFieldWhitelisted(field) || ValidatorRegistry::IsValidFieldFormat(field);
 }
 
 int32_t FieldFormatStrategy::ValidateSingleParam(const DataShare::OperationItem &item)
@@ -164,19 +143,16 @@ ValidatorRegistry::ValidatorRegistry()
 {
     // 2-param public operations
     for (auto type : { OperationType::ORDER_BY_ASC, OperationType::ORDER_BY_DESC }) {
-        Register(type, std::make_unique<WhitelistStrategy>(WHITELIST_));
         Register(type, std::make_unique<FieldFormatStrategy>());
     }
     // 3-param public operations
     for (auto type : { OperationType::EQUAL_TO }) {
-        Register(type, std::make_unique<WhitelistStrategy>(WHITELIST_));
         Register(type, std::make_unique<FieldFormatStrategy>());
         Register(type, std::make_unique<NumericFieldStrategy>());
     }
     // 2-param system operations
     for (auto type : { OperationType::IS_NULL, OperationType::IS_NOT_NULL,
                       OperationType::INDEXED_BY, OperationType::KEY_PREFIX }) {
-        Register(type, std::make_unique<WhitelistStrategy>(WHITELIST_));
         Register(type, std::make_unique<FieldFormatStrategy>());
     }
     // 3-param system operations
@@ -187,13 +163,11 @@ ValidatorRegistry::ValidatorRegistry()
                       OperationType::BEGIN_WITH, OperationType::END_WITH,
                       OperationType::CONTAINS, OperationType::GLOB,
                       OperationType::BETWEEN, OperationType::NOTBETWEEN }) {
-        Register(type, std::make_unique<WhitelistStrategy>(WHITELIST_));
         Register(type, std::make_unique<FieldFormatStrategy>());
         Register(type, std::make_unique<NumericFieldStrategy>());
     }
     // Multi-param system operations (field is in multiParams[0])
     for (auto type : { OperationType::IN_KEY, OperationType::GROUP_BY }) {
-        Register(type, std::make_unique<WhitelistStrategy>(WHITELIST_));
         Register(type, std::make_unique<FieldFormatStrategy>(FieldCheckMode::MULTI_PARAM));
     }
 }
@@ -212,7 +186,7 @@ int32_t ValidatorRegistry::Validate(DataShare::OperationType type, const DataSha
     for (size_t i = 0; i < it->second.size(); i++) {
         int32_t result = it->second[i]->Validate(item);
         if (result == E_OK) {
-            return E_OK; // Short-circuit (whitelist hit) or all pass
+            return E_OK; // A strategy explicitly passed-and-done
         }
         if (result != E_VERIFY_CONTINUE) {
             MEDIA_ERR_LOG("Validate failed, operation: %{public}d, strategy index: %{public}zu, errCode: %{public}d",
@@ -222,6 +196,22 @@ int32_t ValidatorRegistry::Validate(DataShare::OperationType type, const DataSha
         // E_VERIFY_CONTINUE: proceed to next strategy
     }
     return E_OK; // All strategies passed
+}
+
+bool ValidatorRegistry::IsFieldWhitelisted(const std::string &field)
+{
+    return WHITELIST_.find(field) != WHITELIST_.end();
+}
+
+bool ValidatorRegistry::IsValidFieldFormat(const std::string &field)
+{
+    if (field.empty()) {
+        return false;
+    }
+    return (std::regex_match(field, COLNAME_OPTIONAL_BRACKETS) ||
+        std::regex_match(field, TABLENAME_DOT_COLNAME_OPTIONAL_BRACKETS) ||
+        std::regex_match(field, AMPERSAND_DOT_COLNAME_OPTIONAL_BRACKETS) ||
+        std::regex_match(field, STORE_TABLE_COLNAME_OPTIONAL_BRACKETS));
 }
 
 } // namespace Media

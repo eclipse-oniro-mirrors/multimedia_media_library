@@ -39,16 +39,6 @@ public:
     virtual int32_t Validate(const DataShare::OperationItem &item) = 0;
 };
 
-// Whitelist strategy: exact-match field against a global whitelist
-// Registered as the FIRST strategy for each OperationType; short-circuits on match
-class WhitelistStrategy : public IVerifyStrategy {
-public:
-    explicit WhitelistStrategy(const std::set<std::string> &whitelist);
-    int32_t Validate(const DataShare::OperationItem &item) override;
-private:
-    const std::set<std::string> &whitelist_;
-};
-
 // Field check mode: which parameter slot contains the field name(s)
 enum class FieldCheckMode {
     SINGLE_PARAM, // field is in singleParams[0] (e.g. EqualTo, Like, OrderBy)
@@ -89,6 +79,15 @@ public:
     // Execute all registered strategies for the given OperationType
     // Returns E_OK if all pass, or the first error code encountered
     int32_t Validate(DataShare::OperationType type, const DataShare::OperationItem &item);
+    // Returns true if the field string is in the global whitelist (exact match,
+    // e.g. "lower(lpath)"). Used by VerifyField (per-field whitelist acceptance)
+    // and by ORDER BY validation, so whitelisted expressions are accepted
+    // consistently across the operation-list and raw-order paths.
+    static bool IsFieldWhitelisted(const std::string &field);
+    // Returns true if the field string matches the field-format rules used by
+    // FieldFormatStrategy (bare / dotted / bracketed column names).
+    // Unlike the internal VerifyField, an empty string returns false.
+    static bool IsValidFieldFormat(const std::string &field);
 private:
     std::map<DataShare::OperationType, std::vector<std::unique_ptr<IVerifyStrategy>>> strategies_;
     static const std::set<std::string> WHITELIST_;
