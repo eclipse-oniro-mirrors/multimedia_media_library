@@ -177,7 +177,10 @@ HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_001, TestSize.Level
     string value = "1";
     vector<string> columns;
     std::shared_ptr<DataShare::DataShareResultSet> ptr = GetResultSetFromDb(columnName, value, columns);
-    EXPECT_NE(ptr, nullptr);
+    ASSERT_NE(ptr, nullptr);
+    int32_t count = -1;
+    ptr->GetRowCount(count);
+    EXPECT_EQ(count, 0);
     MEDIA_INFO_LOG("end GetResultSetFromDbTest_Test_001");
 }
 
