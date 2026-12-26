@@ -1846,7 +1846,8 @@ static void SetAlbumCoverUri(MediaLibraryAsyncContext *context, unique_ptr<Album
     DataShare::DataSharePredicates predicates;
     predicates.SetWhereClause(string(CONST_MEDIA_DATA_DB_BUCKET_ID) + " = ? ");
     predicates.SetWhereArgs({ to_string(album->GetAlbumId()) });
-    predicates.SetOrder(string(CONST_MEDIA_DATA_DB_DATE_ADDED) + " DESC LIMIT 0,1 ");
+    predicates.OrderByDesc(CONST_MEDIA_DATA_DB_DATE_ADDED);
+    predicates.Limit(1, 0);
     vector<string> columns;
     string queryUri = MEDIALIBRARY_DATA_URI;
     if (!context->networkId.empty()) {
@@ -4387,7 +4388,8 @@ static void SetSmartAlbumCoverUri(MediaLibraryAsyncContext *context, unique_ptr<
     context->selectionArgs.emplace_back("0");
     context->selectionArgs.emplace_back(to_string(smartAlbum->GetAlbumId()));
     DataShare::DataSharePredicates predicates;
-    predicates.SetOrder(SMARTALBUMMAP_DB_ID + " DESC LIMIT 0,1 ");
+    predicates.OrderByDesc(SMARTALBUMMAP_DB_ID);
+    predicates.Limit(1, 0);
     predicates.SetWhereClause(context->selection);
     predicates.SetWhereArgs(context->selectionArgs);
     vector<string> columns;

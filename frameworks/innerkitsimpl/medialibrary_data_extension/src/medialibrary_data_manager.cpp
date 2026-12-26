@@ -2743,6 +2743,14 @@ shared_ptr<NativeRdb::ResultSet> MediaLibraryDataManager::QuerySet(MediaLibraryC
     cmd.GetAbsRdbPredicates()->SetWhereClause(rdbPredicate.GetWhereClause());
     cmd.GetAbsRdbPredicates()->SetWhereArgs(rdbPredicate.GetWhereArgs());
     cmd.GetAbsRdbPredicates()->SetOrder(rdbPredicate.GetOrder());
+    int32_t limit = rdbPredicate.GetLimit();
+    if (limit >= 0) {
+        cmd.GetAbsRdbPredicates()->Limit(limit);
+    }
+    int32_t offset = rdbPredicate.GetOffset();
+    if (offset >= 0) {
+        cmd.GetAbsRdbPredicates()->Offset(offset);
+    }
     MediaLibraryRdbUtils::AddVirtualColumnsOfDateType(const_cast<vector<string> &>(columns));
 
     OperationObject oprnObject = cmd.GetOprnObject();

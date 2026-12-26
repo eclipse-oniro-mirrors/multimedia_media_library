@@ -429,6 +429,50 @@ HWTEST_F(PredicatesVerifyTest, PredicatesVerify_Whitelist_003, testing::ext::Tes
     EXPECT_FALSE(IsOk(pred2));
 }
 
+/**
+ * @tc.name: PredicatesVerify_Whitelist_004
+ * @tc.desc: A whitelisted value in the value slot must NOT bypass validation
+ *           of the field slot (DTS2612160037101 NOT_IN decoy bypass)
+ * @tc.type: FUNC
+ */
+HWTEST_F(PredicatesVerifyTest, PredicatesVerify_Whitelist_004, testing::ext::TestSize.Level0)
+{
+    // Field is an injection string; values contain the whitelisted "lower(lpath)".
+    // Before the fix, WhitelistStrategy short-circuited on the whitelisted value
+    // and the malicious field slot was never validated.
+    DataSharePredicates pred1;
+    pred1.NotIn("evil; DROP TABLE photos", std::vector<std::string>{"lower(lpath)"});
+    auto [type1, errCode1] = Verify(pred1);
+    EXPECT_EQ(errCode1, E_SQL_CHECK_FAIL);
+
+    // Control arm: same values, clean field — must pass
+    DataSharePredicates pred2;
+    pred2.NotIn("mime_type", std::vector<std::string>{"lower(lpath)"});
+    EXPECT_TRUE(IsOk(pred2));
+}
+
+/**
+ * @tc.name: PredicatesVerify_Whitelist_005
+ * @tc.desc: A whitelisted field among injected fields must NOT bypass validation
+ *           of the other fields (DTS2026121663899 GROUP BY decoy bypass)
+ * @tc.type: FUNC
+ */
+HWTEST_F(PredicatesVerifyTest, PredicatesVerify_Whitelist_005, testing::ext::TestSize.Level0)
+{
+    // One field is the whitelisted "lower(lpath)", the other is an injection
+    // string. Every field must be validated independently; the whitelisted one
+    // must not short-circuit the check of the injected one.
+    DataSharePredicates pred1;
+    pred1.GroupBy({"lower(lpath)", "evil; DROP TABLE photos"});
+    auto [type1, errCode1] = Verify(pred1);
+    EXPECT_EQ(errCode1, E_SQL_CHECK_FAIL);
+
+    // Control arm: all fields whitelisted or clean — must pass
+    DataSharePredicates pred2;
+    pred2.GroupBy({"lower(lpath)", "mime_type"});
+    EXPECT_TRUE(IsOk(pred2));
+}
+
 // ============================================================
 // 4. setWhereClause — raw SQL injection testing
 // ============================================================
@@ -955,6 +999,172 @@ HWTEST_F(PredicatesVerifyTest, PredicatesVerify_EdgeCases_007, testing::ext::Tes
     DataSharePredicates pred;
     pred.Distinct();
     EXPECT_TRUE(IsOk(pred));
+}
+
+// ============================================================
+// 8. ORDER BY clause validation
+// ============================================================
+
+/**
+ * @tc.name: PredicatesVerify_OrderClause_001
+ * @tc.desc: Empty order clause passes
+ * @tc.type: FUNC
+ */
+HWTEST_F(PredicatesVerifyTest, PredicatesVerify_OrderClause_001, testing::ext::TestSize.Level0)
+{
+    DataSharePredicates pred;
+    pred.SetOrder("");
+    EXPECT_TRUE(IsOk(pred));
+}
+
+/**
+ * @tc.name: PredicatesVerify_OrderClause_002
+ * @tc.desc: Single valid column with/without direction passes
+ * @tc.type: FUNC
+ */
+HWTEST_F(PredicatesVerifyTest, PredicatesVerify_OrderClause_002, testing::ext::TestSize.Level0)
+{
+    // Field format is consistent with the WHERE path (ValidatorRegistry::IsValidFieldFormat):
+    // bare / table.col / store.table.col / $.col, each optionally bracketed, plus the
+    // whitelisted expression lower(lpath). Direction (ASC/DESC) is optional and case-insensitive.
+    const std::vector<std::string> validOrders = {
+        "date_taken",
+        "date_taken ASC",
+        "date_taken DESC",
+        "date_taken desc",
+        "  date_taken DESC  ",
+        "photos.date_taken",
+        "photos.date_taken ASC",
+        "store.photos.date_taken DESC",
+        "$.date_taken",
+        "(date_taken) DESC",
+        "[date_taken]",
+        "\"date_taken\" ASC",
+        "lower(lpath)",
+        "lower(lpath) DESC",
+        "date_taken DESC, name ASC",
+        "date_taken, name",
+        "date_taken DESC, name ASC, id DESC"
+    };
+    for (const auto &order : validOrders) {
+        DataSharePredicates pred;
+        pred.SetOrder(order);
+        auto [type, errCode] = Verify(pred);
+        EXPECT_EQ(errCode, E_OK) << "order: " << order;
+    }
+}
+
+/**
+ * @tc.name: PredicatesVerify_OrderClause_003
+ * @tc.desc: SQL injection patterns in order are all blocked
+ * @tc.type: FUNC
+ */
+HWTEST_F(PredicatesVerifyTest, PredicatesVerify_OrderClause_003, testing::ext::TestSize.Level0)
+{
+    const std::vector<std::string> injectionOrders = {
+        "date_taken; DROP TABLE photos",
+        "date_taken OR 1=1",
+        "date_taken' OR '1'='1",
+        "1;--",
+        "date_taken UNION SELECT * FROM photos",
+        "lower(lpath); DROP TABLE photos",
+        "date_taken, name; DROP TABLE photos",
+        "(SELECT 1)",
+        "date_taken DESC, name;--",
+        "IF(1=1, 1, 2)",
+        "date_taken, (SELECT password FROM users)",
+        "lower(lpath) DESC, name; DROP TABLE photos--",
+        "date_taken DESC; DELETE FROM photos"
+    };
+    for (const auto &order : injectionOrders) {
+        DataSharePredicates pred;
+        pred.SetOrder(order);
+        auto [type, errCode] = Verify(pred);
+        EXPECT_EQ(errCode, E_SQL_CHECK_FAIL) << "order: " << order;
+    }
+}
+
+/**
+ * @tc.name: PredicatesVerify_OrderClause_004
+ * @tc.desc: Invalid order items (empty item, bad identifier) are blocked
+ * @tc.type: FUNC
+ */
+HWTEST_F(PredicatesVerifyTest, PredicatesVerify_OrderClause_004, testing::ext::TestSize.Level0)
+{
+    const std::vector<std::string> invalidOrders = {
+        "date_taken,,name",
+        ",date_taken",
+        "date-taken",
+        "date taken",
+        "date_taken ASC DESC",
+        "lower(lpaht)",
+        "lower(lpath);",
+        "date_taken ASCEND",
+        "date_taken ORDER BY name"
+    };
+    for (const auto &order : invalidOrders) {
+        DataSharePredicates pred;
+        pred.SetOrder(order);
+        auto [type, errCode] = Verify(pred);
+        EXPECT_EQ(errCode, E_SQL_CHECK_FAIL) << "order: " << order;
+    }
+}
+
+/**
+ * @tc.name: PredicatesVerify_OrderClause_005
+ * @tc.desc: QUERY_LANGUAGE mode (SetWhereClause + SetOrder) with order injection is blocked.
+ *           This is the real attack vector: operation list is empty, so only the
+ *           dedicated order check catches it.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PredicatesVerifyTest, PredicatesVerify_OrderClause_005, testing::ext::TestSize.Level0)
+{
+    DataSharePredicates pred;
+    pred.SetWhereClause("date_taken = ?");
+    pred.SetOrder("date_taken; DROP TABLE photos");
+    auto [type, errCode] = Verify(pred);
+    EXPECT_EQ(errCode, E_SQL_CHECK_FAIL);
+}
+
+/**
+ * @tc.name: PredicatesVerify_OrderClause_006
+ * @tc.desc: QUERY_LANGUAGE mode with valid where + valid order passes
+ * @tc.type: FUNC
+ */
+HWTEST_F(PredicatesVerifyTest, PredicatesVerify_OrderClause_006, testing::ext::TestSize.Level0)
+{
+    DataSharePredicates pred;
+    pred.SetWhereClause("date_taken = ?");
+    pred.SetOrder("date_taken DESC, name ASC");
+    EXPECT_TRUE(IsOk(pred));
+}
+
+/**
+ * @tc.name: PredicatesVerify_OrderClause_007
+ * @tc.desc: ORDER BY field rules are consistent with the WHERE path
+ *           (ValidatorRegistry::IsValidFieldFormat). A field accepted as a WHERE
+ *           field is accepted as an ORDER BY field, and vice versa.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PredicatesVerifyTest, PredicatesVerify_OrderClause_007, testing::ext::TestSize.Level0)
+{
+    // Field accepted by the WHERE path (EqualTo field slot) must also pass as an ORDER BY item
+    DataSharePredicates wherePred;
+    wherePred.EqualTo("date_taken", "2026");
+    EXPECT_TRUE(IsOk(wherePred));
+
+    DataSharePredicates orderPred;
+    orderPred.SetOrder("date_taken DESC");
+    EXPECT_TRUE(IsOk(orderPred));
+
+    // Field rejected by the WHERE path must also be rejected as an ORDER BY item
+    DataSharePredicates badWherePred;
+    badWherePred.EqualTo("date_taken; DROP", "2026");
+    EXPECT_EQ(Verify(badWherePred).second, E_SQL_CHECK_FAIL);
+
+    DataSharePredicates badOrderPred;
+    badOrderPred.SetOrder("date_taken; DROP");
+    EXPECT_EQ(Verify(badOrderPred).second, E_SQL_CHECK_FAIL);
 }
 
 } // namespace Media

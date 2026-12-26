@@ -2308,17 +2308,22 @@ HWTEST_F(MediaLibraryPhotoOperationsTest, photo_oprn_open_api10_test_004, TestSi
     EXPECT_GE(fileId, 0);
     const static int LARGE_NUM = 1000;
     string requestEditDataStr = CONST_MEDIA_OPERN_KEYWORD + "=" + CONST_COMMIT_REQUEST;
+    // commit_request 会移动源文件并以 rw 打开，缺读或缺写的授权都必须拒绝
     TestPhotoOpenEditParamsApi10(fileId, requestEditDataStr, "r",
+        [] (int32_t result) { EXPECT_EQ(result, E_PERMISSION_DENIED); });
+    TestPhotoOpenEditParamsApi10(fileId, requestEditDataStr, "w",
+        [] (int32_t result) { EXPECT_EQ(result, E_PERMISSION_DENIED); });
+    TestPhotoOpenEditParamsApi10(fileId, requestEditDataStr, "rw",
         [] (int32_t result) { EXPECT_GE(result, E_OK); });
-    TestPhotoOpenEditParamsApi10(fileId + LARGE_NUM, requestEditDataStr, "r",
+    TestPhotoOpenEditParamsApi10(fileId + LARGE_NUM, requestEditDataStr, "rw",
         [] (int32_t result) { EXPECT_EQ(result, E_INVALID_URI); });
-    TestPhotoOpenEditParamsApi10(-1, requestEditDataStr, "r",
+    TestPhotoOpenEditParamsApi10(-1, requestEditDataStr, "rw",
         [] (int32_t result) { EXPECT_EQ(result, E_INVALID_URI); });
-    TestPhotoOpenEditParamsApi10(fileId + LARGE_NUM, requestEditDataStr, "r",
+    TestPhotoOpenEditParamsApi10(fileId + LARGE_NUM, requestEditDataStr, "rw",
         [] (int32_t result) { EXPECT_EQ(result, E_INVALID_URI); });
     int32_t ret = SetPendingOnly(UNCLOSE_FILE_TIMEPENDING, fileId);
     EXPECT_EQ(ret, 0);
-    TestPhotoOpenEditParamsApi10(fileId, requestEditDataStr, "r",
+    TestPhotoOpenEditParamsApi10(fileId, requestEditDataStr, "rw",
         [] (int32_t result) { EXPECT_EQ(result, E_IS_PENDING_ERROR); });
 
     MEDIA_INFO_LOG("end tdd photo_oprn_open_api10_test_004");

@@ -249,10 +249,10 @@ private:
     static void SolvePhotoAlbumInCreate(MediaLibraryCommand &cmd, FileAsset &fileAsset);
     static int32_t OpenCache(MediaLibraryCommand &cmd, const std::string &mode, bool &isCacheOperation);
     static int32_t DeleteCache(MediaLibraryCommand &cmd);
-    static int32_t OpenEditOperation(MediaLibraryCommand &cmd, bool &isSkip);
+    static int32_t OpenEditOperation(MediaLibraryCommand &cmd, const std::string &mode, bool &isSkip);
     static int32_t RequestEditData(MediaLibraryCommand &cmd);
     static int32_t RequestEditSource(MediaLibraryCommand &cmd);
-    static int32_t CommitEditOpen(MediaLibraryCommand &cmd);
+    static int32_t CommitEditOpen(MediaLibraryCommand &cmd, const std::string &mode);
     static int32_t CommitEditOpenExecute(const std::shared_ptr<FileAsset> &fileAsset);
     static int32_t ParseMediaAssetEditData(MediaLibraryCommand &cmd, std::string &editData);
     static void ParseCloudEnhancementEditData(std::string& editData);
