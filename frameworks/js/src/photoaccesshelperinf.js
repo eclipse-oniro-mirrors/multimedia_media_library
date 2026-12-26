@@ -1141,14 +1141,14 @@ const GridLevel = {
 };
 
 const SortType = {
-  DATE_TAKEN_ASC = 0,
-  DATE_TAKEN_DESC = 1,
-  DATE_ADDED_ASC = 2,
-  DATE_ADDED_DESC = 3,
-  DISPLAY_NAME_ASC = 4,
-  DISPLAY_NAME_DESC = 5,
-  FILE_SIZE_ASC = 6,
-  FILE_SIZE_DESC = 7
+  DATE_TAKEN_ASC: 0,
+  DATE_TAKEN_DESC: 1,
+  DATE_ADDED_ASC: 2,
+  DATE_ADDED_DESC: 3,
+  DISPLAY_NAME_ASC: 4,
+  DISPLAY_NAME_DESC: 5,
+  FILE_SIZE_ASC: 6,
+  FILE_SIZE_DESC: 7
 }
 
 function checkArguments(args) {
