@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 
@@ -56,6 +57,44 @@ void SubmitPairAndAwait(BatchSyncCtx &ctx, std::vector<ThumbnailData> &infos,
     size_t start, size_t count);
 
 int32_t ResolveFreeSpaceLimit(bool isCloudSyncOn);
+
+// ===== 各后台流共用的叶子级构件 =====
+
+// 入口守卫：rdbStore 初始化检查
+bool CheckRdbStoreInit(const ThumbRdbOpt &opts);
+
+// 入口/批间空间预检：剩余空间不满足返回 false
+bool CheckFlowSpaceCondition(int32_t limitPercent, const char *flowName);
+
+// 任务级空间守卫：阈值在任务执行时经 DoubleUpgradeConfigManager 解析（配置可运行中变更）
+ThumbnailGenerateExecute MakeSpaceGuardedExecutor(const char *taskName, bool isCloudSyncOn,
+    ThumbnailGenerateExecute inner);
+
+// 任务级空间守卫：固定阈值（如 astc 6*6 重编码的 THUMBNAIL_FREE_SIZE_LIMIT_2）
+ThumbnailGenerateExecute MakeFixedLimitSpaceGuardedExecutor(const char *taskName, int32_t limitPercent,
+    ThumbnailGenerateExecute inner);
+
+// 成对提交整批任务并等待完成；返回最后一条已提交记录的索引（开区间），
+// 0 表示未提交任何记录即被中断
+size_t SubmitBatchInPairs(BatchSyncCtx &ctx, std::vector<ThumbnailData> &items,
+    void (*prepare)(ThumbnailData &, ThumbRdbOpt &));
+
+// ===== 状态收缩型批循环骨架 =====
+
+// 状态收缩型后台流规格：待处理集合随状态写入自然收缩（无需游标），逐批查询 + 成对提交
+struct BatchFlowSpec {
+    const char *flowName = nullptr;              // 日志前缀
+    ThumbnailGenerateExecute executor = nullptr; // 单任务执行器（应已含空间守卫）
+    void (*prepareItem)(ThumbnailData &item, ThumbRdbOpt &opts) = nullptr;
+    bool (*queryBatch)(ThumbRdbOpt &opts, std::vector<ThumbnailData> &infos, int32_t &err) = nullptr;
+    // 空间阈值解析（入口预检/批间复查共用）：cloud-sync 流捕获 isCloudSyncOn 实时解析双档
+    // 阈值，固定阈值流返回常量；与任务级守卫的口径一致
+    std::function<int32_t()> resolveSpaceLimit = nullptr;
+};
+
+// 入口守卫（store）+ 批循环（每批开始前确认空间、查询→成对提交）完整骨架
+void RunBatchGenerateFlow(const BatchFlowSpec &spec, ThumbRdbOpt &opts, std::atomic<bool> &running,
+    std::shared_ptr<std::mutex> waitMtx, std::shared_ptr<std::condition_variable> waitCv);
 } // namespace Media
 } // namespace OHOS
 

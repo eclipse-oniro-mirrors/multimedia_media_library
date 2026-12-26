@@ -21,7 +21,6 @@
 #include "background_generate_flow_common.h"
 
 #include "cloud_sync_utils.h"
-#include "dfx_utils.h"
 #include "ithumbnail_helper.h"
 #include "media_column.h"
 #include "media_file_utils.h"
@@ -29,8 +28,6 @@
 #include "medialibrary_errno.h"
 #include "thumb_retry_record.h"
 #include "thumbnail_const.h"
-#include "thumbnail_double_upgrade_config_manager.h"
-#include "thumbnail_file_utils.h"
 #include "thumbnail_generation_post_process.h"
 #include "thumbnail_source_loading.h"
 #include "thumbnail_utils.h"
@@ -62,7 +59,8 @@ GenPolicy MakeRetryLcdPolicy()
     return policy;
 }
 
-// 无论任务从哪个出口结束（含空间不足提前返回），都清理对应重试记录，保证每条记录只重试一次
+// 任务体出口（生成成功/失败/异常）都清理对应重试记录，保证每条记录只重试一次；
+// 空间不足时任务体不执行、记录保留（由批间复查退出后下一轮重试），不消耗重试机会
 struct RetryRecordCleaner {
     std::shared_ptr<ThumbRetryRecord> record;
     std::string id;
@@ -77,38 +75,28 @@ struct RetryRecordCleaner {
 
 ThumbnailGenerateExecute MakeRetryThumbExecutor(std::shared_ptr<ThumbRetryRecord> record, bool isCloudSyncOn)
 {
-    return [record, isCloudSyncOn](std::shared_ptr<ThumbnailTaskData> &data) {
-        CHECK_AND_RETURN_LOG(data != nullptr, "RetryThumbTask data is null");
-        auto &thumbnailData = data->thumbnailData_;
-        RetryRecordCleaner cleaner{record, thumbnailData.id, RetryType::THUMB};
-        const auto freeSpacePercentLimit =
-            ThumbnailDoubleUpgradeConfigManager::GetInstance().GetCurrentSpaceThreshold(isCloudSyncOn);
-        CHECK_AND_RETURN_LOG(ThumbnailFileUtils::CheckRemainSpaceMeetCondition(freeSpacePercentLimit),
-            "RetryThumbTask free size is not enough, id:%{public}s, path:%{public}s, limit:%{public}d",
-            thumbnailData.id.c_str(), DfxUtils::GetSafePath(thumbnailData.path).c_str(), freeSpacePercentLimit);
-        GenPolicy policy = MakeRetryThumbPolicy();
-        IThumbnailHelper::DoCreateThumbnail(data->opts_, thumbnailData, policy);
-        int32_t err = ThumbnailGenerationPostProcess::PostProcess(thumbnailData, data->opts_);
-        CHECK_AND_PRINT_LOG(err == E_OK, "PostProcess failed, err %{public}d", err);
-    };
+    return MakeSpaceGuardedExecutor("RetryThumbTask", isCloudSyncOn,
+        [record](std::shared_ptr<ThumbnailTaskData> &data) {
+            auto &thumbnailData = data->thumbnailData_;
+            RetryRecordCleaner cleaner{record, thumbnailData.id, RetryType::THUMB};
+            GenPolicy policy = MakeRetryThumbPolicy();
+            IThumbnailHelper::DoCreateThumbnail(data->opts_, thumbnailData, policy);
+            int32_t err = ThumbnailGenerationPostProcess::PostProcess(thumbnailData, data->opts_);
+            CHECK_AND_PRINT_LOG(err == E_OK, "PostProcess failed, err %{public}d", err);
+        });
 }
 
 ThumbnailGenerateExecute MakeRetryLcdExecutor(std::shared_ptr<ThumbRetryRecord> record, bool isCloudSyncOn)
 {
-    return [record, isCloudSyncOn](std::shared_ptr<ThumbnailTaskData> &data) {
-        CHECK_AND_RETURN_LOG(data != nullptr, "RetryLcdTask data is null");
-        auto &thumbnailData = data->thumbnailData_;
-        RetryRecordCleaner cleaner{record, thumbnailData.id, RetryType::LCD};
-        const auto freeSpacePercentLimit =
-            ThumbnailDoubleUpgradeConfigManager::GetInstance().GetCurrentSpaceThreshold(isCloudSyncOn);
-        CHECK_AND_RETURN_LOG(ThumbnailFileUtils::CheckRemainSpaceMeetCondition(freeSpacePercentLimit),
-            "RetryLcdTask free size is not enough, id:%{public}s, path:%{public}s, limit:%{public}d",
-            thumbnailData.id.c_str(), DfxUtils::GetSafePath(thumbnailData.path).c_str(), freeSpacePercentLimit);
-        GenPolicy policy = MakeRetryLcdPolicy();
-        IThumbnailHelper::DoCreateLcd(data->opts_, thumbnailData, policy);
-        int32_t err = ThumbnailGenerationPostProcess::PostProcess(thumbnailData, data->opts_);
-        CHECK_AND_PRINT_LOG(err == E_OK, "PostProcess failed, err %{public}d", err);
-    };
+    return MakeSpaceGuardedExecutor("RetryLcdTask", isCloudSyncOn,
+        [record](std::shared_ptr<ThumbnailTaskData> &data) {
+            auto &thumbnailData = data->thumbnailData_;
+            RetryRecordCleaner cleaner{record, thumbnailData.id, RetryType::LCD};
+            GenPolicy policy = MakeRetryLcdPolicy();
+            IThumbnailHelper::DoCreateLcd(data->opts_, thumbnailData, policy);
+            int32_t err = ThumbnailGenerationPostProcess::PostProcess(thumbnailData, data->opts_);
+            CHECK_AND_PRINT_LOG(err == E_OK, "PostProcess failed, err %{public}d", err);
+        });
 }
 
 void PrepareRetryThumbItem(ThumbnailData &item, ThumbRdbOpt &opts)
@@ -153,42 +141,27 @@ size_t SplitRetryItems(ThumbRdbOpt &opts, const std::shared_ptr<ThumbRetryRecord
     }
     return records.size();
 }
-
-void SubmitRetryItems(BatchSyncCtx &ctx, std::vector<ThumbnailData> &items,
-    void (*prepare)(ThumbnailData &, ThumbRdbOpt &), std::atomic<bool> &running)
-{
-    for (size_t i = 0; i < items.size() && running.load(); i += BG_SUBMIT_PAIR_COUNT) {
-        prepare(items[i], ctx.opts);
-        size_t count = 1;
-        if (i + 1 < items.size()) {
-            prepare(items[i + 1], ctx.opts);
-            count = BG_SUBMIT_PAIR_COUNT;
-        }
-        SubmitPairAndAwait(ctx, items, i, count);
-    }
-}
 } // namespace
 
 void RunRetryFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
     std::shared_ptr<std::mutex> waitMtx, std::shared_ptr<std::condition_variable> waitCv,
     const std::shared_ptr<ThumbRetryRecord> &retryRecord)
 {
-    if (opts.store == nullptr) {
-        MEDIA_ERR_LOG("rdbStore is not init");
+    if (!CheckRdbStoreInit(opts)) {
         return;
     }
     CHECK_AND_RETURN_LOG(retryRecord != nullptr, "RunRetryFlow retryRecord is not init");
     const auto isCloudSyncOn = CloudSyncUtils::IsCloudSyncSwitchOn();
-    int32_t freeSpacePercentLimit = ResolveFreeSpaceLimit(isCloudSyncOn);
-    if (!ThumbnailFileUtils::CheckRemainSpaceMeetCondition(freeSpacePercentLimit)) {
-        MEDIA_INFO_LOG("RunRetryFlow free size is not enough, limit %{public}d, wait next start",
-            freeSpacePercentLimit);
-        return;
-    }
+    MEDIA_INFO_LOG("RunRetryFlow start, space limit: %{public}d", ResolveFreeSpaceLimit(isCloudSyncOn));
     ThumbnailGenerateExecute thumbExecutor = MakeRetryThumbExecutor(retryRecord, isCloudSyncOn);
     ThumbnailGenerateExecute lcdExecutor = MakeRetryLcdExecutor(retryRecord, isCloudSyncOn);
     int32_t loopCount = 0;
     while (running.load()) {
+        // 每批开始前确认空间（首轮即入口预检）：不足则结束本轮，
+        // 剩余记录保留在 ThumbRetryRecord 由下一轮重试
+        if (!CheckFlowSpaceCondition(ResolveFreeSpaceLimit(isCloudSyncOn), "RunRetryFlow")) {
+            return;
+        }
         std::vector<ThumbnailData> thumbItems;
         std::vector<ThumbnailData> lcdItems;
         size_t fetched = SplitRetryItems(opts, retryRecord, running, thumbItems, lcdItems);
@@ -208,9 +181,9 @@ void RunRetryFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
         MEDIA_INFO_LOG("RunRetryFlow batch size: thumb %{public}d, lcd %{public}d",
             static_cast<int>(thumbItems.size()), static_cast<int>(lcdItems.size()));
         BatchSyncCtx thumbCtx{running, waitMtx, waitCv, thumbExecutor, opts};
-        SubmitRetryItems(thumbCtx, thumbItems, PrepareRetryThumbItem, running);
+        SubmitBatchInPairs(thumbCtx, thumbItems, PrepareRetryThumbItem);
         BatchSyncCtx lcdCtx{running, waitMtx, waitCv, lcdExecutor, opts};
-        SubmitRetryItems(lcdCtx, lcdItems, PrepareRetryLcdItem, running);
+        SubmitBatchInPairs(lcdCtx, lcdItems, PrepareRetryLcdItem);
     }
 }
 } // namespace Media

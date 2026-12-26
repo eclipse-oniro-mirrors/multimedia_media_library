@@ -63,8 +63,9 @@ static shared_ptr<MediaLibraryRdbStore> g_rdbStore = nullptr;
 static int64_t g_id;
 const string KV_STORE_DIR = "/data/medialibrary/database";
 const int64_t DATE_TAKEN_TEST_VALUE = 1756111539577;
-// ready 为毫秒时间戳的最小值（2001-09-09 之后），用于断言 ready 写入的是生成完成时间戳
-const int64_t VALID_READY_TIMESTAMP_MIN = 1000000000000;
+// ready 判定下界（枚举态上界 + 安全余量），用于断言 ready 写入值满足时间戳判定契约；
+// 引用产品侧常量，保证测试与查询的判定边界一致
+const int64_t VALID_READY_TIMESTAMP_MIN = THUMBNAIL_READY_TIMESTAMP_MIN;
 const int32_t TEST_PIXELMAP_WIDTH_AND_HEIGHT = 100;
 const string TEST_IMAGE_PATH = "/storage/cloud/files/Photo/1/CreateImageThumbnailTest_001.jpg";
 const string NO_HDR_NO_ROTATE_IMAGE_PATH = "/storage/cloud/files/Photo/1/NoHdrNoRotate.jpg";
@@ -605,11 +606,12 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryNoLcdInfos_test_001, TestSize.Le
         " WHERE file_id IN (" + to_string(pickRow) + "," + to_string(skipRow) + ");");
 }
 
-static void InsertAstcUpgradeRow(int64_t &rowId, const string &path, int visible)
+static void InsertAstcUpgradeRow(int64_t &rowId, const string &path, int visible,
+    int64_t ready = VALID_READY_TIMESTAMP_MIN)
 {
     ValuesBucket v;
     v.PutString(CONST_MEDIA_DATA_DB_FILE_PATH, path);
-    v.PutLong(PhotoColumn::PHOTO_THUMBNAIL_READY, VALID_READY_TIMESTAMP_MIN);
+    v.PutLong(PhotoColumn::PHOTO_THUMBNAIL_READY, ready);
     v.PutInt(PhotoColumn::PHOTO_THUMBNAIL_VISIBLE, visible);
     v.PutInt(PhotoColumn::PHOTO_SYNC_STATUS, static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE));
     v.PutInt(PhotoColumn::PHOTO_CLEAN_FLAG, static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN));
@@ -630,7 +632,7 @@ static void SetPhotoExtThumbAstcState(int64_t fileId, ThumbAstcState thumbAstc)
         PhotoExtColumn::THUMB_ASTC + " = " + state + ";");
 }
 
-HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstcUpgradeInfos_test_001, TestSize.Level0)
+HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstc6x6UpgradeInfos_test_001, TestSize.Level0)
 {
     // 应被挑出：photo_ext 登记 4*4 已生成（待升级）
     int64_t pickRow = 0;
@@ -641,7 +643,7 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstcUpgradeInfos_test_001, TestS
     int64_t successRow = 0;
     InsertAstcUpgradeRow(successRow, "/test/upgrade_skip_success.jpg", 1);
     SetPhotoExtThumbAstcState(successRow, ThumbAstcState::ASTC_6X6_GENERATED);
-    // 不应被挑出：状态为 6*6 失败（终态）
+    // 不应被挑出：状态为 6*6 失败（属重试集，由 QueryAstc6x6RetryInfos 处理）
     int64_t failedRow = 0;
     InsertAstcUpgradeRow(failedRow, "/test/upgrade_skip_failed.jpg", 1);
     SetPhotoExtThumbAstcState(failedRow, ThumbAstcState::ASTC_6X6_FAILED);
@@ -662,7 +664,7 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstcUpgradeInfos_test_001, TestS
     opts.table = PhotoColumn::PHOTOS_TABLE;
     vector<ThumbnailData> infos;
     int err = 0;
-    bool ret = ThumbnailUtils::QueryAstcUpgradeInfos(opts, infos, err);
+    bool ret = ThumbnailUtils::QueryAstc6x6UpgradeInfos(opts, infos, err);
     EXPECT_EQ(ret, true);
 
     set<string> foundIds;
@@ -683,7 +685,7 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstcUpgradeInfos_test_001, TestS
         to_string(failedRow) + "," + to_string(defaultStateRow) + "," + to_string(skipInvisibleRow) + ");");
 }
 
-HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstcUpgradeInfos_shrink_001, TestSize.Level0)
+HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstc6x6UpgradeInfos_shrink_001, TestSize.Level0)
 {
     // 状态字段即进度：写终态后待升级集合收缩，再次查询不再出现（无游标语义）
     int64_t row1 = 0;
@@ -701,7 +703,7 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstcUpgradeInfos_shrink_001, Tes
     opts.table = PhotoColumn::PHOTOS_TABLE;
     vector<ThumbnailData> infos;
     int err = 0;
-    bool ret = ThumbnailUtils::QueryAstcUpgradeInfos(opts, infos, err);
+    bool ret = ThumbnailUtils::QueryAstc6x6UpgradeInfos(opts, infos, err);
     EXPECT_EQ(ret, true);
     EXPECT_EQ(infos.size(), static_cast<size_t>(3));
 
@@ -711,7 +713,7 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstcUpgradeInfos_shrink_001, Tes
     SetPhotoExtThumbAstcState(row2, ThumbAstcState::ASTC_6X6_FAILED);
 
     infos.clear();
-    ret = ThumbnailUtils::QueryAstcUpgradeInfos(opts, infos, err);
+    ret = ThumbnailUtils::QueryAstc6x6UpgradeInfos(opts, infos, err);
     EXPECT_EQ(ret, true);
     set<string> foundIds;
     for (auto &item : infos) foundIds.insert(item.id);
@@ -724,7 +726,7 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstcUpgradeInfos_shrink_001, Tes
     InsertAstcUpgradeRow(row4, "/test/upgrade_shrink_4.jpg", 1);
     SetPhotoExtThumbAstcState(row4, ThumbAstcState::THUMB_4X4_GENERATED);
     infos.clear();
-    ret = ThumbnailUtils::QueryAstcUpgradeInfos(opts, infos, err);
+    ret = ThumbnailUtils::QueryAstc6x6UpgradeInfos(opts, infos, err);
     EXPECT_EQ(ret, true);
     foundIds.clear();
     for (auto &item : infos) foundIds.insert(item.id);
@@ -736,6 +738,123 @@ HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstcUpgradeInfos_shrink_001, Tes
     g_rdbStore->ExecuteSql("DELETE FROM " + PhotoExtColumn::PHOTOS_EXT_TABLE + " WHERE " +
         PhotoExtColumn::PHOTO_ID + " IN (" + to_string(row1) + "," + to_string(row2) +
         "," + to_string(row3) + "," + to_string(row4) + ");");
+}
+
+// 6*6 失败重试集挑选语义：仅挑出 thumb_astc=-1 且 thumbnail_ready 为时间戳（4*4 就绪）的记录
+HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstc6x6RetryInfos_test_001, TestSize.Level0)
+{
+    // 应挑出：6*6 失败（-1）且 4*4 就绪（ready 为时间戳）
+    int64_t pickRow = 0;
+    InsertAstcUpgradeRow(pickRow, "/test/retry_pick.jpg", 1);
+    SetPhotoExtThumbAstcState(pickRow, ThumbAstcState::ASTC_6X6_FAILED);
+
+    // 不应挑出：-1 但 ready 为枚举态（0 未生成 / 3 枚举完成 / 8 待重建 astc，均非时间戳）
+    int64_t skipReadyRows[3] = { 0, 0, 0 };
+    InsertAstcUpgradeRow(skipReadyRows[0], "/test/retry_skip_ready0.jpg", 1,
+        static_cast<int64_t>(ThumbnailReady::GENERATE_THUMB_LATER));
+    InsertAstcUpgradeRow(skipReadyRows[1], "/test/retry_skip_ready3.jpg", 1,
+        static_cast<int64_t>(ThumbnailReady::GENERATE_THUMB_COMPLETED));
+    InsertAstcUpgradeRow(skipReadyRows[2], "/test/retry_skip_ready8.jpg", 1,
+        static_cast<int64_t>(ThumbnailReady::THUMB_NEED_REGENERATE_ASTC));
+    for (int64_t row : skipReadyRows) {
+        SetPhotoExtThumbAstcState(row, ThumbAstcState::ASTC_6X6_FAILED);
+    }
+    // 不应挑出：待升级（1）属静默升级集而非重试集
+    int64_t pendingRow = 0;
+    InsertAstcUpgradeRow(pendingRow, "/test/retry_skip_pending.jpg", 1);
+    SetPhotoExtThumbAstcState(pendingRow, ThumbAstcState::THUMB_4X4_GENERATED);
+    // 不应挑出：-1 但 Photos visible=0（两步查询的 Photos 侧过滤）
+    int64_t invisibleRow = 0;
+    InsertAstcUpgradeRow(invisibleRow, "/test/retry_skip_invisible.jpg", 0);
+    SetPhotoExtThumbAstcState(invisibleRow, ThumbAstcState::ASTC_6X6_FAILED);
+    // 不应挑出：photo_ext 无行（未生成过 4*4）
+    int64_t noRow = 0;
+    InsertAstcUpgradeRow(noRow, "/test/retry_skip_norow.jpg", 1);
+
+    ThumbRdbOpt opts;
+    opts.store = g_rdbStore;
+    opts.table = PhotoColumn::PHOTOS_TABLE;
+    vector<ThumbnailData> infos;
+    int err = 0;
+    int64_t lastFileId = 0;
+    bool ret = ThumbnailUtils::QueryAstc6x6RetryInfos(opts, infos, err, 0, 0, lastFileId);
+    EXPECT_EQ(ret, true);
+
+    set<string> foundIds;
+    for (auto &item : infos) foundIds.insert(item.id);
+    EXPECT_EQ(foundIds.count(to_string(pickRow)), 1);
+    EXPECT_EQ(foundIds.count(to_string(skipReadyRows[0])), 0);
+    EXPECT_EQ(foundIds.count(to_string(skipReadyRows[1])), 0);
+    EXPECT_EQ(foundIds.count(to_string(skipReadyRows[2])), 0);
+    EXPECT_EQ(foundIds.count(to_string(pendingRow)), 0);
+    EXPECT_EQ(foundIds.count(to_string(invisibleRow)), 0);
+    EXPECT_EQ(foundIds.count(to_string(noRow)), 0);
+    // lastFileId 为本批最大 photo_id（含被 Photos 侧过滤掉的 -1 记录），供游标推进
+    EXPECT_GE(lastFileId, pickRow);
+    EXPECT_GE(lastFileId, invisibleRow);
+
+    g_rdbStore->ExecuteSql("DELETE FROM " + PhotoColumn::PHOTOS_TABLE +
+        " WHERE file_id IN (" + to_string(pickRow) + "," + to_string(skipReadyRows[0]) + "," +
+        to_string(skipReadyRows[1]) + "," + to_string(skipReadyRows[2]) + "," +
+        to_string(pendingRow) + "," + to_string(invisibleRow) + "," + to_string(noRow) + ");");
+    g_rdbStore->ExecuteSql("DELETE FROM " + PhotoExtColumn::PHOTOS_EXT_TABLE + " WHERE " +
+        PhotoExtColumn::PHOTO_ID + " IN (" + to_string(pickRow) + "," + to_string(skipReadyRows[0]) + "," +
+        to_string(skipReadyRows[1]) + "," + to_string(skipReadyRows[2]) + "," +
+        to_string(pendingRow) + "," + to_string(invisibleRow) + ");");
+}
+
+// 6*6 失败重试游标语义：minFileId 之后的记录才参与查询；无记录时 lastFileId 保持不变
+HWTEST_F(MediaLibraryIthumbnailHelperTest, QueryAstc6x6RetryInfos_cursor_001, TestSize.Level0)
+{
+    int64_t row1 = 0;
+    InsertAstcUpgradeRow(row1, "/test/retry_cursor_1.jpg", 1);
+    SetPhotoExtThumbAstcState(row1, ThumbAstcState::ASTC_6X6_FAILED);
+    int64_t row2 = 0;
+    InsertAstcUpgradeRow(row2, "/test/retry_cursor_2.jpg", 1);
+    SetPhotoExtThumbAstcState(row2, ThumbAstcState::ASTC_6X6_FAILED);
+    int64_t row3 = 0;
+    InsertAstcUpgradeRow(row3, "/test/retry_cursor_3.jpg", 1);
+    SetPhotoExtThumbAstcState(row3, ThumbAstcState::ASTC_6X6_FAILED);
+
+    int64_t minId = (row1 < row2 && row1 < row3) ? row1 : ((row2 < row3) ? row2 : row3);
+    int64_t maxId = (row1 > row2 && row1 > row3) ? row1 : ((row2 > row3) ? row2 : row3);
+
+    ThumbRdbOpt opts;
+    opts.store = g_rdbStore;
+    opts.table = PhotoColumn::PHOTOS_TABLE;
+    vector<ThumbnailData> infos;
+    int err = 0;
+    // 全量：三条都查出，lastFileId 为最大 id
+    int64_t lastFileId = 0;
+    bool ret = ThumbnailUtils::QueryAstc6x6RetryInfos(opts, infos, err, 0, 0, lastFileId);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(infos.size(), static_cast<size_t>(3));
+    EXPECT_EQ(lastFileId, maxId);
+
+    // 游标推进：最小 id 之后只剩两条，最小 id 本身不再出现
+    infos.clear();
+    lastFileId = minId;
+    ret = ThumbnailUtils::QueryAstc6x6RetryInfos(opts, infos, err, 0, minId, lastFileId);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(infos.size(), static_cast<size_t>(2));
+    set<string> foundIds;
+    for (auto &item : infos) foundIds.insert(item.id);
+    EXPECT_EQ(foundIds.count(to_string(minId)), 0);
+    EXPECT_EQ(lastFileId, maxId);
+
+    // 游标到最大 id：空集且 lastFileId 保持 minFileId（调用方据此判断趟终）
+    infos.clear();
+    int64_t lastFileIdAtEnd = maxId;
+    ret = ThumbnailUtils::QueryAstc6x6RetryInfos(opts, infos, err, 0, maxId, lastFileIdAtEnd);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(infos.size(), static_cast<size_t>(0));
+    EXPECT_EQ(lastFileIdAtEnd, maxId);
+
+    g_rdbStore->ExecuteSql("DELETE FROM " + PhotoColumn::PHOTOS_TABLE +
+        " WHERE file_id IN (" + to_string(row1) + "," + to_string(row2) + "," + to_string(row3) + ");");
+    g_rdbStore->ExecuteSql("DELETE FROM " + PhotoExtColumn::PHOTOS_EXT_TABLE + " WHERE " +
+        PhotoExtColumn::PHOTO_ID + " IN (" + to_string(row1) + "," + to_string(row2) +
+        "," + to_string(row3) + ");");
 }
 
 HWTEST_F(MediaLibraryIthumbnailHelperTest, CacheThumbDbState_test_001, TestSize.Level0)

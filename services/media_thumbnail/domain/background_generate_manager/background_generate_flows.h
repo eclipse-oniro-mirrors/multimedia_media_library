@@ -22,6 +22,7 @@
 #include <mutex>
 
 #include "thumbnail_data.h"
+#include "thumbnail_generate_worker.h"
 
 namespace OHOS {
 namespace Media {
@@ -37,10 +38,20 @@ void RunAstcFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
 void RunLcdFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
     std::shared_ptr<std::mutex> waitMtx, std::shared_ptr<std::condition_variable> waitCv);
 
-void RunAstcSilentUpgradeFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
+// 后台 astc 6*6 静默升级流：处理 thumb_astc = 1（4*4 已生成）的记录
+void RunAstc6x6SilentUpgradeFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
     std::shared_ptr<std::mutex> waitMtx, std::shared_ptr<std::condition_variable> waitCv);
 
-// 后台重试流：消费 ThumbRetryRecord 中的失败记录，重试一次后无论成败清理
+// 后台 astc 6*6 失败重试流：单趟游标重试 thumb_astc = -1（6*6 失败）且 4*4 就绪的记录
+void RunAstc6x6RetryFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
+    std::shared_ptr<std::mutex> waitMtx, std::shared_ptr<std::condition_variable> waitCv);
+
+// astc 6*6 两个后台流（静默升级/失败重试）共用的单任务执行器：
+// 6*6 重编码任务 + 空间不足跳过（不写状态，保持原 thumb_astc 值）
+ThumbnailGenerateExecute MakeAstc6x6SilentUpgradeExecutor();
+
+// 后台重试流：消费 ThumbRetryRecord 中的失败记录，任务真正执行一次后无论成败清理；
+// 空间不足跳过不清理（记录保留由下一轮重试），批间空间复查不足时提前结束
 void RunRetryFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
     std::shared_ptr<std::mutex> waitMtx, std::shared_ptr<std::condition_variable> waitCv,
     const std::shared_ptr<ThumbRetryRecord> &retryRecord);

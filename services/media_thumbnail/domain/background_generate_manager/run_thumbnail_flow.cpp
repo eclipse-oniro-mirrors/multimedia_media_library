@@ -19,31 +19,14 @@
 #include "background_generate_flow_common.h"
 
 #include "cloud_sync_utils.h"
-#include "dfx_utils.h"
 #include "ithumbnail_helper.h"
 #include "media_log.h"
-#include "thumbnail_double_upgrade_config_manager.h"
-#include "thumbnail_file_utils.h"
 #include "thumbnail_source_loading.h"
 #include "thumbnail_utils.h"
 
 namespace OHOS {
 namespace Media {
 namespace {
-ThumbnailGenerateExecute MakeThumbExecutor(bool isCloudSyncOn)
-{
-    return [isCloudSyncOn](std::shared_ptr<ThumbnailTaskData> &data) {
-        CHECK_AND_RETURN_LOG(data != nullptr, "CreateThumbnailBackgroundTask data is null");
-        auto &thumbnailData = data->thumbnailData_;
-        const auto freeSpacePercentLimit =
-            ThumbnailDoubleUpgradeConfigManager::GetInstance().GetCurrentSpaceThreshold(isCloudSyncOn);
-        CHECK_AND_RETURN_LOG(ThumbnailFileUtils::CheckRemainSpaceMeetCondition(freeSpacePercentLimit),
-            "CreateThumbnailBackgroundTask free size is not enough, id:%{public}s, path:%{public}s, limit:%{public}d",
-            thumbnailData.id.c_str(), DfxUtils::GetSafePath(thumbnailData.path).c_str(), freeSpacePercentLimit);
-        IThumbnailHelper::CreateThumbnail(data);
-    };
-}
-
 void PrepareThumbItem(ThumbnailData &item, ThumbRdbOpt &opts)
 {
     item.genThumbScene = GenThumbScene::NO_THUMB_AND_GEN_IT_BACKGROUND;
@@ -51,51 +34,27 @@ void PrepareThumbItem(ThumbnailData &item, ThumbRdbOpt &opts)
         SourceLoader::CLOUD_SOURCE_LOADING_STATES;
     opts.row = item.id;
 }
+
+bool QueryThumbBatch(ThumbRdbOpt &opts, std::vector<ThumbnailData> &infos, int32_t &err)
+{
+    return ThumbnailUtils::QueryNoThumbnailInfos(opts, infos, err, THUMBNAIL_QUERY_BATCH);
+}
 } // namespace
 
 void RunThumbnailFlow(ThumbRdbOpt &opts, std::atomic<bool> &running,
     std::shared_ptr<std::mutex> waitMtx, std::shared_ptr<std::condition_variable> waitCv)
 {
-    if (opts.store == nullptr) {
-        MEDIA_ERR_LOG("rdbStore is not init");
-        return;
-    }
-    const auto isCloudSyncOn = CloudSyncUtils::IsCloudSyncSwitchOn();
-    int32_t freeSpacePercentLimit = ResolveFreeSpaceLimit(isCloudSyncOn);
-    if (!ThumbnailFileUtils::CheckRemainSpaceMeetCondition(freeSpacePercentLimit)) {
-        MEDIA_ERR_LOG("RunThumbnailFlow free size is not enough, limit %{public}d", freeSpacePercentLimit);
-        return;
-    }
-    ThumbnailGenerateExecute executor = MakeThumbExecutor(isCloudSyncOn);
-    BatchSyncCtx ctx{running, waitMtx, waitCv, executor, opts};
-    int32_t loopCount = 0;
-    while (running.load()) {
-        std::vector<ThumbnailData> infos;
-        int32_t err = 0;
-        if (!ThumbnailUtils::QueryNoThumbnailInfos(opts, infos, err, THUMBNAIL_QUERY_BATCH)) {
-            MEDIA_ERR_LOG("RunThumbnailFlow QueryNoThumbnailInfos failed %{private}d", err);
-            return;
-        }
-        if (infos.empty()) {
-            MEDIA_DEBUG_LOG("RunThumbnailFlow no need generate thumbnail");
-            return;
-        }
-        loopCount++;
-        if (loopCount > static_cast<int32_t>(THUMBNAIL_GENERATE_MAX_COUNT / THUMBNAIL_QUERY_BATCH)) {
-            MEDIA_INFO_LOG("RunThumbnailFlow loop count exceeded limit, stop generating");
-            return;
-        }
-        MEDIA_INFO_LOG("RunThumbnailFlow batch size: %{public}d", static_cast<int>(infos.size()));
-        for (size_t i = 0; i < infos.size() && running.load(); i += BG_SUBMIT_PAIR_COUNT) {
-            PrepareThumbItem(infos[i], opts);
-            size_t count = 1;
-            if (i + 1 < infos.size()) {
-                PrepareThumbItem(infos[i + 1], opts);
-                count = BG_SUBMIT_PAIR_COUNT;
-            }
-            SubmitPairAndAwait(ctx, infos, i, count);
-        }
-    }
+    const bool isCloudSyncOn = CloudSyncUtils::IsCloudSyncSwitchOn();
+    BatchFlowSpec spec;
+    spec.flowName = "RunThumbnailFlow";
+    spec.executor = MakeSpaceGuardedExecutor("CreateThumbnailBackgroundTask", isCloudSyncOn,
+        [](std::shared_ptr<ThumbnailTaskData> &data) {
+            IThumbnailHelper::CreateThumbnail(data);
+        });
+    spec.prepareItem = PrepareThumbItem;
+    spec.queryBatch = QueryThumbBatch;
+    spec.resolveSpaceLimit = [isCloudSyncOn]() { return ResolveFreeSpaceLimit(isCloudSyncOn); };
+    RunBatchGenerateFlow(spec, opts, running, waitMtx, waitCv);
 }
 } // namespace Media
 } // namespace OHOS
