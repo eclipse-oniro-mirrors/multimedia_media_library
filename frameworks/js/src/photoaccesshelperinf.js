@@ -1720,5 +1720,5 @@ export default {
   ShareAlbumRiskStatus: photoAccessHelper.ShareAlbumRiskStatus,
   MemberInfo: photoAccessHelper.MemberInfo,
   ShareAlbumMemberInfo: photoAccessHelper.ShareAlbumMemberInfo,
-  SortType: photoAccessHelper.SortType,
+  SortType: SortType,
 };
