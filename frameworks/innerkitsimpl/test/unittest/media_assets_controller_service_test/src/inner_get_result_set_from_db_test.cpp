@@ -27,13 +27,14 @@
 #undef protected
 
 #include "get_result_set_from_db_vo.h"
-#include "user_define_ipc_client.h"
-#include "medialibrary_rdbstore.h"
-#include "medialibrary_unittest_utils.h"
-#include "medialibrary_unistore_manager.h"
-#include "result_set_utils.h"
+#include "media_empty_obj_vo.h"
 #include "media_file_uri.h"
 #include "medialibrary_errno.h"
+#include "medialibrary_rdbstore.h"
+#include "medialibrary_unistore_manager.h"
+#include "medialibrary_unittest_utils.h"
+#include "result_set_utils.h"
+#include "user_define_ipc_client.h"
 
 namespace OHOS::Media {
 using namespace std;
@@ -190,11 +191,11 @@ HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_002, TestSize.Level
     MessageParcel data;
     MessageParcel reply;
     auto service = make_shared<MediaAssetsControllerService>();
-    service->GetResultSetFromDb(data, reply);
-
-    IPC::MediaRespVo<GetResultSetFromDbRespBody> resp;
+    int32_t ret = service->GetResultSetFromDb(data, reply);
+    ASSERT_EQ(ret, E_IPC_SEVICE_UNMARSHALLING_FAIL);
+    IPC::MediaRespVo<IPC::MediaEmptyObjVo> resp;
     ASSERT_EQ(resp.Unmarshalling(reply), true);
-    ASSERT_LT(resp.GetErrCode(), 0);
+    EXPECT_EQ(resp.GetErrCode(), E_IPC_SEVICE_UNMARSHALLING_FAIL);
     MEDIA_INFO_LOG("end GetResultSetFromDbTest_Test_002");
 }
 
