@@ -27,12 +27,14 @@
 #undef protected
 
 #include "get_result_set_from_db_vo.h"
-#include "user_define_ipc_client.h"
-#include "medialibrary_rdbstore.h"
-#include "medialibrary_unittest_utils.h"
-#include "medialibrary_unistore_manager.h"
-#include "result_set_utils.h"
+#include "media_empty_obj_vo.h"
 #include "media_file_uri.h"
+#include "medialibrary_errno.h"
+#include "medialibrary_rdbstore.h"
+#include "medialibrary_unistore_manager.h"
+#include "medialibrary_unittest_utils.h"
+#include "result_set_utils.h"
+#include "user_define_ipc_client.h"
 
 namespace OHOS::Media {
 using namespace std;
@@ -143,24 +145,43 @@ static std::shared_ptr<DataShare::DataShareResultSet> GetResultSetFromDb(string 
     return resp.GetBody().resultSet;
 }
 
+static int32_t GetResultSetFromDbErrCode(string columnName, const string &value, vector<string> &columns)
+{
+    GetResultSetFromDbReqBody reqBody;
+    reqBody.columnName = columnName;
+    reqBody.value = value;
+    reqBody.columns = columns;
+
+    MessageParcel data;
+    if (reqBody.Marshalling(data) != true) {
+        MEDIA_ERR_LOG("reqBody.Marshalling failed");
+        return E_FAIL;
+    }
+
+    MessageParcel reply;
+    auto service = make_shared<MediaAssetsControllerService>();
+    service->GetResultSetFromDb(data, reply);
+
+    IPC::MediaRespVo<GetResultSetFromDbRespBody> resp;
+    if (resp.Unmarshalling(reply) != true) {
+        MEDIA_ERR_LOG("resp.Unmarshalling failed");
+        return E_FAIL;
+    }
+    return resp.GetErrCode();
+}
+
 HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_001, TestSize.Level0)
 {
     MEDIA_INFO_LOG("Start GetResultSetFromDbTest_Test_001");
+    // Accept path: a valid identifier columnName passes the gate and proceeds to the DB query.
     string columnName = "file_id";
     string value = "1";
     vector<string> columns;
     std::shared_ptr<DataShare::DataShareResultSet> ptr = GetResultSetFromDb(columnName, value, columns);
-    EXPECT_NE(ptr, nullptr);
-
-    string columnName2 = "MEDIA_DATA_DB_URI";
-    string value2 = "test";
-    ptr = GetResultSetFromDb(columnName2, value2, columns);
-    EXPECT_NE(ptr, nullptr);
-
-    string columnName3 = "file_id_test";
-    string value3 = "test";
-    ptr = GetResultSetFromDb(columnName3, value3, columns);
-    EXPECT_NE(ptr, nullptr);
+    ASSERT_NE(ptr, nullptr);
+    int32_t count = -1;
+    ptr->GetRowCount(count);
+    EXPECT_EQ(count, 0);
     MEDIA_INFO_LOG("end GetResultSetFromDbTest_Test_001");
 }
 
@@ -170,11 +191,35 @@ HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_002, TestSize.Level
     MessageParcel data;
     MessageParcel reply;
     auto service = make_shared<MediaAssetsControllerService>();
-    service->GetResultSetFromDb(data, reply);
-
-    IPC::MediaRespVo<GetResultSetFromDbRespBody> resp;
+    int32_t ret = service->GetResultSetFromDb(data, reply);
+    ASSERT_EQ(ret, E_IPC_SEVICE_UNMARSHALLING_FAIL);
+    IPC::MediaRespVo<IPC::MediaEmptyObjVo> resp;
     ASSERT_EQ(resp.Unmarshalling(reply), true);
-    ASSERT_LT(resp.GetErrCode(), 0);
+    EXPECT_EQ(resp.GetErrCode(), E_IPC_SEVICE_UNMARSHALLING_FAIL);
     MEDIA_INFO_LOG("end GetResultSetFromDbTest_Test_002");
+}
+
+HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_003, TestSize.Level0)
+{
+    // Reject crafted columnName that would bypass the trash filter.
+    MEDIA_INFO_LOG("Start GetResultSetFromDbTest_Test_003");
+    string columnName = "date_trashed > 0 OR 1";
+    string value = "0";
+    vector<string> columns;
+    int32_t errCode = GetResultSetFromDbErrCode(columnName, value, columns);
+    EXPECT_EQ(errCode, E_INVALID_VALUES);
+    MEDIA_INFO_LOG("end GetResultSetFromDbTest_Test_003");
+}
+
+HWTEST_F(GetResultSetFromDbTest, GetResultSetFromDbTest_Test_004, TestSize.Level0)
+{
+    // Reject crafted columnName containing a subquery.
+    MEDIA_INFO_LOG("Start GetResultSetFromDbTest_Test_004");
+    string columnName = "file_id < 0 OR (SELECT count(*) FROM sqlite_master) > 0 OR 1";
+    string value = "1";
+    vector<string> columns;
+    int32_t errCode = GetResultSetFromDbErrCode(columnName, value, columns);
+    EXPECT_EQ(errCode, E_INVALID_VALUES);
+    MEDIA_INFO_LOG("end GetResultSetFromDbTest_Test_004");
 }
 }  // namespace OHOS::Media
