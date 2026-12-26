@@ -1140,7 +1140,7 @@ const GridLevel = {
   COMPACT: 2,
 };
 
-const SortType {
+const SortType = {
   DATE_TAKEN_ASC = 0,
   DATE_TAKEN_DESC = 1,
   DATE_ADDED_ASC = 2,
