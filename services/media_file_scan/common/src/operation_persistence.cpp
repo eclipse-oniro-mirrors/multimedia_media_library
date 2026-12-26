@@ -17,6 +17,7 @@
 #include "operation_persistence.h"
 
 #include <nlohmann/json.hpp>
+#include <utility>
 
 #include "media_log.h"
 #include "medialibrary_errno.h"
@@ -51,9 +52,17 @@ OperationPersistence::TaskFileIdsMap OperationPersistence::Deserialize(const std
     CHECK_AND_RETURN_RET_LOG(!taskFileIdsJson.is_discarded() && taskFileIdsJson.is_object(), map,
         "Deserialize: invalid JSON");
     for (auto it = taskFileIdsJson.begin(); it != taskFileIdsJson.end(); ++it) {
-        CHECK_AND_CONTINUE_INFO_LOG(it.value().is_array(),
+        const auto &value = it.value();
+        CHECK_AND_CONTINUE_INFO_LOG(value.is_array(),
             "Deserialize: taskId %{public}s value is not an array, skip", it.key().c_str());
-        map[it.key()] = it.value().get<std::vector<std::string>>();
+        std::vector<std::string> elements;
+        for (const auto &element : value) {
+            CHECK_AND_BREAK_INFO_LOG(element.is_string(),
+                "Deserialize: taskId %{public}s value is not a string array, skip", it.key().c_str());
+            elements.push_back(element.get<std::string>());
+        }
+        CHECK_AND_CONTINUE(elements.size() == value.size());
+        map[it.key()] = std::move(elements);
     }
     return map;
 }

@@ -81,8 +81,8 @@ void ReportLakeRepairSummary(const std::string &scene, const std::string &result
         .cause = "LAKE_REPAIR_SUMMARY",
         .operationType = scene,
         .operationScenario = std::to_string(static_cast<int32_t>(CheckScene::LAKE)),
-        .operationStatus = result,
         .operationCount = totalCount,
+        .operationStatus = result,
         .extend = extend
     };
     HiAudit::GetInstance().Write(auditLog);
