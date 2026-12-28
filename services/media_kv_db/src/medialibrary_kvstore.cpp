@@ -36,7 +36,6 @@ const OHOS::DistributedKv::StoreId KVSTORE_YEAR_STOREID_OLD_VERSION = {"medialib
 std::string MediaLibraryKvStore::GetStoreId(const KvStoreValueType &valueType,
     const MediaLibraryKvStoreRoute &route)
 {
-    std::lock_guard<std::recursive_mutex> lock(storeMutex_);
     if (route.multiAccountEnabled && route.accountId <= 0) {
         return "";
     }

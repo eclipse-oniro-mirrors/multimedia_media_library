@@ -172,7 +172,11 @@ static bool PreparePostKvStore(const string &path, json &post, const char *name,
         if (rc != E_OK) {
             pending[stage == KvRebuildStage::NOT_STARTED ? string(name) : open] = true;
         }
-        writeFailed = !SaveForcePost(path, post);
+        // Only this worker knows whether deletion completed. Retry the checkpoint, never the deletion.
+        if (!SaveForcePost(path, post)) {
+            MEDIA_WARN_LOG("[REBUILD] retry kv checkpoint step=%{public}s", name);
+            writeFailed = !SaveForcePost(path, post);
+        }
         if (writeFailed || rc == E_OK || stage == KvRebuildStage::NOT_STARTED) {
             return !writeFailed && rc == E_OK;
         }

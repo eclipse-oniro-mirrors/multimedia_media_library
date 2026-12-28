@@ -935,18 +935,24 @@ static ForceDatabaseMatch RebindForceTaskToRebuiltMain(const string &path, const
     json &progress, bool rebuilt)
 {
     auto main = MediaLibraryRdbStore::GetRawChecked();
-    if (main == nullptr) { return ForceDatabaseMatch::DEFER; }
+    // The file at this path changed. A cached connection can still read the old receipt or row count.
+    if (main == nullptr || MediaLibraryRdbStore::ReopenRebuiltMainStore(main) != E_OK) {
+        return ForceDatabaseMatch::DEFER;
+    }
+    const auto sameOwner = [&]() {
+        return MediaLibraryRdbStore::GetRawChecked() == main && ReadRecoveryFileIdentity(main->GetPath()) == identity;
+    };
     const string taskId = progress["task_id"].get<string>();
     if (IsForceImportUnsettled(progress)) {
         string imported;
-        if (!ReadImportedTask(*main, imported) || imported != taskId) {
+        if (!ReadImportedTask(*main, imported) || imported != taskId || !sameOwner()) {
             return ForceDatabaseMatch::DEFER;
         }
         return RebindCommittedForceTask(path, identity, progress, taskId);
     }
     int64_t count = -1;
     const int32_t countRc = main->ExecuteAndGetLong(count, "SELECT COUNT(1) FROM Photos");
-    if (countRc != E_OK) {
+    if (countRc != E_OK || !sameOwner()) {
         MEDIA_WARN_LOG("[REBUILD] defer rebuilt-main check, countRc=%{public}d", countRc);
         return ForceDatabaseMatch::DEFER;
     }
@@ -957,7 +963,7 @@ static ForceDatabaseMatch RebindForceTaskToRebuiltMain(const string &path, const
     if (!rebuilt) {
         string check;
         const int32_t checkRc = main->ExecuteAndGetString(check, "PRAGMA quick_check(1)");
-        if (checkRc != E_OK || check.empty()) {
+        if (checkRc != E_OK || check.empty() || !sameOwner()) {
             MEDIA_WARN_LOG("[REBUILD] defer rebuilt-main check, quickCheckRc=%{public}d", checkRc);
             return ForceDatabaseMatch::DEFER;
         }
