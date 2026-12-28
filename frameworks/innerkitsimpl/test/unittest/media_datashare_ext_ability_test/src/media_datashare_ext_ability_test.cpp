@@ -1338,7 +1338,8 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_Delete_NonSy
  * @tc.desc: Non-system-app caller BatchInsert on grant-uri-permission URI is denied.
  * @tc.type: FUNC
  */
-HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_BatchInsert_NonSystemApp_Denied_001, TestSize.Level1)
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_BatchInsert_NonSystemApp_Denied_001,
+    TestSize.Level1)
 {
     MEDIA_INFO_LOG("Extension_GrantUriPermission_BatchInsert_NonSystemApp_Denied_001::Start");
     SetupNonSystemCaller(GRANT_URI_TEST_BUNDLE);
