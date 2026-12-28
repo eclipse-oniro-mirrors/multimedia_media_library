@@ -73,6 +73,13 @@ const std::string SOURCE_ALBUM_WHERE_BY_LPATH =
     PhotoAlbumColumns::ALBUM_SUBTYPE + " = " + std::to_string(OHOS::Media::PhotoAlbumSubType::SOURCE_GENERIC) +
     " AND dirty != 4";
 
+const std::string SOURCE_ALBUM_WHERE_BY_LPATH_V2 =
+    " WHERE LOWER(" + PhotoAlbumColumns::ALBUM_LPATH + ") = LOWER(" + SELECT_LPATH_BY_ALBUM_NAME_OR_BUNDLE_NAME +
+    ") AND " +
+    PhotoAlbumColumns::ALBUM_TYPE + " = " + std::to_string(OHOS::Media::PhotoAlbumType::SOURCE) + " AND " +
+    PhotoAlbumColumns::ALBUM_SUBTYPE + " = " + std::to_string(OHOS::Media::PhotoAlbumSubType::SOURCE_GENERIC) +
+    " AND COALESCE(dirty, 1) != 4";
+
 const std::string UPDATE_ALBUM_BUNDLENAME =
     " UPDATE " + PhotoAlbumColumns::TABLE +
     " SET " + PhotoAlbumColumns::ALBUM_BUNDLE_NAME + " = NEW." + MediaColumn::MEDIA_OWNER_PACKAGE +
@@ -251,13 +258,25 @@ const std::string WHEN_SOURCE_PHOTO_COUNT_FOR_LPATH =
     " WHEN NEW." + MediaColumn::MEDIA_PACKAGE_NAME + " IS NOT NULL AND NEW." + MediaColumn::MEDIA_PACKAGE_NAME +
     " != '' AND ( SELECT COUNT(1) FROM " + PhotoAlbumColumns::TABLE + SOURCE_ALBUM_WHERE_BY_LPATH + " )";
 
+const std::string WHEN_SOURCE_PHOTO_COUNT_FOR_LPATH_V2 =
+    " WHEN NEW." + MediaColumn::MEDIA_PACKAGE_NAME + " IS NOT NULL AND NEW." + MediaColumn::MEDIA_PACKAGE_NAME +
+    " != '' AND ( SELECT COUNT(1) FROM " + PhotoAlbumColumns::TABLE + SOURCE_ALBUM_WHERE_BY_LPATH_V2 + " )";
+
 const std::string SELECT_CORRESPONDING_SOURCE_ALBUM_ID =
     " SELECT " + PhotoAlbumColumns::ALBUM_ID + " FROM " + PhotoAlbumColumns::TABLE + SOURCE_ALBUM_WHERE_BY_LPATH +
     " LIMIT 1";
 
+const std::string SELECT_CORRESPONDING_SOURCE_ALBUM_ID_V2 =
+    " SELECT " + PhotoAlbumColumns::ALBUM_ID + " FROM " + PhotoAlbumColumns::TABLE +
+    SOURCE_ALBUM_WHERE_BY_LPATH_V2 + " LIMIT 1";
+
 const std::string UPDATE_PHOTO_OWNER_ALBUM_ID =
     " UPDATE " + PhotoColumn::PHOTOS_TABLE + " SET " + PhotoColumn::PHOTO_OWNER_ALBUM_ID + " = (" +
     SELECT_CORRESPONDING_SOURCE_ALBUM_ID + ") WHERE file_id = new.file_id";
+
+const std::string UPDATE_PHOTO_OWNER_ALBUM_ID_V2 =
+    " UPDATE " + PhotoColumn::PHOTOS_TABLE + " SET " + PhotoColumn::PHOTO_OWNER_ALBUM_ID + " = (" +
+    SELECT_CORRESPONDING_SOURCE_ALBUM_ID_V2 + ") WHERE file_id = new.file_id";
 
 const std::string CREATE_INSERT_SOURCE_UPDATE_ALBUM_ID_TRIGGER =
     "CREATE TRIGGER IF NOT EXISTS insert_source_photo_update_album_id_trigger AFTER INSERT ON " +
@@ -265,6 +284,14 @@ const std::string CREATE_INSERT_SOURCE_UPDATE_ALBUM_ID_TRIGGER =
     " AND NEW." + PhotoColumn::PHOTO_FILE_SOURCE_TYPE + " <> " +
     to_string(static_cast<int32_t>(FileSourceTypes::TEMP_FILE_MANAGER)) +
     " BEGIN " + UPDATE_PHOTO_OWNER_ALBUM_ID + ";" +
+    " END;";
+
+const std::string CREATE_INSERT_SOURCE_UPDATE_ALBUM_ID_TRIGGER_V2 =
+    "CREATE TRIGGER IF NOT EXISTS insert_source_photo_update_album_id_trigger AFTER INSERT ON " +
+    PhotoColumn::PHOTOS_TABLE + WHEN_SOURCE_PHOTO_COUNT_FOR_LPATH_V2 + "> 0 AND NEW.owner_album_id = 0" +
+    " AND NEW." + PhotoColumn::PHOTO_FILE_SOURCE_TYPE + " <> " +
+    to_string(static_cast<int32_t>(FileSourceTypes::TEMP_FILE_MANAGER)) +
+    " BEGIN " + UPDATE_PHOTO_OWNER_ALBUM_ID_V2 + ";" +
     " END;";
 
 const std::string PHOTO_ALBUM_NOTIFY_FUNC =
@@ -321,6 +348,33 @@ const std::string CREATE_INSERT_SOURCE_PHOTO_CREATE_SOURCE_ALBUM_TRIGGER =
     "strftime('%s000', 'now'), strftime('%s000', 'now'), " +
     GET_UPLOAD_STATUS +
     ");" + UPDATE_PHOTO_OWNER_ALBUM_ID + "; " + PHOTO_ALBUM_NOTIFY_FUNC + " END;";
+
+const std::string CREATE_INSERT_SOURCE_PHOTO_CREATE_SOURCE_ALBUM_TRIGGER_V2 =
+    "CREATE TRIGGER IF NOT EXISTS insert_source_photo_create_source_album_trigger AFTER INSERT ON " +
+    PhotoColumn::PHOTOS_TABLE + WHEN_SOURCE_PHOTO_COUNT_FOR_LPATH_V2 + " = 0 AND NEW.owner_album_id = 0 " +
+    " BEGIN " + REMOVE_DELETED_SOURCE_ALBUM + "; "
+    " INSERT INTO " + PhotoAlbumColumns::TABLE + "(" +
+    PhotoAlbumColumns::ALBUM_TYPE + " , " +
+    PhotoAlbumColumns::ALBUM_SUBTYPE + " , " +
+    PhotoAlbumColumns::ALBUM_NAME + " , " +
+    PhotoAlbumColumns::UNIQUE_ID + " , " +
+    PhotoAlbumColumns::ALBUM_BUNDLE_NAME + " , " +
+    PhotoAlbumColumns::ALBUM_LPATH + " , " +
+    PhotoAlbumColumns::ALBUM_PRIORITY + " , " +
+    PhotoAlbumColumns::ALBUM_DATE_MODIFIED + " , " +
+    PhotoAlbumColumns::ALBUM_DATE_ADDED + " , " +
+    PhotoAlbumColumns::UPLOAD_STATUS +
+    " ) VALUES ( " +
+    std::to_string(OHOS::Media::PhotoAlbumType::SOURCE) + " , " +
+    std::to_string(OHOS::Media::PhotoAlbumSubType::SOURCE_GENERIC) + " , " +
+    "NEW." + MediaColumn::MEDIA_PACKAGE_NAME + " , " +
+    " (SELECT " + GENERATE_UUID + ") , " +
+    "NEW." + MediaColumn::MEDIA_OWNER_PACKAGE + " , " +
+    SELECT_LPATH_BY_ALBUM_NAME_OR_BUNDLE_NAME + " , " +
+    "1, "
+    "strftime('%s000', 'now'), strftime('%s000', 'now'), " +
+    GET_UPLOAD_STATUS +
+    ");" + UPDATE_PHOTO_OWNER_ALBUM_ID_V2 + "; " + PHOTO_ALBUM_NOTIFY_FUNC + " END;";
 
 } // namespace Media
 } // namespace OHOS
