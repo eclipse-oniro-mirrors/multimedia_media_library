@@ -30,6 +30,12 @@ const std::string KV_STORE_OWNER_DIR_OLD_VERSION = "/storage/cloud/files/.thumbs
 const std::string KVDB_SWAP_MARKER_FILE = std::string(MEDIA_LIBRARY_DB_DIR) +
     "/kvdb/kvdb_reverse_restore_marker.xml";
 
+enum class KvRebuildStage : int32_t {
+    NOT_STARTED,
+    REMOVING,
+    REMOVED,
+};
+
 enum class KvStoreRoleType : int32_t {
     OWNER,
     VISITOR,
@@ -65,6 +71,8 @@ public:
     EXPORT int32_t BatchQuery(std::vector<std::string> &batchKeys, std::vector<std::vector<uint8_t>> &values);
     EXPORT bool Close();
     EXPORT int32_t RebuildKvStore(const KvStoreValueType &valueType, const std::string &baseDir);
+    EXPORT int32_t RebuildKvStore(const KvStoreValueType &valueType, const std::string &baseDir,
+        KvRebuildStage &stage);
     EXPORT int32_t BatchInsert(const std::vector<DistributedKv::Entry> &entries);
     EXPORT int32_t InitSingleKvstore(const KvStoreRoleType &roleType,
         const std::string &storeId, const std::string &baseDir);
@@ -75,6 +83,8 @@ public:
         const MediaLibraryKvStoreRoute &route);
     EXPORT int32_t RebuildKvStore(const KvStoreValueType &valueType, const std::string &baseDir,
         const MediaLibraryKvStoreRoute &route);
+    EXPORT int32_t RebuildKvStore(const KvStoreValueType &valueType, const std::string &baseDir,
+        const MediaLibraryKvStoreRoute &route, KvRebuildStage &stage);
 #endif
 
 private:

@@ -63,14 +63,24 @@ std::string MediaLibraryKvStore::GetStoreId(const KvStoreValueType &valueType,
 int32_t MediaLibraryKvStore::RebuildKvStore(const KvStoreValueType &valueType, const std::string &baseDir,
     const MediaLibraryKvStoreRoute &route)
 {
+    KvRebuildStage stage;
+    return RebuildKvStore(valueType, baseDir, route, stage);
+}
+
+int32_t MediaLibraryKvStore::RebuildKvStore(const KvStoreValueType &valueType, const std::string &baseDir,
+    const MediaLibraryKvStoreRoute &route, KvRebuildStage &stage)
+{
+    stage = KvRebuildStage::NOT_STARTED;
     std::lock_guard<std::recursive_mutex> lock(storeMutex_);
     if (valueType != KvStoreValueType::MONTH_ASTC && valueType != KvStoreValueType::YEAR_ASTC) {
         return E_ERR;
     }
     const auto storeId = GetStoreId(valueType, route);
     CHECK_AND_RETURN_RET(!storeId.empty() && !baseDir.empty() && Close(), E_ERR);
+    stage = KvRebuildStage::REMOVING;
     auto status = dataManager_.DeleteKvStore(KVSTORE_APPID, {storeId}, baseDir);
     CHECK_AND_RETURN_RET(status == Status::SUCCESS || status == Status::NOT_FOUND, static_cast<int32_t>(status));
+    stage = KvRebuildStage::REMOVED;
     int32_t ret = InitSingleKvstore(KvStoreRoleType::OWNER, storeId, baseDir);
     CHECK_AND_RETURN_RET(ret == E_OK, ret);
     return Close() ? E_OK : E_ERR;
@@ -339,22 +349,35 @@ bool MediaLibraryKvStore::GetKvStoreOption(
 
 int32_t MediaLibraryKvStore::RebuildKvStore(const KvStoreValueType &valueType, const std::string &baseDir)
 {
+    KvRebuildStage stage;
+    return RebuildKvStore(valueType, baseDir, stage);
+}
+
+int32_t MediaLibraryKvStore::RebuildKvStore(const KvStoreValueType &valueType, const std::string &baseDir,
+    KvRebuildStage &stage)
+{
+    stage = KvRebuildStage::NOT_STARTED;
     std::lock_guard<std::recursive_mutex> lock(storeMutex_);
     MEDIA_INFO_LOG("Start RebuildKvStore, type %{public}d", valueType);
     MediaLibraryTracer tracer;
     tracer.Start("MediaLibraryKvStore::RebuildKvStore");
     Status status;
     tracer.Start("DeleteKvStore");
+    stage = KvRebuildStage::REMOVING;
     if (valueType == KvStoreValueType::MONTH_ASTC) {
         status = dataManager_.DeleteKvStore(KVSTORE_APPID, KVSTORE_MONTH_STOREID, baseDir);
     } else if (valueType == KvStoreValueType::YEAR_ASTC) {
         status = dataManager_.DeleteKvStore(KVSTORE_APPID, KVSTORE_YEAR_STOREID, baseDir);
     } else {
+        stage = KvRebuildStage::NOT_STARTED;
         MEDIA_ERR_LOG("Invalid value type: %{public}d", valueType);
         return E_ERR;
     }
     tracer.Finish();
 
+    if (status == Status::SUCCESS || status == Status::NOT_FOUND) {
+        stage = KvRebuildStage::REMOVED;
+    }
     if (status != Status::SUCCESS) {
         MEDIA_ERR_LOG("Delete kvstore failed, type %{public}d, status %{public}d", valueType, status);
         return static_cast<int32_t>(status);

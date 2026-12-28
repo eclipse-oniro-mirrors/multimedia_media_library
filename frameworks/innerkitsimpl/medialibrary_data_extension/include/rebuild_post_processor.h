@@ -17,8 +17,10 @@
 
 #include "rebuild_session.h"
 #include <filesystem>
+#include <mutex>
 
 namespace OHOS::Media {
+extern std::mutex g_forcePostMutex;
 int32_t RefreshThumbnail(bool refreshDatabaseAcl = true);
 void NotifyForceProgress(const nlohmann::json &progress);
 void NotifyRebuildPhase(const nlohmann::json &progress, bool changed);

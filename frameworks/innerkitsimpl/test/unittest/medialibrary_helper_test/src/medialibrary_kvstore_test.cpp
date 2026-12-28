@@ -521,5 +521,21 @@ HWTEST_F(MedialibraryKvstoreTest, medialibrary_kvstore_testlevel_028, TestSize.L
     int32_t ret = medialibraryKvstore->InitSingleKvstore(roleType, TEST_MONTH_STOREID, TEST_PATH);
     EXPECT_EQ(ret, E_OK);
 }
+
+/*
+ * Feature: MediaLibraryHelper
+ * Function: RebuildKvStore
+ * CaseDescription: Unsupported stores must never be reported as removed during recovery.
+ */
+HWTEST_F(MedialibraryKvstoreTest, RebuildKvStore_InvalidTypeDoesNotStartRemoval, TestSize.Level1)
+{
+    MediaLibraryKvStore store;
+    KvRebuildStage stage = KvRebuildStage::REMOVED;
+    EXPECT_NE(store.RebuildKvStore(KvStoreValueType::MONTH_ASTC_OLD_VERSION, TEST_PATH, stage), E_OK);
+    EXPECT_EQ(stage, KvRebuildStage::NOT_STARTED);
+    stage = KvRebuildStage::REMOVING;
+    EXPECT_NE(store.RebuildKvStore(KvStoreValueType::YEAR_ASTC_OLD_VERSION, TEST_PATH, stage), E_OK);
+    EXPECT_EQ(stage, KvRebuildStage::NOT_STARTED);
+}
 } // namespace Media
 } // namespace OHOS

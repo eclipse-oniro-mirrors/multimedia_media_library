@@ -32,7 +32,8 @@ class RdbStore;
 namespace OHOS::Media {
 enum class ForceStatusRead { MISSING, READ_ERROR, CORRUPT, FUTURE, OK };
 
-enum class ForceDatabaseMatch { MATCHED, REPLACED, DEFER };
+enum class ForceDatabaseMatch { MATCHED, REPLACED, DEFER, MAIN_UNAVAILABLE };
+enum class ForceImportOutcome { UNKNOWN, NOT_COMMITTED, COMMITTED };
 enum class RebuildProgressState : int32_t { IDLE = 0, REBUILDING, CHECKING, IMPORTING, COMPLETED, FAILED };
 
 struct ForceUnitStats {
@@ -81,12 +82,12 @@ struct RebuildSessionContext {
     uint32_t errLine {0};
     bool unitActive {false};
     bool retryableFailure {false};
-    bool importIntentWriteFailed {false};
+    ForceImportOutcome importOutcome {ForceImportOutcome::UNKNOWN};
     bool mainStoreReopened {false};
-    size_t retryAttempt {0};
     std::shared_ptr<NativeRdb::RdbStore> unitStore;
     int32_t lastState {-1};
     int64_t lastCount {0};
+    int64_t visibleCount {0};
     int64_t lastReportMs {0};
     int64_t metaCount {0};
     int64_t checkedCount {0};

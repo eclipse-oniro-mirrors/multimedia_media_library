@@ -221,6 +221,10 @@ void CloudSyncHelper::OnTimerCallback()
         MEDIA_INFO_LOG("Skip cloud sync start during database rebuild");
         return;
     }
+    // On switch-on, let the rebuild worker reset the old cursor before starting a full sync.
+    if (MediaLibraryMetaRecovery::GetInstance().ResumePendingRebuildCloudSync()) {
+        return;
+    }
 #endif
 
     MEDIA_INFO_LOG("cloud sync manager start sync");

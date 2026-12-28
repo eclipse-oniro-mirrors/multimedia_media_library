@@ -79,6 +79,7 @@ public:
     EXPORT bool IsForceRebuildBlockingTasks() const;
     EXPORT void SetForceRebuildPending(bool pending);
     EXPORT void ResumeForceRebuild();
+    EXPORT bool ResumePendingRebuildCloudSync();
     EXPORT int32_t SetRdbRebuiltStatus(bool status);
     EXPORT int32_t ResetAllMetaDirty();
     EXPORT void RecoveryStatistic();
@@ -127,10 +128,12 @@ private:
         int32_t callerUid = -1, int32_t callerPid = -1, uint64_t callerToken = 0, bool resumed = true,
         int64_t admissionCostMs = 0, int32_t restoreRawRc = 0);
     void ScheduleForceRebuildResumeRetry();
+    void ScheduleRetainedResume(const std::string &path, const std::string &taskId);
+    bool ResumeForceRebuildLocked(const std::string &path, const std::string &expectedTask);
     void RunForceRebuildResumeRetry();
     int32_t CompleteForceRebuild(RebuildSessionContext &context, int32_t result, int64_t count,
         nlohmann::json &terminalEvent);
-    void TriggerForceRebuildSideEffects(uint64_t generation);
+    void TriggerForceRebuildSideEffects(uint64_t generation, bool publishChanges = false);
     std::optional<int32_t> RunForceRebuildAttempts(RebuildSessionContext &context, int64_t &count);
     int32_t RecoverFromStoredForceProgress(RebuildSessionContext &context, bool priorImportIntent);
     void RunForceRebuild(nlohmann::json progress, const std::string &statusPath,

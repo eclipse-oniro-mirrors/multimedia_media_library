@@ -575,7 +575,49 @@ static bool CanRecoveryImageHostMovingVideo(const string &image, const string &i
     return ReadRecoveryFileMetadata(image, info, metadata) == E_OK;
 }
 
-bool IsRecoveryMovingVideo(const string &video, const string &dataPath)
+static bool ReadRestoredMovingPhoto(const string &imageData, RecoveryMovingPhotoMetadata &moving)
+{
+    NativeRdb::RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(MediaColumn::MEDIA_FILE_PATH, imageData)
+        ->And()->EqualTo(MediaColumn::MEDIA_TYPE, static_cast<int32_t>(MEDIA_TYPE_IMAGE))
+        ->And()->EqualTo(PhotoColumn::PHOTO_SUBTYPE, static_cast<int32_t>(PhotoSubType::MOVING_PHOTO));
+    auto rows = MediaLibraryRdbStore::Query(predicates,
+        { MediaColumn::MEDIA_SIZE, MediaColumn::MEDIA_DURATION, PhotoColumn::PHOTO_COVER_POSITION });
+    CHECK_AND_RETURN_RET(rows != nullptr, false);
+    int32_t count = 0;
+    int64_t cover = 0;
+    const bool found = rows->GetRowCount(count) == NativeRdb::E_OK && count == 1 &&
+        rows->GoToFirstRow() == NativeRdb::E_OK && rows->GetLong(0, moving.size) == NativeRdb::E_OK &&
+        rows->GetInt(1, moving.duration) == NativeRdb::E_OK && rows->GetLong(2, cover) == NativeRdb::E_OK;
+    rows->Close();
+    moving.coverPosition = cover;
+    return found;
+}
+
+static bool MatchesRestoredMovingVideo(const string &imageData, const string &videoData,
+    const string &video, const struct stat &imageInfo, const struct stat &videoInfo)
+{
+    const string extra = MediaPathUtils::ConvertCloudPathToLocalPath(
+        MovingPhotoFileUtils::GetMovingPhotoExtraDataPath(imageData));
+    struct stat ignored {};
+    if (extra.empty() || lstat(extra.c_str(), &ignored) == 0 || errno != ENOENT) {
+        return false;
+    }
+    // A separate video backup is evidence of an independent asset, even if its restore failed.
+    string videoMeta;
+    if (PhotoFileUtils::GetMetaPathFromOrignalPath(videoData, videoMeta) != E_OK ||
+        lstat(videoMeta.c_str(), &ignored) == 0 || errno != ENOENT) {
+        return false;
+    }
+    RecoveryMovingPhotoMetadata saved;
+    CHECK_AND_RETURN_RET(ReadRestoredMovingPhoto(imageData, saved), false);
+    float coverMs = 0.0f;
+    CHECK_AND_RETURN_RET(MovingPhotoFileUtils::GetCoverTimeFromVideoMeta(video, coverMs) == E_OK && coverMs > 0, false);
+    return saved.MatchesMissingExtraVideo(imageInfo.st_size, videoInfo.st_size,
+        MovingPhotoFileUtils::GetMovingPhotoVideoDuration(video), coverMs);
+}
+
+bool IsRecoveryMovingVideo(const string &video, const string &dataPath, bool checkRestoredPhoto)
 {
     const string ext = ScannerUtils::GetFileExtension(video);
     if (!MediaFileUtils::CheckMovingPhotoVideoExtension(ext)) {
@@ -595,6 +637,10 @@ bool IsRecoveryMovingVideo(const string &video, const string &dataPath)
         RecoveryMovingPhotoMetadata moving;
         if (ReadRecoveryMovingPhotoMetadata(image, imageData, info, moving) &&
             CanRecoveryImageHostMovingVideo(image, imageData, info)) {
+            return true;
+        }
+        if (checkRestoredPhoto && MatchesRestoredMovingVideo(imageData, dataPath, video, info, videoInfo) &&
+            RecoveryFileUnchanged(image, info) && RecoveryFileUnchanged(video, videoInfo)) {
             return true;
         }
     }

@@ -619,16 +619,9 @@ void MediaLibraryMetaRecovery::StartForceRebuildWorker(json progress, const stri
 static bool CleanupFailedForceRebuild(NativeRdb::RdbStore *main, const string &path,
     const json &progress)
 {
-    const auto &taskId = progress["task_id"].get_ref<const string &>();
-    string imported;
-    if (main != nullptr && ReadImportedTask(*main, imported) && imported == taskId) {
-        CHECK_AND_RETURN_RET_LOG(main->ExecuteSql("DROP TABLE IF EXISTS media_rebuild_commit") == E_OK, false,
-            "[REBUILD] failed task marker cleanup");
-    }
     const string mainPath = main != nullptr ? main->GetPath() :
         (filesystem::path(path).parent_path() / "media_library.db").string();
-    const bool failedBeforeImport = !IsForceImportUnsettled(progress) && imported != taskId;
-    CHECK_AND_RETURN_RET_LOG(RemoveForceStaging(mainPath, progress, failedBeforeImport), false,
+    CHECK_AND_RETURN_RET_LOG(RemoveForceStaging(mainPath, progress, true), false,
         "[REBUILD] failed staging cleanup");
     CHECK_AND_RETURN_RET(ClearOwnedForceFlag(), false);
     if (!RemoveRecoveryStatus(path)) {
@@ -724,8 +717,8 @@ int32_t MediaLibraryMetaRecovery::RecoverFromStoredForceProgress(RebuildSessionC
     bool priorImportIntent)
 {
     auto &progress = *context.progress;
-    // Persist the import marker before starting an import.
-    progress["import_attempted"] = !context.importIntentWriteFailed &&
+    // A verified rollback can supersede the import intent still on disk in this session.
+    progress["import_attempted"] = context.importOutcome != ForceImportOutcome::NOT_COMMITTED &&
         (priorImportIntent || progress.value("import_attempted", false));
     context.cloudStopped = context.cloudStopped || progress.value("cloud_stopped", false);
     progress["cloud_stopped"] = context.cloudStopped;
@@ -749,9 +742,8 @@ static void RetainForceRebuild(RebuildSessionContext &context, const string &pha
         context.rawErrorCode != 0 ? context.rawErrorCode : result, phase);
 }
 
-static void ResetForceAttemptState(RebuildSessionContext &context, size_t attempt)
+static void ResetForceAttemptState(RebuildSessionContext &context)
 {
-    context.retryAttempt = attempt;
     context.retryableFailure = false;
     context.rawErrorCode = 0;
     context.failReason = 0;
@@ -762,7 +754,7 @@ static void ResetForceAttemptState(RebuildSessionContext &context, size_t attemp
 static int32_t FinalizeRecoveredMainStore(RebuildSessionContext &context, int64_t &count)
 {
     auto main = MediaLibraryRdbStore::GetRawChecked();
-    if (main == nullptr) {
+    if (main == nullptr || ReadRecoveryFileIdentity(main->GetPath()) != (*context.progress)["database"]) {
         context.rawErrorCode = E_HAS_DB_ERROR;
         context.errFile = "medialibrary_meta_recovery.cpp";
         context.errLine = static_cast<uint32_t>(__LINE__);
@@ -789,8 +781,9 @@ optional<int32_t> MediaLibraryMetaRecovery::RunForceRebuildAttempts(RebuildSessi
 {
     auto &progress = *context.progress;
     const auto &path = context.statusPath;
+    size_t localCheckpoint = progress.at("local_buckets").size();
     for (size_t attempt = 0;; ++attempt) {
-        ResetForceAttemptState(context, attempt);
+        ResetForceAttemptState(context);
         const bool priorImportIntent = progress.value("import_attempted", false);
         const auto reload = ReloadForceProgress(path, progress);
         if (reload == ForceDatabaseMatch::REPLACED) {
@@ -801,7 +794,7 @@ optional<int32_t> MediaLibraryMetaRecovery::RunForceRebuildAttempts(RebuildSessi
         }
         const bool reloadDeferred = reload == ForceDatabaseMatch::DEFER;
         int32_t result = E_HAS_FS_ERROR;
-        if (reloadDeferred) {
+        if (reloadDeferred || reload == ForceDatabaseMatch::MAIN_UNAVAILABLE) {
             context.rawErrorCode = E_HAS_FS_ERROR;
             context.errFile = "medialibrary_meta_recovery.cpp";
             context.errLine = static_cast<uint32_t>(__LINE__);
@@ -818,13 +811,19 @@ optional<int32_t> MediaLibraryMetaRecovery::RunForceRebuildAttempts(RebuildSessi
         const bool retain = reloadDeferred || IsForceImportUnsettled(progress);
         const bool retryable = context.retryableFailure || result == E_HAS_FS_ERROR ||
             result == NativeRdb::E_SQLITE_IOERR || IsForceDatabaseBusy(result);
+        // A later bucket must not inherit the retries spent on a previously committed bucket.
+        if (!reloadDeferred && phase == PHASE_SCAN_OUT_OF_LAKE && result == E_HAS_FS_ERROR &&
+            progress.at("local_buckets").size() > localCheckpoint) {
+            localCheckpoint = progress.at("local_buckets").size();
+            attempt = 0;
+        }
         const auto action = ChooseForceRetryAction(retain, retryable, attempt);
         if (action == ForceRetryAction::FINISH) {
             return result;
         }
-        // Keep the acquired recovery slot during backoff and reload only committed progress.
-        CacheForceProgress(path, json());
+        // Keep the last visible progress during backoff. Only the worker rolls back to the checkpoint.
         if (action == ForceRetryAction::RETAIN) {
+            CacheForceProgress(path, json());
             RetainForceRebuild(context, phase, result);
             return nullopt;
         }
@@ -859,7 +858,13 @@ void MediaLibraryMetaRecovery::RunForceRebuild(json progress, const string &path
     ForceContextScope scope(context);
     int64_t count = 0;
     const auto result = RunForceRebuildAttempts(context, count);
-    CHECK_AND_RETURN(result.has_value());
+    if (!result.has_value()) {
+        if (IsForceImportUnsettled(progress)) {
+            lock_guard<mutex> control(g_forceControlMutex);
+            ScheduleRetainedResume(path, context.taskId);
+        }
+        return;
+    }
     json terminalEvent;
     const int32_t completed = CompleteForceRebuild(context, *result, count, terminalEvent);
     {
@@ -872,8 +877,9 @@ void MediaLibraryMetaRecovery::RunForceRebuild(json progress, const string &path
     if (terminalEvent.is_object()) {
         NotifyForceProgress(terminalEvent);
     }
-    if (completed == E_OK) {
-        TriggerForceRebuildSideEffects(generation);
+    // If a newer attempt failed before importing, the preceding database still owns its pending work.
+    if (completed == E_OK || HasRecoveryStatus(GetForcePostPath(path))) {
+        TriggerForceRebuildSideEffects(generation, completed == E_OK);
     }
 }
 
@@ -1231,6 +1237,9 @@ static std::atomic<bool> g_forceResumeRetryPending {false};
 
 MediaLibraryMetaRecovery::ForceAcquireResult MediaLibraryMetaRecovery::AcquireForceRebuildTask()
 {
+    // Never replace the owner while an old post operation is in flight, or wait here on IPC.
+    unique_lock<mutex> post(g_forcePostMutex, try_to_lock);
+    CHECK_AND_RETURN_RET(post.owns_lock(), ForceAcquireResult::BUSY_CONFLICT);
     auto state = recoveryState_.load();
     do {
         if (state == MediaLibraryMetaRecoveryState::STATE_RECOVERING) {
@@ -1279,22 +1288,47 @@ static bool PrepareStoredForceStatus(const string &path, json &progress, bool re
     return false;
 }
 
-void MediaLibraryMetaRecovery::ScheduleForceRebuildResumeRetry()
+void MediaLibraryMetaRecovery::ScheduleRetainedResume(const string &path, const string &taskId)
 {
-    bool expected = false;
-    if (!g_forceResumeRetryPending.compare_exchange_strong(expected, true)) {
+    // All registrations and wake-ups are serialized by g_forceControlMutex.
+    static set<pair<string, string>> waiting;
+    if (!waiting.emplace(path, taskId).second) {
         return;
     }
-    MEDIA_WARN_LOG("[REBUILD] defer resume: restore/backup busy, scheduling bounded retry");
+    std::thread([
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
-    const int32_t accountId = ResolveRecoveryAccountId();
-    std::thread([this, accountId]() {
+        accountId = ResolveRecoveryAccountId(),
+#endif
+        this, path, taskId]() {
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
         const AccountScope account(accountId);
+#endif
+        for (;;) {
+            this_thread::sleep_for(chrono::seconds(30));
+            lock_guard<mutex> control(g_forceControlMutex);
+            if (!ResumeForceRebuildLocked(path, taskId)) {
+                waiting.erase({path, taskId});
+                return;
+            }
+        }
+    }).detach();
+}
+
+void MediaLibraryMetaRecovery::ScheduleForceRebuildResumeRetry()
+{
+    if (g_forceResumeRetryPending.exchange(true)) {
+        return;
+    }
+    std::thread([
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+        accountId = ResolveRecoveryAccountId(),
+#endif
+        this]() {
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+        const AccountScope account(accountId);
+#endif
         RunForceRebuildResumeRetry();
     }).detach();
-#else
-    std::thread([this]() { RunForceRebuildResumeRetry(); }).detach();
-#endif
 }
 
 void MediaLibraryMetaRecovery::RunForceRebuildResumeRetry()
@@ -1324,31 +1358,49 @@ void MediaLibraryMetaRecovery::RunForceRebuildResumeRetry()
 void MediaLibraryMetaRecovery::ResumeForceRebuild()
 {
     lock_guard<mutex> control(g_forceControlMutex);
-    if (IsRecovering()) {
-        return;
-    }
     const string path = (filesystem::path(GetRecoveryRdbDirectory()) / FORCE_STATUS_FILE).string();
+    (void)ResumeForceRebuildLocked(path, {});
+}
+
+// Return true only when the same retained task needs another delayed check.
+bool MediaLibraryMetaRecovery::ResumeForceRebuildLocked(const string &path, const string &expectedTask)
+{
+    if (IsRecovering()) {
+        return true;
+    }
     json progress;
     const auto readResult = ReadForceStatus(path, progress);
+    if (readResult == ForceStatusRead::READ_ERROR) {
+        return true;
+    }
     if (readResult == ForceStatusRead::MISSING) {
         PublishForcePendingState(false);
-        return;
-    }
-    if (readResult == ForceStatusRead::READ_ERROR) {
-        return;
+        if (expectedTask.empty() && HasRecoveryStatus(GetForcePostPath(path))) {
+            TriggerForceRebuildSideEffects(g_forceTaskGeneration.load());
+        }
+        return false;
     }
     if (IsFutureForceStatus(progress)) {
         PublishForcePendingState(false);
         MEDIA_WARN_LOG("[REBUILD] skip resume of newer status version");
-        return;
+        return false;
+    }
+    const bool retained = readResult == ForceStatusRead::OK && HasActiveForceStatus(progress) &&
+        IsForceImportUnsettled(progress);
+    if (!expectedTask.empty() && (!retained || progress["task_id"] != expectedTask)) {
+        return false;
     }
     const auto acquire = AcquireForceRebuildTask();
     if (acquire != ForceAcquireResult::ACQUIRED) {
         if (acquire == ForceAcquireResult::BUSY_CONFLICT) {
             PublishForcePendingState(readResult == ForceStatusRead::OK);
-            ScheduleForceRebuildResumeRetry();
+            if (!retained) {
+                ScheduleForceRebuildResumeRetry();
+            } else if (expectedTask.empty()) {
+                ScheduleRetainedResume(path, progress.at("task_id").get_ref<const string &>());
+            }
         }
-        return;
+        return retained;
     }
     ForceStateReset reset(recoveryState_);
     if (!PrepareStoredForceStatus(path, progress, rdbRebuilt_.load())) {
@@ -1357,7 +1409,10 @@ void MediaLibraryMetaRecovery::ResumeForceRebuild()
         const bool stillExists = HasRecoveryStatus(path);
         PublishForcePendingState(stillExists);
         ResetIdleForceFlag(!stillExists);
-        return;
+        if (retained && stillExists && expectedTask.empty()) {
+            ScheduleRetainedResume(path, progress.at("task_id").get_ref<const string &>());
+        }
+        return retained && stillExists;
     }
     DecodeForceProgress(progress);
     PublishForcePendingState(true);
@@ -1368,6 +1423,7 @@ void MediaLibraryMetaRecovery::ResumeForceRebuild()
             progress["phase"].get_ref<const string &>().c_str());
     StartForceRebuildWorker(std::move(progress), path);
     reset.armed = false;
+    return false;
 }
 } // namespace Media
 } // namespace OHOS

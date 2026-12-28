@@ -48,6 +48,7 @@ public:
     EXPORT bool ForceCloseAllKvStore();
     EXPORT bool IsKvStoreValid(const KvStoreValueType &valueType);
     EXPORT int32_t RebuildInvalidKvStore(const KvStoreValueType &valueType);
+    EXPORT int32_t RebuildInvalidKvStore(const KvStoreValueType &valueType, KvRebuildStage &stage);
     EXPORT std::shared_ptr<MediaLibraryKvStore> GetSingleKvStore(const KvStoreRoleType &roleType,
         const std::string &storeId, const std::string &baseDir);
     EXPORT int32_t CloneKvStore(const std::string &oldKvStoreId, const std::string &oldBaseDir,
@@ -67,6 +68,7 @@ private:
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
     using AccountStoreKey = std::tuple<int32_t, KvStoreRoleType, KvStoreValueType>;
     std::map<AccountStoreKey, KvStoreSharedPtr> accountStores_;
+    std::set<AccountStoreKey> staleVisitorStores_;
     std::set<int32_t> deletingAccounts_;
     std::set<int32_t> deletedAccounts_;
     KvStoreSharedPtr GetAccountStoreLocked(const KvStoreRoleType &roleType,
