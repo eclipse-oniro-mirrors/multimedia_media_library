@@ -1352,5 +1352,134 @@ HWTEST_F(MediaDatashareExtAbilityTest, Extension_GrantUriPermission_BatchInsert_
     EXPECT_EQ(ret, E_PERMISSION_DENIED);
     MEDIA_INFO_LOG("Extension_GrantUriPermission_BatchInsert_NonSystemApp_Denied_001::End");
 }
+
+/**
+ * @tc.name: Extension_Query_OrderByEmptyParams_001
+ * @tc.desc: ORDER_BY_ASC with empty singleParams via CONST_UFM_GET_INDEX (empty albumId);
+ *           AppendValidOrderClause skips the item and Query returns nullptr.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_Query_OrderByEmptyParams_001, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Extension_Query_OrderByEmptyParams_001::Start");
+    // Construct an ORDER_BY_ASC operation item WITHOUT parameters (empty singleParams)
+    DataShare::OperationItem orderByItem{};
+    orderByItem.operation = DataShare::OperationType::ORDER_BY_ASC;
+    std::vector<DataShare::OperationItem> ops = { orderByItem };
+    DataShare::DataSharePredicates predicates(ops);
+
+    // Insert a photo asset to obtain a realistic photoId
+    struct PhotoResult photoAsset = { -1, static_cast<int32_t>(MEDIA_TYPE_IMAGE),
+        "Pictures/OrderByEmpty_001.jpg", "OrderByEmpty_001.jpg" };
+    InsertAsset(photoAsset);
+
+    // CONST_UFM_GET_INDEX with empty albumId routes to HandleIndexOfUri, then AppendValidOrderClause
+    Uri queryUri(CONST_UFM_GET_INDEX);
+    MediaLibraryCommand cmd(queryUri);
+    cmd.SetOprnObject(OperationObject::FILESYSTEM_PHOTO);
+    // columns = {photoId, albumId}; empty albumId selects the HandleAlbumIndexOfUri path
+    vector<string> columns = { to_string(photoAsset.fileId), "" };
+    int errCode = 0;
+    auto result = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    EXPECT_EQ(result, nullptr);
+    MEDIA_INFO_LOG("Extension_Query_OrderByEmptyParams_001::End errCode=%{public}d", errCode);
+}
+
+/**
+ * @tc.name: Extension_Query_OrderByEmptyParams_002
+ * @tc.desc: ORDER_BY_DESC with empty singleParams via CONST_UFM_GET_INDEX (non-empty albumId);
+ *           GetValidOrderClause skips the item and Query returns nullptr.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_Query_OrderByEmptyParams_002, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Extension_Query_OrderByEmptyParams_002::Start");
+    // Construct an ORDER_BY_DESC operation item WITHOUT parameters (empty singleParams)
+    DataShare::OperationItem orderByItem{};
+    orderByItem.operation = DataShare::OperationType::ORDER_BY_DESC;
+    std::vector<DataShare::OperationItem> ops = { orderByItem };
+    DataShare::DataSharePredicates predicates(ops);
+
+    // Insert a photo asset to obtain a realistic photoId
+    struct PhotoResult photoAsset = { -1, static_cast<int32_t>(MEDIA_TYPE_IMAGE),
+        "Pictures/OrderByEmpty_002.jpg", "OrderByEmpty_002.jpg" };
+    InsertAsset(photoAsset);
+
+    // CONST_UFM_GET_INDEX with non-empty albumId routes to HandleAlbumIndexOfUri, then GetValidOrderClause
+    Uri queryUri(CONST_UFM_GET_INDEX);
+    MediaLibraryCommand cmd(queryUri);
+    cmd.SetOprnObject(OperationObject::FILESYSTEM_PHOTO);
+    // columns = {photoId, albumId}; non-empty albumId selects the HandleIndexOfUri path
+    vector<string> columns = { to_string(photoAsset.fileId), "1" };
+    int errCode = 0;
+    auto result = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    EXPECT_EQ(result, nullptr);
+    MEDIA_INFO_LOG("Extension_Query_OrderByEmptyParams_002::End errCode=%{public}d", errCode);
+}
+
+/**
+ * @tc.name: Extension_Query_OrderByEmptyParams_003
+ * @tc.desc: ORDER_BY_ASC with empty singleParams via CONST_PAH_GET_ANALYSIS_INDEX;
+ *           GetValidOrderClause skips the item and Query returns nullptr.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_Query_OrderByEmptyParams_003, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Extension_Query_OrderByEmptyParams_003::Start");
+    // Construct an ORDER_BY_ASC operation item WITHOUT parameters (empty singleParams)
+    DataShare::OperationItem orderByItem{};
+    orderByItem.operation = DataShare::OperationType::ORDER_BY_ASC;
+    std::vector<DataShare::OperationItem> ops = { orderByItem };
+    DataShare::DataSharePredicates predicates(ops);
+
+    // Insert a photo asset to obtain a realistic photoId
+    struct PhotoResult photoAsset = { -1, static_cast<int32_t>(MEDIA_TYPE_IMAGE),
+        "Pictures/OrderByEmpty_003.jpg", "OrderByEmpty_003.jpg" };
+    InsertAsset(photoAsset);
+
+    // CONST_PAH_GET_ANALYSIS_INDEX routes to HandleAnalysisIndex, then GetValidOrderClause
+    Uri queryUri(CONST_PAH_GET_ANALYSIS_INDEX);
+    MediaLibraryCommand cmd(queryUri);
+    cmd.SetOprnObject(OperationObject::FILESYSTEM_PHOTO);
+    // columns = {photoId, albumId}
+    vector<string> columns = { to_string(photoAsset.fileId), "1" };
+    int errCode = 0;
+    auto result = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    EXPECT_EQ(result, nullptr);
+    MEDIA_INFO_LOG("Extension_Query_OrderByEmptyParams_003::End errCode=%{public}d", errCode);
+}
+
+/**
+ * @tc.name: Extension_Query_OrderByEmptyParams_004
+ * @tc.desc: ORDER_BY_ASC with empty singleParams via API9 compat photo_operation/index URI;
+ *           GetValidOrderClause skips the item and Query returns nullptr.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MediaDatashareExtAbilityTest, Extension_Query_OrderByEmptyParams_004, TestSize.Level1)
+{
+    MEDIA_INFO_LOG("Extension_Query_OrderByEmptyParams_004::Start");
+    // Construct an ORDER_BY_ASC operation item WITHOUT parameters (empty singleParams)
+    DataShare::OperationItem orderByItem{};
+    orderByItem.operation = DataShare::OperationType::ORDER_BY_ASC;
+    std::vector<DataShare::OperationItem> ops = { orderByItem };
+    DataShare::DataSharePredicates predicates(ops);
+
+    // Insert a photo asset to obtain a realistic photoId
+    struct PhotoResult photoAsset = { -1, static_cast<int32_t>(MEDIA_TYPE_IMAGE),
+        "Pictures/OrderByEmpty_004.jpg", "OrderByEmpty_004.jpg" };
+    InsertAsset(photoAsset);
+
+    // API9 compat URI "datashare:///media/photo_operation/index" maps to
+    // FILESYSTEM_PHOTO + INDEX; non-empty albumId routes to HandleAlbumIndexOfUri, then GetValidOrderClause
+    Uri queryUri("datashare:///media/photo_operation/index");
+    MediaLibraryCommand cmd(queryUri);
+    cmd.SetOprnObject(OperationObject::FILESYSTEM_PHOTO);
+    // columns = {photoId, albumId}; non-empty albumId selects the HandleIndexOfUri path
+    vector<string> columns = { to_string(photoAsset.fileId), "1" };
+    int errCode = 0;
+    auto result = MediaLibraryDataManager::GetInstance()->Query(cmd, columns, predicates, errCode);
+    EXPECT_EQ(result, nullptr);
+    MEDIA_INFO_LOG("Extension_Query_OrderByEmptyParams_004::End errCode=%{public}d", errCode);
+}
 } // namespace Media
 } // namespace OHOS

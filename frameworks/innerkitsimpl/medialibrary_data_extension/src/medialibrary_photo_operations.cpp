@@ -355,20 +355,26 @@ static bool GetValidOrderClause(const DataSharePredicates &predicate, string &cl
     int32_t count = 0;
     clause = "ROW_NUMBER() OVER (ORDER BY ";
     for (const auto &item : items) {
-        if (item.singleParams.empty()) {
+        if (item.operation != ORDER_BY_ASC && item.operation != ORDER_BY_DESC) {
             continue;
         }
+        if (item.singleParams.empty()) {
+            MEDIA_ERR_LOG("OrderBy singleParams is empty, operation: %{public}d", static_cast<int32_t>(item.operation));
+            continue;
+        }
+        count++;
+        if (count > 1) { // past the first OrderBy clause
+            clause += ", ";
+        }
         if (item.operation == ORDER_BY_ASC) {
-            count++;
-            clause += static_cast<string>(item.GetSingle(FIELD_IDX)) + " ASC) as " + CONST_PHOTO_INDEX;
+            clause += static_cast<string>(item.GetSingle(FIELD_IDX)) + " ASC";
         } else if (item.operation == ORDER_BY_DESC) {
-            count++;
-            clause += static_cast<string>(item.GetSingle(FIELD_IDX)) + " DESC) as " + CONST_PHOTO_INDEX;
+            clause += static_cast<string>(item.GetSingle(FIELD_IDX)) + " DESC";
         }
     }
+    clause += ") as " + string(CONST_PHOTO_INDEX);
 
-    // only support orderby with one item
-    return (count == 1);
+    return (count > 0);
 }
 
 static bool AppendValidOrderClause(MediaLibraryCommand &cmd, RdbPredicates &predicates, const string &photoId)
@@ -379,6 +385,10 @@ static bool AppendValidOrderClause(MediaLibraryCommand &cmd, RdbPredicates &pred
     string dateType;
     string comparisonOperator;
     for (const auto &item : items) {
+        if (item.singleParams.empty()) {
+            MEDIA_ERR_LOG("OrderBy singleParams is empty, operation: %{public}d", static_cast<int32_t>(item.operation));
+            continue;
+        }
         if (item.operation == ORDER_BY_ASC) {
             count++;
             dateType = static_cast<string>(item.GetSingle(FIELD_IDX)) == MediaColumn::MEDIA_DATE_TAKEN ?
