@@ -68,6 +68,7 @@
 #include "album_operation_uri.h"
 #include "data_secondary_directory_uri.h"
 #include "media_permission_check.h"
+#include "permission_utils.h"
 #include "user_define_ipc.h"
 #include "medialibrary_tracer.h"
 #include "media_file_change_manager.h"
@@ -719,6 +720,34 @@ static int32_t MediatoolPermCheck(MediaLibraryCommand &cmd)
     }
 }
 
+static const OperationObject OBJECTS_NEED_SYSTEM_APP_AUTH[] = {
+    OperationObject::APP_URI_PERMISSION_INNER,
+};
+
+static int32_t CheckSystemAppOrSA()
+{
+    if (PermissionUtils::IsSystemApp() || PermissionUtils::IsNativeSAApp()) {
+        MEDIA_DEBUG_LOG("caller is system app or native SA, permission granted");
+        return E_SUCCESS;
+    }
+    MEDIA_INFO_LOG("caller is not system app or native SA");
+    return E_PERMISSION_DENIED;
+}
+
+static int32_t CheckOperationObjectAuth(int32_t object, int32_t type)
+{
+    for (const auto &authObject : OBJECTS_NEED_SYSTEM_APP_AUTH) {
+        if (object == static_cast<int32_t>(authObject)) {
+            int32_t authErr = CheckSystemAppOrSA();
+            if (authErr != E_SUCCESS) {
+                MEDIA_INFO_LOG("object auth denied: {%{public}d, %{public}d}", type, authErr);
+                return authErr;
+            }
+        }
+    }
+    return E_SUCCESS;
+}
+
 static int32_t CheckPermFromUri(MediaLibraryCommand &cmd, bool isWrite)
 {
     MEDIA_DEBUG_LOG("uri: %{private}s object: %{public}d, opType: %{public}d isWrite: %{public}d",
@@ -1014,6 +1043,10 @@ int MediaDataShareExtAbility::Insert(const Uri &uri, const DataShareValuesBucket
     CHECK_AND_RETURN_RET(err == E_SUCCESS, err);
     int32_t object = static_cast<int32_t>(cmd.GetOprnObject());
     int32_t type = static_cast<int32_t>(cmd.GetOprnType());
+    int32_t authErr = CheckOperationObjectAuth(object, type);
+    if (authErr != E_SUCCESS) {
+        return authErr;
+    }
     DfxTimer dfxTimer(type, object, COMMON_TIME_OUT, true);
     int32_t ret = MediaLibraryDataManager::GetInstance()->Insert(cmd, value);
     DfxManager::GetInstance()->SetLastIPCTime(MediaFileUtils::UTCTimeMilliSeconds());
@@ -1036,6 +1069,10 @@ int MediaDataShareExtAbility::InsertExt(const Uri &uri, const DataShareValuesBuc
 
     int32_t type = static_cast<int32_t>(cmd.GetOprnType());
     int32_t object = static_cast<int32_t>(cmd.GetOprnObject());
+    int32_t authErr = CheckOperationObjectAuth(object, type);
+    if (authErr != E_SUCCESS) {
+        return authErr;
+    }
     if (err < 0) {
         MEDIA_INFO_LOG("permission deny: {%{public}d, %{public}d, %{public}d}", type, object, err);
         return err;
@@ -1128,6 +1165,10 @@ int MediaDataShareExtAbility::Update(const Uri &uri, const DataSharePredicates &
     bool isMediatoolOperation = IsMediatoolOperation(cmd);
     int32_t type = static_cast<int32_t>(cmd.GetOprnType());
     int32_t object = static_cast<int32_t>(cmd.GetOprnObject());
+    int32_t authErr = CheckOperationObjectAuth(object, type);
+    if (authErr != E_SUCCESS) {
+        return authErr;
+    }
 
     DataSharePredicates appidPredicates = predicates;
     if (err != E_SUCCESS) {
@@ -1166,6 +1207,10 @@ int MediaDataShareExtAbility::Delete(const Uri &uri, const DataSharePredicates &
     MEDIA_DEBUG_LOG("permissionHandler_ err=%{public}d", err);
     int32_t type = static_cast<int32_t>(cmd.GetOprnType());
     int32_t object = static_cast<int32_t>(cmd.GetOprnObject());
+    int32_t authErr = CheckOperationObjectAuth(object, type);
+    if (authErr != E_SUCCESS) {
+        return authErr;
+    }
     if (err != E_SUCCESS) {
         MEDIA_INFO_LOG("permission deny: {%{public}d, %{public}d, %{public}d}", type, object, err);
         return err;
@@ -1255,6 +1300,10 @@ int MediaDataShareExtAbility::BatchInsert(const Uri &uri, const vector<DataShare
     MEDIA_DEBUG_LOG("permissionHandler_ err=%{public}d", err);
     int32_t type = static_cast<int32_t>(cmd.GetOprnType());
     int32_t object = static_cast<int32_t>(cmd.GetOprnObject());
+    int32_t authErr = CheckOperationObjectAuth(object, type);
+    if (authErr != E_SUCCESS) {
+        return authErr;
+    }
     if (err != E_SUCCESS) {
         MEDIA_INFO_LOG("permission deny: {%{public}d, %{public}d, %{public}d}", type, object, err);
         return err;

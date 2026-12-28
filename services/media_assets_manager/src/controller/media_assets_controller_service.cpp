@@ -3005,7 +3005,7 @@ int32_t MediaAssetsControllerService::GetResultSetFromDb(MessageParcel &data, Me
     if (!valid) {
         MEDIA_ERR_LOG("HandleIllegalKey failed");
         return IPC::UserDefineIPC().WriteResponseBody(reply, E_INVALID_VALUES);
-     }
+    }
 
     GetResultSetFromDbDto getResultSetFromDbDto;
     getResultSetFromDbDto.columnName = reqBody.columnName;
