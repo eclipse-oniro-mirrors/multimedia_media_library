@@ -2260,6 +2260,12 @@ HWTEST_F(MediaLibraryPhotoOperationsTest, photo_oprn_open_api10_test_002, TestSi
     EXPECT_GE(fileId, 0);
     const static int LARGE_NUM = 1000;
     string requestEditDataStr = CONST_MEDIA_OPERN_KEYWORD + "=" + CONST_EDIT_DATA_REQUEST;
+    // 编辑类操作已加系统应用门禁，非系统身份下只验证拒绝行为
+    if (!(PermissionUtils::IsSystemApp() || PermissionUtils::IsNativeSAApp())) {
+        TestPhotoOpenEditParamsApi10(fileId, requestEditDataStr, "r",
+            [] (int32_t result) { EXPECT_EQ(result, -E_CHECK_SYSTEMAPP_FAIL); });
+        return;
+    }
     TestPhotoOpenEditParamsApi10(fileId, requestEditDataStr, "r",
         [] (int32_t result) { EXPECT_GE(result, E_OK); });
     TestPhotoOpenEditParamsApi10(fileId + LARGE_NUM, requestEditDataStr, "r",
@@ -2285,6 +2291,12 @@ HWTEST_F(MediaLibraryPhotoOperationsTest, photo_oprn_open_api10_test_003, TestSi
     EXPECT_GE(fileId, 0);
     const static int LARGE_NUM = 1000;
     string requestEditDataStr = CONST_MEDIA_OPERN_KEYWORD + "=" + CONST_SOURCE_REQUEST;
+    // source_request 可被调用方经 URI 拼接注入，非系统身份必须拒绝
+    if (!(PermissionUtils::IsSystemApp() || PermissionUtils::IsNativeSAApp())) {
+        TestPhotoOpenEditParamsApi10(fileId, requestEditDataStr, "r",
+            [] (int32_t result) { EXPECT_EQ(result, -E_CHECK_SYSTEMAPP_FAIL); });
+        return;
+    }
     TestPhotoOpenEditParamsApi10(fileId + LARGE_NUM, requestEditDataStr, "r",
         [] (int32_t result) { EXPECT_EQ(result, E_INVALID_URI); });
     TestPhotoOpenEditParamsApi10(-1, requestEditDataStr, "r",
@@ -2308,6 +2320,12 @@ HWTEST_F(MediaLibraryPhotoOperationsTest, photo_oprn_open_api10_test_004, TestSi
     EXPECT_GE(fileId, 0);
     const static int LARGE_NUM = 1000;
     string requestEditDataStr = CONST_MEDIA_OPERN_KEYWORD + "=" + CONST_COMMIT_REQUEST;
+    // 系统应用门禁先于读写模式校验，非系统身份下用 rw 隔离验证门禁本身
+    if (!(PermissionUtils::IsSystemApp() || PermissionUtils::IsNativeSAApp())) {
+        TestPhotoOpenEditParamsApi10(fileId, requestEditDataStr, "rw",
+            [] (int32_t result) { EXPECT_EQ(result, -E_CHECK_SYSTEMAPP_FAIL); });
+        return;
+    }
     // commit_request 会移动源文件并以 rw 打开，缺读或缺写的授权都必须拒绝
     TestPhotoOpenEditParamsApi10(fileId, requestEditDataStr, "r",
         [] (int32_t result) { EXPECT_EQ(result, E_PERMISSION_DENIED); });

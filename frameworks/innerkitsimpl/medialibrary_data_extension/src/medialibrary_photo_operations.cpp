@@ -3748,6 +3748,12 @@ int32_t MediaLibraryPhotoOperations::OpenEditOperation(MediaLibraryCommand &cmd,
     if (operationKey.empty()) {
         return E_OK;
     }
+    // 编辑类操作在各语言绑定侧均为系统应用专属，服务端补齐校验，防止经 URI 拼接 operation 绕过
+    if (operationKey == CONST_EDIT_DATA_REQUEST || operationKey == CONST_SOURCE_REQUEST ||
+        operationKey == CONST_COMMIT_REQUEST) {
+        CHECK_AND_RETURN_RET_LOG(PermissionUtils::IsSystemApp() || PermissionUtils::IsNativeSAApp(),
+            -E_CHECK_SYSTEMAPP_FAIL, "edit operation is only allowed for system app");
+    }
     if (operationKey == CONST_EDIT_DATA_REQUEST) {
         isSkip = false;
         return RequestEditData(cmd);

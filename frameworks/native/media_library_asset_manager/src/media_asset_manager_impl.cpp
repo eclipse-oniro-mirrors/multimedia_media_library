@@ -357,7 +357,7 @@ bool MediaAssetManagerImpl::NotifyImageDataPrepared(AssetHandler *assetHandler)
     errno_t strncpyResult = E_OK;
     if (dataHandler->GetReturnDataType() == ReturnDataType::TYPE_TARGET_FILE) {
         writeResult = MediaAssetManagerImpl::WriteFileToPath(dataHandler->GetRequestUri(), dataHandler->GetDestUri(),
-            dataHandler->GetSourceMode() == NativeSourceMode::ORIGINAL_MODE);
+            false);
         Native_RequestId requestId;
         strncpyResult = strncpy_s(requestId.requestId,
             UUID_STR_LENGTH, assetHandler->requestId.c_str(), UUID_STR_LENGTH);
@@ -746,7 +746,6 @@ OH_ImageSourceNative* MediaAssetManagerImpl::CreateImageSource(const std::string
         requestId.c_str(), MediaFileUtils::DesensitizeUri(requestUri).c_str());
 
     std::string tmpUri = requestUri;
-    MediaFileUtils::UriAppendKeyValue(tmpUri, CONST_MEDIA_OPERN_KEYWORD, CONST_SOURCE_REQUEST);
     MediaFileUtils::UriAppendKeyValue(tmpUri, CONST_PHOTO_TRANSCODE_OPERATION, CONST_OPRN_TRANSCODE_HEIF);
     Uri uri(tmpUri);
     int fd = UserFileClient::OpenFile(uri, "r");
