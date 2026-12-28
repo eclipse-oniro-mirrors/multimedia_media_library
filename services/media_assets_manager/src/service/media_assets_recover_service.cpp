@@ -17,6 +17,7 @@
 
 #include "media_assets_recover_service.h"
 
+#include <algorithm>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -42,6 +43,39 @@
 #include "burst_dao.h"
 
 namespace OHOS::Media::Common {
+int32_t MediaAssetsRecoverService::RecoverAssetBatch(
+    std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh,
+    std::vector<std::string> &batchFileIds, std::vector<std::string> &targetFileIds,
+    std::unordered_map<std::string, std::string> &recoveredUris)
+{
+    std::optional<PhotosPo> targetPhotoInfoOp;
+    // Complete the burst members, so that the whole burst group can be recovered by the cover only.
+    int32_t ret = this->PrepareForBurstRecovery(batchFileIds);
+    CHECK_AND_PRINT_LOG(ret == E_OK, "PrepareForBurstRecovery failed, ret: %{public}d", ret);
+    MediaLibraryAlbumOperations::DealwithNoAlbumAssets(batchFileIds);
+    // Find assets info.
+    std::vector<PhotosPo> photosList;
+    ret = this->mediaAssetsDao_.QueryAssets(batchFileIds, photosList);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("QueryAssets fail, ret: %{public}d, fileIds: %{public}zu", ret, batchFileIds.size());
+        return ret;
+    }
+    std::sort(photosList.begin(), photosList.end(), [](const PhotosPo &a, const PhotosPo &b) {
+        return a.fileId.value_or(-1) < b.fileId.value_or(-1);
+    });
+    for (const PhotosPo &photoInfo : photosList) {
+        // Only the assets in the trash can be recovered.
+        CHECK_AND_CONTINUE_INFO_LOG(photoInfo.dateTrashed.value_or(0) > 0,
+            "Skip the asset which is not in the trash, fileId: %{public}d", photoInfo.fileId.value_or(-1));
+        targetPhotoInfoOp.reset();
+        ret = this->MoveOutTrashAndMergeWithSameAsset(photoRefresh, photoInfo, targetPhotoInfoOp);
+        ret = this->RecordRecoveredAsset(photoInfo, ret, targetPhotoInfoOp, targetFileIds, recoveredUris);
+        CHECK_AND_PRINT_LOG(ret == E_OK, "Failed to recover the asset, ret: %{public}d, fileId: %{public}d",
+            ret, photoInfo.fileId.value_or(-1));
+    }
+    return E_OK;
+}
+
 int32_t MediaAssetsRecoverService::BatchMoveOutTrashAndMergeWithSameAsset(
     const std::vector<std::string> &assetIds, std::vector<std::string> &targetFileIds,
     std::vector<AssetUriResult> &results)
@@ -53,38 +87,25 @@ int32_t MediaAssetsRecoverService::BatchMoveOutTrashAndMergeWithSameAsset(
         });
     // The results are aligned with the input assets, so the original fileIds must be kept.
     const std::vector<std::string> inputFileIds = fileIds;
-    // Complete the burst members, so that the whole burst group can be recovered by the cover only.
-    int32_t ret = this->PrepareForBurstRecovery(fileIds);
-    CHECK_AND_PRINT_LOG(ret == E_OK, "PrepareForBurstRecovery failed, ret: %{public}d", ret);
-    MediaLibraryAlbumOperations::DealwithNoAlbumAssets(fileIds);
-    // Find assets info.
-    std::vector<PhotosPo> photosList;
-    ret = this->mediaAssetsDao_.QueryAssets(fileIds, photosList);
-    if (ret != E_OK) {
-        MEDIA_ERR_LOG("QueryAssets fail, ret: %{public}d, fileIds: %{public}zu", ret, fileIds.size());
-        this->FillRecoverResults(inputFileIds, results);
-        return ret;
-    }
-    std::optional<PhotosPo> targetPhotoInfoOp;
     std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> photoRefresh =
         std::make_shared<AccurateRefresh::AssetAccurateRefresh>();
     CHECK_AND_EXECUTE(photoRefresh != nullptr, this->FillRecoverResults(inputFileIds, results));
     CHECK_AND_RETURN_RET_LOG(photoRefresh != nullptr, E_RDB_STORE_NULL,
         "BatchMoveOutTrashAndMergeWithSameAsset Failed to get photoRefresh.");
-    std::sort(photosList.begin(), photosList.end(), [](const PhotosPo &a, const PhotosPo &b) {
-        return a.fileId.value_or(-1) < b.fileId.value_or(-1);
-    });
     // The fileId of the input asset to the uri of the asset which is moved out of the trash successfully.
     std::unordered_map<std::string, std::string> recoveredUris;
-    for (const PhotosPo &photoInfo : photosList) {
-        // Only the assets in the trash can be recovered.
-        CHECK_AND_CONTINUE_INFO_LOG(photoInfo.dateTrashed.value_or(0) > 0,
-            "Skip the asset which is not in the trash, fileId: %{public}d", photoInfo.fileId.value_or(-1));
-        targetPhotoInfoOp.reset();
-        ret = this->MoveOutTrashAndMergeWithSameAsset(photoRefresh, photoInfo, targetPhotoInfoOp);
-        ret = this->RecordRecoveredAsset(photoInfo, ret, targetPhotoInfoOp, targetFileIds, recoveredUris);
-        CHECK_AND_PRINT_LOG(ret == E_OK, "Failed to recover the asset, ret: %{public}d, fileId: %{public}d",
-            ret, photoInfo.fileId.value_or(-1));
+    // 分批恢复: 300 是扩容前的输入资产数 (通常是连拍封面), 不是成员总数。
+    // PrepareForBurstRecovery 会把每个封面扩容为“封面+成员”, 按每组约 100 个成员估算, 扩容后约 30000 个资产;
+    // 即使某组成员数超过估算, QueryAssets / RecoverPhotoAssets 内部仍按 30000 成员兜底分批, 保证不超绑定变量上限。
+    constexpr size_t BURST_COVER_BATCH_SIZE = 300;
+    for (size_t begin = 0; begin < fileIds.size(); begin += BURST_COVER_BATCH_SIZE) {
+        size_t end = std::min(begin + BURST_COVER_BATCH_SIZE, fileIds.size());
+        std::vector<std::string> batchFileIds(fileIds.begin() + begin, fileIds.begin() + end);
+        int32_t ret = this->RecoverAssetBatch(photoRefresh, batchFileIds, targetFileIds, recoveredUris);
+        if (ret != E_OK) {
+            this->FillRecoverResults(inputFileIds, results);
+            return ret;
+        }
     }
     this->FillRecoverResults(inputFileIds, recoveredUris, results);
     photoRefresh->RefreshAlbumNoDateModified(static_cast<NotifyAlbumType>(
