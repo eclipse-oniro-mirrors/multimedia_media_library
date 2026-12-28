@@ -939,7 +939,7 @@ static ForceDatabaseMatch RebindForceTaskToRebuiltMain(const string &path, const
     if (main == nullptr || MediaLibraryRdbStore::ReopenRebuiltMainStore(main) != E_OK) {
         return ForceDatabaseMatch::DEFER;
     }
-    const auto sameOwner = [&]() {
+    const auto sameOwner = [&main, &identity]() {
         return MediaLibraryRdbStore::GetRawChecked() == main && ReadRecoveryFileIdentity(main->GetPath()) == identity;
     };
     const string taskId = progress["task_id"].get<string>();

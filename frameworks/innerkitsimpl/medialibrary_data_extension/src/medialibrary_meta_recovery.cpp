@@ -717,7 +717,7 @@ int32_t MediaLibraryMetaRecovery::RecoverFromStoredForceProgress(RebuildSessionC
     bool priorImportIntent)
 {
     auto &progress = *context.progress;
-    // A verified rollback can supersede the import intent still on disk in this session.
+    // A verified rollback supersedes the import attempt recorded on disk for this session.
     progress["import_attempted"] = context.importOutcome != ForceImportOutcome::NOT_COMMITTED &&
         (priorImportIntent || progress.value("import_attempted", false));
     context.cloudStopped = context.cloudStopped || progress.value("cloud_stopped", false);
@@ -1303,12 +1303,14 @@ void MediaLibraryMetaRecovery::ScheduleRetainedResume(const string &path, const 
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
         const AccountScope account(accountId);
 #endif
-        for (;;) {
-            this_thread::sleep_for(chrono::seconds(30));
+        constexpr auto RETAINED_RETRY_INTERVAL = chrono::seconds(30);
+        bool retry = true;
+        while (retry) {
+            this_thread::sleep_for(RETAINED_RETRY_INTERVAL);
             lock_guard<mutex> control(g_forceControlMutex);
-            if (!ResumeForceRebuildLocked(path, taskId)) {
+            retry = ResumeForceRebuildLocked(path, taskId);
+            if (!retry) {
                 waiting.erase({path, taskId});
-                return;
             }
         }
     }).detach();
@@ -1402,17 +1404,23 @@ bool MediaLibraryMetaRecovery::ResumeForceRebuildLocked(const string &path, cons
         }
         return retained;
     }
+    if (StartStoredForceTask(path, progress)) {
+        return false;
+    }
+    const bool stillExists = HasRecoveryStatus(path);
+    PublishForcePendingState(stillExists);
+    ResetIdleForceFlag(!stillExists);
+    if (retained && stillExists && expectedTask.empty()) {
+        ScheduleRetainedResume(path, progress.at("task_id").get_ref<const string &>());
+    }
+    return retained && stillExists;
+}
+
+bool MediaLibraryMetaRecovery::StartStoredForceTask(const string &path, json &progress)
+{
     ForceStateReset reset(recoveryState_);
     if (!PrepareStoredForceStatus(path, progress, rdbRebuilt_.load())) {
-        recoveryState_.store(MediaLibraryMetaRecoveryState::STATE_NONE);
-        reset.armed = false;
-        const bool stillExists = HasRecoveryStatus(path);
-        PublishForcePendingState(stillExists);
-        ResetIdleForceFlag(!stillExists);
-        if (retained && stillExists && expectedTask.empty()) {
-            ScheduleRetainedResume(path, progress.at("task_id").get_ref<const string &>());
-        }
-        return retained && stillExists;
+        return false;
     }
     DecodeForceProgress(progress);
     PublishForcePendingState(true);
@@ -1420,10 +1428,10 @@ bool MediaLibraryMetaRecovery::ResumeForceRebuildLocked(const string &path, cons
     CacheForceProgress(path, ForcePublicProgress(progress));
     MEDIA_INFO_LOG("[REBUILD] resume task=%{public}s phase=%{public}s",
         progress["task_id"].get_ref<const string &>().c_str(),
-            progress["phase"].get_ref<const string &>().c_str());
+        progress["phase"].get_ref<const string &>().c_str());
     StartForceRebuildWorker(std::move(progress), path);
     reset.armed = false;
-    return false;
+    return true;
 }
 } // namespace Media
 } // namespace OHOS

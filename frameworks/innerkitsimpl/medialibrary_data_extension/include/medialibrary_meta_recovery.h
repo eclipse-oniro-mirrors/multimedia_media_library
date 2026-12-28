@@ -130,6 +130,7 @@ private:
     void ScheduleForceRebuildResumeRetry();
     void ScheduleRetainedResume(const std::string &path, const std::string &taskId);
     bool ResumeForceRebuildLocked(const std::string &path, const std::string &expectedTask);
+    bool StartStoredForceTask(const std::string &path, nlohmann::json &progress);
     void RunForceRebuildResumeRetry();
     int32_t CompleteForceRebuild(RebuildSessionContext &context, int32_t result, int64_t count,
         nlohmann::json &terminalEvent);

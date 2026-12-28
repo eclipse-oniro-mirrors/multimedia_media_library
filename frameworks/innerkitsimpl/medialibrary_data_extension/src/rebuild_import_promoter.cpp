@@ -143,6 +143,12 @@ bool ReadImportedTask(NativeRdb::RdbStore &store, string &taskId)
     return ok;
 }
 
+static bool IsValidStagingPhotoSummary(int64_t count, int64_t maxFileId, bool allowEmpty)
+{
+    return count >= 0 && (allowEmpty || count > 0) && maxFileId >= 0 &&
+        maxFileId <= std::numeric_limits<int32_t>::max();
+}
+
 static bool CheckStagingImportContent(const string &stagePath, const json &progress, VerifyStagingFn verifyStaging,
     int32_t &failureCode)
 {
@@ -175,8 +181,8 @@ static bool CheckStagingImportContent(const string &stagePath, const json &progr
     MEDIA_INFO_LOG("[REBUILD] import_content allow_empty=%{public}d photos=%{public}lld maxFileId=%{public}lld "
         "openRc=%{public}d readRc=%{public}d closeRc=%{public}d", allowEmpty, static_cast<long long>(count),
         static_cast<long long>(maxFileId), openRc, readRc, closeRc);
-    if (openRc != E_OK || readRc != E_OK || closeRc != E_OK || count < 0 || maxFileId < 0 ||
-        maxFileId > std::numeric_limits<int32_t>::max() || (!allowEmpty && count == 0)) {
+    if (openRc != E_OK || readRc != E_OK || closeRc != E_OK ||
+        !IsValidStagingPhotoSummary(count, maxFileId, allowEmpty)) {
         if (openRc != E_OK) {
             failureCode = openRc;
         } else if (readRc != E_OK) {
@@ -335,7 +341,7 @@ static bool ExecutePreparedRecoveryImport(NativeRdb::RdbStore &main, const strin
         failureCode = E_HAS_FS_ERROR;
         return RecordPromoterFailure(context, failureCode, __LINE__);
     }
-    // Persisting the intent also publishes progress. Recheck both files before issuing SQL.
+    // Saving progress also notifies observers. Recheck both files before issuing SQL.
     if (!CheckImportStores(main, stagePath, context, failureCode)) {
         (void)ClearUncommittedIntent(context, failureCode);
         return false;

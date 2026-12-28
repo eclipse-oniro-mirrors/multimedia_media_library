@@ -192,15 +192,19 @@ static bool PreparePostKvStore(const string &path, json &post, const char *name,
     return !writeFailed;
 }
 
-static bool ProcessForcePost(const string &path, json &post)
-{
-    auto &pending = post["pending"];
+struct ForcePostSteps {
+    const string &path;
+    json &post;
     bool retry = false;
     bool writeFailed = false;
-    const auto run = [&](const char *name, auto action) {
+
+    template<typename Action>
+    bool Run(const char *name, Action action)
+    {
         if (writeFailed) {
             return false;
         }
+        auto &pending = post["pending"];
         if (!pending.contains(name)) {
             return true;
         }
@@ -217,22 +221,33 @@ static bool ProcessForcePost(const string &path, json &post)
             return false;
         }
         return true;
-    };
+    }
+};
+
+static void ProcessPostThumbnails(ForcePostSteps &steps)
+{
+    auto &pending = steps.post["pending"];
     const bool prepareThumbs = pending.contains("month") || pending.contains("year") ||
         pending.contains("month_open") || pending.contains("year_open");
-    const bool monthReady = PreparePostKvStore(path, post, "month", KvStoreValueType::MONTH_ASTC, writeFailed);
-    CHECK_AND_RETURN_RET(!writeFailed, true);
-    const bool yearReady = PreparePostKvStore(path, post, "year", KvStoreValueType::YEAR_ASTC, writeFailed);
-    CHECK_AND_RETURN_RET(!writeFailed, true);
+    const bool monthReady = PreparePostKvStore(steps.path, steps.post, "month",
+        KvStoreValueType::MONTH_ASTC, steps.writeFailed);
+    if (steps.writeFailed) {
+        return;
+    }
+    const bool yearReady = PreparePostKvStore(steps.path, steps.post, "year",
+        KvStoreValueType::YEAR_ASTC, steps.writeFailed);
+    if (steps.writeFailed) {
+        return;
+    }
     if (monthReady && yearReady) {
-        const bool aclReady = run("kv_acl", []() {
+        const bool aclReady = steps.Run("kv_acl", []() {
             constexpr uint16_t permission = ACL_PERM::Value::READ | ACL_PERM::Value::WRITE | ACL_PERM::Value::EXECUTE;
             const int32_t rc = Acl::EnableAcl(KVDB_DIR, ACL_XATTR_ACCESS, permission, MEDIA_DB_ACL_GROUP);
             CHECK_AND_RETURN_RET(rc == E_OK, rc);
             return Acl::RecursiveEnableAcl(KVDB_DIR, ACL_XATTR_ACCESS, permission, MEDIA_DB_ACL_GROUP);
         });
         if (aclReady) {
-            run("kv_marker", []() {
+            steps.Run("kv_marker", []() {
                 return ReverseCloneRestoreMarker::RecreateRebuildMarker(KVDB_DIR) ? E_OK : E_ERR;
             });
         }
@@ -241,11 +256,19 @@ static bool ProcessForcePost(const string &path, json &post)
             (void)ScheduleRestoredThumbnails();
         }
     } else {
-        retry = prepareThumbs && (pending.contains("month") || pending.contains("year") ||
+        steps.retry = prepareThumbs && (pending.contains("month") || pending.contains("year") ||
             pending.contains("month_open") || pending.contains("year_open"));
     }
+}
+
+static bool ProcessForcePost(const string &path, json &post)
+{
+    ForcePostSteps steps {path, post};
+    ProcessPostThumbnails(steps);
+    CHECK_AND_RETURN_RET(!steps.writeFailed, true);
+    auto &pending = post["pending"];
 #ifdef MEDIALIBRARY_LAKE_SUPPORT
-    if (pending.contains("lake") && run("lake", MarkLakeCheckDue)) {
+    if (pending.contains("lake") && steps.Run("lake", MarkLakeCheckDue)) {
         auto lakeCheck = MediaInLakeCheckManager::GetInstance();
         if (lakeCheck != nullptr) {
             lakeCheck->Start();
@@ -254,10 +277,10 @@ static bool ProcessForcePost(const string &path, json &post)
         }
     }
 #endif
-    run("search", RequestRebuildSearchDonation);
+    steps.Run("search", RequestRebuildSearchDonation);
     auto &manager = FileManagement::CloudSync::CloudSyncManager::GetInstance();
-    const auto resetAndStart = [&](const char *step, const string &bundle, auto reset) {
-        if (!run(step, reset)) {
+    const auto resetAndStart = [&steps, &manager](const char *step, const string &bundle, auto reset) {
+        if (!steps.Run(step, reset)) {
             return;
         }
         // Only the reset is durable. Later sync requests belong to the normal sync path.
@@ -266,18 +289,18 @@ static bool ProcessForcePost(const string &path, json &post)
     };
     if (pending.contains("share_reset") && CloudSyncUtils::IsSharedAlbumCloudSyncSwitchOn()) {
         resetAndStart("share_reset", SHARED_ALBUM_BUNDLE_NAME,
-            [&]() { return manager.ResetCursor(true, SHARED_ALBUM_BUNDLE_NAME); });
+            [&manager]() { return manager.ResetCursor(true, SHARED_ALBUM_BUNDLE_NAME); });
     }
     if (pending.contains("cloud_reset") && CloudSyncUtils::IsCloudSyncSwitchOn()) {
-        resetAndStart("cloud_reset", CONST_BUNDLE_NAME, [&]() { return manager.ResetCursor(); });
+        resetAndStart("cloud_reset", CONST_BUNDLE_NAME, [&manager]() { return manager.ResetCursor(); });
     }
     // Never flush a later step over an uncertain checkpoint. The worker reloads before retrying.
-    CHECK_AND_RETURN_RET(!writeFailed, true);
+    CHECK_AND_RETURN_RET(!steps.writeFailed, true);
     if (pending.empty()) {
         CHECK_AND_RETURN_RET_LOG(RemoveRecoveryStatus(path), true, "[REBUILD] cannot remove empty post_process");
     }
     MEDIA_INFO_LOG("[REBUILD] post_process done remaining=%{public}s", pending.dump().c_str());
-    return retry;
+    return steps.retry;
 }
 
 bool MediaLibraryMetaRecovery::ResumePendingRebuildCloudSync()
