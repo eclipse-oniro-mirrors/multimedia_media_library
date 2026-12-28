@@ -1,0 +1,102 @@
+# Copyright (C) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//build/test.gni")
+import("//foundation/multimedia/media_library/media_library.gni")
+
+group("unittest") {
+  testonly = true
+
+  deps = [ ":media_asset_manager_adapter_test" ]
+}
+
+ohos_unittest("media_asset_manager_adapter_test") {
+  module_out_path = "media_library/media_library_asset"
+
+  include_dirs = [
+    "./include",
+    "../medialibrary_unittest_utils/include",
+    "${MEDIALIB_INNERIMPL_PATH}/camera/include",
+    "${MEDIALIB_CLIENT_PATH}/include",
+    "${MEDIALIB_IPC_COMMON}/include/config",
+    "${MEDIALIB_IPC_COMMON}/include/utils",
+    "${MEDIALIB_IPC_COMMON}/include/vo",
+    "${MEDIALIB_INTERFACES_PATH}/inner_api/media_library_helper/include",
+    "${MEDIALIB_INTERFACES_PATH}/inner_api/media_library_helper/include/enum",
+    "${MEDIALIB_INNERKITS_PATH}/media_library_helper/include",
+    "${MEDIALIB_COMMON_PATH}/utils/include",
+    "${MEDIALIB_UTILS_PATH}/include",
+    "${MEDIALIB_ROOT_PATH}/services/media_assets_manager/include/vo",
+    "${MEDIALIB_ROOT_PATH}/services/media_camera_character_service/include/vo",
+  ]
+
+  cflags = [ "-fno-access-control" ]
+
+  sources = [
+    "./src/media_asset_manager_adapter_test.cpp",
+    "../medialibrary_unittest_utils/src/medialibrary_mock_tocken.cpp",
+    # Compile the unit under test into the test executable so that the static
+    # methods and their internal branches are instrumented for coverage.
+    "${MEDIALIB_INNERIMPL_PATH}/camera/src/media_asset_manager_adapter.cpp",
+    # Response/request VO marshalling used by the mocked IPC replies.
+    "${MEDIALIB_ROOT_PATH}/services/media_assets_manager/src/vo/query_photo_vo.cpp",
+    "${MEDIALIB_ROOT_PATH}/services/media_camera_character_service/src/vo/query_local_enhancement_status_vo.cpp",
+    "${MEDIALIB_ROOT_PATH}/services/media_camera_character_service/src/vo/request_picture_vo.cpp",
+  ]
+
+  deps = [
+    "${MEDIALIB_INNERKITS_PATH}/media_library_helper:media_library",
+    "${MEDIALIB_CLIENT_PATH}:media_library_client",
+    "${MEDIALIB_COMMON_PATH}:media_library_common",
+  ]
+
+  external_deps = [
+    "ability_base:want",
+    "ability_base:zuri",
+    "ability_runtime:ability_manager",
+    "ability_runtime:abilitykit_native",
+    "access_token:libaccesstoken_sdk",
+    "access_token:libnativetoken_shared",
+    "access_token:libtokensetproc_shared",
+    "c_utils:utils",
+    "common_event_service:cesfwk_innerkits",
+    "data_share:datashare_common",
+    "data_share:datashare_consumer",
+    "hilog:libhilog",
+    "hitrace:hitrace_meter",
+    "image_framework:image_native",
+    "image_framework:image",
+    "ipc:ipc_core",
+    "relational_store:native_appdatafwk",
+    "relational_store:native_dataability",
+    "relational_store:native_rdb",
+    "relational_store:rdb_data_share_adapter",
+    "safwk:system_ability_fwk",
+    "samgr:samgr_proxy",
+    "googletest:gtest_main",
+    "googletest:gmock_main",
+  ]
+
+  if (!media_library_link_opt) {
+    sanitize = {
+      cfi = true
+      cfi_cross_dso = true
+      debug = false
+    }
+  }
+
+  defines = []
+
+  resource_config_file =
+      "${MEDIALIB_INNERKITS_PATH}/test/unittest/resources/ohos_test.xml"
+}
