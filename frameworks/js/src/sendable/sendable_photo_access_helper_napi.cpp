@@ -1313,16 +1313,18 @@ static bool ValidateAndParseMediaType(napi_env env, unique_ptr<SendablePhotoAcce
     MediaType &mediaType)
 {
     int32_t type = 0;
-    NAPI_ASSERT(env, napi_get_value_int32(env, context->argv[ARGS_ZERO], &type) == napi_ok,
-        "Failed to get type value");
+    if (napi_get_value_int32(env, context->argv[ARGS_ZERO], &type) != napi_ok) {
+        NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID, __FUNCTION__, __LINE__, "Failed to get type value");
+        return false;
+    }
     mediaType = static_cast<MediaType>(type);
     if (mediaType != MEDIA_TYPE_IMAGE && mediaType != MEDIA_TYPE_VIDEO) {
         NAPI_ERR_LOG("Invalid file type, errcode: %{public}d, photoType: %{public}d, valid types: IMAGE(%{public}d)," \
             "VIDEO(%{public}d)", JS_ERR_PARAMETER_INVALID, type, static_cast<int32_t>(MEDIA_TYPE_IMAGE),
             static_cast<int32_t>(MEDIA_TYPE_VIDEO));
         std::string errMsg = "The photoType must be IMAGE(" + std::to_string(static_cast<int32_t>(
-            MEDIA_TYPE_IMAGE)) + ") or VIDEO(" +  std::to_string(static_cast<int32_t>(MEDIA_TYPE_VIDEO)) + "),
-            actual: " + std::to_string(type) + ".";
+            MEDIA_TYPE_IMAGE)) + ") or VIDEO(" + std::to_string(static_cast<int32_t>(MEDIA_TYPE_VIDEO)) +
+            "), actual: " + std::to_string(type) + ".";
         NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID, __FUNCTION__, __LINE__, errMsg);
         return false;
     }
@@ -1360,10 +1362,16 @@ static bool ParseCreateOptionsIfNeeded(napi_env env, unique_ptr<SendablePhotoAcc
 {
     if (context->argc >= ARGS_THREE) {
         napi_valuetype valueType;
-        NAPI_ASSERT(env, napi_typeof(env, context->argv[ARGS_TWO], &valueType) == napi_ok, "Failed to get napi type");
+        if (napi_typeof(env, context->argv[ARGS_TWO], &valueType) != napi_ok) {
+            NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID, __FUNCTION__, __LINE__, "Failed to get napi type");
+            return false;
+        }
         if (valueType == napi_object) {
-            NAPI_ASSERT(env, ParseCreateOptions(env, context->argv[ARGS_TWO], *context) == napi_ok,
-                "Parse asset create option failed");
+            if (ParseCreateOptions(env, context->argv[ARGS_TWO], *context) != napi_ok) {
+                NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID, __FUNCTION__, __LINE__,
+                    "Parse asset create option failed");
+                return false;
+            }
         } else if (valueType != napi_function) {
             NAPI_ERR_LOG("Napi type is wrong in create options");
             return false;
