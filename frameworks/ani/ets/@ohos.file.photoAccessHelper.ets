@@ -4824,6 +4824,22 @@ export class ContextRecoveryInfo {
   }
 
   showAssetsCreationDialog(srcFileUris: Array<string>, photoCreationConfigs: Array<PhotoCreationConfig>): Promise<Array<string>>{
+    if (Array.isArray(srcFileUris) && srcFileUris.length > MAX_CONFIRM_NUMBER) {
+      console.error('showAssetsCreationDialog: the srcFileUris array size over 100, actual size: ' +
+        srcFileUris.length + '.');
+      return new Promise<Array<string>>((resolve: (v: Array<string>) => void, reject: RejectString)  => {
+        reject(businessError<string>(401, 'Parameter error. The srcFileUris array size over 100, actual size: ' +
+          srcFileUris.length + '.'));
+      });
+    }
+    if (Array.isArray(photoCreationConfigs) && photoCreationConfigs.length > MAX_CONFIRM_NUMBER) {
+      console.error('showAssetsCreationDialog: the photoCreationConfigs array size over 100, actual size: ' +
+        photoCreationConfigs.length + '.');
+      return new Promise<Array<string>>((resolve: (v: Array<string>) => void, reject: RejectString)  => {
+        reject(businessError<string>(401, 'Parameter error. The photoCreationConfigs array size over 100, actual size: '
+          + photoCreationConfigs.length + '.'));
+      });
+    }
     if (!this.checkConfirmBoxParams(srcFileUris, photoCreationConfigs)) {
       return new Promise<Array<string>>((resolve: (v: Array<string>) => void, reject: RejectString)  => {
         reject(businessError<string>(401, "Param Invalid"));

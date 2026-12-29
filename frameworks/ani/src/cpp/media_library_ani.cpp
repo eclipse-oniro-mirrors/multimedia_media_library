@@ -9297,7 +9297,9 @@ static bool ParseAndSetFileUriArray(ani_env *env, OHOS::AAFwk::Want &want, ani_o
 
     uint32_t len = srcFileUris.size();
     if (len > CONFIRM_BOX_ARRAY_MAX_LENGTH) {
-        AniError::ThrowError(env, OHOS_INVALID_PARAM_CODE, "Array size over 100.");
+        std::string errMsg = "The srcFileUris array size over 100, actual size:" + std::to_string(len) + ".";
+        ANI_ERR_LOG("ErrorCode: %{public}d, errorMrssage: %{public}", OHOS_INVALID_PARAM_CODE, errMsg.c_str());
+        AniError::ThrowError(env, OHOS_INVALID_PARAM_CODE, errMsg.c_str());
         return false;
     }
 

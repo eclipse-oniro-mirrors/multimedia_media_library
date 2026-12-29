@@ -1283,35 +1283,114 @@ static napi_status ParseCreateOptions(napi_env env, napi_value arg, SendablePhot
     return napi_ok;
 }
 
-
-static napi_value ParseArgsCreatePhotoAssetComponent(napi_env env, napi_callback_info info,
-    unique_ptr<SendablePhotoAccessHelperAsyncContext> &context)
+static std::string GetNapiValueTypeString(napi_valuetype type)
 {
-    /* Parse the first argument into displayName */
-    napi_valuetype valueType;
-    MediaType mediaType;
+    switch (type) {
+        case napi_undefined:
+            return "undefined";
+        case napi_null:
+            return "null";
+        case napi_boolean:
+            return "boolean";
+        case napi_number:
+            return "number";
+        case napi_string:
+            return "string";
+        case napi_symbol:
+            return "symbol";
+        case napi_object:
+            return "object";
+        case napi_function:
+            return "function";
+        case napi_bigint:
+            return "bigint";
+        default:
+            return "unknown type (" + std::to_string(type) + ")";
+    }
+}
+
+static bool ValidateAndParseMediaType(napi_env env, unique_ptr<SendablePhotoAccessHelperAsyncContext> &context,
+    MediaType &mediaType)
+{
     int32_t type = 0;
     NAPI_ASSERT(env, napi_get_value_int32(env, context->argv[ARGS_ZERO], &type) == napi_ok,
         "Failed to get type value");
     mediaType = static_cast<MediaType>(type);
-    NAPI_ASSERT(env, (mediaType == MEDIA_TYPE_IMAGE || mediaType == MEDIA_TYPE_VIDEO), "invalid file type");
+    if (mediaType != MEDIA_TYPE_IMAGE && mediaType != MEDIA_TYPE_VIDEO) {
+        NAPI_ERR_LOG("Invalid file type, errcode: %{public}d, photoType: %{public}d, valid types: IMAGE(%{public}d)," \
+            "VIDEO(%{public}d)", JS_ERR_PARAMETER_INVALID, type, static_cast<int32_t>(MEDIA_TYPE_IMAGE),
+            static_cast<int32_t>(MEDIA_TYPE_VIDEO));
+        std::string errMsg = "The photoType must be IMAGE(" + std::to_string(static_cast<int32_t>(
+            MEDIA_TYPE_IMAGE)) + ") or VIDEO(" +  std::to_string(static_cast<int32_t>(MEDIA_TYPE_VIDEO)) + "),
+            actual: " + std::to_string(type) + ".";
+        NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID, __FUNCTION__, __LINE__, errMsg);
+        return false;
+    }
+    return true;
+}
 
-    /* Parse the second argument into albumUri if exists */
-    string extention;
-    NAPI_ASSERT(env, SendableMediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[ARGS_ONE], extention) ==
-        napi_ok, "Failed to get extention");
-    context->valuesBucket.Put(CONST_ASSET_EXTENTION, extention);
+static bool ValidateAndParseExtension(napi_env env, unique_ptr<SendablePhotoAccessHelperAsyncContext> &context,
+    string &extension)
+{
+    constexpr size_t extensionMinSize = 1;
+    constexpr size_t extensionMaxSize = 255;
+    if (SendableMediaLibraryNapiUtils::GetParamStringPathMax(env, context->argv[ARGS_ONE], extension) != napi_ok) {
+        napi_valuetype actualType = napi_undefined;
+        napi_typeof(env, context->argv[ARGS_ONE], &actualType);
+        std::string errMsg = "The extension type is invalid, expected type: string, actual type: " +
+            GetNapiValueTypeString(actualType) + ".";
+        NAPI_ERR_LOG("Failed to get extention, errCode : %{public}d, errMsg : %{public}s",
+            JS_ERR_PARAMETER_INVALID, errMsg.c_str());
+        NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID, errMsg.c_str());
+        return false;
+    }
+    if (extension.size() < extensionMinSize || extension.size() > extensionMaxSize) {
+        std::string errMsg = "The extension size invalid, expected: 1 to 255 bytes, actual: " +
+            std::to_string(extension.size()) + "bytes. ";
+        NAPI_ERR_LOG("Invalid extention size, errCode : %{public}d, extension size: %{public}zu, valid range: " \
+            "[%{public}zu, %{public}zu]", JS_ERR_PARAMETER_INVALID, extension.size(), extensionMinSize,
+            extensionMaxSize);
+        NapiError::ThrowError(env, JS_ERR_PARAMETER_INVALID, errMsg.c_str());
+        return false;
+    }
+    return true;
+}
 
-    /* Parse the third argument into albumUri if exists */
+static bool ParseCreateOptionsIfNeeded(napi_env env, unique_ptr<SendablePhotoAccessHelperAsyncContext> &context)
+{
     if (context->argc >= ARGS_THREE) {
+        napi_valuetype valueType;
         NAPI_ASSERT(env, napi_typeof(env, context->argv[ARGS_TWO], &valueType) == napi_ok, "Failed to get napi type");
         if (valueType == napi_object) {
             NAPI_ASSERT(env, ParseCreateOptions(env, context->argv[ARGS_TWO], *context) == napi_ok,
                 "Parse asset create option failed");
         } else if (valueType != napi_function) {
             NAPI_ERR_LOG("Napi type is wrong in create options");
-            return nullptr;
+            return false;
         }
+    }
+    return true;
+}
+
+static napi_value ParseArgsCreatePhotoAssetComponent(napi_env env, napi_callback_info info,
+    unique_ptr<SendablePhotoAccessHelperAsyncContext> &context)
+{
+    /* Parse the first argument into displayName */
+    MediaType mediaType;
+    if (!ValidateAndParseMediaType(env, context, mediaType)) {
+        return nullptr;
+    }
+
+    /* Parse the second argument into albumUri if exists */
+    string extension;
+    if (!ValidateAndParseExtension(env, context, extension)) {
+        return nullptr;
+    }
+    context->valuesBucket.Put(CONST_ASSET_EXTENTION, extension);
+
+    /* Parse the third argument into albumUri if exists */
+    if (!ParseCreateOptionsIfNeeded(env, context)) {
+        return nullptr;
     }
 
     context->valuesBucket.Put(CONST_MEDIA_DATA_DB_MEDIA_TYPE, static_cast<int32_t>(mediaType));
