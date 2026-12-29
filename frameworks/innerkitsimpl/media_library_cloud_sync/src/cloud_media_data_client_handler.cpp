@@ -132,7 +132,7 @@ int32_t CloudMediaDataClientHandler::UpdatePosWithType(const std::vector<std::st
         cloudIds.size(), position, fileSourceType);
     CHECK_AND_RETURN_RET_LOG(!cloudIds.empty(), E_OK, "UpdatePosWithType: cloudIds is empty");
     uint32_t operationCode = static_cast<uint32_t>(
-        CloudMediaOperationCode::CMD_UPDATE_FILE_SOURCE_TYPE);
+        CloudMediaOperationCode::CMD_UPDATE_POSITION_WITH_TYPE_FOR_CLOUD_CHECK);
     UpdatePositionReqBody reqBody;
     reqBody.cloudIds = cloudIds;
     reqBody.position = position;
