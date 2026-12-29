@@ -34,7 +34,6 @@ const std::string DEFAULT_FORMAT_MP4    = ".mp4";
 const std::string PATH_LOCAL_STR        = "/local";
 const std::string VALID_TRUE_STR        = "1";
 constexpr uint32_t ALL_HANDLE_ID        = 0xFFFFFFFF;
-constexpr uint32_t BASE_USER_RANGE      = 200000;
 
 enum HANDLE_DEFAULT_ID : uint32_t {
     DEFAULT_PARENT_ROOT = 0,

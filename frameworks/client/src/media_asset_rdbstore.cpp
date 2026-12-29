@@ -30,6 +30,7 @@
 #include "vision_column.h"
 #include "rdb_sql_utils.h"
 #include "media_string_utils.h"
+#include "media_uid_utils.h"
 #include "medialibrary_errno.h"
 #include "media_column.h"
 #include "media_library_error_code.h"
@@ -60,7 +61,6 @@ constexpr std::chrono::seconds REBUILD_MARKER_CHECK_INTERVAL {1};
 constexpr std::chrono::hours REBUILD_MARKER_TTL {48};
 constexpr char REBUILD_STATUS_FILE_NAME[] = "media_rebuild_status.json";
 constexpr char RDB_RESTORING_MARKER_NAME[] = "media_library.db-restoring";
-constexpr uint32_t BASE_USER_RANGE = 200000;
 const int32_t ARG_COUNT = 2;
 const int32_t MAP_CODE_PARAM = 3;
 constexpr int STORAGE_MANAGER_MANAGER_ID = 5003;
@@ -492,7 +492,7 @@ int32_t MediaAssetRdbStore::OpenRdbStore(bool isIgnoreSELinux)
 {
     auto context = AbilityRuntime::Context::GetApplicationContext();
     CHECK_AND_RETURN_RET_LOG(context != nullptr, NativeRdb::E_ERROR, "fail to acquire application Context");
-    uid_t uid = getuid() / BASE_USER_RANGE;
+    uid_t uid = MediaUidUtils::GetUserIdByUid(getuid());
     const string key = MEDIA_LIBRARY_STARTUP_PARAM_PREFIX + to_string(uid);
     auto rdbInitFlag = system::GetBoolParameter(key, false);
     bool cond = (!rdbInitFlag && !isIgnoreSELinux);

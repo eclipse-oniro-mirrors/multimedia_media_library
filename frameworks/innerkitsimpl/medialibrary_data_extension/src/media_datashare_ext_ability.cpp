@@ -29,6 +29,7 @@
 #include "media_cloud_permission_check.h"
 #include "media_datashare_stub_impl.h"
 #include "media_pure_file_utils.h"
+#include "media_uid_utils.h"
 #include "media_scanner_manager.h"
 #include "medialibrary_appstate_observer.h"
 #include "medialibrary_data_manager.h"
@@ -440,11 +441,11 @@ static inline bool ContainsFlag(const string &mode, const char flag)
 static void CollectPermissionInfo(MediaLibraryCommand &cmd, const string &mode,
     const bool permGranted, PermissionUsedType type)
 {
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     OpenDataInfo openData;
     openData.uri = cmd.GetUri().ToString();
     openData.uid = callingUid;
-    openData.userId = callingUid / PermissionUtils::BASE_USER_RANGE;
+    openData.userId = MediaUidUtils::GetUserIdByUid(callingUid);
     openData.type = "open";
     openData.timestamp = MediaFileUtils::UTCTimeMilliSeconds();
     if ((cmd.GetOprnObject() == OperationObject::FILESYSTEM_PHOTO) ||
@@ -471,11 +472,11 @@ static int32_t CheckOpenFilePermission(MediaLibraryCommand &cmd, string &mode)
     bool cond = ((cmd.GetOprnObject() == OperationObject::FILESYSTEM_PHOTO) ||
         (cmd.GetOprnObject() == OperationObject::THUMBNAIL) ||
         (cmd.GetOprnObject() == OperationObject::THUMBNAIL_ASTC));
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     OpenDataInfo openData;
     openData.uri = cmd.GetUri().ToString();
     openData.uid = callingUid;
-    openData.userId = callingUid / PermissionUtils::BASE_USER_RANGE;
+    openData.userId = MediaUidUtils::GetUserIdByUid(callingUid);
     openData.type = "open";
     openData.timestamp = MediaFileUtils::UTCTimeMilliSeconds();
     if (cond) {

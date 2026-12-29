@@ -22,6 +22,7 @@
 #endif
 #include "ipc_skeleton.h"
 #include "media_log.h"
+#include "media_uid_utils.h"
 #ifdef ABILITY_CAMERA_SUPPORT
 #include "multistages_capture_deferred_video_proc_session_callback.h"
 #endif
@@ -48,11 +49,10 @@ DeferredVideoProcessingAdapter::DeferredVideoProcessingAdapter()
 {
 #ifdef ABILITY_CAMERA_SUPPORT
     const static int32_t INVALID_UID = -1;
-    const static int32_t BASE_USER_RANGE = 200000;
 
-    int uid = IPCSkeleton::GetCallingUid();
+    int uid = IPCSkeleton::GetCallingAppUid();
     CHECK_AND_RETURN_LOG(uid > INVALID_UID, "CreateDeferredVideoProcessingSession invalid uid: %{public}d", uid);
-    int32_t userId = uid / BASE_USER_RANGE;
+    int32_t userId = MediaUidUtils::GetUserIdByUid(uid);
     deferredVideoProcSession_ = CameraManager::CreateDeferredVideoProcessingSession(userId,
         make_shared<MultiStagesCaptureDeferredVideoProcSessionCallback>());
     CHECK_AND_RETURN_LOG(deferredVideoProcSession_ != nullptr, "CreateDeferredVideoProcessingSession err");

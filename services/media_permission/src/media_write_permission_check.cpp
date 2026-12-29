@@ -18,6 +18,7 @@
 #include "dfx_deprecated_perm_usage.h"
 #include "media_write_permission_check.h"
 #include "media_file_utils.h"
+#include "media_uid_utils.h"
 #include "ipc_skeleton.h"
 #ifdef MEDIALIBRARY_SECURITY_OPEN
 #include "sec_comp_kit.h"
@@ -167,11 +168,11 @@ int32_t SecurityComponentPermCheck::CheckPermission(uint32_t businessCode, const
 int32_t ShortTermWritePermCheck::CheckPermission(uint32_t businessCode, const PermissionHeaderReq &data)
 {
     MEDIA_INFO_LOG("ShortTermWritePermCheck enter, API code=%{public}d", businessCode);
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     OpenDataInfo openData;
     openData.uri = data.getOpenUri();
     openData.uid = callingUid;
-    openData.userId = callingUid / PermissionUtils::BASE_USER_RANGE;
+    openData.userId = MediaUidUtils::GetUserIdByUid(callingUid);
     openData.type = "open";
     openData.timestamp = MediaFileUtils::UTCTimeMilliSeconds();
     if (PermissionUtils::CheckPhotoCallerPermission(PERM_SHORT_TERM_WRITE_IMAGEVIDEO, openData)) {

@@ -262,7 +262,7 @@ void DfxManager::HandleDeleteBehavior(int32_t type, int32_t size, std::vector<st
         MEDIA_ERR_LOG("Can not get dfxWork_");
         return;
     }
-    string id = bundleName == "" ? to_string(IPCSkeleton::GetCallingUid()) : bundleName;
+    string id = bundleName == "" ? to_string(IPCSkeleton::GetCallingAppUid()) : bundleName;
     auto *taskData = new (nothrow) DeleteBehaviorTask(id, type, size, uris, dfxReporter_, deleteBehaviorData);
     if (taskData == nullptr) {
         MEDIA_ERR_LOG("Failed to new taskData");

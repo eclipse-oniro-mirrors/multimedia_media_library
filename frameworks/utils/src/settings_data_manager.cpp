@@ -26,6 +26,7 @@
 #include "medialibrary_errno.h"
 #include "media_log.h"
 #include "media_uri_utils.h"
+#include "media_uid_utils.h"
 #ifdef MEDIA_LIBRARY_MEMOSPACE_SERVICE_SUPPORT
 #include "hdc_device_id.h"
 #endif
@@ -95,8 +96,7 @@ private:
 static int32_t GetUserId()
 {
     int32_t uid = static_cast<int32_t>(getuid());
-    constexpr uint32_t BASE_USER_RANGE = 200000;
-    return uid / BASE_USER_RANGE;
+    return MediaUidUtils::GetUserIdByUid(uid);
 }
 
 static SwitchStatus StringToSwitchStatus(const std::string& value)

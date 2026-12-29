@@ -24,6 +24,7 @@
 #include "media_file_utils.h"
 #include "media_log.h"
 #include "media_path_utils.h"
+#include "media_uid_utils.h"
 #include "medialibrary_errno.h"
 #include "mtp_error_utils.h"
 #include "mtp_file_observer.h"
@@ -814,7 +815,7 @@ int32_t MtpMediaLibrary::GetIdByPath(const std::string &path, uint32_t &outId)
 int32_t MtpMediaLibrary::GetRealPath(const std::string &path, std::string &outPath)
 {
     if (PUBLIC_DOC.compare(path.substr(0, PUBLIC_DOC.size())) == 0) {
-        uid_t uid = getuid() / BASE_USER_RANGE;
+        uid_t uid = MediaUidUtils::GetUserIdByUid(getuid());
         std::string realPath = PUBLIC_REAL_PATH_PRE + std::to_string(uid) + PUBLIC_REAL_PATH_END;
         outPath = realPath + path.substr(PUBLIC_DOC.size(), path.size());
         return MTP_SUCCESS;

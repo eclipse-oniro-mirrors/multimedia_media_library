@@ -71,6 +71,7 @@
 #include "medialibrary_update_dirty_data_task_data.h"
 #include "moving_photo_processor.h"
 #include "permission_utils.h"
+#include "media_uid_utils.h"
 #include "thumbnail_generate_worker_manager.h"
 #include "shooting_mode_album_operation.h"
 #include "attachment_size_update_operation.h"
@@ -662,12 +663,11 @@ bool MedialibrarySubscriber::IsCurrentStatusOn()
 bool MedialibrarySubscriber::IsMainUser()
 {
     const int32_t INVALID_UID = -1;
-    const int32_t BASE_USER_RANGE = 200000;
-    int uid = IPCSkeleton::GetCallingUid();
+    int uid = IPCSkeleton::GetCallingAppUid();
     if (uid <= INVALID_UID) {
         MEDIA_ERR_LOG("Get INVALID_UID UID %{public}d", uid);
     }
-    int32_t userId = uid / BASE_USER_RANGE;
+    int32_t userId = MediaUidUtils::GetUserIdByUid(uid);
     return userId == OH_DEFAULT_USER_ID;
 }
 

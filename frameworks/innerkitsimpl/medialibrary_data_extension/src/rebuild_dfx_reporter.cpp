@@ -33,6 +33,7 @@
 #include "hisysevent.h"
 #include "media_file_utils.h"
 #include "media_log.h"
+#include "media_uid_utils.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_rdbstore.h"
 #include "medialibrary_unistore_manager.h"
@@ -217,7 +218,7 @@ uint8_t CollectRebuildEnvFlags(const std::string &dbPath)
     }
 #else
     const uint32_t uid = static_cast<uint32_t>(getuid());
-    if (uid >= BASE_USER_RANGE && (uid / BASE_USER_RANGE) != DEFAULT_USER_ID) {
+    if (uid >= BASE_USER_RANGE && MediaUidUtils::GetUserIdByUid(uid) != DEFAULT_USER_ID) {
         flags |= ENV_NON_DEFAULT_USER;
     }
 #endif

@@ -26,13 +26,13 @@
 #include "account_rdb_upgrade_manager.h"
 #include "media_account_dir_utils.h"
 #include "media_log.h"
+#include "media_uid_utils.h"
 #include "media_path_utils.h"
 #include "medialibrary_errno.h"
 #include "ohos_account_kits.h"
 
 namespace OHOS {
 namespace Media {
-constexpr uint32_t BASE_USER_RANGE = 200000;
 
 AccountManager& AccountManager::GetInstance()
 {
@@ -42,7 +42,7 @@ AccountManager& AccountManager::GetInstance()
 
 static int32_t GetSubProfileId()
 {
-    int32_t userId = getuid() / BASE_USER_RANGE;
+    int32_t userId = static_cast<int32_t>(MediaUidUtils::GetUserIdByUid(getuid()));
     int32_t subProfileId = -1;
     ErrCode errCode =
         AccountSA::OhosAccountKits::GetInstance().GetOsAccountForegroundSubProfileId(userId, subProfileId);

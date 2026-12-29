@@ -21,6 +21,7 @@
 #include "media_container_types.h"
 #include "media_directory_type_column.h"
 #include "media_pure_file_utils.h"
+#include "media_uid_utils.h"
 #include "media_scanner_manager.h"
 #include "media_smart_album_column.h"
 #include "media_smart_map_column.h"
@@ -769,8 +770,7 @@ static bool CheckIsOwner(const string &bundleName)
 
 static int32_t OpenDocument(const string &uri, const string &mode)
 {
-    static constexpr uint32_t BASE_USER_RANGE = 200000;
-    uid_t uid = getuid() / BASE_USER_RANGE;
+    uid_t uid = MediaUidUtils::GetUserIdByUid(getuid());
     string realPath;
     int32_t ret = AppFileService::SandboxHelper::GetPhysicalPath(uri, to_string(uid), realPath);
     if (ret != E_OK || !AppFileService::SandboxHelper::CheckValidPath(realPath)) {

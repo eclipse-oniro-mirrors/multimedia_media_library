@@ -52,6 +52,7 @@
 #include "media_file_utils.h"
 #include "media_pure_file_utils.h"
 #include "media_string_utils.h"
+#include "media_uid_utils.h"
 #include "media_old_photos_column.h"
 #include "media_old_albums_column.h"
 #include "media_scanner_manager.h"
@@ -1650,8 +1651,7 @@ static int32_t SolveOtherInsertCmd(MediaLibraryCommand &cmd, const DataShareValu
             }
             if (cmd.GetOprnType() == OperationType::QUERY_ACTIVE_USER_ID) {
                 solved = true;
-                constexpr int32_t baseUserRange = 200000;
-                uid_t activeUserId = getuid() / baseUserRange;
+                uid_t activeUserId = MediaUidUtils::GetUserIdByUid(getuid());
                 cmd.SetResult(to_string(activeUserId));
                 return E_OK;
             }
@@ -3326,8 +3326,7 @@ void MediaLibraryDataManager::SetStartupParameter()
     int64_t startTime = MediaFileUtils::UTCTimeMilliSeconds();
     MediaLibraryTracer tracer;
     tracer.Start("InitCheckList Excute");
-    static constexpr uint32_t BASE_USER_RANGE = 200000; // for get uid
-    uid_t uid = getuid() / BASE_USER_RANGE;
+    uid_t uid = MediaUidUtils::GetUserIdByUid(getuid());
     const string key = "multimedia.medialibrary.startup." + to_string(uid);
     string value = "true";
     int32_t ret = SetParameter(key.c_str(), value.c_str());

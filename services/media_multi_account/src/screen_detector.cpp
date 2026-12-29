@@ -25,12 +25,12 @@
 #include <unistd.h>
 
 #include "media_log.h"
+#include "media_uid_utils.h"
 #include "medialibrary_errno.h"
 #include "os_account_manager.h"
 
 namespace OHOS {
 namespace Media {
-constexpr uint32_t BASE_USER_RANGE = 200000;
 
 static constexpr uint64_t CENTER_ID = 0;
 static constexpr uint64_t REAR_ID = 4;
@@ -51,7 +51,7 @@ ScreenDetector& ScreenDetector::GetInstance()
 
 void ScreenDetector::Init()
 {
-    int32_t userId = getuid() / BASE_USER_RANGE;
+    int32_t userId = static_cast<int32_t>(MediaUidUtils::GetUserIdByUid(getuid()));
     uint64_t displayId = QueryDisplayId(userId);
     if (displayId == E_ERR) {
         MEDIA_ERR_LOG("Init: failed to get displayId for userId=%{public}d", userId);
