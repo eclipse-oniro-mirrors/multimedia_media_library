@@ -11540,6 +11540,24 @@ static int32_t CallPhotoAccessCreateAsset(MediaLibraryAsyncContext* context, std
     return respBody.fileId;
 }
 
+static bool CheckCreateAssetParams(MediaLibraryAsyncContext *context)
+{
+    if (!CheckDisplayNameParams(context)) {
+        context->error = JS_E_DISPLAYNAME;
+        return false;
+    }
+    if (!CheckTitleValid(context)) {
+        context->error = JS_E_DISPLAYNAME;
+        context->errorMsg = "Title is invalid";
+        return false;
+    }
+    if ((context->resultNapiType != ResultNapiType::TYPE_PHOTOACCESS_HELPER) && (!CheckRelativePathParams(context))) {
+        context->error = JS_E_RELATIVEPATH;
+        return false;
+    }
+    return true;
+}
+
 static void PhotoAccessCreateAssetExecute(napi_env env, void *data)
 {
     OHOS::QOS::SetThreadQos(OHOS::QOS::QosLevel::QOS_USER_INTERACTIVE);
@@ -11547,17 +11565,7 @@ static void PhotoAccessCreateAssetExecute(napi_env env, void *data)
     tracer.Start("JSCreateAssetExecute");
 
     auto *context = static_cast<MediaLibraryAsyncContext*>(data);
-    if (!CheckDisplayNameParams(context)) {
-        context->error = JS_E_DISPLAYNAME;
-        return;
-    }
-    if (!CheckTitleValid(context)) {
-        context->error = JS_E_DISPLAYNAME;
-        context->errorMsg = "Title is invalid";
-        return;
-    }
-    if ((context->resultNapiType != ResultNapiType::TYPE_PHOTOACCESS_HELPER) && (!CheckRelativePathParams(context))) {
-        context->error = JS_E_RELATIVEPATH;
+    if (!CheckCreateAssetParams(context)) {
         return;
     }
 
