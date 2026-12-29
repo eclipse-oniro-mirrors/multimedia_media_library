@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 
 #include "medialibrary_meta_recovery.h"
+#include "moving_photo_file_utils.h"
 
 namespace OHOS::Media {
 class Metadata;
@@ -29,6 +30,20 @@ struct RecoveryMovingPhotoMetadata {
     int64_t modified = 0;
     int32_t duration = 0;
     std::optional<int64_t> coverPosition;
+
+    bool MatchesMissingExtraVideo(int64_t imageBytes, int64_t videoBytes, int32_t durationMs, float coverMs) const
+    {
+        if (imageBytes <= 0 || videoBytes <= 0 || size <= imageBytes ||
+            !MovingPhotoFileUtils::CheckMovingPhotoVideoDuration(durationMs) || duration != durationMs ||
+            !(coverMs > 0 && coverMs <= durationMs)) {
+            return false;
+        }
+        // Require the video's own motion marker, in the same units used by MetadataExtractor.
+        constexpr int32_t msToUs = 1000;
+        const int64_t missingBytes = size - imageBytes - videoBytes;
+        return (missingBytes == LIVE_TAG_LEN + PLAY_INFO_LEN || missingBytes == MIN_STANDARD_SIZE) &&
+            coverPosition && *coverPosition > 0 && *coverPosition == static_cast<int64_t>(coverMs * msToUs);
+    }
 };
 
 struct RecoveryOriginal {
@@ -56,7 +71,8 @@ void ReadRecoveryAttachments(const std::string &dataPath, int64_t sourceModified
 std::string RecoveryOriginalStamp(const RecoveryOriginal &original);
 int32_t ReadVerifiedMediaValues(const RecoveryOriginal &original, const struct stat &info,
     const RecoveryMovingHints &hints, RecoveryValues &fields, int64_t &modified);
-bool IsRecoveryMovingVideo(const std::string &video, const std::string &dataPath);
+bool IsRecoveryMovingVideo(const std::string &video, const std::string &dataPath,
+    bool checkRestoredPhoto = false);
 bool HasRecoveryFieldMismatch(const nlohmann::json &metadata, const RecoveryValues &fields);
 int32_t UpdateExistingRecoveryPhoto(const std::string &path, const RecoveryValues &fields);
 } // namespace OHOS::Media

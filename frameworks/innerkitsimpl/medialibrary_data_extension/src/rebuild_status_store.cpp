@@ -44,6 +44,7 @@
 #include "account_manager.h"
 #endif
 
+#include "rebuild_import_promoter.h"
 #include "rebuild_status_store.h"
 
 namespace OHOS::Media {
@@ -70,6 +71,7 @@ constexpr size_t LAKE_PENDING_FIELDS = 2;
 constexpr size_t LAKE_PENDING_DIRECTORY_LIMIT = 2048;
 constexpr size_t LAKE_PENDING_TEXT_LIMIT = 256 * 1024;
 constexpr const char *FORCE_COMPLETED_FILE = "media_rebuild_completed.json";
+constexpr const char *FORCE_POST_FILE = "media_rebuild_post.json";
 
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
 int32_t ResolveRecoveryAccountId()
@@ -260,7 +262,7 @@ static bool HasValidForceCounters(const json &status)
     return true;
 }
 
-static bool HasActiveForceStatus(const json &status)
+bool HasActiveForceStatus(const json &status)
 {
     static const vector<string> keys = {"version", "task_id", "database", "staging", "phase", "meta_buckets",
         "local_buckets", "excluded_lake_paths", "lake_pending", "cursors_reset", "import_attempted",
@@ -509,6 +511,9 @@ void PublishForceProgress(const json &status, bool tick)
         (now - context.lastReportMs >= REBUILD_PROGRESS_INTERVAL_MS ||
          count - context.lastCount >= REBUILD_PROGRESS_BATCH));
     if (tick && !due) { return; }
+    // A rolled-back unit is checked again. Do not publish the same phase going backwards.
+    if (!changed && count < context.visibleCount) { return; }
+    context.visibleCount = count;
     const json publicInfo = {{"state", state}, {"processedCount", count}, {"errorCode", 0}};
     CacheForceProgress(context.statusPath, publicInfo);
     if (!due) { return; }
@@ -576,7 +581,8 @@ static bool WriteRecoveryFileAtomically(const string &path, const string &data)
     if (synced && closeResult == 0 && rename(temp.c_str(), targetPath.c_str()) == 0) {
         const bool syncedParent = SyncRecoveryDirectory(parent);
         CHECK_AND_PRINT_LOG(syncedParent, "SyncRecoveryDirectory failed after write");
-        return !IsDurableForceStatus(targetPath) || syncedParent;
+        return syncedParent || (!IsDurableForceStatus(targetPath) &&
+            filesystem::path(targetPath).filename() != FORCE_POST_FILE);
     }
     const int writeError = errno;
     unlink(temp.c_str());
@@ -786,6 +792,9 @@ bool HasStoredForceRebuild()
     const string path = (filesystem::path(GetRecoveryRdbDirectory()) / FORCE_STATUS_FILE).string();
     json status;
     const auto readResult = ReadForceStatus(path, status);
+    if (readResult == ForceStatusRead::READ_ERROR) {
+        return MediaLibraryMetaRecovery::GetInstance().IsForceRebuildBlockingTasks();
+    }
     const bool pending = readResult == ForceStatusRead::OK && HasActiveForceStatus(status) &&
         !IsFutureForceStatus(status);
     PublishForcePendingState(pending);
@@ -801,8 +810,59 @@ json BuildCompletedForceProgress(const json &progress, int64_t count)
             {"fieldMismatchCount", stats.at("fieldMismatchCount")}, {"consistentCount", stats.at("consistentCount")}}}};
 }
 
+string GetForcePostPath(const string &statusPath)
+{
+    return (filesystem::path(statusPath).parent_path() / FORCE_POST_FILE).string();
+}
+
+static const json &InitialForcePostSteps()
+{
+    static const json pending = {{"month", true}, {"year", true},
+        {"kv_acl", true}, {"kv_marker", true}, {"search", true},
+#ifdef MEDIALIBRARY_LAKE_SUPPORT
+        {"lake", true},
+#endif
+        {"share_reset", true}, {"cloud_reset", true}};
+    return pending;
+}
+
+bool IsValidForcePost(const json &post)
+{
+    if (!post.contains("task_id") || !post["task_id"].is_string() || !IsRecoveryTaskId(post["task_id"].get<string>()) ||
+        !post.contains("database") || !IsForceIdentity(post["database"]) ||
+        !post.contains("pending") || !post["pending"].is_object()) {
+        return false;
+    }
+    const auto &pending = post["pending"];
+    for (const auto &step : pending.items()) {
+        const bool opening = step.key() == "month_open" || step.key() == "year_open";
+        const bool replacing = step.key() == "month_swapping" || step.key() == "year_swapping";
+        if ((!opening && !replacing && !InitialForcePostSteps().contains(step.key())) || step.value() != true) {
+            return false;
+        }
+    }
+    for (const string &name : {string("month"), string("year")}) {
+        const auto states = pending.count(name) + pending.count(name + "_open") + pending.count(name + "_swapping");
+        if (states > 1 || (states != 0 && !pending.contains("kv_acl"))) {
+            return false;
+        }
+    }
+    return !pending.contains("kv_acl") || pending.contains("kv_marker");
+}
+
+bool SaveForcePost(const string &path, const json &post)
+{
+    return WriteRecoveryFileAtomically(path, post.dump() + "\n");
+}
+
 bool PersistCompletedForceRebuild(const string &statusPath, const json &progress, int64_t count)
 {
+    // The public completion record can be cleared immediately. Save the remaining work separately
+    // before removing the resumable status. No post worker can start while that status exists.
+    const json post = {{"task_id", progress.at("task_id")}, {"database", progress.at("database")},
+        {"pending", InitialForcePostSteps()}};
+    CHECK_AND_RETURN_RET_LOG(SaveForcePost(GetForcePostPath(statusPath), post), false,
+        "[REBUILD] cannot persist post_process");
     const json completed = BuildCompletedForceProgress(progress, count);
     if (!WriteRecoveryFileAtomically(GetCompletedForcePath(statusPath), completed.dump() + "\n")) {
         return false;
@@ -853,19 +913,6 @@ string ReadStoredForceRebuildInfo(const string &statusPath)
     return saved.dump();
 }
 
-static bool HasCommittedForceTask(NativeRdb::RdbStore &main, const string &taskId)
-{
-    int64_t exists = 0;
-    const int32_t rc = main.ExecuteAndGetLong(exists,
-        "SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = 'media_rebuild_commit'");
-    if (rc != E_OK || exists == 0) {
-        return false;
-    }
-    string committed;
-    return main.ExecuteAndGetString(committed, "SELECT task_id FROM media_rebuild_commit LIMIT 1") == E_OK &&
-        committed == taskId;
-}
-
 static ForceDatabaseMatch RebindCommittedForceTask(const string &path, const json &identity,
     json &progress, const string &taskId)
 {
@@ -888,14 +935,24 @@ static ForceDatabaseMatch RebindForceTaskToRebuiltMain(const string &path, const
     json &progress, bool rebuilt)
 {
     auto main = MediaLibraryRdbStore::GetRawChecked();
-    if (main == nullptr) { return ForceDatabaseMatch::DEFER; }
+    // The file at this path changed. A cached connection can still read the old receipt or row count.
+    if (main == nullptr || MediaLibraryRdbStore::ReopenRebuiltMainStore(main) != E_OK) {
+        return ForceDatabaseMatch::DEFER;
+    }
+    const auto sameOwner = [&main, &identity]() {
+        return MediaLibraryRdbStore::GetRawChecked() == main && ReadRecoveryFileIdentity(main->GetPath()) == identity;
+    };
     const string taskId = progress["task_id"].get<string>();
-    if (IsForceImportUnsettled(progress) && HasCommittedForceTask(*main, taskId)) {
+    if (IsForceImportUnsettled(progress)) {
+        string imported;
+        if (!ReadImportedTask(*main, imported) || imported != taskId || !sameOwner()) {
+            return ForceDatabaseMatch::DEFER;
+        }
         return RebindCommittedForceTask(path, identity, progress, taskId);
     }
     int64_t count = -1;
     const int32_t countRc = main->ExecuteAndGetLong(count, "SELECT COUNT(1) FROM Photos");
-    if (countRc != E_OK) {
+    if (countRc != E_OK || !sameOwner()) {
         MEDIA_WARN_LOG("[REBUILD] defer rebuilt-main check, countRc=%{public}d", countRc);
         return ForceDatabaseMatch::DEFER;
     }
@@ -906,7 +963,7 @@ static ForceDatabaseMatch RebindForceTaskToRebuiltMain(const string &path, const
     if (!rebuilt) {
         string check;
         const int32_t checkRc = main->ExecuteAndGetString(check, "PRAGMA quick_check(1)");
-        if (checkRc != E_OK || check.empty()) {
+        if (checkRc != E_OK || check.empty() || !sameOwner()) {
             MEDIA_WARN_LOG("[REBUILD] defer rebuilt-main check, quickCheckRc=%{public}d", checkRc);
             return ForceDatabaseMatch::DEFER;
         }
@@ -914,8 +971,6 @@ static ForceDatabaseMatch RebindForceTaskToRebuiltMain(const string &path, const
     }
     json updated = progress;
     updated["database"] = identity;
-    updated["import_attempted"] = false;
-    if (updated["phase"] == PHASE_FINALIZING) { updated["phase"] = PHASE_PROMOTING; }
     updated = EncodeForceProgress(updated);
     if (!WriteRecoveryFileAtomically(path, updated.dump() + "\n")) {
         MEDIA_ERR_LOG("[REBUILD] cannot persist rebuilt-main task binding; keep previous task");
@@ -1005,10 +1060,22 @@ ForceDatabaseMatch ReloadForceProgress(const string &path, json &active)
     const auto readResult = ReadForceStatus(path, saved);
     if (readResult == ForceStatusRead::READ_ERROR || IsFutureForceStatus(saved)) { return ForceDatabaseMatch::DEFER; }
     if (readResult != ForceStatusRead::OK || !HasActiveForceStatus(saved)) { return ForceDatabaseMatch::REPLACED; }
+    if (saved["database"] != active["database"] || saved["task_id"] != active["task_id"]) {
+        return ForceDatabaseMatch::DEFER;
+    }
     const string mainPath = (filesystem::path(path).parent_path() / "media_library.db").string();
     const json identity = ReadRecoveryFileIdentity(mainPath);
-    if (identity.is_null() || saved["database"] != identity || saved["database"] != active["database"] ||
-        saved["task_id"] != active["task_id"]) { return ForceDatabaseMatch::DEFER; }
+    if (identity.is_null() || saved["database"] != identity) {
+        // Only an owned task that has not attempted import can exhaust retries and fail safely.
+        if (IsForceImportUnsettled(active) || IsForceImportUnsettled(saved)) {
+            return ForceDatabaseMatch::DEFER;
+        }
+        MEDIA_WARN_LOG("[REBUILD] main unavailable before import, missing=%{public}d", identity.is_null());
+        return ForceDatabaseMatch::MAIN_UNAVAILABLE;
+    }
+    if (IsForceImportUnsettled(active) && (saved["staging"] != active["staging"] || !IsForceImportUnsettled(saved))) {
+        return ForceDatabaseMatch::DEFER;
+    }
     DecodeForceProgress(saved);
     active = std::move(saved);
     return ForceDatabaseMatch::MATCHED;

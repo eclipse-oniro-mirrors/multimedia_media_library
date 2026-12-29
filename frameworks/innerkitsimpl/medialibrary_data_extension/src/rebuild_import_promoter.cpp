@@ -143,9 +143,16 @@ bool ReadImportedTask(NativeRdb::RdbStore &store, string &taskId)
     return ok;
 }
 
-static bool CheckStagingImportContent(const string &stagePath, bool allowEmpty, VerifyStagingFn verifyStaging,
+static bool IsValidStagingPhotoSummary(int64_t count, int64_t maxFileId, bool allowEmpty)
+{
+    return count >= 0 && (allowEmpty || count > 0) && maxFileId >= 0 &&
+        maxFileId <= std::numeric_limits<int32_t>::max();
+}
+
+static bool CheckStagingImportContent(const string &stagePath, const json &progress, VerifyStagingFn verifyStaging,
     int32_t &failureCode)
 {
+    const bool allowEmpty = progress.value("allow_empty_import", false);
     int64_t maxFileId = 0;
     shared_ptr<NativeRdb::RdbStore> stage;
     const int32_t openRc = MediaLibraryRdbStore::OpenRebuildStagingStore(stagePath, false, stage);
@@ -153,6 +160,13 @@ static bool CheckStagingImportContent(const string &stagePath, bool allowEmpty, 
     int32_t readRc = E_HAS_DB_ERROR;
     if (openRc == E_OK && stage != nullptr) {
         readRc = verifyStaging(*stage);
+    }
+    if (readRc == E_OK) {
+        string stagedTask;
+        if (!ReadImportedTask(*stage, stagedTask) || stagedTask != progress["task_id"]) {
+            MEDIA_ERR_LOG("[REBUILD] staging import marker mismatch");
+            readRc = E_HAS_DB_ERROR;
+        }
     }
     if (readRc == E_OK) {
         auto rows = stage->QuerySql("SELECT COUNT(1), COALESCE(MAX(file_id), 0) FROM Photos");
@@ -167,8 +181,8 @@ static bool CheckStagingImportContent(const string &stagePath, bool allowEmpty, 
     MEDIA_INFO_LOG("[REBUILD] import_content allow_empty=%{public}d photos=%{public}lld maxFileId=%{public}lld "
         "openRc=%{public}d readRc=%{public}d closeRc=%{public}d", allowEmpty, static_cast<long long>(count),
         static_cast<long long>(maxFileId), openRc, readRc, closeRc);
-    if (openRc != E_OK || readRc != E_OK || closeRc != E_OK || count < 0 || maxFileId < 0 ||
-        maxFileId > std::numeric_limits<int32_t>::max() || (!allowEmpty && count == 0)) {
+    if (openRc != E_OK || readRc != E_OK || closeRc != E_OK ||
+        !IsValidStagingPhotoSummary(count, maxFileId, allowEmpty)) {
         if (openRc != E_OK) {
             failureCode = openRc;
         } else if (readRc != E_OK) {
@@ -190,8 +204,7 @@ static bool PrepareRecoveryImport(NativeRdb::RdbStore &main, const string &stage
     const auto stageIdentity = ReadRecoveryFileIdentity(stagePath, true);
     CHECK_AND_RETURN_RET_LOG(!stageIdentity.is_null() && stageIdentity == progress["staging"], false,
         "Rebuild staging database changed before import");
-    CHECK_AND_RETURN_RET(CheckStagingImportContent(stagePath, progress.value("allow_empty_import", false),
-        verifyStaging, failureCode), false);
+    CHECK_AND_RETURN_RET(CheckStagingImportContent(stagePath, progress, verifyStaging, failureCode), false);
     const int32_t syncResult = main.ExecuteSql("PRAGMA synchronous = FULL");
     if (syncResult != NativeRdb::E_OK) {
         if (markerReadable || IsForceDatabaseBusy(syncResult)) {
@@ -209,16 +222,11 @@ static int32_t ExecuteRecoveryImport(NativeRdb::RdbStore &main, const string &st
     return main.ExecuteSql("SELECT import_db_from_path(?)", {NativeRdb::ValueObject(stagePath)});
 }
 
-static bool ConfirmRecoveryImport(NativeRdb::RdbStore &main, const string &importedTask, json &progress,
-    const string &statusPath, int32_t &failureCode)
+static bool ConfirmRecoveryImport(NativeRdb::RdbStore &main, RebuildSessionContext &context, int32_t &failureCode)
 {
-    const auto &taskId = progress["task_id"].get_ref<const string &>();
-    if (importedTask == taskId) { progress["import_attempted"] = true; }
-    if (importedTask != taskId) {
-        MEDIA_ERR_LOG("Rebuild primary import verification failed, task=%{public}s", taskId.c_str());
-        failureCode = E_HAS_DB_ERROR;
-        return false;
-    }
+    auto &progress = *context.progress;
+    context.importOutcome = ForceImportOutcome::COMMITTED;
+    progress["import_attempted"] = true;
     // Non-fatal WAL truncate checkpoint: active readers may hold WAL frames temporarily.
     int64_t busy = -1;
     const int32_t ckptRc = main.ExecuteAndGetLong(busy, "PRAGMA wal_checkpoint(TRUNCATE)");
@@ -227,12 +235,12 @@ static bool ConfirmRecoveryImport(NativeRdb::RdbStore &main, const string &impor
             ckptRc, static_cast<long long>(busy));
     }
     progress["phase"] = PHASE_FINALIZING;
-    if (!WriteRecoveryStatus(statusPath, progress)) {
+    if (!WriteRecoveryStatus(context.statusPath, progress)) {
         failureCode = E_HAS_FS_ERROR;
         MEDIA_ERR_LOG("Cannot persist confirmed rebuild import");
         return false;
     }
-    MEDIA_INFO_LOG("Rebuild primary import confirmed, task=%{public}s", taskId.c_str());
+    MEDIA_INFO_LOG("Rebuild primary import confirmed, task=%{public}s", context.taskId.c_str());
     return true;
 }
 
@@ -255,29 +263,64 @@ static shared_ptr<NativeRdb::RdbStore> ReopenImportMainStore(NativeRdb::RdbStore
     return reopened;
 }
 
-static bool RecheckExhaustedBusyImport(NativeRdb::RdbStore &main, const string &stagePath,
-    RebuildSessionContext &context, int32_t &failureCode)
+static bool ClearUncommittedIntent(RebuildSessionContext &context, int32_t &failureCode)
 {
     auto &progress = *context.progress;
-    const auto &taskId = progress["task_id"].get_ref<const string &>();
-    int32_t reopenRc = E_OK;
-    auto reopened = ReopenImportMainStore(main, taskId, reopenRc);
-    string imported;
-    CHECK_AND_RETURN_RET(reopened != nullptr && ReadImportedTask(*reopened, imported), false);
-    auto saved = progress;
-    CHECK_AND_RETURN_RET(ReloadForceProgress(context.statusPath, saved) == ForceDatabaseMatch::MATCHED &&
-        saved["phase"] == PHASE_PROMOTING && saved.value("import_attempted", false) &&
-        saved["staging"] == progress["staging"] && saved["database"] == ReadRecoveryFileIdentity(reopened->GetPath()) &&
-        MediaLibraryRdbStore::GetRawChecked() == reopened, false);
-    if (imported == taskId) {
-        return ConfirmRecoveryImport(*reopened, imported, progress, context.statusPath, failureCode);
-    }
-    CHECK_AND_RETURN_RET(imported.empty() && saved["staging"] == ReadRecoveryFileIdentity(stagePath, true), false);
-    // Keep the on-disk flag so a restart before cleanup still checks the import marker.
+    // A restart after staging cleanup must not try to settle an import that rolled back.
     progress["import_attempted"] = false;
-    MEDIA_WARN_LOG("[REBUILD] import busy exhausted without receipt task=%{public}s rc=%{public}d",
-        taskId.c_str(), failureCode);
-    return RecordPromoterFailure(context, failureCode, __LINE__);
+    if (!WriteRecoveryStatus(context.statusPath, progress)) {
+        progress["import_attempted"] = true;
+        failureCode = E_HAS_FS_ERROR;
+        return false;
+    }
+    context.importOutcome = ForceImportOutcome::NOT_COMMITTED;
+    return true;
+}
+
+static shared_ptr<NativeRdb::RdbStore> RecheckRecoveryImport(NativeRdb::RdbStore &main, const string &stagePath,
+    RebuildSessionContext &context, int32_t &failureCode)
+{
+    auto reopened = ReopenImportMainStore(main, context.taskId, failureCode);
+    string imported;
+    CHECK_AND_RETURN_RET(reopened != nullptr && ReadImportedTask(*reopened, imported), nullptr);
+    auto &progress = *context.progress;
+    auto saved = progress;
+    if (ReloadForceProgress(context.statusPath, saved) != ForceDatabaseMatch::MATCHED ||
+        saved["phase"] != PHASE_PROMOTING || !saved.value("import_attempted", false) ||
+        saved["staging"] != progress["staging"] || saved["database"] != ReadRecoveryFileIdentity(reopened->GetPath()) ||
+        MediaLibraryRdbStore::GetRawChecked() != reopened) {
+        failureCode = E_HAS_DB_ERROR;
+        return nullptr;
+    }
+    if (imported == context.taskId) {
+        context.importOutcome = ForceImportOutcome::COMMITTED;
+        return reopened;
+    }
+    if (!imported.empty() || context.importOutcome == ForceImportOutcome::COMMITTED ||
+        saved["staging"] != ReadRecoveryFileIdentity(stagePath, true)) {
+        failureCode = E_HAS_DB_ERROR;
+        return nullptr;
+    }
+    CHECK_AND_RETURN_RET(ClearUncommittedIntent(context, failureCode), nullptr);
+    return reopened;
+}
+
+static bool CheckImportStores(NativeRdb::RdbStore &main, const string &stagePath,
+    RebuildSessionContext &context, int32_t &failureCode)
+{
+    const auto &progress = *context.progress;
+    if (!main.IsHoldingConnection()) {
+        context.retryableFailure = true;
+        failureCode = NativeRdb::E_ALREADY_CLOSED;
+        return RecordPromoterFailure(context, failureCode, __LINE__);
+    }
+    if (MediaLibraryRdbStore::GetRawChecked().get() != &main ||
+        ReadRecoveryFileIdentity(main.GetPath()) != progress["database"] ||
+        ReadRecoveryFileIdentity(stagePath, true) != progress["staging"]) {
+        failureCode = E_HAS_DB_ERROR;
+        return RecordPromoterFailure(context, failureCode, __LINE__);
+    }
+    return true;
 }
 
 static bool ExecutePreparedRecoveryImport(NativeRdb::RdbStore &main, const string &stagePath,
@@ -289,78 +332,62 @@ static bool ExecutePreparedRecoveryImport(NativeRdb::RdbStore &main, const strin
     }
     auto &progress = *context.progress;
     const auto &taskId = progress["task_id"].get_ref<const string &>();
+    CHECK_AND_RETURN_RET(CheckImportStores(main, stagePath, context, failureCode), false);
     MEDIA_INFO_LOG("Rebuild primary import start, task=%{public}s formal=1", taskId.c_str());
     progress["import_attempted"] = true;
     if (!WriteRecoveryStatus(context.statusPath, progress)) {
-        context.importIntentWriteFailed = true;
+        context.importOutcome = ForceImportOutcome::NOT_COMMITTED;
         progress["import_attempted"] = false;
         failureCode = E_HAS_FS_ERROR;
+        return RecordPromoterFailure(context, failureCode, __LINE__);
+    }
+    // Saving progress also notifies observers. Recheck both files before issuing SQL.
+    if (!CheckImportStores(main, stagePath, context, failureCode)) {
+        (void)ClearUncommittedIntent(context, failureCode);
         return false;
     }
-    context.importIntentWriteFailed = false;
+    context.importOutcome = ForceImportOutcome::UNKNOWN;
     const int32_t rc = ExecuteRecoveryImport(main, stagePath);
     MEDIA_INFO_LOG("[REBUILD] import_returned task=%{public}s rc=%{public}d costMs=%{public}lld",
         taskId.c_str(), rc, static_cast<long long>(MediaFileUtils::UTCTimeMilliSeconds() - importStart));
 
-    string importedTask;
-    const bool markerReadable = ReadImportedTask(main, importedTask);
-    if (IsForceDatabaseBusy(rc) && context.retryAttempt == FORCE_RETRY_BACKOFF_MS.size() &&
-        markerReadable && importedTask.empty()) {
-        failureCode = rc;
-        return RecheckExhaustedBusyImport(main, stagePath, context, failureCode);
+    if (rc == NativeRdb::E_OK) {
+        // The SQLite backup has committed. A stale reader cannot veto that commit.
+        return ConfirmRecoveryImport(main, context, failureCode);
     }
-    if (!markerReadable || importedTask != taskId) {
-        MEDIA_WARN_LOG("[REBUILD] import receipt not confirmed; retain task=%{public}s rc=%{public}d "
-            "readable=%{public}d", taskId.c_str(), rc, markerReadable);
-        failureCode = rc == E_OK ? E_HAS_DB_ERROR : rc;
-        return false;
+    const bool busy = IsForceDatabaseBusy(rc);
+    failureCode = busy ? NativeRdb::E_DATABASE_BUSY : E_HAS_DB_ERROR;
+    auto reopened = RecheckRecoveryImport(main, stagePath, context, failureCode);
+    CHECK_AND_RETURN_RET(reopened != nullptr, false);
+    if (context.importOutcome == ForceImportOutcome::COMMITTED) {
+        return ConfirmRecoveryImport(*reopened, context, failureCode);
     }
-    return ConfirmRecoveryImport(main, importedTask, progress, context.statusPath, failureCode);
+    return RecordPromoterFailure(context, rc, __LINE__);
 }
 
 bool PromoteRecoveryDatabase(NativeRdb::RdbStore &main, const string &stagePath, RebuildSessionContext &context,
     VerifyStagingFn verifyStaging, int32_t &failureCode)
 {
-    auto &progress = *context.progress;
-    const auto &statusPath = context.statusPath;
-    const auto &taskId = progress["task_id"].get_ref<const string &>();
     const int64_t importStart = MediaFileUtils::UTCTimeMilliSeconds();
-    NativeRdb::RdbStore *activeMain = &main;
     shared_ptr<NativeRdb::RdbStore> reopened;
-    string importedTask;
-    bool markerReadable = ReadImportedTask(*activeMain, importedTask);
-    if (markerReadable && importedTask == taskId) {
-        MEDIA_INFO_LOG("Rebuild primary import already completed, task=%{public}s", taskId.c_str());
-        return ConfirmRecoveryImport(*activeMain, importedTask, progress, statusPath, failureCode);
-    }
-    if (progress.value("import_attempted", false)) {
-        reopened = ReopenImportMainStore(main, taskId, failureCode);
+    bool markerReadable = true;
+    if (context.progress->value("import_attempted", false)) {
+        reopened = RecheckRecoveryImport(main, stagePath, context, failureCode);
         CHECK_AND_RETURN_RET(reopened != nullptr, false);
-        activeMain = reopened.get();
-        importedTask.clear();
-        markerReadable = ReadImportedTask(*activeMain, importedTask);
-        if (markerReadable && importedTask == taskId) {
-            MEDIA_INFO_LOG("Rebuild primary import confirmed after reopen, task=%{public}s", taskId.c_str());
-            return ConfirmRecoveryImport(*activeMain, importedTask, progress, statusPath, failureCode);
+        if (context.importOutcome == ForceImportOutcome::COMMITTED) {
+            return ConfirmRecoveryImport(*reopened, context, failureCode);
         }
-        if (!markerReadable) {
-            MEDIA_WARN_LOG("[REBUILD] receipt still unreadable after reopen; retain task=%{public}s",
-                taskId.c_str());
-            failureCode = E_HAS_DB_ERROR;
-            return false;
+    } else {
+        string importedTask;
+        markerReadable = ReadImportedTask(main, importedTask);
+        if (markerReadable && importedTask == context.taskId) {
+            return ConfirmRecoveryImport(main, context, failureCode);
         }
-        MEDIA_WARN_LOG("[REBUILD] reopened main lacks task=%{public}s receipt (found=%{public}s); re-import",
-            taskId.c_str(), importedTask.c_str());
     }
-    if (!markerReadable) {
-        MEDIA_WARN_LOG("[REBUILD] damaged main cannot read marker; attempt first import without deleting main");
-    } else if (!importedTask.empty()) {
-        MEDIA_WARN_LOG("[REBUILD] ignoring stale import marker task=%{public}s, current=%{public}s",
-            importedTask.c_str(), taskId.c_str());
-    }
-    CHECK_AND_RETURN_RET(PrepareRecoveryImport(*activeMain, stagePath, progress, markerReadable, verifyStaging,
+    auto &activeMain = reopened ? *reopened : main;
+    CHECK_AND_RETURN_RET(PrepareRecoveryImport(activeMain, stagePath, *context.progress, markerReadable, verifyStaging,
         failureCode), false);
-    return ExecutePreparedRecoveryImport(*activeMain, stagePath, context, importStart, failureCode);
+    return ExecutePreparedRecoveryImport(activeMain, stagePath, context, importStart, failureCode);
 }
 
 static bool UnlinkRebuildFailureMarker(const string &path)

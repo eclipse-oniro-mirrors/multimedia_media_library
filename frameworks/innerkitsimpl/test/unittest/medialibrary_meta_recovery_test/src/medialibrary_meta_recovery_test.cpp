@@ -54,6 +54,7 @@
 #define private public
 #include "medialibrary_meta_recovery.h"
 #undef private
+#include "rebuild_original_metadata.h"
 
 using namespace std;
 using namespace testing::ext;
@@ -980,6 +981,28 @@ HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_AlbumRecovery_Test_002, 
 
     remove(albumMetaPath.c_str());
     MEDIA_INFO_LOG("MetaRecovery_AlbumRecovery_Test_002::End");
+}
+
+HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_MissingMovingExtraData_Test_001, TestSize.Level1)
+{
+    constexpr int64_t imageBytes = 500000;
+    constexpr int64_t videoBytes = 1200000;
+    constexpr int32_t duration = 2931;
+    constexpr float coverMs = 1341.665f;
+    RecoveryMovingPhotoMetadata saved;
+    saved.size = imageBytes + videoBytes + MIN_STANDARD_SIZE;
+    saved.duration = duration;
+    saved.coverPosition = 1341665;
+    EXPECT_TRUE(saved.MatchesMissingExtraVideo(imageBytes, videoBytes, duration, coverMs));
+    // A same-named independent video may have the same size and duration but no motion marker.
+    EXPECT_FALSE(saved.MatchesMissingExtraVideo(imageBytes, videoBytes, duration, 0.0f));
+    EXPECT_FALSE(saved.MatchesMissingExtraVideo(imageBytes, videoBytes, duration, coverMs + 1));
+    EXPECT_FALSE(saved.MatchesMissingExtraVideo(imageBytes, videoBytes + 1, duration, coverMs));
+    EXPECT_FALSE(saved.MatchesMissingExtraVideo(imageBytes, videoBytes, duration + 1, coverMs));
+    saved.size = imageBytes + videoBytes + LIVE_TAG_LEN + PLAY_INFO_LEN;
+    EXPECT_TRUE(saved.MatchesMissingExtraVideo(imageBytes, videoBytes, duration, coverMs));
+    saved.coverPosition.reset();
+    EXPECT_FALSE(saved.MatchesMissingExtraVideo(imageBytes, videoBytes, duration, coverMs));
 }
 
 HWTEST_F(MediaLibraryMetaRecoveryUnitTest, MetaRecovery_PhotoBackup_Test_001, TestSize.Level1)

@@ -77,11 +77,22 @@ static ForceCoreTableCheck CheckSingleCoreTable(NativeRdb::RdbStore &main, const
 
 static ForceCoreTableCheck CheckForceCoreTables(NativeRdb::RdbStore &main, string &detail)
 {
+    constexpr const char *photosExistsSql = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='Photos'";
+    const int64_t startMs = MediaFileUtils::UTCTimeMilliSeconds();
+    auto photosState = CheckSingleCoreTable(main, "PRAGMA quick_check(Photos)", photosExistsSql, detail);
+    const int64_t quickEndMs = MediaFileUtils::UTCTimeMilliSeconds();
     string albumDetail;
-    const auto photosState = CheckSingleCoreTable(main, "PRAGMA integrity_check(Photos)",
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='Photos'", detail);
     const auto albumState = CheckSingleCoreTable(main, "PRAGMA integrity_check(PhotoAlbum)",
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='PhotoAlbum'", albumDetail);
+    const int64_t albumEndMs = MediaFileUtils::UTCTimeMilliSeconds();
+    // A clean quick_check cannot rule out a missing Photos index entry.
+    const bool checkIndexes = photosState == ForceCoreTableCheck::HEALTHY && albumState == ForceCoreTableCheck::HEALTHY;
+    if (checkIndexes) {
+        photosState = CheckSingleCoreTable(main, "PRAGMA integrity_check(Photos)", photosExistsSql, detail);
+    }
+    MEDIA_INFO_LOG("[REBUILD] admission timing photosQuickMs=%{public}" PRId64 " albumMs=%{public}" PRId64
+        " photosFull=%{public}d photosFullMs=%{public}" PRId64, quickEndMs - startMs, albumEndMs - quickEndMs,
+        checkIndexes, MediaFileUtils::UTCTimeMilliSeconds() - albumEndMs);
     if (photosState == ForceCoreTableCheck::BUSY || albumState == ForceCoreTableCheck::BUSY) {
         return ForceCoreTableCheck::BUSY;
     }

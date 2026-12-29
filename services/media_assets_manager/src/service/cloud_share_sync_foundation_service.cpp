@@ -24,8 +24,6 @@
 
 namespace OHOS::Media {
 
-const std::string SHARED_ALBUM_BUNDLE_NAME = "com.ohos.photos.shared";
-
 int32_t CloudShareSyncFoundationService::StopSync()
 {
     FileManagement::CloudSync::CloudSyncManager::GetInstance().StopSync(SHARED_ALBUM_BUNDLE_NAME);

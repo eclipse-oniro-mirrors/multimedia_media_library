@@ -17,11 +17,13 @@
 #define OHOS_MEDIA_CLOUD_SHARE_SYNC_FOUNDATION_SERVICE_H
 
 #include <stdint.h>
+#include <string>
 
 #include "media_log.h"
 
 // LCOV_EXCL_START
 namespace OHOS::Media {
+inline const std::string SHARED_ALBUM_BUNDLE_NAME = "com.ohos.photos.shared";
 
 // 共享资产退出云空间场景下的端云同步基础服务
 class CloudShareSyncFoundationService {

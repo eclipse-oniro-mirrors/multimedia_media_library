@@ -52,9 +52,13 @@ bool IsRecoveryStageDirectory(const std::filesystem::path &directory, int *statE
     bool requirePrivateMode = false);
 bool PrepareRecoveryProgress(nlohmann::json &progress, std::string &statusPath);
 void PublishForcePendingState(bool pending);
+bool HasActiveForceStatus(const nlohmann::json &status);
 bool HasStoredForceRebuild();
 std::string ReadStoredForceRebuildInfo(const std::string &statusPath = "");
 nlohmann::json BuildCompletedForceProgress(const nlohmann::json &progress, int64_t count);
+std::string GetForcePostPath(const std::string &statusPath);
+bool IsValidForcePost(const nlohmann::json &post);
+bool SaveForcePost(const std::string &path, const nlohmann::json &post);
 bool PersistCompletedForceRebuild(const std::string &statusPath, const nlohmann::json &progress, int64_t count);
 bool RemoveCompletedForceRebuild(const std::string &statusPath);
 bool RemoveForceStaging(const std::string &mainPath, const nlohmann::json &progress, bool failedBeforeImport = false);

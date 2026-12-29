@@ -202,9 +202,9 @@ static int32_t RestoreMissingOriginal(MediaScannerDb &scannerDb, const string &p
     }
     const int32_t existing = CountRecoveryPhotos(dataPath);
     CHECK_AND_RETURN_RET(existing >= 0, E_HAS_DB_ERROR);
-    if (IsExcludedRecoveryOriginal(dataPath) ||
+    if (existing == 1 || IsExcludedRecoveryOriginal(dataPath) ||
         (type == MEDIA_TYPE_VIDEO && MediaFileUtils::CheckMovingPhotoVideoExtension(extension) &&
-         IsRecoveryMovingVideo(path, dataPath)) || existing == 1) {
+         IsRecoveryMovingVideo(path, dataPath, g_forceContext != nullptr))) {
         CountSkippedRecoveryOriginal(counters);
         return E_OK;
     }

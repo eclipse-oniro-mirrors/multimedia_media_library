@@ -14,6 +14,7 @@
  */
 
 #include "medialibrary_kvstore_manager.h"
+#include <algorithm>
 #include <sys/stat.h>
 
 #include "medialibrary_errno.h"
@@ -91,9 +92,15 @@ std::shared_ptr<MediaLibraryKvStore> MediaLibraryKvStoreManager::GetKvStore(
 void MediaLibraryKvStoreManager::EnsureKvStoreFresh(const KvStoreRoleType &roleType,
     const KvStoreValueType &valueType)
 {
-    struct stat st;
-    CHECK_AND_RETURN_LOG(stat(KVDB_SWAP_MARKER_FILE.c_str(), &st) == 0, "KVDB swap marker not found");
-    int64_t markerMtimeMs = MediaFileUtils::Timespec2Millisecond(st.st_mtim);
+    static const std::string rebuildMarker = MEDIA_LIBRARY_DB_DIR + "/kvdb/media_library_rebuild_marker.xml";
+    struct stat st {};
+    int64_t markerMtimeMs = 0;
+    if (stat(KVDB_SWAP_MARKER_FILE.c_str(), &st) == 0) {
+        markerMtimeMs = MediaFileUtils::Timespec2Millisecond(st.st_mtim);
+    }
+    if (stat(rebuildMarker.c_str(), &st) == 0) {
+        markerMtimeMs = std::max(markerMtimeMs, MediaFileUtils::Timespec2Millisecond(st.st_mtim));
+    }
     if (markerMtimeMs <= clientOpenKvdbTime_.load(std::memory_order_relaxed)) {
         return;
     }
@@ -108,6 +115,15 @@ void MediaLibraryKvStoreManager::DoRefreshKvStore(int64_t markerMtimeMs)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     kvStoreMap_.Clear();
+#ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
+    // The marker is shared. Reopen each visitor only when its RDB route is requested.
+    staleVisitorStores_.clear();
+    for (const auto &entry : accountStores_) {
+        if (std::get<1>(entry.first) == KvStoreRoleType::VISITOR) {
+            staleVisitorStores_.insert(entry.first);
+        }
+    }
+#endif
     clientOpenKvdbTime_.store(markerMtimeMs);
     MEDIA_INFO_LOG("KVDB refreshed after swap, markerMtimeMs %{public}lld", static_cast<long long>(markerMtimeMs));
 }
@@ -253,6 +269,13 @@ bool MediaLibraryKvStoreManager::IsKvStoreValid(const KvStoreValueType &valueTyp
 
 int32_t MediaLibraryKvStoreManager::RebuildInvalidKvStore(const KvStoreValueType &valueType)
 {
+    KvRebuildStage stage;
+    return RebuildInvalidKvStore(valueType, stage);
+}
+
+int32_t MediaLibraryKvStoreManager::RebuildInvalidKvStore(const KvStoreValueType &valueType, KvRebuildStage &stage)
+{
+    stage = KvRebuildStage::NOT_STARTED;
 #ifdef MEDIALIBRARY_MULTI_ACCOUNT_SUPPORT
     MediaLibraryKvStoreRoute route;
     CHECK_AND_RETURN_RET(ResolveRoute(route), E_ERR);
@@ -272,13 +295,13 @@ int32_t MediaLibraryKvStoreManager::RebuildInvalidKvStore(const KvStoreValueType
             }
         }
         MediaLibraryKvStore store;
-        return store.RebuildKvStore(valueType, KV_STORE_OWNER_DIR, route);
+        return store.RebuildKvStore(valueType, KV_STORE_OWNER_DIR, route, stage);
     }
 #endif
     std::lock_guard<std::mutex> lock(mutex_);
     kvStoreMap_.Erase(valueType);
     KvStoreSharedPtr ptr = std::make_shared<MediaLibraryKvStore>();
-    return ptr->RebuildKvStore(valueType, KV_STORE_OWNER_DIR);
+    return ptr->RebuildKvStore(valueType, KV_STORE_OWNER_DIR, stage);
 }
 
 std::shared_ptr<MediaLibraryKvStore> MediaLibraryKvStoreManager::GetSingleKvStore(
@@ -336,8 +359,15 @@ KvStoreSharedPtr MediaLibraryKvStoreManager::GetAccountStoreLocked(const KvStore
     AccountStoreKey key {accountId, roleType, valueType};
     auto found = accountStores_.find(key);
     if (found != accountStores_.end()) {
-        return found->second;
+        if (roleType != KvStoreRoleType::VISITOR || staleVisitorStores_.count(key) == 0) {
+            return found->second;
+        }
+        CHECK_AND_RETURN_RET_LOG(found->second.use_count() == 1 && found->second->Close(), nullptr,
+            "Cannot refresh KV visitor, accountId=%{public}d, type=%{public}d",
+            accountId, static_cast<int32_t>(valueType));
+        accountStores_.erase(found);
     }
+    staleVisitorStores_.erase(key);
     auto store = std::make_shared<MediaLibraryKvStore>();
     auto ret = store->InitSingleKvstore(roleType, storeId, KV_STORE_OWNER_DIR);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, nullptr, "KV open failed, accountId=%{public}d, error=%{public}d",
