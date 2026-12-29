@@ -159,7 +159,7 @@ ValidatorRegistry::ValidatorRegistry()
     for (auto type : { OperationType::NOT_EQUAL_TO, OperationType::GREATER_THAN,
                       OperationType::LESS_THAN, OperationType::GREATER_THAN_OR_EQUAL_TO,
                       OperationType::LESS_THAN_OR_EQUAL_TO, OperationType::NOT_IN,
-                      OperationType::LIKE, OperationType::UNLIKE,
+                      OperationType::SQL_IN, OperationType::LIKE, OperationType::UNLIKE,
                       OperationType::BEGIN_WITH, OperationType::END_WITH,
                       OperationType::CONTAINS, OperationType::GLOB,
                       OperationType::BETWEEN, OperationType::NOTBETWEEN }) {
