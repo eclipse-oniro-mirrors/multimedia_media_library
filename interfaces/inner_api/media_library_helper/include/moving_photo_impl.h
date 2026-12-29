@@ -54,7 +54,6 @@ private:
     MediaLibrary_ResourceType resourceType_ = MEDIA_LIBRARY_IMAGE_RESOURCE;
     void* arrayBufferData_ = nullptr;
     size_t arrayBufferLength_ = 0;
-    SourceMode sourceMode_ = SourceMode::ORIGINAL_MODE;
 };
 
 }

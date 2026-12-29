@@ -181,9 +181,6 @@ static int32_t WriteToSandboxUri(int32_t srcFd, std::string& sandboxUri,
 int32_t MovingPhotoImpl::RequestContentToSandbox()
 {
     std::string movingPhotoUri = imageUri_;
-    if (sourceMode_ == SourceMode::ORIGINAL_MODE) {
-        MediaFileUtils::UriAppendKeyValue(movingPhotoUri, CONST_MEDIA_OPERN_KEYWORD, CONST_SOURCE_REQUEST);
-    }
 
     if (destImageUri_ && strlen(destImageUri_) > 0) {
         MEDIA_DEBUG_LOG("Sandbox image movingPhotoUri = %{public}s, destImageUri_ = %{public}s",
