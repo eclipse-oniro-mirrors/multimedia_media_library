@@ -98,6 +98,7 @@ public:
         const DataShare::DataShareValuesBucket &value, const std::string &operateName) override;
     int32_t CleanAttachment(const std::vector<std::string> &cloudIdList, int64_t &attachmentSize) override;
     int32_t GetFullSyncDownloadInfo(std::map<std::string, int64_t> &flagsInfo) override;
+    int32_t UpdateStoragePath(const std::string &cloudId, const AdditionFileInfo &info) override;
 
 private:
     int32_t GetAgingFile(uint32_t operationCode, GetAgingFileReqBody &reqBody, std::vector<CloudMetaData> &metaData);

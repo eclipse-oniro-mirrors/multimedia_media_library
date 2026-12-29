@@ -26,6 +26,7 @@
 #include "medialibrary_errno.h"
 #include "update_dirty_vo.h"
 #include "update_position_vo.h"
+#include "update_storage_path_vo.h"
 #include "update_sync_status_vo.h"
 #include "update_thm_status_vo.h"
 #include "get_aging_file_vo.h"
@@ -297,6 +298,18 @@ int32_t CloudMediaDataControllerService::UpdateData(MessageParcel &data, Message
     std::string operateName = req.operateName;
     ret = this->dataService_.UpdateData(tableName, predicates, value, operateName);
     MEDIA_INFO_LOG("UpdateData %{public}d", ret);
+    return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+}
+
+int32_t CloudMediaDataControllerService::UpdateStoragePath(MessageParcel &data, MessageParcel &reply)
+{
+    UpdateStoragePathReqBody reqBody;
+    int32_t ret = IPC::UserDefineIPC().ReadRequestBody(data, reqBody);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("UpdateStoragePath Read Req Error");
+        return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
+    }
+    ret = this->dataService_.UpdateStoragePath(reqBody.cloudId, reqBody.info);
     return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
 }
 }  // namespace OHOS::Media::CloudSync

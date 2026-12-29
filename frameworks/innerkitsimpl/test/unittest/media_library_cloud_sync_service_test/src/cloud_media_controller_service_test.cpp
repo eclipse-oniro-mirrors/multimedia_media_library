@@ -2182,4 +2182,19 @@ HWTEST_F(CloudMediaContorllerServiceTest, CloudMediaDownloadControllerProcessor_
     auto opResult = processor->GetMediaOperateResult(mediaOperateResultDto);
     EXPECT_EQ(opResult.size(), 2);
 }
+
+HWTEST_F(CloudMediaContorllerServiceTest, CloudMediaDataControllerService_UpdateStoragePath_Test_001, TestSize.Level1)
+{
+    std::shared_ptr<CloudMediaDataControllerService> service = std::make_shared<CloudMediaDataControllerService>();
+    ASSERT_TRUE(service != nullptr);
+
+    MessageParcel data;
+    MessageParcel reply;
+    IPCContext context(MessageOption(), 0);
+    uint32_t code = static_cast<uint32_t>(CloudMediaOperationCode::CMD_UPDATE_STORAGE_PATH);
+    service->OnRemoteRequest(code, data, reply, context);
+
+    int32_t ret = reply.ReadInt32();
+    EXPECT_EQ(ret, E_IPC_SEVICE_UNMARSHALLING_FAIL);
+}
 }

@@ -54,6 +54,7 @@ enum class CloudMediaOperationCode : uint32_t {
     CMD_UPDATE_DATA,
     CMD_CLEAN_ATTACHMENT,
     CMD_GET_FULL_SYNC_DOWNLOAD_INFO,
+    CMD_UPDATE_STORAGE_PATH,
 };
 
 enum class CloudMediaPhotoOperationCode : uint32_t {

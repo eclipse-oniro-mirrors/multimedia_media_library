@@ -60,6 +60,7 @@ private:
     int32_t CheckAndFixAlbum(MessageParcel &data, MessageParcel &reply);
     int32_t QueryData(MessageParcel &data, MessageParcel &reply);
     int32_t UpdateData(MessageParcel &data, MessageParcel &reply);
+    int32_t UpdateStoragePath(MessageParcel &data, MessageParcel &reply);
 
 private:
     using RequestHandle = int32_t (CloudMediaDataControllerService::*)(MessageParcel &, MessageParcel &);
@@ -100,6 +101,8 @@ private:
             &CloudMediaDataControllerService::QueryData},
         {static_cast<uint32_t>(CloudMediaOperationCode::CMD_UPDATE_DATA),
             &CloudMediaDataControllerService::UpdateData},
+        {static_cast<uint32_t>(CloudMediaOperationCode::CMD_UPDATE_STORAGE_PATH),
+            &CloudMediaDataControllerService::UpdateStoragePath},
     };
 
 public:

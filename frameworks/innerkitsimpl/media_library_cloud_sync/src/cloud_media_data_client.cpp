@@ -367,4 +367,14 @@ int32_t CloudMediaDataClient::OnDownloadAsset(
     CLOUD_DATA_CLIENT_WRITE_LOCK;
     return this->dataHandler_->OnDownloadAsset(downloadedFileInfos, result);
 }
+
+int32_t CloudMediaDataClient::UpdateStoragePath(const std::string &cloudId, const AdditionFileInfo &info)
+{
+    if (this->dataHandler_ == nullptr) {
+        MEDIA_ERR_LOG("No data handler found!");
+        return E_IPC_INVAL_ARG;
+    }
+    CLOUD_DATA_CLIENT_WRITE_LOCK;
+    return this->dataHandler_->UpdateStoragePath(cloudId, info);
+}
 }  // namespace OHOS::Media::CloudSync

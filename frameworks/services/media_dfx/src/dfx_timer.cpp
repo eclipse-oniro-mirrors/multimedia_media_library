@@ -48,6 +48,7 @@ const std::map<uint32_t, int64_t> DfxTimer::operationCodeTimeoutMap = {
     {static_cast<uint32_t>(CloudSync::CloudMediaOperationCode::CMD_UPDATE_SYNC_STATUS), 200},
     {static_cast<uint32_t>(CloudSync::CloudMediaOperationCode::CMD_GET_CLOUD_SYNC_UNPREPARED_DATA), 200},
     {static_cast<uint32_t>(CloudSync::CloudMediaOperationCode::CMD_SUBMIT_CLOUD_SYNC_UNPREPARED_DATA_TASK), 200},
+    {static_cast<uint32_t>(CloudSync::CloudMediaOperationCode::CMD_UPDATE_STORAGE_PATH), 200},
     // CloudMediaPhotoOperationCode
     {static_cast<uint32_t>(CloudSync::CloudMediaPhotoOperationCode::CMD_ON_FETCH_RECORDS), 200},
     {static_cast<uint32_t>(CloudSync::CloudMediaPhotoOperationCode::CMD_ON_DENTRY_FILE_INSERT), 200},
