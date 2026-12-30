@@ -25,6 +25,7 @@
 #include "settings_data_manager.h"
 #include "hi_audit.h"
 #include "cloud_sync_utils.h"
+#include "media_uid_utils.h"
 #ifdef META_RECOVERY_SUPPORT
 #include "medialibrary_meta_recovery.h"
 #endif
@@ -100,13 +101,12 @@ bool CloudSyncHelper::InitDataShareHelper()
     }
 
     const int32_t INVALID_UID = -1;
-    const int32_t BASE_USER_RANGE = 200000;
-    int uid = IPCSkeleton::GetCallingUid();
+    int uid = IPCSkeleton::GetCallingAppUid();
     if (uid <= INVALID_UID) {
         MEDIA_ERR_LOG("Get INVALID_UID UID %{public}d", uid);
         return false;
     }
-    int32_t userId = uid / BASE_USER_RANGE;
+    int32_t userId = MediaUidUtils::GetUserIdByUid(uid);
 
     uri_ = QUERY_URI + CLOUDDRIVE_BUNDLE_NAME +
         SYNC_SWITCH_SUFFIX +

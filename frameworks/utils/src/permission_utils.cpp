@@ -23,6 +23,7 @@
 #include "iservice_registry.h"
 #include "media_file_utils.h"
 #include "media_log.h"
+#include "media_uid_utils.h"
 #include "medialibrary_db_const.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_tracer.h"
@@ -135,7 +136,7 @@ void PermissionUtils::GetPackageNameFromCache(int uid, const string &bundleName,
         return;
     }
 
-    int32_t userId = uid / BASE_USER_RANGE;
+    int32_t userId = MediaUidUtils::GetUserIdByUid(uid);
     MEDIA_DEBUG_LOG("uid:%{private}d, userId:%{private}d", uid, userId);
 
     AAFwk::Want want;
@@ -166,7 +167,7 @@ void PermissionUtils::GetAppIdFromCache(int uid, const string &bundleName, strin
         appId = iter->second->second.appId;
         return;
     }
-    int32_t userId = uid / BASE_USER_RANGE;
+    int32_t userId = MediaUidUtils::GetUserIdByUid(uid);
     MEDIA_DEBUG_LOG("uid:%{private}d, userId:%{private}d", uid, userId);
 
     auto bundleMgr_ = GetSysBundleManager();
@@ -277,7 +278,7 @@ int64_t PermissionUtils::GetMainTokenId(const string &appId, int64_t &tokenId)
         return err;
     }
     int32_t uid = static_cast<int32_t>(getuid());
-    int32_t userId = uid / BASE_USER_RANGE;
+    int32_t userId = MediaUidUtils::GetUserIdByUid(uid);
     OHOS::AppExecFwk::BundleInfo bundleInfo;
     err = bundleMgr_->GetBundleInfoV9(bundleName,
         static_cast<int32_t>(GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_APPLICATION), bundleInfo, userId);
@@ -643,7 +644,7 @@ bool PermissionUtils::GetTokenCallerForUid(const int &uid, AccessTokenID &tokenC
         return false;
     }
     OHOS::AppExecFwk::BundleInfo bundleInfo;
-    int32_t userId = uid / BASE_USER_RANGE;
+    int32_t userId = MediaUidUtils::GetUserIdByUid(uid);
     if (appIndex == 0) {
         err = bundleMgr_->GetBundleInfoV9(bundleName,
             static_cast<int32_t>(GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_APPLICATION), bundleInfo, userId);
@@ -803,7 +804,7 @@ bool PermissionUtils::IsSystemApp()
 
 bool PermissionUtils::CheckIsSystemAppByUid()
 {
-    int uid = IPCSkeleton::GetCallingUid();
+    int uid = IPCSkeleton::GetCallingAppUid();
     bundleMgr_ = GetSysBundleManager();
     if (bundleMgr_ == nullptr) {
         MEDIA_ERR_LOG("Can not get bundleMgr");
@@ -839,7 +840,7 @@ string PermissionUtils::GetPackageNameByBundleName(const string &bundleName)
     const static int32_t INVALID_UID = -1;
 
     string packageName = "";
-    int uid = IPCSkeleton::GetCallingUid();
+    int uid = IPCSkeleton::GetCallingAppUid();
     if (uid <= INVALID_UID) {
         MEDIA_ERR_LOG("Get INVALID_UID UID %{public}d", uid);
         return packageName;
@@ -851,7 +852,7 @@ string PermissionUtils::GetPackageNameByBundleName(const string &bundleName)
 
 string PermissionUtils::GetAppIdByBundleName(const string &bundleName)
 {
-    int uid = IPCSkeleton::GetCallingUid();
+    int uid = IPCSkeleton::GetCallingAppUid();
     return GetAppIdByBundleName(bundleName, uid);
 }
 

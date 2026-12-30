@@ -309,7 +309,7 @@ DfxTimer::~DfxTimer()
     } else {
         bundleName = MediaLibraryBundleManager::GetInstance()->GetClientBundleName();
     }
-    std::string caller = (bundleName == "") ? "uid=" + std::to_string(IPCSkeleton::GetCallingUid()) : bundleName;
+    std::string caller = (bundleName == "") ? "uid=" + std::to_string(IPCSkeleton::GetCallingAppUid()) : bundleName;
     if (timeCost_ > timeOut_) {
         MEDIA_WARN_LOG("timeout! caller: %{public}s, type: %{public}d, object: %{public}d, cost %{public}d",
             caller.c_str(), type_, object_, (int) (timeCost_));

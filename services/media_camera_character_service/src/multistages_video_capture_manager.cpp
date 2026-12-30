@@ -32,6 +32,7 @@
 #include "media_file_utils.h"
 #include "media_log.h"
 #include "media_path_utils.h"
+#include "media_uid_utils.h"
 #include "media_pure_file_utils.h"
 #include "medialibrary_async_worker.h"
 #include "medialibrary_command.h"
@@ -60,7 +61,6 @@ namespace OHOS {
 namespace Media {
 const int32_t MULTISTAGES_OPERATION_CMD_SIZE = 2;
 std::map<std::string, VideoInfo> MultiStagesVideoCaptureManager::videoInfoMap_ = {};
-constexpr uint32_t BASE_USER_RANGE = 200000;
 const std::string SUPPORT_LUMINANCE_TRANSFER_XML = "/data/storage/el2/base/preferences/support_luminance_transfer.xml";
 const std::string SUPPORT_LUMINANCE_TRANSFER_KEY = PhotoColumn::SUPPORT_LUMINANCE_TRANSFER;
 constexpr int32_t LUMINANCE_TRANSFER_LOCKED = 1;
@@ -183,7 +183,7 @@ void MultiStagesVideoCaptureManager::AddSingleVideo(const std::string &videoId,
         MovingPhotoFileUtils::GetMovingPhotoVideoPath(videoInfo.filePath) : videoInfo.filePath;
     MEDIA_INFO_LOG("AddSingleVideo videoPath = %{private}s, supportLuminanceTransfer: %{public}d",
         videoInfo.videoPath.c_str(), supportLuminanceTransfer_);
-    std::string physicalPathToFileDir = PHYSICAL_PATH_PREFIX + std::to_string(getuid() / BASE_USER_RANGE) +
+    std::string physicalPathToFileDir = PHYSICAL_PATH_PREFIX + std::to_string(MediaUidUtils::GetUserIdByUid(getuid())) +
         PHYSICAL_PATH_SUFFIX;
     size_t indexPrefixEnd = videoInfo.videoPath.rfind('/');
     size_t indexSubfixStart = videoInfo.videoPath.rfind('.');
@@ -242,7 +242,7 @@ void MultiStagesVideoCaptureManager::AddDoubleVideo(const std::string &videoId,
         videoInfo.videoPath = MovingPhotoFileUtils::GetMovingPhotoVideoPath(videoInfo.filePath);
     }
     MEDIA_INFO_LOG("AddDoubleVideo videoPath = %{private}s", videoInfo.videoPath.c_str());
-    std::string physicalPathToFileDir = PHYSICAL_PATH_PREFIX + std::to_string(getuid() / BASE_USER_RANGE) +
+    std::string physicalPathToFileDir = PHYSICAL_PATH_PREFIX + std::to_string(MediaUidUtils::GetUserIdByUid(getuid())) +
         PHYSICAL_PATH_SUFFIX;
     size_t indexPrefixEnd = videoInfo.videoPath.rfind('/');
     size_t indexSubfixStart = videoInfo.videoPath.rfind('.');

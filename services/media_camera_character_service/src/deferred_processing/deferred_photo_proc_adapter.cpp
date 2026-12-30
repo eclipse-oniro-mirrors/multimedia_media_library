@@ -22,6 +22,7 @@
 #endif
 #include "ipc_skeleton.h"
 #include "media_log.h"
+#include "media_uid_utils.h"
 
 using namespace std;
 #ifdef ABILITY_CAMERA_SUPPORT
@@ -35,12 +36,11 @@ DeferredPhotoProcessingAdapter::DeferredPhotoProcessingAdapter()
 {
 #ifdef ABILITY_CAMERA_SUPPORT
     const static int32_t INVALID_UID = -1;
-    const static int32_t BASE_USER_RANGE = 200000;
 
-    int uid = IPCSkeleton::GetCallingUid();
+    int uid = IPCSkeleton::GetCallingAppUid();
     CHECK_AND_RETURN_LOG(uid > INVALID_UID, "DeferredPhotoProcessingAdapter invalid uid: %{public}d", uid);
 
-    int32_t userId = uid / BASE_USER_RANGE;
+    int32_t userId = MediaUidUtils::GetUserIdByUid(uid);
     photoProcCallback_ = make_shared<MultiStagesCaptureDeferredPhotoProcSessionCallback>();
     CHECK_AND_RETURN_LOG(photoProcCallback_ != nullptr, "make PhotoProcSessionCallback fail");
     deferredPhotoProcSession_ = CameraManager::CreateDeferredPhotoProcessingSession(userId, photoProcCallback_);

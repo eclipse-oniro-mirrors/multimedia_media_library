@@ -43,7 +43,7 @@ int32_t DfxDeprecatedPermUsage::Record(const uint32_t object, const uint32_t typ
     CHECK_AND_RETURN_RET_WARN_LOG(lock.try_lock(), E_OK, "Record or statistics has started, skipping this operation");
 
     std::string bundleName = MediaLibraryBundleManager::GetInstance()->GetClientBundleName();
-    CHECK_AND_EXECUTE(!bundleName.empty(), bundleName = std::to_string(IPCSkeleton::GetCallingUid()));
+    CHECK_AND_EXECUTE(!bundleName.empty(), bundleName = std::to_string(IPCSkeleton::GetCallingAppUid()));
 
     int32_t errCode = NativePreferences::E_OK;
     std::shared_ptr<NativePreferences::Preferences> prefs =

@@ -25,6 +25,7 @@
 #include "media_cloudfile_sync_permission_check.h"
 #include "media_cloud_permission_check.h"
 #include "media_file_utils.h"
+#include "media_uid_utils.h"
 #include "permission_common.h"
 #include "medialibrary_data_manager.h"
 #include "file_asset.h"
@@ -57,11 +58,11 @@ std::unordered_map<PermissionType, std::shared_ptr<PermissionCheck>> PermissionC
 static void CollectPermissionInfo(MediaLibraryCommand &cmd, const string &mode,
     const bool permGranted, PermissionUsedType type)
 {
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     OpenDataInfo openData;
     openData.uri = cmd.GetUri().ToString();
     openData.uid = callingUid;
-    openData.userId = callingUid / PermissionUtils::BASE_USER_RANGE;
+    openData.userId = MediaUidUtils::GetUserIdByUid(callingUid);
     openData.type = "open";
     openData.timestamp = MediaFileUtils::UTCTimeMilliSeconds();
     if ((cmd.GetOprnObject() == OperationObject::FILESYSTEM_PHOTO) ||

@@ -31,6 +31,7 @@
 #include "media_log.h"
 #include "media_pure_file_utils.h"
 #include "media_string_utils.h"
+#include "media_uid_utils.h"
 #include "medialibrary_errno.h"
 #include "medialibrary_type_const.h"
 #include "medialibrary_db_const.h"
@@ -87,7 +88,6 @@ const int32_t URI_SLASH_NUM_API9 = 1;
 const int32_t URI_SLASH_NUM_API10 = 3;
 const int32_t FUSE_VIRTUAL_ID_DIVIDER = 5;
 const int32_t FUSE_PHOTO_VIRTUAL_IDENTIFIER = 4;
-const int32_t BASE_USER_RANGE = 200000;
 const int32_t FILE_FAIL = -2;
 const int32_t PHOTO_POSITION_TYPE_CLOUD = 2;
 const int32_t PERMISSION_BUNDLENAME_EMPTY = 1;
@@ -802,7 +802,7 @@ int32_t MediafusePermCheckInfo::WrCheckPermission(const string &filePath, const 
     OpenDataInfo openData;
     openData.uri = openUri_;
     openData.uid = uid;
-    openData.userId = uid / PermissionUtils::BASE_USER_RANGE;
+    openData.userId = static_cast<int32_t>(MediaUidUtils::GetUserIdByUid(uid));
     openData.type = "open";
     openData.timestamp = MediaFileUtils::UTCTimeMilliSeconds();
     if (!PermissionUtils::CheckPhotoCallerPermission(perms, uid, tokenCaller, openData)) {
@@ -880,7 +880,7 @@ bool MediafusePermCheckInfo::CheckPermission(uint32_t &tokenCaller, bool isNeedR
     OpenDataInfo openData;
     openData.uri = openUri_;
     openData.uid = uid_;
-    openData.userId = uid_ / PermissionUtils::BASE_USER_RANGE;
+    openData.userId = static_cast<int32_t>(MediaUidUtils::GetUserIdByUid(uid_));
     openData.type = "open";
     openData.timestamp = MediaFileUtils::UTCTimeMilliSeconds();
     if (mode_.find("r") != string::npos && isNeedRecord) {
@@ -1024,7 +1024,7 @@ int32_t MediaFuseManager::MountFuse(std::string &mountpoint)
 {
     int devFd = -1;
     // get user id
-    int32_t userId =  static_cast<int32_t>(getuid() / BASE_USER_RANGE);
+    int32_t userId = static_cast<int32_t>(MediaUidUtils::GetUserIdByUid(getuid()));
 
     // mount fuse
     auto samgr = SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
@@ -1044,7 +1044,7 @@ int32_t MediaFuseManager::MountFuse(std::string &mountpoint)
 int32_t MediaFuseManager::UMountFuse()
 {
     // get user id
-    int32_t userId =  static_cast<int32_t>(getuid() / BASE_USER_RANGE);
+    int32_t userId = static_cast<int32_t>(MediaUidUtils::GetUserIdByUid(getuid()));
 
     // umount fuse
     auto samgr = SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();

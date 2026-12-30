@@ -28,6 +28,7 @@
 #include "media_pure_file_utils.h"
 #include "media_log_utils.h"
 #include "media_string_utils.h"
+#include "media_uid_utils.h"
 #include "mimetype_utils.h"
 #include "metadata_extractor.h"
 #include "rdb_predicates.h"
@@ -46,7 +47,6 @@ static SafeMap<std::string, int32_t> objectHashMap_;
 
 const std::string MEDIALIBRARY_ZERO_BUCKET_PATH = "/storage/cloud/files/Photo/0";
 constexpr int32_t CROSS_POLICY_ERR = 18;
-constexpr int32_t BASE_USER_RANGE = 200000;
 static const mode_t CHOWN_RO_USR_GRP = 0644;
 static const int UUID_STR_LENGTH = 37;
 const int32_t OH_DEFAULT_USER_ID = 100;
@@ -498,7 +498,7 @@ int32_t FileScanUtils::BuildLakeFilePath(
 int32_t FileScanUtils::GetCurrentAccountId()
 {
     int32_t uid = static_cast<int32_t>(getuid());
-    int32_t currentUserId = uid / BASE_USER_RANGE;
+    int32_t currentUserId = MediaUidUtils::GetUserIdByUid(uid);
     MEDIA_DEBUG_LOG("current uid is %{public}d, userId is %{public}d", uid, currentUserId);
     return currentUserId;
 }

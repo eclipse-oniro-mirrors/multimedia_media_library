@@ -20,6 +20,7 @@
 #include <string>
 
 #include "media_log.h"
+#include "media_uid_utils.h"
 #include "media_file_utils.h"
 #include "media_path_utils.h"
 #include "medialibrary_errno.h"
@@ -48,7 +49,6 @@ static const std::string VIDEO_EXTENSION_MP4 = "mp4";
 static const std::string RINGTONE_LIBRARY_BUNDLE_NAME = "com.ohos.ringtonelibrary.ringtonelibrarydata";
 static const int TYPE_PHOTOS = 1;
 const int PERMISSION_PERSIST_READ = 1;
-constexpr uint32_t BASE_USER_RANGE = 200000;
 static std::vector<string> SETTINGS_COLUMNS = {SETTINGS_DATA_FIELD_VAL};
 
 VideoRingtoneProcessor::~VideoRingtoneProcessor()
@@ -61,7 +61,7 @@ VideoRingtoneProcessor::~VideoRingtoneProcessor()
 
 bool VideoRingtoneProcessor::GetActiveUserId()
 {
-    userId_ =  static_cast<int32_t>(getuid() / BASE_USER_RANGE);
+    userId_ = static_cast<int32_t>(MediaUidUtils::GetUserIdByUid(getuid()));
     MEDIA_INFO_LOG("GetActiveUserId: %{public}d", userId_);
     return true;
 }

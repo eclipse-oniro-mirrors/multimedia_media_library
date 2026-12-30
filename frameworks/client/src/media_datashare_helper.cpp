@@ -17,6 +17,7 @@
 
 #include "base_data_uri.h"
 #include "media_uri_utils.h"
+#include "media_uid_utils.h"
 #include "medialibrary_napi_log.h"
 #include "media_client_utils.h"
 #include "iservice_registry.h"
@@ -32,11 +33,10 @@ MediaDataShareHelper::~MediaDataShareHelper() {}
 int32_t MediaDataShareHelper::ResolveUserId(int32_t userId)
 {
 #ifdef media_library_multi_account_enable
-    constexpr uint32_t BASE_USER_RANGE = 200000;
     if (userId != -1) {
         return userId;
     }
-    return getuid() / BASE_USER_RANGE;
+    return static_cast<int32_t>(MediaUidUtils::GetUserIdByUid(getuid()));
 #else
     return userId;
 #endif

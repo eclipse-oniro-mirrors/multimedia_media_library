@@ -261,7 +261,7 @@ std::string MediaDataShareClient::GetBundleName()
         return "";
     }
     std::string bundleName;
-    bool result = bundleMgr->GetBundleNameForUid(getuid(), bundleName);
+    bool result = bundleMgr->GetBundleNameForUid(getappuid(), bundleName);
     if (!result) {
         NAPI_ERR_LOG("GetBundleName: failed to get bundle name");
         return "";

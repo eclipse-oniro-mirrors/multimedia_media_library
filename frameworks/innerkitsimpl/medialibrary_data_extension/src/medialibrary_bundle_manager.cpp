@@ -57,7 +57,7 @@ void MediaLibraryBundleManager::GetBundleNameByTokenId(const uint64_t tokenId, s
  */
 std::string MediaLibraryBundleManager::GetClientBundleName()
 {
-    int32_t uid = IPCSkeleton::GetCallingUid();
+    int32_t uid = IPCSkeleton::GetCallingAppUid();
     {
         lock_guard<mutex> lock(uninstallMutex_);
         auto iter = cacheMap_.find(uid);

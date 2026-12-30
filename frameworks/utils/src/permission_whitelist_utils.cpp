@@ -140,7 +140,7 @@ static nlohmann::json LoadJsonFile(const std::string &jsonPath, bool &isLoad)
 static std::string GetClientBundleName()
 {
     std::string bundleName;
-    int32_t uid = IPCSkeleton::GetCallingUid();
+    int32_t uid = IPCSkeleton::GetCallingAppUid();
     PermissionUtils::GetClientBundle(uid, bundleName);
     CHECK_AND_WARN_LOG(!bundleName.empty(), "bundleName is empty");
     return bundleName;

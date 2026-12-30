@@ -27,6 +27,7 @@
 
 #include "account_db_deferred_closer.h"
 #include "account_scope.h"
+#include "media_uid_utils.h"
 #include "album_scan_info_column.h"
 #include "album_plugin_table_event_handler.h"
 #include "cloud_sync_helper.h"
@@ -5539,8 +5540,7 @@ REGISTER_SYNC_UPGRADE_TASK(VERSION_COMPAT_LIVE_PHOTO, "Photos", CompatLivePhoto)
 static void ResetCloudCursorAfterInitFinish()
 {
     MEDIA_INFO_LOG("Try reset cloud cursor after storage reconstruct");
-    static uint32_t baseUserRange = 200000; // uid base offset
-    uid_t uid = getuid() / baseUserRange;
+    uid_t uid = MediaUidUtils::GetUserIdByUid(getuid());
     const string paramKey = "multimedia.medialibrary.startup." + to_string(uid);
     int32_t maxTryTimes = 10;
     if (WaitParameter(paramKey.c_str(), "true", maxTryTimes) == E_OK) {

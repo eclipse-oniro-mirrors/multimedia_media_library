@@ -38,6 +38,7 @@
 #include "mediatool_uri.h"
 #include "ipc_skeleton.h"
 #include "media_string_utils.h"
+#include "media_uid_utils.h"
 
 using namespace std;
 // LCOV_EXCL_START
@@ -392,11 +393,11 @@ static void FillV10Perms(const MediaType mediaType, const bool containsRead, con
 
 static OpenDataInfo BuildOpenDataInfo(const MediaLibraryCommand &cmd)
 {
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     OpenDataInfo openData;
     openData.uri = cmd.GetUri().ToString();
     openData.uid = callingUid;
-    openData.userId = callingUid / PermissionUtils::BASE_USER_RANGE;
+    openData.userId = MediaUidUtils::GetUserIdByUid(callingUid);
     openData.type = "open";
     openData.timestamp = MediaFileUtils::UTCTimeMilliSeconds();
     return openData;

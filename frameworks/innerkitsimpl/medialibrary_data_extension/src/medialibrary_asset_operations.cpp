@@ -1955,7 +1955,7 @@ static void AddPhotoErrorDfx(const shared_ptr<FileAsset> &fileAsset, const std::
     auto dfxManager = DfxManager::GetInstance();
     CHECK_AND_RETURN_LOG(dfxManager != nullptr, "Failed to get dfxManager");
     std::string bundleName = MediaLibraryBundleManager::GetInstance()->GetClientBundleName();
-    bundleName = bundleName.empty() ? to_string(IPCSkeleton::GetCallingUid()) : bundleName;
+    bundleName = bundleName.empty() ? to_string(IPCSkeleton::GetCallingAppUid()) : bundleName;
     PhotoErrorData data = {fileAsset->GetId(), fileAsset->GetFileSourceType(),
         fileAsset->GetSouthDeviceType(), fileAsset->GetPosition(),
         static_cast<int32_t>(fileAsset->GetMediaType()), assetPath, fileAsset->GetDisplayName(), bundleName};
