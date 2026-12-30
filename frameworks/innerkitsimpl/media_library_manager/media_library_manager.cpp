@@ -76,6 +76,7 @@
 #include "media_path_utils.h"
 #include "thumbnail_manager.h"
 #include "moving_photo_file_utils.h"
+#include "single_file_moving_photo_utils.h"
 #include "get_assets_vo.h"
 #include "batch_update_metadata_modified_vo.h"
 #include "set_photo_critical_vo.h"
@@ -106,6 +107,8 @@ constexpr int32_t DEFAULT_USER_ID = 100;
 
 const std::string PENDING_STATUS_INNER = "pending";
 const std::string MULTI_USER_URI_FLAG = "user=";
+static const string SINGLE_FILE_MOVING_PHOTO_KEY = "SingleFileMovingPhoto";
+static const string SINGLE_FILE_MOVING_PHOTO_VALUE = "true";
 
 struct UriParams {
     string path;
@@ -1106,8 +1109,54 @@ int32_t MediaLibraryManager::OpenReadOnlyAppSandboxVideo(const string& uri)
     return fd;
 }
 
+int32_t MediaLibraryManager::OpenReadOnlyAppSandboxImage(const string& uri)
+{
+    std::vector<std::string> uris;
+    if (!MediaFileUtils::SplitMovingPhotoUri(uri, uris)) {
+        return -1;
+    }
+    AppFileService::ModuleFileUri::FileUri fileUri(uris[MOVING_PHOTO_IMAGE_POS]);
+    std::string realPath = fileUri.GetRealPath();
+    int32_t fd = open(realPath.c_str(), O_RDONLY);
+    if (fd < 0) {
+        MEDIA_ERR_LOG("Failed to open read only image file, errno: %{public}d", errno);
+        return -1;
+    }
+    return fd;
+}
+
+static bool IsSingleFileMovingPhotoUri(const string &uri)
+{
+    MediaFileUri mediaFileUri(uri);
+    auto &queryKeys = mediaFileUri.GetQueryKeys();
+    auto iter = queryKeys.find(SINGLE_FILE_MOVING_PHOTO_KEY);
+    return iter != queryKeys.end() && iter->second == SINGLE_FILE_MOVING_PHOTO_VALUE;
+}
+
+static int32_t OpenSingleFileMovingPhoto(const string &uri)
+{
+    string filePath = uri;
+    size_t queryPos = filePath.find('?');
+    if (queryPos != string::npos) {
+        filePath = filePath.substr(0, queryPos);
+    }
+    AppFileService::ModuleFileUri::FileUri fileUri(filePath);
+    string realPath = fileUri.GetRealPath();
+    int32_t fd = open(realPath.c_str(), O_RDONLY);
+    if (fd < 0) {
+        MEDIA_ERR_LOG("Failed to open single file moving photo, errno: %{public}d", errno);
+        return -1;
+    }
+    return fd;
+}
+
 int32_t MediaLibraryManager::ReadMovingPhotoVideo(const string &uri, const string &option)
 {
+    // 单文件动态照片（应用沙箱合一文件）直接打开，不走媒体库鉴权与 uri 拆分逻辑
+    if (IsSingleFileMovingPhotoUri(uri)) {
+        return OpenSingleFileMovingPhoto(uri);
+    }
+
     std::string str = uri;
     size_t pos = str.find(MULTI_USER_URI_FLAG);
     std::string userId = "";
@@ -1134,10 +1183,7 @@ int32_t MediaLibraryManager::ReadMovingPhotoVideo(const string &uri, const strin
     if (!MediaFileUtils::IsMediaLibraryUri(uri)) {
         return OpenReadOnlyAppSandboxVideo(uri);
     }
-    if (!CheckPhotoUri(uri)) {
-        MEDIA_ERR_LOG("invalid uri: %{public}s", uri.c_str());
-        return E_ERR;
-    }
+    CHECK_AND_RETURN_RET_LOG(CheckPhotoUri(uri), E_ERR, "invalid uri: %{public}s", uri.c_str());
 
     CHECK_AND_RETURN_RET_LOG(dataShareHelper != nullptr, E_ERR,
         "Failed to read video of moving photo, datashareHelper is nullptr");
@@ -1195,6 +1241,80 @@ int32_t MediaLibraryManager::ReadMovingPhotoVideo(const string &uri, off_t &offs
     offset = st.st_size - liveSize - PLAY_INFO_LEN - LIVE_TAG_LEN;
     MEDIA_DEBUG_LOG("offset is %{public}" PRId64, offset);
     return fd;
+}
+
+int32_t MediaLibraryManager::ReadMovingPhotoVideo(const std::string &uri, off_t &offset, int32_t sourceMode)
+{
+    MEDIA_DEBUG_LOG("ReadMovingPhotoVideo sourceMode: %{public}d", sourceMode);
+    int32_t fd = ReadMovingPhotoVideo(uri);
+    if (fd < 0) {
+        MEDIA_ERR_LOG("Failed to read video of single file moving photo: %{public}d", fd);
+        return fd;
+    }
+    if (IsSingleFileMovingPhotoUri(uri)) {
+        MEDIA_INFO_LOG("single file moving photo type");
+        int64_t videoOffset = 0;
+        if (SingleFileMovingPhotoUtils::GetVideoOffset(fd, videoOffset) != E_OK) {
+            MEDIA_ERR_LOG("Failed to get video offset of single file moving photo");
+            close(fd);
+            return E_ERR;
+        }
+        offset = static_cast<off_t>(videoOffset);
+        MEDIA_DEBUG_LOG("single file moving photo offset is %{public}" PRId64, static_cast<int64_t>(offset));
+        return fd;
+    }
+
+    if (!MediaFileUtils::IsMediaLibraryUri(uri)) {
+        return fd;
+    }
+
+    int64_t liveSize = 0;
+    if (MovingPhotoFileUtils::GetLivePhotoSize(fd, liveSize) != E_OK) {
+        return fd;
+    }
+
+    struct stat st;
+    if (fstat(fd, &st) != E_OK || st.st_size < liveSize + PLAY_INFO_LEN + LIVE_TAG_LEN) {
+        MEDIA_ERR_LOG("video size is wrong");
+        return E_ERR;
+    }
+    offset = st.st_size - liveSize - PLAY_INFO_LEN - LIVE_TAG_LEN;
+    MEDIA_DEBUG_LOG("offset is %{public}" PRId64, offset);
+    return fd;
+}
+
+int32_t MediaLibraryManager::ReadMovingPhotoImage(const string &uri, size_t &size, int32_t sourceMode)
+{
+    // 单文件动态照片仅含一份静态图，sourceMode 暂不参与选择，保留参数以对齐视频接口语义
+    MEDIA_DEBUG_LOG("ReadMovingPhotoImage sourceMode: %{public}d", sourceMode);
+    if (IsSingleFileMovingPhotoUri(uri)) {
+        int32_t fd = OpenSingleFileMovingPhoto(uri);
+        CHECK_AND_RETURN_RET_LOG(fd >= 0, E_ERR,
+            "Failed to open single file moving photo, errno: %{public}d", errno);
+        SingleFileMovingPhotoInfo info;
+        int32_t ret = SingleFileMovingPhotoUtils::ParseSingleFileMovingPhoto(fd, info);
+        if (ret != E_OK) {
+            MEDIA_ERR_LOG("Failed to parse single file moving photo, ret: %{public}d", ret);
+            close(fd);
+            return E_ERR;
+        }
+        // 合一文件中静态图位于文件头，imageSize 即视频起始偏移量，也就是图片字节大小
+        size = static_cast<size_t>(info.imageSize);
+        MEDIA_DEBUG_LOG("single file moving photo image size: %{public}zu", size);
+        return fd;
+    }
+
+    // 其他（媒体库）uri 不在此处解析图片大小，size 置为无效值
+    size = static_cast<size_t>(-1);
+    if (!MediaFileUtils::IsMediaLibraryUri(uri)) {
+        int32_t fd = OpenReadOnlyAppSandboxImage(uri);
+        CHECK_AND_RETURN_RET_LOG(fd >= 0, E_ERR,
+            "Failed to open read only app sandbox image, errno: %{public}d", errno);
+        return fd;
+    }
+
+    string openUri = uri;
+    return OpenAsset(openUri, MEDIA_FILEMODE_READONLY);
 }
 
 int32_t MediaLibraryManager::ReadPrivateMovingPhoto(const string &uri)

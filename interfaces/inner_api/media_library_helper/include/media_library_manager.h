@@ -42,6 +42,11 @@ class PhotoAssetChangeCallback;
 template <class T>
 class FetchResult;
 
+enum class SourceModeInner : int32_t {
+    ORIGINAL_MODE = 0,
+    EDITED_MODE,
+};
+
 enum class CloudMediaRetainType : int32_t {
     RETAIN_FORCE = 0,
     HDC_RETAIN_FORCE,
@@ -226,6 +231,32 @@ public:
     EXPORT int32_t ReadMovingPhotoVideo(const string &uri, off_t &offset);
 
     /**
+     * @brief Open video of moving photo to read, support single-file moving photo and source mode selection
+     *
+     * @param uri asset uri of the moving photo. When the uri query param "SingleFileMovingPhoto" equals "true",
+     *            it is treated as an app sandbox single-file moving photo.
+     * @param offset offset of the video in fd
+     * @param sourceMode source mode, defaults to edited mode (consistent with SourceModeInner)
+     * @return read fd for success and <-1> for fail
+     */
+    EXPORT int32_t ReadMovingPhotoVideo(const string &uri, off_t &offset,
+        int32_t sourceMode = static_cast<int>(SourceModeInner::EDITED_MODE));
+
+    /**
+     * @brief Open image of moving photo to read, support single-file moving photo and app sandbox moving photo
+     *
+     * @param uri asset uri of the moving photo. When the uri query param "SingleFileMovingPhoto" equals "true",
+     *            it is treated as an app sandbox single-file moving photo; other non media library uris are treated
+     *            as app sandbox moving photo uris and the image part (index 0) is opened.
+     * @param size image size in bytes, only valid for single-file moving photo; set to -1 for app sandbox
+     *             moving photo and media library uris
+     * @param sourceMode source mode, defaults to edited mode (consistent with SourceModeInner)
+     * @return read fd for success and <-1> for fail; media library uris are opened by OpenAsset internally
+     */
+    EXPORT int32_t ReadMovingPhotoImage(const string &uri, size_t &size,
+        int32_t sourceMode = static_cast<int>(SourceModeInner::EDITED_MODE));
+
+    /**
      * @brief Open private moving photo to read
      *
      * @param uri asset uri of the moving photo
@@ -253,6 +284,7 @@ public:
     EXPORT static void GetUriIdPrefix(std::string &fileUri);
     EXPORT static bool IfSizeEqualsRatio(const Size &imageSize, const Size &targetSize);
     EXPORT static int32_t OpenReadOnlyAppSandboxVideo(const string& uri);
+    EXPORT static int32_t OpenReadOnlyAppSandboxImage(const string& uri);
     EXPORT static int64_t GetSandboxMovingPhotoTime(const string& uri);
     EXPORT int32_t GetAstcYearAndMonth(const std::vector<string> &uris);
 
