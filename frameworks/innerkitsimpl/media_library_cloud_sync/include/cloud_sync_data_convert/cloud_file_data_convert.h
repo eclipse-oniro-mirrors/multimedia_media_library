@@ -50,7 +50,6 @@ public:
     int32_t HandleUniqueFileds(std::map<std::string, MDKRecordField> &data, const CloudMdkRecordPhotosVo &upLoadRecord);
     int32_t HandleFileType(std::map<std::string, MDKRecordField> &data, const CloudMdkRecordPhotosVo &upLoadRecord);
     int32_t HandlePosition(std::map<std::string, MDKRecordField> &map, const CloudMdkRecordPhotosVo &upLoadRecord);
-    int32_t HandleRotate(std::map<std::string, MDKRecordField> &map, const CloudMdkRecordPhotosVo &upLoadRecord);
     int32_t HandleProperties(std::map<std::string, MDKRecordField> &data, const CloudMdkRecordPhotosVo &upLoadRecord);
     int32_t HandleExifRotate(std::map<std::string, MDKRecordField> &map, const CloudMdkRecordPhotosVo &upLoadRecord);
 
@@ -80,8 +79,6 @@ public:
 private:
     void ConvertErrorTypeDetails(const MDKRecordOperResult &result, std::vector<CloudErrorDetail> &errorDetails);
     int32_t HandleSize(std::map<std::string, MDKRecordField> &data, const CloudMdkRecordPhotosVo &upLoadRecord);
-    int32_t HandleWidthAndHeight(
-        std::map<std::string, MDKRecordField> &properties, const CloudMdkRecordPhotosVo &upLoadRecord);
     int32_t HandleSourcePath(
         std::map<std::string, MDKRecordField> &properties, const CloudMdkRecordPhotosVo &upLoadRecord);
     int32_t HandleRawFile(std::map<std::string, MDKRecordField> &data, std::string &path, bool isMovingPhoto);
@@ -95,12 +92,13 @@ private:
     int32_t ExtractPosition(const std::string &position, double &latitude, double &longitude);
     int32_t ExtractPosition(MDKRecordPhotosData &data, OnFetchPhotosVo &onFetchPhotoVo);
     int32_t CheckFileSize(const std::string &thumbSuffix, const int64_t &fileSize);
-    int32_t HandleAttributesHashMap(
+    // 动态列注册表驱动：上行按 container 平铺 VO maps 进 attributes/properties；
+    // 下行按 container+mdkKey 回读进 VO maps（含钩子/缺省链，见 photos_sync_column_registry.h）
+    void HandleSyncColumnRegistryAttributes(
         std::map<std::string, MDKRecordField> &data, const CloudMdkRecordPhotosVo &uploadRecord);
-    void ConvertAttributesHashMap(MDKRecordPhotosData &data, OnFetchPhotosVo &onFetchPhotoVo);
-    int32_t HandleInt64FieldsHashMap(
-        std::map<std::string, MDKRecordField> &data, const CloudMdkRecordPhotosVo &uploadRecord);
-    void ConvertInt64FieldsHashMap(MDKRecordPhotosData &data, OnFetchPhotosVo &onFetchPhotoVo);
+    void HandleSyncColumnRegistryProperties(
+        std::map<std::string, MDKRecordField> &properties, const CloudMdkRecordPhotosVo &uploadRecord);
+    void ConvertSyncColumnRegistryFields(MDKRecordPhotosData &data, OnFetchPhotosVo &onFetchPhotoVo);
     void HandleRotation(int32_t &rotation, MDKRecordPhotosData &data);
     void HandlePropertyExifRotate(MDKRecordPhotosData &data, OnFetchPhotosVo &onFetchPhotoVo);
     std::string GetContentRelatedLog(const CloudMdkRecordPhotosVo &upLoadRecord) const;

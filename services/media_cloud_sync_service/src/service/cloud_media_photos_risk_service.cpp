@@ -84,12 +84,13 @@ bool CloudMediaPhotosRiskService::NeedPullDelete(const CloudMediaPullDataDto &pu
 int32_t CloudMediaPhotosRiskService::HandleRiskControlUpdate(
     const CloudMediaPullDataDto &pullData, bool &needClearLocalData, bool &needPullDelete)
 {
-    if (pullData.attributesIsShared != 1 || !pullData.sharePhotoDetailDtoOp.has_value()) {
+    if (GetDtoInt64Field(pullData, PhotoColumn::PHOTO_IS_SHARED, 0) != 1 ||
+        !pullData.sharePhotoDetailDtoOp.has_value()) {
         return E_OK;
     }
     const auto &shareDetailDto = pullData.sharePhotoDetailDtoOp.value();
     int32_t maxRiskResult = -1;
-    if (!IsPhotoRiskAsset(shareDetailDto.scaDetailList, maxRiskResult)) {
+    if (!IsPhotoRiskAsset(shareDetailDto.scaDetailDataList, maxRiskResult)) {
         MEDIA_INFO_LOG("PullUpdate: not a photo risk asset, skip ban, "
             "cloudId=%{public}s", pullData.cloudId.c_str());
         return E_OK;
@@ -103,10 +104,14 @@ int32_t CloudMediaPhotosRiskService::HandleRiskControlUpdate(
         }
         needClearLocalData = NeedClearLocalData(pullData);
         needPullDelete = NeedPullDelete(pullData);
-        MEDIA_INFO_LOG("PullUpdate maxRiskResult=%{public}d, currentCharacter: %{public}d, cloudId: %{public}s.\
-            needClearLocalData: %{public}d, needPullDelete: %{public}d",
-            maxRiskResult, static_cast<int32_t>(currentCharacter), pullData.cloudId.c_str(),
-            needClearLocalData, needPullDelete);
+        MEDIA_INFO_LOG("HandleRiskControlUpdate completed, "
+                       "cloudId: %{public}s, maxRiskResult: %{public}d, currentCharacter: %{public}d,"
+                       "needClearLocalData: %{public}d, needPullDelete: %{public}d",
+            pullData.cloudId.c_str(),
+            maxRiskResult,
+            static_cast<int32_t>(currentCharacter),
+            needClearLocalData,
+            needPullDelete);
     }
     return E_OK;
 }
@@ -115,8 +120,9 @@ bool CloudMediaPhotosRiskService::IsNeedBanPhotoAsset(const CloudMediaPullDataDt
 {
     // 仅共享相册的高风险(封禁)照片资产需要拦截
     int32_t maxRiskResult = -1;
-    if (pullData.attributesIsShared != 1 || !pullData.sharePhotoDetailDtoOp.has_value() ||
-        !IsPhotoRiskAsset(pullData.sharePhotoDetailDtoOp.value().scaDetailList, maxRiskResult) ||
+    if (GetDtoInt64Field(pullData, PhotoColumn::PHOTO_IS_SHARED, 0) != 1 ||
+        !pullData.sharePhotoDetailDtoOp.has_value() ||
+        !IsPhotoRiskAsset(pullData.sharePhotoDetailDtoOp.value().scaDetailDataList, maxRiskResult) ||
         maxRiskResult != RISK_RESULT_BLOCKED) {
         return false;
     }

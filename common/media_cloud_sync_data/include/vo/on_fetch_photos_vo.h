@@ -33,61 +33,27 @@ public:
     std::string fileName;
     std::string fileSourcePath;
     std::string mimeType;
-    std::string firstVisitTime;  // MDKRecord first_update_time
-    std::string detailTime;
-    std::string frontCamera;
-    std::string xtStyleTemplateName;
-    int32_t xtStyleTemplateNumber;
+
     std::string editDataCamera;
-    std::string title;
-    std::string relativePath;
-    std::string virtualPath;
     std::string dateYear;
     std::string dateMonth;
     std::string dateDay;
-    std::string shootingMode;
-    std::string shootingModeTag;
-    std::string burstKey;
     std::string localPath;
     double latitude;
     double longitude;
     std::string description;
     std::string source;  // decice_name
     int32_t fileId;
-    int32_t mediaType;
     int32_t fileType;
-    int32_t rotation;
-    int32_t photoHeight;
-    int32_t photoWidth;
     int32_t duration;
-    int32_t hidden;
-    int32_t burstCoverLevel;
-    int32_t subtype;
-    int32_t originalSubtype;
-    int32_t dynamicRangeType;
-    int32_t hdrMode;
-    int32_t videoMode;
-    int32_t movingPhotoEffectMode;
-    int32_t supportedWatermarkType;
-    int32_t musicMasterMode;
-    int32_t isStylePhoto;
-    int32_t supportedDeferredEffects;
-    int32_t deferredEffectStatus;
-    int32_t strongAssociation;
     int64_t fixVersion;
     int64_t version;
     int64_t size;
     int64_t lcdSize;
     int64_t thmSize;
     int64_t createTime;
-    int64_t metaDateModified;
     int64_t dualEditTime;
-    int64_t editTime;
-    int64_t editedTimeMs;
     int64_t recycledTime;
-    int64_t hiddenTime;
-    int64_t coverPosition;
-    int32_t isRectificationCover;
     int32_t exifRotate;
     bool isDelete;
     bool hasAttributes;
@@ -95,17 +61,13 @@ public:
     bool isFavorite;
     bool isRecycle;
     std::vector<std::string> sourceAlbumIds;
-    std::string uniqueId;
-    std::string packageName;
+    // 动态列通道：键→值的转换规格由 PHOTOS_SYNC_COLUMN_REGISTRY（photos_sync_column_registry.h）
+    // 驱动，parcel 为长度前缀布局
     std::map<std::string, std::string> stringfields;
     std::map<std::string, int64_t> int64fields;
     // Safe Album: risk status for children's watch
-    int32_t photoRiskStatus{0};
-    int32_t isCritical{0};
-    int32_t compressionQuality{-1};
-    int32_t isShared{0};
-    std::optional<SharePhotoDetailVo> sharePhotoDetailDtoOp;
-    int32_t editDataExist;
+    // is_critical 落库由 CompensateAttIsCritical 从 photo_risk_status 派生（client 侧无独立 isCritical 值）
+    std::optional<SharePhotoDetailVo> sharePhotoDetailOp;
 
 public:  // functions of Parcelable.
     virtual ~OnFetchPhotosVo() = default;
@@ -131,8 +93,6 @@ private:
     void GetBasicInfo(std::stringstream &ss) const;
     void GetAttributesInfo(std::stringstream &ss) const;
     void GetAttributesHashMap(std::stringstream &ss) const;
-    bool WriteShareAlbumInfo(Parcel &parcel) const;
-    bool ReadShareAlbumInfo(Parcel &parcel);
 };
 }  // namespace OHOS::Media::CloudSync
 #endif  // OHOS_MEDIA_CLOUD_SYNC_ON_FETCH_PHOTOS_VO_H

@@ -17,6 +17,7 @@
 
 #include "file_manager_parser_test.h"
 
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <unordered_set>
@@ -77,17 +78,17 @@ HWTEST_F(FileManagerParserTest, SetCloudPath_Concurrent_MixedMediaTypeNoDuplicat
 {
     MEDIA_INFO_LOG("Start SetCloudPath_Concurrent_MixedMediaTypeNoDuplicatePath_001");
     const size_t totalCount = THREAD_COUNT * CALL_COUNT_PER_THREAD;
-    std::vector<FileManagerParser> parsers;
+    std::vector<std::unique_ptr<FileManagerParser>> parsers;
     parsers.reserve(totalCount);
     for (size_t i = 0; i < totalCount; i++) {
         bool isImage = (i % IMAGE_RATIO != 0);
         std::string extension = isImage ? ".jpg" : ".mp4";
         std::string displayName = "FileManagerParserTest001_" + std::to_string(i) + extension;
         std::string storagePath = TEST_PATH_PREFIX + displayName;
-        parsers.emplace_back(storagePath, ScanMode::INCREMENT);
-        parsers[i].fileInfo_.fileType = isImage ? MediaType::MEDIA_TYPE_IMAGE : MediaType::MEDIA_TYPE_VIDEO;
-        parsers[i].fileInfo_.displayName = displayName;
-        parsers[i].fileInfo_.cloudPath = "";
+        parsers.emplace_back(std::make_unique<FileManagerParser>(storagePath, ScanMode::INCREMENT));
+        parsers[i]->fileInfo_.fileType = isImage ? MediaType::MEDIA_TYPE_IMAGE : MediaType::MEDIA_TYPE_VIDEO;
+        parsers[i]->fileInfo_.displayName = displayName;
+        parsers[i]->fileInfo_.cloudPath = "";
     }
     EXPECT_EQ(parsers.size(), totalCount);
 
@@ -101,8 +102,8 @@ HWTEST_F(FileManagerParserTest, SetCloudPath_Concurrent_MixedMediaTypeNoDuplicat
             if (parserIdx < 0 || parserIdx >= totalCount) {
                 continue;
             }
-            parsers[parserIdx].SetCloudPath();
-            std::string path = parsers[parserIdx].fileInfo_.cloudPath;
+            parsers[parserIdx]->SetCloudPath();
+            std::string path = parsers[parserIdx]->fileInfo_.cloudPath;
             {
                 std::lock_guard<std::mutex> lock(pathMutex);
                 allPaths[parserIdx] = path;
@@ -132,24 +133,24 @@ HWTEST_F(FileManagerParserTest, SetCloudPath_SingleThread_AllPathsNotEmpty_002, 
 {
     MEDIA_INFO_LOG("Start SetCloudPath_SingleThread_AllPathsNotEmpty_002");
     const size_t COUNT = 20;
-    std::vector<FileManagerParser> parsers;
+    std::vector<std::unique_ptr<FileManagerParser>> parsers;
     parsers.reserve(COUNT);
     for (size_t i = 0; i < COUNT; i++) {
         std::string displayName = "FileManagerParserTest002_" + std::to_string(i) + ".jpg";
         std::string storagePath = TEST_PATH_PREFIX + displayName;
-        parsers.emplace_back(storagePath, ScanMode::INCREMENT);
-        parsers[i].fileInfo_.fileType = MediaType::MEDIA_TYPE_IMAGE;
-        parsers[i].fileInfo_.displayName = displayName;
-        parsers[i].fileInfo_.cloudPath = "";
+        parsers.emplace_back(std::make_unique<FileManagerParser>(storagePath, ScanMode::INCREMENT));
+        parsers[i]->fileInfo_.fileType = MediaType::MEDIA_TYPE_IMAGE;
+        parsers[i]->fileInfo_.displayName = displayName;
+        parsers[i]->fileInfo_.cloudPath = "";
     }
     EXPECT_EQ(parsers.size(), COUNT);
     for (size_t i = 0; i < COUNT; i++) {
-        parsers[i].SetCloudPath();
+        parsers[i]->SetCloudPath();
     }
     std::unordered_set<std::string> pathSet;
     for (size_t i = 0; i < COUNT; i++) {
-        EXPECT_FALSE(parsers[i].fileInfo_.cloudPath.empty());
-        pathSet.insert(parsers[i].fileInfo_.cloudPath);
+        EXPECT_FALSE(parsers[i]->fileInfo_.cloudPath.empty());
+        pathSet.insert(parsers[i]->fileInfo_.cloudPath);
     }
     EXPECT_EQ(pathSet.size(), COUNT);
     MEDIA_INFO_LOG("End SetCloudPath_SingleThread_AllPathsNotEmpty_002");

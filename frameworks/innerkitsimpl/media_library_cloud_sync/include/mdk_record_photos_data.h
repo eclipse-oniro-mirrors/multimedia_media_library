@@ -213,6 +213,9 @@ public:  // attributes getter & setter
     std::string GetCurrentUserId() const;
     std::optional<std::string> GetAttributeFieldValue(const std::string &fieldName) const;
     std::optional<int64_t> GetAttributeFieldLongValue(const std::string &fieldName) const;
+    // properties 子 map 的泛型键访问（与上方 attributes 版本对称），供动态列注册表下行回读使用
+    std::optional<std::string> GetPropertyFieldValue(const std::string &fieldName) const;
+    std::optional<int64_t> GetPropertyFieldLongValue(const std::string &fieldName) const;
 
 public:  // properties getter & setter - gallery expand fields
     std::optional<std::string> GetSourcePath() const;

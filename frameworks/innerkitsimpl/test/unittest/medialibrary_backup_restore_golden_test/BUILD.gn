@@ -1,0 +1,180 @@
+# Copyright (C) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//build/test.gni")
+import("//foundation/multimedia/media_library/media_library.gni")
+
+# Golden snapshot UT for BaseRestore::SetValueFromMetaData and
+# CloudBackupRestore::SetValueFromMetaData. Behavior lock taken BEFORE the
+# "configurable backup/restore fields" refactor: the final ValuesBucket column
+# set and each column's value must stay bit-identical after the refactor.
+
+group("unittest") {
+  testonly = true
+
+  deps = [ ":medialibrary_backup_restore_golden_test" ]
+}
+
+ohos_unittest("medialibrary_backup_restore_golden_test") {
+  module_out_path = "media_library/medialibrary-album"
+  include_dirs = [
+    "./include",
+    "${MEDIALIB_CLOUD_SYNC_PATH}/include",
+    "${MEDIALIB_INTERFACES_PATH}/inner_api/media_library_helper/include",
+    "${MEDIALIB_INTERFACES_PATH}/kits/js/include",
+    "${MEDIALIB_UTILS_PATH}/include",
+    "${MEDIALIB_INNERKITS_PATH}/media_library_helper/include",
+    "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/include/config",
+    "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/include",
+    "${MEDIALIB_BUSINESS_PATH}/media_analysis_extension/include",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/classify",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/geo_dictionary",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/geo_knowledge",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/group_photo_album",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/highlight",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/pet_album",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/portrait_album",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/log",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/ocr",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/report",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/restore",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/video_ringtone_processor",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/reverse_clone_restore",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_scanner/include/scanner",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/include/utils",
+  ]
+
+  include_common_utils_dirs = [ "${MEDIALIB_COMMON_PATH}/utils/include" ]
+
+  include_dirs += include_common_utils_dirs
+
+  sources = [
+    "${MEDIALIB_NEW_SERVICES_PATH}/media_rdbstore/src/event_handler/album_plugin_table_event_handler.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_analysis_extension/src/media_analysis_callback_stub.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_analysis_extension/src/media_analysis_helper.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_analysis_extension/src/media_analysis_proxy.cpp",
+    "${MEDIALIB_BUSINESS_PATH}/media_albums_manager/src/vo/clone_status_notify_vo.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/backup_database_helper.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/backup_database_utils.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/backup_dfx_utils.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/backup_file_utils.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/base_restore.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/burst_key_generator.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/classify/classify_restore.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/cloud_backup_restore.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/geo_knowledge/geo_knowledge_restore.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/group_photo_album/group_photo_album_restore.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/highlight/highlight_restore.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/pet_album/pet_album_utils.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/portrait_album/portrait_album_utils.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/log/backup_hi_audit.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/log/backup_hi_audit_helper.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/log/backup_log_utils.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/log/backup_zip_util.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/ocr/ocr_restore.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/report/audios_count_statistic.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/report/database_report.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/report/external_files_count_statistic.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/report/gallery_media_count_statistic.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/report/photos_count_statistic.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/report/upgrade_restore_gallery_media_task.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/report/upgrade_restore_task_report.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/backup_adapters.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/db_upgrade_utils.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/gallery_db_upgrade.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/gallery_media_dao.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/media_library_db_upgrade.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/photo_album_clone.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/photo_album_dao.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/photo_album_restore.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/photos_backup.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/photos_clone.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/photos_dao.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/photos_data_handler.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/photos_restore.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/restore_photos_album_hidden.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore/tab_old_photos_restore.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/video_ringtone_processor/video_ringtone_processor.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/upgrade_restore.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/utils/backup_audit_utils.cpp",
+    "${MEDIALIB_ROOT_SERVICES_PATH}/media_backup_extension/src/restore_map_code_utils.cpp",
+    "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension/src/operation/photo_map_code_operation.cpp",
+    "./src/medialibrary_backup_restore_golden_test.cpp",
+  ]
+
+  cflags = [ "-fno-access-control" ]
+
+  deps = [
+    "${MEDIALIB_INNERKITS_PATH}/media_library_helper:media_library",
+    "${MEDIALIB_COMMON_PATH}:media_library_common",
+    "${MEDIALIB_INNERKITS_PATH}/medialibrary_data_extension:medialibrary_data_extension",
+    "${MEDIALIB_CLIENT_PATH}:media_library_client",
+    "${MEDIALIB_INTERFACES_PATH}/kits/js:medialibrary_nutils",
+  ]
+
+  external_deps = [
+    "ability_base:want",
+    "ability_base:zuri",
+    "ability_runtime:ability_context_native",
+    "ability_runtime:ability_manager",
+    "ability_runtime:abilitykit_native",
+    "ability_runtime:app_context",
+    "ability_runtime:napi_base_context",
+    "ability_runtime:runtime",
+    "bundle_framework:appexecfwk_core",
+    "c_utils:utils",
+    "common_event_service:cesfwk_innerkits",
+    "data_share:datashare_common",
+    "data_share:datashare_consumer",
+    "data_share:datashare_provider",
+    "e2fsprogs:libext2_uuid",
+    "ffrt:libffrt",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "i18n:intl_util",
+    "image_framework:image_native",
+    "init:libbegetutil",
+    "ipc:ipc_single",
+    "ipc:ipc_napi",
+    "kv_store:distributeddata_inner",
+    "libxml2:libxml2",
+    "media_foundation:media_foundation",
+    "node:node_header_notice",
+    "os_account:libaccountkits",  # ohos_account
+    "os_account:os_account_innerkits",  # os_account
+    "player_framework:media_client",
+    "preferences:native_preferences",
+    "relational_store:native_rdb",
+    "relational_store:rdb_data_share_adapter",
+    "samgr:samgr_proxy",
+    "zlib:shared_libz",
+  ]
+
+  defines = []
+
+  if (defined(global_parts_info) &&
+      defined(global_parts_info.filemanagement_dfs_service)) {
+    defines += [ "CLOUD_SYNC_MANAGER" ]
+    external_deps += [ "dfs_service:cloudsync_kit_inner" ]
+  }
+
+  sanitize = {
+    cfi = true
+    cfi_cross_dso = true
+    debug = false
+  }
+
+  resource_config_file =
+      "${MEDIALIB_INNERKITS_PATH}/test/unittest/resources/ohos_test.xml"
+}

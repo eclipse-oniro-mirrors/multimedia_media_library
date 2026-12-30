@@ -92,7 +92,7 @@ int32_t CloudMediaSyncUtils::FillPhotosDto(
     const NativeRdb::ValuesBucket &values)
 {
     constexpr uint64_t DEFAULT_SIZE = 2 * 1024 * 1024; // thumbnail and lcd default size is 2MB
-    bool isRotation = data.propertiesRotate != ROTATE_ANGLE_0 ||
+    bool isRotation = CloudSync::GetDtoInt64Field(data, PhotoColumn::PHOTO_ORIENTATION, 0) != ROTATE_ANGLE_0 ||
         data.exifRotate > static_cast<int32_t>(ExifRotateType::TOP_LEFT);
     std::string thumbSuffix = isRotation ? THUMBNAIL_THUMB_EX_SUFFIX : THUMBNAIL_THUMB_SUFFIX;
     std::string lcdSuffix = isRotation ? THUMBNAIL_LCD_EX_SUFFIX : THUMBNAIL_LCD_SUFFIX;
@@ -707,7 +707,7 @@ int32_t CloudMediaSyncUtils::MoveLivePhoto(
 
 int32_t CloudMediaSyncUtils::FillPhotosDtoOfShareAlbum(PhotosDto &photosDto, const CloudMediaPullDataDto &pullData)
 {
-    photosDto.isShared = pullData.attributesIsShared;
+    photosDto.isShared = static_cast<int32_t>(GetDtoInt64Field(pullData, PhotoColumn::PHOTO_IS_SHARED, 0));
     CHECK_AND_RETURN_RET(pullData.sharePhotoDetailDtoOp.has_value(), E_OK);
     const auto &shareDetailDto = pullData.sharePhotoDetailDtoOp.value();
     photosDto.shareOwnerInfo = shareDetailDto.attributesShareOwnerInfo;
@@ -720,7 +720,7 @@ int32_t CloudMediaSyncUtils::FillPhotosDtoOfShareAlbum(PhotosDto &photosDto, con
 bool CloudMediaSyncUtils::IsCloudStd(const CloudMediaPullDataDto &pullData, const PhotosPo &photoInfo)
 {
     const int64_t localMetaModifiedTime = photoInfo.metaDateModified.value_or(0);
-    const int64_t singleEditTime = pullData.attributesMetaDateModified;
+    const int64_t singleEditTime = GetDtoInt64Field(pullData, PhotoColumn::PHOTO_META_DATE_MODIFIED, 0);
     const int64_t dualEditTime = pullData.basicEditedTime;
     const int64_t cloudMetaModifiedTime = dualEditTime > singleEditTime ? dualEditTime : singleEditTime;
 

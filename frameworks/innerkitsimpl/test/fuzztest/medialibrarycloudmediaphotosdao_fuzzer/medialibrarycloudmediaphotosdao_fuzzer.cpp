@@ -110,7 +110,6 @@ static inline Media::SyncStatusType FuzzSyncStatusType()
 static CloudMediaPullDataDto FuzzCloudMediaPullDataDto(string &cloudId)
 {
     CloudMediaPullDataDto pullData;
-    pullData.attributesTitle = provider->ConsumeBool() ? provider->ConsumeBytesAsString(NUM_BYTES) : "";
     pullData.hasProperties = true;
     pullData.propertiesSourceFileName = "." + provider->ConsumeBytesAsString(NUM_BYTES);
     pullData.basicFileType = provider->ConsumeBool() ? FILE_TYPE_LIVEPHOTO : FILE_TYPE_VIDEO;
@@ -119,29 +118,13 @@ static CloudMediaPullDataDto FuzzCloudMediaPullDataDto(string &cloudId)
     pullData.cloudId = cloudId;
     pullData.propertiesSourcePath =  provider->ConsumeBool() ? "/Pictures/Screenshots/DCIM/Camera" : "";
     pullData.hasAttributes = true;
-    pullData.attributesMediaType = provider->ConsumeIntegral<int64_t>();
     pullData.duration = provider->ConsumeIntegral<int32_t>();
-    pullData.attributesHidden = provider->ConsumeIntegral<int32_t>();
-    pullData.attributesHiddenTime = provider->ConsumeIntegral<int64_t>();
-    pullData.attributesRelativePath = provider->ConsumeBytesAsString(NUM_BYTES);
-    pullData.attributesVirtualPath = provider->ConsumeBytesAsString(NUM_BYTES);
-    pullData.attributesMetaDateModified = provider->ConsumeIntegral<int64_t>();
-    pullData.attributesSubtype = provider->ConsumeIntegral<int32_t>();
-    pullData.attributesBurstCoverLevel = provider->ConsumeIntegral<int32_t>();
-    pullData.attributesBurstKey = provider->ConsumeBytesAsString(NUM_BYTES);
+    pullData.localSubtype = provider->ConsumeIntegral<int32_t>();
     pullData.attributesDateYear = provider->ConsumeBytesAsString(NUM_BYTES);
     pullData.attributesDateMonth = provider->ConsumeBytesAsString(NUM_BYTES);
     pullData.attributesDateDay = provider->ConsumeBytesAsString(NUM_BYTES);
-    pullData.attributesShootingMode = provider->ConsumeBytesAsString(NUM_BYTES);
-    pullData.attributesShootingModeTag = provider->ConsumeBytesAsString(NUM_BYTES);
-    pullData.attributesDynamicRangeType = provider->ConsumeIntegral<int32_t>();
-    pullData.attributesFrontCamera = provider->ConsumeBytesAsString(NUM_BYTES);
-    pullData.attributesEditTime = provider->ConsumeIntegral<int64_t>();
-    pullData.attributesOriginalSubtype = provider->ConsumeIntegral<int32_t>();
-    pullData.attributesCoverPosition = provider->ConsumeIntegral<int64_t>();
-    pullData.attributesMovingPhotoEffectMode = provider->ConsumeIntegral<int32_t>();
-    pullData.attributesSupportedWatermarkType = provider->ConsumeIntegral<int32_t>();
-    pullData.attributesStrongAssociation = provider->ConsumeIntegral<int32_t>();
+    pullData.localOriginalSubtype = provider->ConsumeIntegral<int32_t>();
+    pullData.localMovingPhotoEffectMode = provider->ConsumeIntegral<int32_t>();
     pullData.attributesFileId = FILE_ID;
     return pullData;
 }

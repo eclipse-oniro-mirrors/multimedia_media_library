@@ -96,8 +96,10 @@ bool CloudMediaSharePhotosMergeDao::IsSameAsset(const CloudMediaPullDataDto &pul
     CHECK_AND_RETURN_RET(isSameSize, false);
 
     int32_t exifRotateValue = ORIENTATION_NORMAL;
-    if (pullData.propertiesRotate != -1) {
-        exifRotateValue = pullData.propertiesRotate;
+    // orientation 经 int64fields 通道读取，缺键 -1 保持跳过语义
+    int32_t rotateValue = static_cast<int32_t>(GetDtoInt64Field(pullData, PhotoColumn::PHOTO_ORIENTATION, -1));
+    if (rotateValue != -1) {
+        exifRotateValue = rotateValue;
     }
     const bool isSameRotate =
         pullData.basicFileType == FILE_TYPE_VIDEO ? true : exifRotateValue == photoInfo.orientation.value_or(0);

@@ -58,6 +58,7 @@
 #include <chrono>
 #include <functional>
 #include <thread>
+#include <unordered_set>
 
 #ifdef CLOUD_SYNC_MANAGER
 #include "cloud_sync_manager.h"
@@ -774,7 +775,6 @@ void BaseRestore::SetValueFromMetaData(FileInfo &fileInfo, NativeRdb::ValuesBuck
 
     value.PutString(MediaColumn::MEDIA_FILE_PATH, data->GetFilePath());
     value.PutString(MediaColumn::MEDIA_MIME_TYPE, data->GetFileMimeType());
-    value.PutString(PhotoColumn::PHOTO_MEDIA_SUFFIX, data->GetFileExtension());
     value.PutInt(MediaColumn::MEDIA_TYPE, data->GetFileMediaType());
     value.PutString(MediaColumn::MEDIA_TITLE, data->GetFileTitle());
     if (fileInfo.fileSize != 0) {
@@ -796,21 +796,28 @@ void BaseRestore::SetValueFromMetaData(FileInfo &fileInfo, NativeRdb::ValuesBuck
         MEDIA_WARN_LOG("WritePhotoSize [BaseRestore] fileId=%{public}d, width=%{public}d, height=%{public}d",
             data->GetFileId(), data->GetFileWidth(), data->GetFileHeight());
     }
-    value.PutInt(PhotoColumn::PHOTO_HEIGHT, data->GetFileHeight());
-    value.PutInt(PhotoColumn::PHOTO_WIDTH, data->GetFileWidth());
-    value.PutDouble(PhotoColumn::PHOTO_ASPECT_RATIO, data->GetFileAspectRatio());
+    // 层2 透传 Put：遍历 Metadata 配置字段清单（metadata_fields.h），新增清单字段自动落库。
+    // 跳过表（非纯透传，走下方特殊路径）：
+    //   PHOTO_LONGITUDE/PHOTO_LATITUDE：GetDataLongitude/GetDataLatitude（scene/fileInfo 回退）
+    //   PHOTO_USER_COMMENT：InsertUserComment（合并优先级 + Delete+Put 覆盖 scene 预置值）
+    static const std::unordered_set<std::string> configSkipColumns = {
+        PhotoColumn::PHOTO_LONGITUDE,
+        PhotoColumn::PHOTO_LATITUDE,
+        PhotoColumn::PHOTO_USER_COMMENT,
+    };
+    for (const auto &entry : Metadata::GetConfigFieldGetters()) {
+        // HasColumn 守卫：已存在列跳过，保持与改造前类型化 PutXXX 一致的首写生效
+        if (configSkipColumns.count(entry.column) > 0 || value.HasColumn(entry.column)) {
+            continue;
+        }
+        // 可选字段无值不 Put（建表 DEFAULT 兜底；当前 base 无此类字段）
+        NativeRdb::ValueObject configValue;
+        if (entry.get(*data, configValue, false)) {
+            value.Put(entry.column, configValue);
+        }
+    }
     value.PutDouble(PhotoColumn::PHOTO_LONGITUDE, GetDataLongitude(fileInfo, data));
     value.PutDouble(PhotoColumn::PHOTO_LATITUDE, GetDataLatitude(fileInfo, data));
-    value.PutString(PhotoColumn::PHOTO_ALL_EXIF, data->GetAllExif());
-    value.PutString(PhotoColumn::PHOTO_SHOOTING_MODE, data->GetShootingMode());
-    value.PutString(PhotoColumn::PHOTO_SHOOTING_MODE_TAG, data->GetShootingModeTag());
-    value.PutLong(PhotoColumn::PHOTO_LAST_VISIT_TIME, data->GetLastVisitTime());
-    value.PutString(PhotoColumn::PHOTO_FRONT_CAMERA, data->GetFrontCamera());
-    value.PutString(PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, data->GetXtStyleTemplateName());
-    value.PutInt(PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER, data->GetXtStyleTemplateNumber());
-    value.PutInt(PhotoColumn::PHOTO_DYNAMIC_RANGE_TYPE, data->GetDynamicRangeType());
-    value.PutInt(PhotoColumn::PHOTO_HDR_MODE, data->GetHdrMode());
-    value.PutInt(PhotoColumn::MUSIC_MASTER_MODE, data->GetMusicMasterMode());
     InsertDateAdded(data, value);
     SetOrientationAndExifRotate(fileInfo, value, data);
     InsertUserComment(data, value, fileInfo);
@@ -821,7 +828,6 @@ void BaseRestore::SetValueFromMetaData(FileInfo &fileInfo, NativeRdb::ValuesBuck
     }
     fileInfo.dateAdded = dateAdded;
     SetCoverPosition(fileInfo, value);
-    SetMovingPhotoDuration(fileInfo, value);
     InsertVideoMode(data, value);
     SetShootingModeSubtype(fileInfo, value, data);
 }

@@ -28,6 +28,7 @@
 #define protected public
 #define private public
 #include "cloud_media_uri_utils.h"
+#include "photos_field_iterator.h"
 #undef protected
 #undef private
 #include "media_itypes_utils.h"
@@ -36,7 +37,6 @@
 #include "media_file_utils.h"
 #include "media_pure_file_utils.h"
 #include "media_string_utils.h"
-#include "userfile_manager_types.h"
 
 namespace OHOS::Media::CloudSync {
 using namespace testing::ext;
@@ -90,6 +90,15 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, FillParams_Test, TestSize.Level1)
     EXPECT_EQ(result, "SELECT name, score FROM Stu WHERE age >= 18 AND age <= 45;");
 }
 
+HWTEST_F(CloudMediaSyncServiceUtilsTest, FillParams_ValueContainsFlag, TestSize.Level1)
+{
+    // 用例说明：测试FillParams功能；覆盖CHECK_AND_CONTINUE异常分支（触发条件：val包含flag）；验证函数能正确处理并继续替换下一个占位符
+    std::string sql = "SELECT * FROM table WHERE a = {0} AND b = {1}";
+    std::vector<std::string> bindArgs = {"{0}-value1", "value2"};
+    std::string result = MediaStringUtils::FillParams(sql, bindArgs);
+    EXPECT_EQ(result, "SELECT * FROM table WHERE a = {0} AND b = value2");
+}
+
 HWTEST_F(CloudMediaSyncServiceUtilsTest, GetNumbers_Test, TestSize.Level1)
 {
     vector<string> albumIds;
@@ -136,9 +145,9 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, FileIsLocal_Test, TestSize.Level1)
 HWTEST_F(CloudMediaSyncServiceUtilsTest, GetThumbParentPath_Test, TestSize.Level1)
 {
     string result = CloudMediaSyncUtils::GetThumbParentPath("", "");
-    EXPECT_EQ(result, "/storage/cloud/files/.thumbs");
+    EXPECT_EQ(result, "/storage/cloud/files/.thumbs/");
 
-    result = CloudMediaSyncUtils::GetThumbParentPath("/user/local/test.jpg", "/user/local");
+    result = CloudMediaSyncUtils::GetThumbParentPath("/user/local/test.jpg", "/user/local/");
     EXPECT_EQ(result, "/storage/cloud/files/.thumbs/test.jpg");
 
     result = CloudMediaSyncUtils::GetThumbParentPath("/user/local/test", "prefix");
@@ -188,8 +197,7 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, BackUpEditDataSourcePath_Test02, TestSi
 {
     EXPECT_EQ(MediaPureFileUtils::CreateDirectory("/storage/cloud/files/Photo/16/"), true);
     EXPECT_EQ(MediaFileUtils::CreateFile("/storage/cloud/files/Photo/16/IMG_1501924305_000.jpg"), true);
-    EXPECT_EQ(
-        MediaPureFileUtils::CreateDirectory("/storage/cloud/files/.editData/Photo/16/IMG_1501924305_000.jpg"), true);
+    EXPECT_EQ(MediaPureFileUtils::CreateDirectory("/storage/cloud/files/.editData/Photo/16/IMG_1501924305_000.jpg"), true);
 
     string path = "/storage/cloud/files/Photo/16/IMG_1501924305_000.jpg";
     CloudMediaSyncUtils::BackUpEditDataSourcePath(path);
@@ -325,32 +333,96 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, CloudSyncConvert_Test, TestSize.Level1)
     ValuesBucket values;
     CloudMediaPullDataDto data;
     data.hasAttributes = true;
-    data.attributesTitle = "test";             /* title */
-    data.attributesMediaType = 0;              /* media_type */
-    data.attributesHidden = 0;                 /* hidden */
-    data.attributesHiddenTime = 0;             /* hidden_time */
-    data.attributesRelativePath = "test";      /* relative_path */
-    data.attributesVirtualPath = "test";       /* virtual_path */
+    data.stringfields[PhotoColumn::MEDIA_TITLE] = "test";             /* title */
+    data.int64fields[PhotoColumn::MEDIA_TYPE] = 0;                    /* media_type */
+    data.int64fields[PhotoColumn::MEDIA_HIDDEN] = 0;                  /* hidden */
+    data.int64fields[PhotoColumn::PHOTO_HIDDEN_TIME] = 0;             /* hidden_time */
+    data.stringfields[PhotoColumn::MEDIA_RELATIVE_PATH] = "test";     /* relative_path */
+    data.stringfields[PhotoColumn::MEDIA_VIRTUAL_PATH] = "test";      /* virtual_path */
     data.attributesPath = "test";              /* data */
-    data.attributesMetaDateModified = 0;       /* meta_date_modified */
-    data.attributesSubtype = 0;                /* subtype */
-    data.attributesBurstCoverLevel = 0;        /* burst_cover_level */
-    data.attributesBurstKey = "test";          /* burst_key */
+    data.basicEditedTime = 1;                  /* basicEditedTime（meta_date_modified 为 0 时的回退来源，DTO 默认 -1 表云端未下发） */
+    data.int64fields[PhotoColumn::PHOTO_META_DATE_MODIFIED] = 0;      /* meta_date_modified */
+    data.int64fields[PhotoColumn::PHOTO_SUBTYPE] = 0;                 /* subtype */
+    data.int64fields[PhotoColumn::PHOTO_BURST_COVER_LEVEL] = 0;       /* burst_cover_level（0 越界，实现钳位到 DEFAULT=1） */
+    data.stringfields[PhotoColumn::PHOTO_BURST_KEY] = "test";         /* burst_key */
     data.attributesDateYear = "test";          /* date_year */
     data.attributesDateMonth = "test";         /* date_month */
     data.attributesDateDay = "test";           /* date_day */
-    data.attributesShootingMode = "test";      /* shooting_mode */
-    data.attributesShootingModeTag = "test";   /* shooting_mode_tag */
-    data.attributesDynamicRangeType = 0;       /* dynamic_range_type */
-    data.attributesFrontCamera = "test";       /* front_camera */
-    data.attributesEditTime = 0;               /* edit_time */
-    data.attributesOriginalSubtype = 0;        /* original_subtype */
-    data.attributesCoverPosition = 0;          /* cover_position */
-    data.attributesMovingPhotoEffectMode = 0;  /* moving_photo_effect_mode */
-    data.attributesSupportedWatermarkType = 0; /* supported_watermark_type */
-    data.attributesStrongAssociation = 0;      /* strong_association */
+    data.stringfields[PhotoColumn::PHOTO_SHOOTING_MODE] = "test";     /* shooting_mode */
+    data.stringfields[PhotoColumn::PHOTO_SHOOTING_MODE_TAG] = "test"; /* shooting_mode_tag */
+    data.int64fields[PhotoColumn::PHOTO_DYNAMIC_RANGE_TYPE] = 0;      /* dynamic_range_type */
+    data.stringfields[PhotoColumn::PHOTO_FRONT_CAMERA] = "test";      /* front_camera */
+    data.int64fields[PhotoColumn::PHOTO_EDIT_TIME] = 0;               /* edit_time */
+    data.int64fields[PhotoColumn::PHOTO_ORIGINAL_SUBTYPE] = 0;        /* original_subtype */
+    data.int64fields[PhotoColumn::PHOTO_COVER_POSITION] = 0;          /* cover_position */
+    data.int64fields[PhotoColumn::MOVING_PHOTO_EFFECT_MODE] = 0;      /* moving_photo_effect_mode */
+    data.int64fields[PhotoColumn::SUPPORTED_WATERMARK_TYPE] = 0;      /* supported_watermark_type */
+    data.int64fields[PhotoColumn::PHOTO_STRONG_ASSOCIATION] = 0;      /* strong_association */
     auto ret = CloudSyncConvert::ExtractAttributeValue(data, values);
     EXPECT_EQ(ret, E_OK);
+
+    // 验证 stringfields 通道字段的落库内容
+    ValueObject valueObject;
+    std::string strValue;
+    EXPECT_EQ(values.HasColumn(PhotoColumn::MEDIA_TITLE), true);
+    values.GetObject(PhotoColumn::MEDIA_TITLE, valueObject);
+    valueObject.GetString(strValue);
+    EXPECT_EQ(strValue, "test");
+    EXPECT_EQ(values.HasColumn(PhotoColumn::MEDIA_RELATIVE_PATH), true);
+    values.GetObject(PhotoColumn::MEDIA_RELATIVE_PATH, valueObject);
+    valueObject.GetString(strValue);
+    EXPECT_EQ(strValue, "test");
+    EXPECT_EQ(values.HasColumn(PhotoColumn::MEDIA_VIRTUAL_PATH), true);
+    values.GetObject(PhotoColumn::MEDIA_VIRTUAL_PATH, valueObject);
+    valueObject.GetString(strValue);
+    EXPECT_EQ(strValue, "test");
+    EXPECT_EQ(values.HasColumn(PhotoColumn::PHOTO_BURST_KEY), true);
+    values.GetObject(PhotoColumn::PHOTO_BURST_KEY, valueObject);
+    valueObject.GetString(strValue);
+    EXPECT_EQ(strValue, "test");
+
+    // 验证 int64fields 通道字段的落库内容
+    int64_t intValue = -1;
+    EXPECT_EQ(values.HasColumn(PhotoColumn::MEDIA_TYPE), true);
+    values.GetObject(PhotoColumn::MEDIA_TYPE, valueObject);
+    valueObject.GetLong(intValue);
+    EXPECT_EQ(intValue, 0);
+    EXPECT_EQ(values.HasColumn(PhotoColumn::MEDIA_HIDDEN), true);
+    values.GetObject(PhotoColumn::MEDIA_HIDDEN, valueObject);
+    valueObject.GetLong(intValue);
+    EXPECT_EQ(intValue, 0);
+    EXPECT_EQ(values.HasColumn(PhotoColumn::PHOTO_HIDDEN_TIME), true);
+    values.GetObject(PhotoColumn::PHOTO_HIDDEN_TIME, valueObject);
+    valueObject.GetLong(intValue);
+    EXPECT_EQ(intValue, 0);
+    EXPECT_EQ(values.HasColumn(PhotoColumn::PHOTO_SUBTYPE), true);
+    values.GetObject(PhotoColumn::PHOTO_SUBTYPE, valueObject);
+    valueObject.GetLong(intValue);
+    EXPECT_EQ(intValue, 0);
+    EXPECT_EQ(values.HasColumn(PhotoColumn::PHOTO_BURST_COVER_LEVEL), true);
+    values.GetObject(PhotoColumn::PHOTO_BURST_COVER_LEVEL, valueObject);
+    valueObject.GetLong(intValue);
+    EXPECT_EQ(intValue, 1); // 输入 0 越界，实现钳位到 BurstCoverLevelType::DEFAULT(1)
+
+    // 验证 attributes 通道字段的落库内容
+    EXPECT_EQ(values.HasColumn(PhotoColumn::PHOTO_DATE_YEAR), true);
+    values.GetObject(PhotoColumn::PHOTO_DATE_YEAR, valueObject);
+    valueObject.GetString(strValue);
+    EXPECT_EQ(strValue, "test");
+    EXPECT_EQ(values.HasColumn(PhotoColumn::PHOTO_DATE_MONTH), true);
+    values.GetObject(PhotoColumn::PHOTO_DATE_MONTH, valueObject);
+    valueObject.GetString(strValue);
+    EXPECT_EQ(strValue, "test");
+    EXPECT_EQ(values.HasColumn(PhotoColumn::PHOTO_DATE_DAY), true);
+    values.GetObject(PhotoColumn::PHOTO_DATE_DAY, valueObject);
+    valueObject.GetString(strValue);
+    EXPECT_EQ(strValue, "test");
+
+    // 验证 meta_date_modified 0 值回退 basicEditedTime（用例设置为 1）的跨字段回退语义
+    EXPECT_EQ(values.HasColumn(PhotoColumn::PHOTO_META_DATE_MODIFIED), true);
+    values.GetObject(PhotoColumn::PHOTO_META_DATE_MODIFIED, valueObject);
+    valueObject.GetLong(intValue);
+    EXPECT_EQ(intValue, 1);
 }
 
 HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensatePropOrientation_Test, TestSize.Level1)
@@ -359,7 +431,7 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensatePropOrientation_Test, TestSiz
     CloudMediaPullDataDto data;
     vector<int32_t> rotates = {0, 1, 6, 3, 8};
     for (auto &rotate : rotates) {
-        data.propertiesRotate = rotate;
+        data.int64fields[PhotoColumn::PHOTO_ORIENTATION] = rotate;
         EXPECT_EQ(CloudSyncConvert::CompensatePropOrientation(data, values), E_OK);
     }
 }
@@ -384,8 +456,18 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, ExtractCompatibleValue_Test, TestSize.L
     data.basicFileType = 1;
     data.basicFileName = "test";
     data.basicCloudVersion = 1;
-    data.duration = 0; /* duration */
+    data.duration = 0;                         /* duration */
     auto ret = CloudSyncConvert::ExtractCompatibleValue(data, values);
+    EXPECT_EQ(ret, E_OK);
+}
+
+HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensatePropPosition_Test, TestSize.Level1)
+{
+    ValuesBucket values;
+    CloudMediaPullDataDto data;
+    data.latitude = 0.0;
+    data.longitude = 0.0;
+    int32_t ret = CloudSyncConvert::CompensatePropPosition(data, values);
     EXPECT_EQ(ret, E_OK);
 }
 
@@ -393,48 +475,75 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensatePropHeightAndHeight_Test, Tes
 {
     ValuesBucket values;
     CloudMediaPullDataDto data;
-    data.propertiesHeight = 1;
-    data.propertiesWidth = 1;
+    data.int64fields[PhotoColumn::PHOTO_HEIGHT] = 1;
+    data.int64fields[PhotoColumn::PHOTO_WIDTH] = 1;
 
     EXPECT_EQ(CloudSyncConvert::CompensatePropHeight(data, values), E_OK);
     EXPECT_EQ(CloudSyncConvert::CompensatePropWidth(data, values), E_OK);
+    ValueObject valueObject;
+    int32_t height = 0;
+    values.GetObject(PhotoColumn::PHOTO_HEIGHT, valueObject);
+    valueObject.GetInt(height);
+    EXPECT_EQ(height, 1);
+    int32_t width = 0;
+    values.GetObject(PhotoColumn::PHOTO_WIDTH, valueObject);
+    valueObject.GetInt(width);
+    EXPECT_EQ(width, 1);
+}
+
+HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensatePropHeightAndHeight_Missing_Test, TestSize.Level1)
+{
+    ValuesBucket values;
+    CloudMediaPullDataDto data;
+    // 通道缺键时不落库
+    EXPECT_EQ(CloudSyncConvert::CompensatePropHeight(data, values), E_CLOUDSYNC_INVAL_ARG);
+    EXPECT_EQ(CloudSyncConvert::CompensatePropWidth(data, values), E_CLOUDSYNC_INVAL_ARG);
+    EXPECT_EQ(values.HasColumn(PhotoColumn::PHOTO_HEIGHT), false);
+    EXPECT_EQ(values.HasColumn(PhotoColumn::PHOTO_WIDTH), false);
 }
 
 HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensatePropDataAdded_Test_001, TestSize.Level1)
 {
+    const int64_t timeToleranceMs = 5 * 60 * 1000; // 允许5分钟偏差
     ValuesBucket values;
     CloudMediaPullDataDto data;
-    data.propertiesFirstUpdateTime = "";
+    // 场景1：first_update_time 为空，basicCreatedTime 为 0，回退当前时间
+    data.stringfields["first_update_time"] ="";
     data.basicCreatedTime = 0;
+    int64_t before1 = MediaFileUtils::UTCTimeMilliSeconds();
     CloudSyncConvert::CompensateTimeInfo(data, values);
     int64_t dateAdded1 = 0;
     ValueObject valueObject1;
     values.GetObject(PhotoColumn::MEDIA_DATE_ADDED, valueObject1);
     valueObject1.GetLong(dateAdded1);
-    EXPECT_GT(dateAdded1, 0);
+    EXPECT_NEAR(dateAdded1, before1, timeToleranceMs);
 
-    data.propertiesFirstUpdateTime = "20111111";
+    // 场景2：first_update_time 为合法数字但小于最小毫秒时间戳（MIN_MILSEC_TIMESTAMP=1000），归一化回退当前时间
+    data.stringfields["first_update_time"] ="999";
+    int64_t before2 = MediaFileUtils::UTCTimeMilliSeconds();
     CloudSyncConvert::CompensateTimeInfo(data, values);
     int64_t dateAdded2 = 0;
     ValueObject valueObject2;
     values.GetObject(PhotoColumn::MEDIA_DATE_ADDED, valueObject2);
     valueObject2.GetLong(dateAdded2);
-    EXPECT_GT(dateAdded2, 0);
+    EXPECT_NEAR(dateAdded2, before2, timeToleranceMs);
 
-    data.propertiesFirstUpdateTime = "2011111d1abc";
+    // 场景3：first_update_time 含非数字字符无法转换，回退当前时间
+    data.stringfields["first_update_time"] ="2011111d1abc";
+    int64_t before3 = MediaFileUtils::UTCTimeMilliSeconds();
     CloudSyncConvert::CompensateTimeInfo(data, values);
     int64_t dateAdded3 = 0;
     ValueObject valueObject3;
     values.GetObject(PhotoColumn::MEDIA_DATE_ADDED, valueObject3);
     valueObject3.GetLong(dateAdded3);
-    EXPECT_GT(dateAdded3, 0);
+    EXPECT_NEAR(dateAdded3, before3, timeToleranceMs);
 }
 
 HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensatePropDataAdded_Test_002, TestSize.Level1)
 {
     ValuesBucket values;
     CloudMediaPullDataDto data;
-    data.propertiesFirstUpdateTime = "1752233169000";  // 2025:07:11
+    data.stringfields["first_update_time"] ="1752233169000";  // 2025:07:11
     data.basicCreatedTime = 1751544669000;             // 2025:07:03
     CloudSyncConvert::CompensateTimeInfo(data, values);
 
@@ -451,7 +560,7 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensatePropDataAdded_Test_003, TestS
     for (const auto &illegalFirstUpdateTime : illegalFirstUpdateTimes) {
         ValuesBucket values;
         CloudMediaPullDataDto data;
-        data.propertiesFirstUpdateTime = illegalFirstUpdateTime;
+        data.stringfields["first_update_time"] =illegalFirstUpdateTime;
         data.basicCreatedTime = 1751544669000;  // 2025-07-03 20:11:09
         CloudSyncConvert::CompensateTimeInfo(data, values);
 
@@ -467,8 +576,8 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensatePropDetailTime_Test_001, Test
 {
     ValuesBucket values;
     CloudMediaPullDataDto data;
-    data.propertiesDetailTime = "2025:07:03 20:11:09";
-    data.propertiesFirstUpdateTime = "1752233169000";  // 2025:07:11
+    data.stringfields[PhotoColumn::PHOTO_DETAIL_TIME] ="2025:07:03 20:11:09";
+    data.stringfields["first_update_time"] ="1752233169000";  // 2025:07:11
     data.basicCreatedTime = 1751544669000;             // 2025:07:03
     CloudSyncConvert::CompensateTimeInfo(data, values);
 
@@ -488,8 +597,8 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensatePropDetailTime_Test_002, Test
 {
     ValuesBucket values;
     CloudMediaPullDataDto data;
-    data.propertiesDetailTime = "1970:01:01 08:00:00";
-    data.propertiesFirstUpdateTime = "1752233169000";  // 2025:07:11
+    data.stringfields[PhotoColumn::PHOTO_DETAIL_TIME] ="1970:01:01 08:00:00";
+    data.stringfields["first_update_time"] ="1752233169000";  // 2025:07:11
     data.basicCreatedTime = 1751544669000;             // 2025:07:03
     CloudSyncConvert::CompensateTimeInfo(data, values);
 
@@ -509,8 +618,8 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensatePropDetailTime_Test_003, Test
 {
     ValuesBucket values;
     CloudMediaPullDataDto data;
-    data.propertiesDetailTime = "1970:01:01 08:00:00";
-    data.propertiesFirstUpdateTime = "1752233169000";  // 2025:07:11
+    data.stringfields[PhotoColumn::PHOTO_DETAIL_TIME] ="1970:01:01 08:00:00";
+    data.stringfields["first_update_time"] ="1752233169000";  // 2025:07:11
     data.basicCreatedTime = 0;
     CloudSyncConvert::CompensateTimeInfo(data, values);
 
@@ -548,22 +657,29 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensatePropSourcePath_Test, TestSize
 
 HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensateBasicDateModified_Test, TestSize.Level1)
 {
+    const int64_t timeToleranceMs = 5 * 60 * 1000; // 允许5分钟偏差
     ValuesBucket values;
     CloudMediaPullDataDto data;
+    // 场景1：date_modified 通道缺键且 basicEditedTime 为 0，回退当前时间
+    int64_t before = MediaFileUtils::UTCTimeMilliSeconds();
     CloudSyncConvert::CompensateTimeInfo(data, values);
     int64_t dateModified1 = 0;
     ValueObject valueObject1;
     values.GetObject(PhotoColumn::MEDIA_DATE_MODIFIED, valueObject1);
     valueObject1.GetLong(dateModified1);
-    EXPECT_GT(dateModified1, 0);
+    EXPECT_NEAR(dateModified1, before, timeToleranceMs);
 
-    data.attributesEditedTimeMs = 1;
+    // 场景2：date_modified 为 1（小于最小毫秒时间戳），归一化回退为同次写入的 date_added
+    data.int64fields[MediaColumn::MEDIA_DATE_MODIFIED] = 1;
     CloudSyncConvert::CompensateTimeInfo(data, values);
-    int64_t dateModified2 = 0;
+    int64_t dateAdded = 0;
     ValueObject valueObject2;
+    values.GetObject(PhotoColumn::MEDIA_DATE_ADDED, valueObject2);
+    valueObject2.GetLong(dateAdded);
+    int64_t dateModified2 = -1;
     values.GetObject(PhotoColumn::MEDIA_DATE_MODIFIED, valueObject2);
     valueObject2.GetLong(dateModified2);
-    EXPECT_GT(dateModified2, 0);
+    EXPECT_EQ(dateModified2, dateAdded);
 }
 
 HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensateBasicDateTrashed_Test, TestSize.Level1)
@@ -623,8 +739,8 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensateData_Test_001, TestSize.Level
 {
     ValuesBucket values;
     CloudMediaPullDataDto data;
-    data.attributesUniqueId = "test_inner_unique_id";
-    data.attributesPackageName = "test_inner_package_name";
+    data.stringfields[PhotoColumn::UNIQUE_ID] = "test_inner_unique_id";
+    data.stringfields[MediaColumn::MEDIA_PACKAGE_NAME] = "test_inner_package_name";
     CloudSyncConvert::CompensateUniqueId(data, values);
     CloudSyncConvert::CompensatePackageName(data, values);
     std::string uniqueId1;
@@ -695,6 +811,62 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, CanUpdateExifRotateOnly_Test, TestSize.
     int32_t newExifRotate = static_cast<int32_t>(ExifRotateType::TOP_RIGHT);
     int32_t ret = CloudMediaSyncUtils::CanUpdateExifRotateOnly(mediaType, oldExifRotate, newExifRotate);
     EXPECT_EQ(ret, false);
+}
+
+HWTEST_F(CloudMediaSyncServiceUtilsTest, PutDefaultValue_EmptyDftValue_Test, TestSize.Level1)
+{
+    PhotosFieldIterator iter;
+    NativeRdb::ValuesBucket values;
+
+    ColumnInfo column;
+    column.name = "test";
+    iter.PutDefaultValue(values, column);
+    column.dflt_value = "NULL";
+    iter.PutDefaultValue(values, column);
+
+    map<string, ValueObject> valuesMap;
+    values.GetAll(valuesMap);
+    EXPECT_EQ(valuesMap.size(), 1);
+}
+
+HWTEST_F(CloudMediaSyncServiceUtilsTest, PutDefaultValue_NormalDftValue_Test, TestSize.Level1)
+{
+    ColumnInfo column;
+    column.dflt_value = "123";
+    column.type = "INT";
+    column.name = "USER";
+    PhotosFieldIterator iter;
+    NativeRdb::ValuesBucket values;
+    iter.PutDefaultValue(values, column);
+
+    map<string, ValueObject> valuesMap;
+    values.GetAll(valuesMap);
+    EXPECT_EQ(valuesMap.size(), 1);
+
+    values.Clear();
+    valuesMap.clear();
+    std::vector<string> strVec = {
+        "\'user\\local",
+        "user\\local\'",
+        "\'user\\local\'",
+        "user\\local",
+    };
+    column.type = "TEXT";
+    for (const auto& str : strVec) {
+        column.dflt_value = str;
+        iter.PutDefaultValue(values, column);
+    }
+    values.GetAll(valuesMap);
+    EXPECT_EQ(valuesMap.size(), 1);
+
+    values.Clear();
+    valuesMap.clear();
+    column.dflt_value = "0";
+    std::vector<std::string> typeVec = {"REAL", "DOUBLE", "FLOAT", "IMAGE", "MATRIX"};
+    for (const auto& type : typeVec) {
+        column.type = type;
+        iter.PutDefaultValue(values, column);
+    }
 }
 
 HWTEST_F(CloudMediaSyncServiceUtilsTest, CompensateDateAddedYearMonthDay_Test, TestSize.Level1)
@@ -1496,9 +1668,29 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, FillPhotosDto_Test_003, TestSize.Level1
     CloudSync::PhotosDto photosDto;
     CloudSync::CloudMediaPullDataDto data;
     NativeRdb::ValuesBucket values;
+
+    auto ret = CloudMediaSyncUtils::FillPhotosDto(photosDto, path, orientation, exifRotate, thumbState);
+    EXPECT_EQ(ret, E_OK);
+    ret = CloudMediaSyncUtils::FillPhotosDto(photosDto, data, values);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_EQ(photosDto.uniqueId, "");
+    EXPECT_EQ(photosDto.packageName, "");
+    EXPECT_EQ(photosDto.photoRiskStatus, 0);
+}
+
+HWTEST_F(CloudMediaSyncServiceUtilsTest, FillPhotosDto_Test_004, TestSize.Level1)
+{
+    int32_t thumbState = 0;
+    int32_t orientation = 0;
+    int32_t exifRotate = 0;
+    std::string path = "test";
+    CloudSync::PhotosDto photosDto;
+    CloudSync::CloudMediaPullDataDto data;
+    NativeRdb::ValuesBucket values;
     values.PutString(PhotoColumn::UNIQUE_ID, "test_unique_id_inner");
     values.PutString(MediaColumn::MEDIA_PACKAGE_NAME, "test_package_name_inner");
     values.PutInt(PhotoColumn::PHOTO_RISK_STATUS, 3);
+    values.PutInt(PhotoColumn::PHOTO_IS_CRITICAL, 1);
 
     auto ret = CloudMediaSyncUtils::FillPhotosDto(photosDto, path, orientation, exifRotate, thumbState);
     EXPECT_EQ(ret, E_OK);
@@ -1506,39 +1698,9 @@ HWTEST_F(CloudMediaSyncServiceUtilsTest, FillPhotosDto_Test_003, TestSize.Level1
     EXPECT_EQ(ret, E_OK);
     EXPECT_EQ(photosDto.uniqueId, "test_unique_id_inner");
     EXPECT_EQ(photosDto.packageName, "test_package_name_inner");
-    EXPECT_EQ(photosDto.photoRiskStatus, 1);
+    EXPECT_EQ(photosDto.photoRiskStatus, 3);
     EXPECT_EQ(photosDto.isCritical, 1);
 }
-
-HWTEST_F(CloudMediaSyncServiceUtilsTest, GetLpathWithoutDocPrefix_NormalPath_Test, TestSize.Level1)
-{
-    string lPath = "/FromDocs/Documents";
-    string result = CloudMediaSyncUtils::GetLpathWithoutDocPrefix(lPath);
-    EXPECT_EQ(result, "Documents");
-}
-
-HWTEST_F(CloudMediaSyncServiceUtilsTest, GetLpathWithoutDocPrefix_RootPath_Test, TestSize.Level1)
-{
-    string lPath = "/FromDocs/";
-    string result = CloudMediaSyncUtils::GetLpathWithoutDocPrefix(lPath);
-    EXPECT_TRUE(result.empty());
-}
-
-HWTEST_F(CloudMediaSyncServiceUtilsTest, GetLpathWithoutDocPrefix_NonFileManager_Test, TestSize.Level1)
-{
-    string lPath = "/Pictures/Camera";
-    string result = CloudMediaSyncUtils::GetLpathWithoutDocPrefix(lPath);
-    EXPECT_EQ(result, "/Pictures/Camera");
-}
-
-HWTEST_F(CloudMediaSyncServiceUtilsTest, GetLpathWithoutDocPrefix_LowerCase_Test, TestSize.Level1)
-{
-    string lPath = "/fromdocs/documents";
-    string result = CloudMediaSyncUtils::GetLpathWithoutDocPrefix(lPath);
-    EXPECT_EQ(result, "documents");
-}
-
-// FindStoragePath 函数测试
 
 HWTEST_F(CloudMediaSyncServiceUtilsTest, FindStoragePath_MediaAsset_ReturnsDataPath, TestSize.Level1)
 {

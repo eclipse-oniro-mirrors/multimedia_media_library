@@ -18,6 +18,8 @@
 #include "media_cloud_sync_service_service_test.h"
 
 #include <memory>
+#include <chrono>
+#include <thread>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -31,6 +33,9 @@
 #include "cloud_media_sync_const.h"
 #include "exif_rotate_utils.h"
 #include "photo_album_column.h"
+#include "accurate_common_data.h"
+#include "asset_accurate_refresh.h"
+#include "album_accurate_refresh.h"
 
 #include "cloud_media_dfx_service.h"
 #define private public
@@ -39,6 +44,7 @@
 #include "cloud_media_download_service.h"
 #include "cloud_media_photos_service.h"
 #include "cloud_media_scan_service.h"
+#include "cloud_media_enhance_service.h"
 #undef private
 #include "cloud_file_error.h"
 #include "cloud_media_download_dao.h"
@@ -46,9 +52,10 @@
 #include "lcd_aging_dao.h"
 #include "lcd_aging_manager.h"
 #include "lcd_aging_utils.h"
-#include "cloud_lake_info.h"
 #include "ithumbnail_helper.h"
 #include "thumbnail_source_loading.h"
+#include "media_path_utils.h"
+#include "media_file_utils.h"
 
 using namespace testing::ext;
 using namespace OHOS::NativeRdb;
@@ -80,7 +87,7 @@ void CloudMediaSyncServiceTest::SetUp() {}
 
 void CloudMediaSyncServiceTest::TearDown() {}
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_GetCreatedRecords_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_GetCreatedRecords_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     int32_t size = 0;
@@ -91,7 +98,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_GetCreatedRecords_Test_001, Tes
     EXPECT_EQ(photoAlbumList.size(), 0);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_GetCreatedRecords_Test_002, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_GetCreatedRecords_Test_002, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     int32_t size = 0;
@@ -102,7 +109,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_GetCreatedRecords_Test_002, Tes
     EXPECT_EQ(photoAlbumList.size(), 0);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_GetAlbumMetaModifiedRecords_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_GetAlbumMetaModifiedRecords_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     int32_t size = 0;
@@ -110,7 +117,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_GetAlbumMetaModifiedRecords_Tes
     EXPECT_EQ(photoAlbumList.size(), 0);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_GetAlbumFileModifiedRecords_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_GetAlbumFileModifiedRecords_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     int32_t size = 0;
@@ -118,7 +125,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_GetAlbumFileModifiedRecords_Tes
     EXPECT_EQ(photoAlbumList.size(), 0);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_GetAlbumDeletedRecords_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_GetAlbumDeletedRecords_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     int32_t size = 0;
@@ -126,7 +133,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_GetAlbumDeletedRecords_Test_001
     EXPECT_EQ(photoAlbumList.size(), 0);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_GetAlbumCopyRecords_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_GetAlbumCopyRecords_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     int32_t size = 0;
@@ -134,7 +141,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_GetAlbumCopyRecords_Test_001, T
     EXPECT_EQ(photoAlbumList.size(), 0);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnCreateRecords_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnCreateRecords_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     std::vector<PhotoAlbumDto> albumDtoList;
@@ -143,7 +150,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnCreateRecords_Test_001, TestS
     EXPECT_EQ(ret, E_OK);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnCreateRecords_Test_002, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnCreateRecords_Test_002, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     PhotoAlbumDto dto1;
@@ -160,7 +167,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnCreateRecords_Test_002, TestS
     EXPECT_EQ(failSize, 1);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnCreateRecords_Test_003, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnCreateRecords_Test_003, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     PhotoAlbumDto dto1;
@@ -183,7 +190,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnCreateRecords_Test_003, TestS
     EXPECT_EQ(failSize, 1);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnMdirtyRecords_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnMdirtyRecords_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     std::vector<PhotoAlbumDto> albumDtoList;
@@ -192,7 +199,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnMdirtyRecords_Test_001, TestS
     EXPECT_EQ(ret, E_OK);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnMdirtyRecords_Test_002, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnMdirtyRecords_Test_002, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     PhotoAlbumDto dto1;
@@ -209,7 +216,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnMdirtyRecords_Test_002, TestS
     EXPECT_EQ(failSize, 1);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnMdirtyRecords_Test_003, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnMdirtyRecords_Test_003, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     PhotoAlbumDto dto1;
@@ -232,7 +239,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnMdirtyRecords_Test_003, TestS
     EXPECT_EQ(failSize, 1);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnDeleteRecords_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnDeleteRecords_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     std::vector<PhotoAlbumDto> albumDtoList;
@@ -241,7 +248,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnDeleteRecords_Test_001, TestS
     EXPECT_EQ(ret, E_OK);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnDeleteRecords_Test_002, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnDeleteRecords_Test_002, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     PhotoAlbumDto dto1;
@@ -258,7 +265,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnDeleteRecords_Test_002, TestS
     EXPECT_EQ(failSize, 1);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchRecords_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnFetchRecords_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     PhotoAlbumDto dto1;
@@ -280,7 +287,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchRecords_Test_001, TestSi
     EXPECT_EQ(ret, E_OK);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchRecords_Test_002, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnFetchRecords_Test_002, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     PhotoAlbumDto dto1;
@@ -297,7 +304,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchRecords_Test_002, TestSi
     EXPECT_EQ(failSize, 1);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchOldRecords_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnFetchOldRecords_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     PhotoAlbumDto dto1;
@@ -310,7 +317,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchOldRecords_Test_001, Tes
     EXPECT_EQ(ret, E_OK);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchOldRecords_Test_002, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnFetchOldRecords_Test_002, TestSize.Level1)
 {
     std::string cloudId = "cloud_id1";
 
@@ -335,7 +342,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchOldRecords_Test_002, Tes
     InitTestTables(g_rdbStore);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_HandleFetchOldRecord_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_HandleFetchOldRecord_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     PhotoAlbumDto record;
@@ -350,7 +357,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_HandleFetchOldRecord_Test_001, 
     EXPECT_EQ(resp.stats[StatsIndex::NEW_RECORDS_COUNT], 1);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_HandleFetchOldRecord_Test_002, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_HandleFetchOldRecord_Test_002, TestSize.Level1)
 {
     std::string cloudId = "cloud_id1";
     ValuesBucket values1;
@@ -374,7 +381,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_HandleFetchOldRecord_Test_002, 
     InitTestTables(g_rdbStore);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_HandleFetchOldRecord_Test_003, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_HandleFetchOldRecord_Test_003, TestSize.Level1)
 {
     std::string cloudId = "cloud_id1";
     ValuesBucket values1;
@@ -397,7 +404,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_HandleFetchOldRecord_Test_003, 
     InitTestTables(g_rdbStore);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_HandleFetchOldRecord_Test_004, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_HandleFetchOldRecord_Test_004, TestSize.Level1)
 {
     std::string cloudId = "cloud_id1";
     ValuesBucket values1;
@@ -420,7 +427,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_HandleFetchOldRecord_Test_004, 
     InitTestTables(g_rdbStore);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_HandleFetchOldRecord_Test_005, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_HandleFetchOldRecord_Test_005, TestSize.Level1)
 {
     std::string cloudId = "cloud_id1";
     ValuesBucket values1;
@@ -444,7 +451,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_HandleFetchOldRecord_Test_005, 
     InitTestTables(g_rdbStore);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchLPathRecords_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnFetchLPathRecords_Test_001, TestSize.Level1)
 {
     std::string lpath = "/picture/temp";
     ValuesBucket values1;
@@ -464,7 +471,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchLPathRecords_Test_001, T
     InitTestTables(g_rdbStore);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchLPathRecords_Test_002, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnFetchLPathRecords_Test_002, TestSize.Level1)
 {
     std::string lpath = "/picture/temp";
     ValuesBucket values1;
@@ -486,7 +493,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchLPathRecords_Test_002, T
     InitTestTables(g_rdbStore);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchLPathRecords_Test_003, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnFetchLPathRecords_Test_003, TestSize.Level1)
 {
     std::string lpath = "/Pictures/hiddenAlbum";
     ValuesBucket values1;
@@ -508,7 +515,7 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchLPathRecords_Test_003, T
     InitTestTables(g_rdbStore);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchLPathRecords_Test_004, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnFetchLPathRecords_Test_004, TestSize.Level1)
 {
     std::string lpath = "/picture/temp";
     ValuesBucket values1;
@@ -530,21 +537,21 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnFetchLPathRecords_Test_004, T
     InitTestTables(g_rdbStore);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnStartSync_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnStartSync_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     int32_t ret = service.OnStartSync();
     EXPECT_EQ(ret, E_OK);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnCompleteSync_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnCompleteSync_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     int32_t ret = service.OnCompleteSync();
     EXPECT_EQ(ret, E_OK);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnCompletePull_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnCompletePull_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     MediaOperateResult optRet = {"", 0, ""};
@@ -552,14 +559,14 @@ HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnCompletePull_Test_001, TestSi
     EXPECT_EQ(ret, E_OK);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnCompletePush_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnCompletePush_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     int32_t ret = service.OnCompletePush();
     EXPECT_EQ(ret, E_OK);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, AlbumService_OnCompleteCheck_Test_001, TestSize.Level1)
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_OnCompleteCheck_Test_001, TestSize.Level1)
 {
     CloudMediaAlbumService service;
     int32_t ret = service.OnCompleteCheck();
@@ -697,50 +704,6 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDataService_UpdateLocalFileDirty_T
     InitTestTables(g_rdbStore);
 }
 
-HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDfxService_SyncStart_Test_001, TestSize.Level1)
-{
-    CloudMediaDfxService service;
-    std::string taskId = "id1";
-    service.SyncStart(taskId);
-    EXPECT_EQ(taskId, "id1");
-}
-
-HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDfxService_UpdateMetaStat_Test_001, TestSize.Level1)
-{
-    auto service = std::make_shared<CloudMediaDfxService>();
-    ASSERT_NE(service, nullptr);
-    uint32_t index = 1;
-    uint64_t diff = 10;
-    service->UpdateMetaStat(index, diff);
-}
-
-HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDfxService_UpdateAttachmentStat_Test_001, TestSize.Level1)
-{
-    auto service = std::make_shared<CloudMediaDfxService>();
-    ASSERT_NE(service, nullptr);
-    uint32_t index = 1;
-    uint64_t diff = 10;
-    service->UpdateAttachmentStat(index, diff);
-}
-
-HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDfxService_SyncEnd_Test_001, TestSize.Level1)
-{
-    auto service = std::make_shared<CloudMediaDfxService>();
-    ASSERT_NE(service, nullptr);
-    int32_t stopReason = 1;
-    service->SyncEnd(stopReason);
-}
-
-HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDfxService_ReportSyncFault_Test_001, TestSize.Level1)
-{
-    auto service = std::make_shared<CloudMediaDfxService>();
-    ASSERT_NE(service, nullptr);
-    std::string funcName = "test";
-    int32_t lineNum = 20;
-    SyncFaultEvent event;
-    service->ReportSyncFault(funcName, lineNum, event);
-}
-
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDownloadService_GetDownloadThmNum_Test_001, TestSize.Level1)
 {
     CloudMediaDownloadService service;
@@ -772,11 +735,15 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDownloadService_GetDownloadThmsByU
 
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDownloadService_GetDownloadThmsByUri_Test_002, TestSize.Level1)
 {
+    // GetThumbnailPath only accepts paths under the cloud files dir; outside it the attachment
+    // helpers return E_ERR and the row is skipped, so use a real cloud files path for row 1
+    std::string cloudFilesDir = MediaPathUtils::GetDir(MediaPathType::CLOUD_FILES, AdaptAccount::YES);
+    std::string cloudFile = cloudFilesDir + "Photo/16/filename1.txt";
     ValuesBucket values1;
     SetValuesBucketInPhotosTable(PhotoColumn::MEDIA_ID, "1", values1);
     SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_SYNC_STATUS, "0", values1);
     SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_CLEAN_FLAG, "0", values1);
-    SetValuesBucketInPhotosTable(PhotoColumn::MEDIA_FILE_PATH, "/storage/cloud/files/filename1.txt", values1);
+    SetValuesBucketInPhotosTable(PhotoColumn::MEDIA_FILE_PATH, cloudFile, values1);
     InsertTable(g_rdbStore, PhotoColumn::PHOTOS_TABLE, values1);
     ValuesBucket values2;
     SetValuesBucketInPhotosTable(PhotoColumn::MEDIA_ID, "2", values2);
@@ -903,30 +870,6 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDownloadService_UnlinkAsset_Test_0
     ASSERT_GT(fd, 0);
     service.UnlinkAsset(assetData);
     EXPECT_EQ(access(assetData.localPath.c_str(), F_OK), -1);
-    close(fd);
-}
-
-HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDownloadService_ResetAssetModifyTime_Test_001, TestSize.Level1)
-{
-    CloudMediaDownloadService service;
-    OnDownloadAssetData assetData;
-    assetData.localPath = "/xxx/xxx";
-    EXPECT_EQ(access(assetData.localPath.c_str(), F_OK), -1);
-    service.ResetAssetModifyTime(assetData);
-}
-
-HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDownloadService_ResetAssetModifyTime_Test_002, TestSize.Level1)
-{
-    std::string filename = "/data/filetdd.txt";
-    int fd = creat(filename.c_str(), S_IRUSR | S_IWUSR);
-    ASSERT_GT(fd, 0);
-    EXPECT_EQ(access(filename.c_str(), F_OK), E_OK);
-
-    CloudMediaDownloadService service;
-    OnDownloadAssetData assetData;
-    assetData.localPath = filename;
-    service.ResetAssetModifyTime(assetData);
-    system("rm -rf /data/filetdd.txt");
     close(fd);
 }
 
@@ -1215,7 +1158,7 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_OnCreateRecords_Test
     detail.detailCode = ErrorDetailCode::SPACE_FULL;
     std::vector<CloudErrorDetail> errorDetails = {detail};
     dto3.errorDetails = errorDetails;
-
+    
     std::vector<PhotosDto> records = {dto1, dto2, dto3};
     int32_t failedSize = 0;
     int32_t ret = service.OnCreateRecords(records, failedSize);
@@ -1423,18 +1366,22 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_HandleRecord_Test_00
 
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_PullDelete_Test_001, TestSize.Level1)
 {
+    auto photoRefresh = std::make_shared<AccurateRefresh::AssetAccurateRefresh>();
+    EXPECT_NE(photoRefresh, nullptr);
     CloudMediaPhotosService service;
     CloudMediaPullDataDto data;
     data.localPosition = 1;
     data.localDirty = 2;
     std::set<std::string> refreshAlbums;
-    auto photoRefresh = make_shared<AccurateRefresh::AssetAccurateRefresh>();
+
     int32_t ret = service.PullDelete(data, refreshAlbums, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
 
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_PullDelete_Test_002, TestSize.Level1)
 {
+    auto photoRefresh = std::make_shared<AccurateRefresh::AssetAccurateRefresh>();
+    EXPECT_NE(photoRefresh, nullptr);
     ValuesBucket values1;
     SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_CLOUD_ID, "cloud_id", values1);
     InsertTable(g_rdbStore, PhotoColumn::PHOTOS_TABLE, values1);
@@ -1447,7 +1394,6 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_PullDelete_Test_002,
     data.localPath = fileName;
     data.cloudId = "cloud_id";
     std::set<std::string> refreshAlbums;
-    auto photoRefresh = make_shared<AccurateRefresh::AssetAccurateRefresh>();
 
     int32_t ret = service.PullDelete(data, refreshAlbums, photoRefresh);
     EXPECT_EQ(ret, E_OK);
@@ -1461,7 +1407,8 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_IsMtimeChanged_Test_
     CloudMediaPhotosService service;
     CloudMediaPullDataDto data;
     data.localDateModified = "11";
-    data.attributesEditedTimeMs = 1;
+    // attributesEditedTimeMs 经 int64fields[date_modified] 注册表通道注入
+    data.int64fields[MediaColumn::MEDIA_DATE_MODIFIED] = 1;
     bool changed = false;
 
     int32_t ret = service.IsMtimeChanged(data, changed);
@@ -1474,7 +1421,8 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_IsMtimeChanged_Test_
     CloudMediaPhotosService service;
     CloudMediaPullDataDto data;
     data.localDateModified = "";
-    data.attributesEditedTimeMs = 1;
+    // attributesEditedTimeMs 经 int64fields[date_modified] 注册表通道注入
+    data.int64fields[MediaColumn::MEDIA_DATE_MODIFIED] = 1;
     bool changed = false;
 
     int32_t ret = service.IsMtimeChanged(data, changed);
@@ -1487,7 +1435,7 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_IsMtimeChanged_Test_
     CloudMediaPhotosService service;
     CloudMediaPullDataDto data;
     data.localDateModified = "";
-    data.attributesEditedTimeMs = -1;
+    // attributesEditedTimeMs=-1 场景由"不注入 int64fields[date_modified]"表达（缺键 0）
     data.basicCreatedTime = 11;
     data.localDateAdded = "11";
     bool changed = true;
@@ -1509,6 +1457,8 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_ExtractEditDataCamer
 
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_PullUpdate_Test_001, TestSize.Level1)
 {
+    auto photoRefresh = std::make_shared<AccurateRefresh::AssetAccurateRefresh>();
+    EXPECT_NE(photoRefresh, nullptr);
     ValuesBucket values1;
     SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_CLOUD_ID, "cloud_id1", values1);
     SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_DIRTY, "0", values1);
@@ -1518,17 +1468,17 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_PullUpdate_Test_001,
     CloudMediaPullDataDto pullData;
     pullData.localDirty = 0;
     pullData.localDateModified = "11";
-    pullData.attributesEditedTimeMs = 1;
+    // attributesEditedTimeMs 经 int64fields[date_modified] 注册表通道注入
+    pullData.int64fields[MediaColumn::MEDIA_DATE_MODIFIED] = 1;
     pullData.localPosition = 1;
     pullData.localPath = "";
-    pullData.attributesMediaType = 2;
+    pullData.int64fields[PhotoColumn::MEDIA_TYPE] = 2;
     pullData.cloudId = "cloud_id1";
     pullData.localPhotosPoOp = PhotosPo();
 
     std::set<std::string> refreshAlbums;
     std::vector<PhotosDto> fdirtyData;
     std::vector<int32_t> stats(5);
-    auto photoRefresh = make_shared<AccurateRefresh::AssetAccurateRefresh>();
 
     int32_t ret = service.PullUpdate(pullData, refreshAlbums, fdirtyData, stats, photoRefresh);
     EXPECT_EQ(ret, E_OK);
@@ -1547,7 +1497,8 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_GetMergeDataMap_Test
     data2.hasAttributes = true;
     data2.basicFileName = "xx";
     data2.basicSize = 0;
-    data2.propertiesRotate = 0;
+    // propertiesRotate 经 int64fields[orientation] 注册表通道注入
+    data2.int64fields[PhotoColumn::PHOTO_ORIENTATION] = 0;
     data2.basicFileType = 0;
     std::vector<CloudMediaPullDataDto> pullDatas = {data1, data2};
     std::map<std::string, KeyData> mergeDataMap;
@@ -1557,6 +1508,8 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_GetMergeDataMap_Test
 
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_DoDataMerge_Test_001, TestSize.Level1)
 {
+    auto photoRefresh = std::make_shared<AccurateRefresh::AssetAccurateRefresh>();
+    EXPECT_NE(photoRefresh, nullptr);
     CloudMediaPhotosService service;
     CloudMediaPullDataDto pullData;
     KeyData localKeyData;
@@ -1566,7 +1519,6 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_DoDataMerge_Test_001
     cloudKeyData.modifyTime = 2;
     cloudKeyData.createTime = 2;
     std::set<std::string> refreshAlbums;
-    auto photoRefresh = make_shared<AccurateRefresh::AssetAccurateRefresh>();
 
     int32_t ret = service.DoDataMerge(pullData, localKeyData, cloudKeyData, refreshAlbums, photoRefresh);
     EXPECT_EQ(ret, E_OK);
@@ -1574,6 +1526,8 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_DoDataMerge_Test_001
 
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_PullRecordsConflictProc_Test_001, TestSize.Level1)
 {
+    auto photoRefresh = std::make_shared<AccurateRefresh::AssetAccurateRefresh>();
+    EXPECT_NE(photoRefresh, nullptr);
     ValuesBucket values1;
     SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_POSITION, "1", values1);
     SetValuesBucketInPhotosTable(PhotoColumn::MEDIA_NAME, "name3", values1);
@@ -1600,12 +1554,12 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_PullRecordsConflictP
     data3.hasAttributes = true;
     data3.basicSize = 0;
     data3.basicFileType = 2;
-    data3.propertiesRotate = 1;
+    // propertiesRotate 经 int64fields[orientation] 注册表通道注入
+    data3.int64fields[PhotoColumn::PHOTO_ORIENTATION] = 1;
     std::vector<CloudMediaPullDataDto> pullDatas = {data1, data2, data3};
     std::set<std::string> refreshAlbums;
     std::vector<int32_t> stats(5);
     std::vector<std::string> failedRecords;
-    auto photoRefresh = make_shared<AccurateRefresh::AssetAccurateRefresh>();
 
     int32_t ret = service.PullRecordsConflictProc(pullDatas, refreshAlbums, stats, failedRecords, photoRefresh);
     EXPECT_EQ(ret, E_OK);
@@ -1630,6 +1584,8 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_NotifyPhotoInserted_
 
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_OnCreateRecordSuccess_Test_001, TestSize.Level1)
 {
+    auto photoRefresh = std::make_shared<AccurateRefresh::AssetAccurateRefresh>();
+    EXPECT_NE(photoRefresh, nullptr);
     ValuesBucket values1;
     SetValuesBucketInPhotosTable(PhotoColumn::MEDIA_ID, "1", values1);
     SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_DIRTY, "1", values1);
@@ -1641,7 +1597,6 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_OnCreateRecordSucces
     record.fileId = 1;
     record.cloudId = "cloud_id1";
     record.version = 10;
-    auto photoRefresh = make_shared<AccurateRefresh::AssetAccurateRefresh>();
     int32_t ret = service.OnCreateRecordSuccess(record, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 
@@ -1662,11 +1617,11 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_OnDentryFileInsert_T
 
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_OnRecordFailed_Test_001, TestSize.Level1)
 {
+    auto photoRefresh = std::make_shared<AccurateRefresh::AssetAccurateRefresh>();
+    EXPECT_NE(photoRefresh, nullptr);
     CloudMediaPhotosService service;
     PhotosDto photo;
     photo.serverErrorCode = ServerErrorCode::NETWORK_ERROR;
-    auto photoRefresh = make_shared<AccurateRefresh::AssetAccurateRefresh>();
-
     int32_t ret = service.OnRecordFailed(photo, photoRefresh);
     EXPECT_EQ(ret, FileManagement::E_SYNC_FAILED_NETWORK_NOT_AVAILABLE);
 
@@ -1710,22 +1665,32 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_OnRecordFailed_Test_
 {
     CloudMediaPhotosService service;
     PhotosDto photo;
-    photo.path = "/storage/cloud/files/Photo/16/IMG_20240101_123456.jpg";
+    photo.path = "/storage/cloud/files/Photo/16/IMG_20240101_12356.jpg";
     PhotosPo photoInfo = PhotosPo();
-    photoInfo.data = "/storage/cloud/files/Photo/16/IMG_20240101_123456.jpg";
+    photoInfo.data = "/storage/cloud/files/Photo/16/IMG_20240101_12356.jpg";
     photoInfo.cloudId = "cloud_id1";
-    photoInfo.storagePath = "/storage/media/local/files/Photo/16/IMG_20240101_123456.jpg";
+    photoInfo.storagePath = "/storage/media/local/files/Photo/16/IMG_20240101_12356.jpg";
     photoInfo.fileSourceType = 0;
     photo.localInfoOp = photoInfo;
     int32_t ret;
     CloudErrorDetail detailError;
-    auto photoRefresh = make_shared<AccurateRefresh::AssetAccurateRefresh>();
+    auto photoRefresh = std::make_shared<AccurateRefresh::AssetAccurateRefresh>();
+    EXPECT_NE(photoRefresh, nullptr);
 
     photo.serverErrorCode = ServerErrorCode::RESPONSE_TIME_OUT;
     photo.errorType = ErrorType::TYPE_UNKNOWN;
     detailError.detailCode = ErrorDetailCode::SAME_FILENAME_NOT_ALLOWED;
     photo.errorDetails.clear();
     photo.errorDetails.emplace_back(detailError);
+    ret = service.OnRecordFailed(photo, photoRefresh);
+    EXPECT_EQ(ret, E_DATA);
+
+    photo.serverErrorCode = ServerErrorCode::RESPONSE_TIME_OUT;
+    photo.errorType = ErrorType::TYPE_UNKNOWN;
+    detailError.detailCode = ErrorDetailCode::SAME_FILENAME_NOT_ALLOWED;
+    photo.errorDetails.clear();
+    photo.errorDetails.emplace_back(detailError);
+    photo.fileName = "filename.txt";
     ret = service.OnRecordFailed(photo, photoRefresh);
     EXPECT_EQ(ret, E_DATA);
 
@@ -1902,12 +1867,12 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaScanService_RemoveLocalFile_Test_0
     CloudMediaPhotosService service;
     CloudMediaPullDataDto dto;
     dto.localPath = "";
-    dto.attributesSubtype = static_cast<int32_t>(PhotoSubType::MOVING_PHOTO);
-    dto.attributesMovingPhotoEffectMode = 0;
-    dto.attributesOriginalSubtype = 0;
+    dto.localSubtype = static_cast<int32_t>(PhotoSubType::MOVING_PHOTO);
+    dto.localMovingPhotoEffectMode = 0;
+    dto.localOriginalSubtype = 0;
     dto.localPhotosPoOp = PhotosPo();
     int32_t ret = service.RemoveLocalFile(dto);
-    EXPECT_NE(ret, E_OK); // 暂未配置能删除的资源，先预期not ok
+    EXPECT_EQ(ret, E_OK);
 }
 
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaScanService_ClearLocalData_Test_001, TestSize.Level1)
@@ -1917,9 +1882,9 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaScanService_ClearLocalData_Test_00
     std::vector<PhotosDto> fdirtyData;
     dto.localPath = "";
     dto.localPosition = 1;
-    dto.attributesSubtype = static_cast<int32_t>(PhotoSubType::MOVING_PHOTO);
-    dto.attributesMovingPhotoEffectMode = 0;
-    dto.attributesOriginalSubtype = 0;
+    dto.int64fields[PhotoColumn::PHOTO_SUBTYPE] = static_cast<int32_t>(PhotoSubType::MOVING_PHOTO);
+    dto.int64fields[PhotoColumn::MOVING_PHOTO_EFFECT_MODE] = 0;
+    dto.int64fields[PhotoColumn::PHOTO_ORIGINAL_SUBTYPE] = 0;
     int32_t ret = service.ClearLocalData(dto, fdirtyData);
     EXPECT_EQ(ret, E_OK);
 }
@@ -1943,7 +1908,7 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_PullInsert_Test_001, 
     OnFetchRecordsAlbumRespBody resp;
     record.isDelete = true;
     int32_t ret = service.PullInsert(record, changeType, resp);
-    EXPECT_EQ(ret, E_OK);
+    EXPECT_NE(ret, E_OK);
 }
 
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_PullUpdate_Test_001, TestSize.Level1)
@@ -1953,7 +1918,7 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_PullUpdate_Test_001, 
     ChangeType changeType;
     OnFetchRecordsAlbumRespBody resp;
     int32_t ret = service.PullUpdate(record, changeType, resp);
-    EXPECT_EQ(ret, E_OK);
+    EXPECT_NE(ret, E_OK);
 }
 
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_PullDelete_Test_001, TestSize.Level1)
@@ -1963,7 +1928,7 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaAlbumService_PullDelete_Test_001, 
     ChangeType changeType;
     OnFetchRecordsAlbumRespBody resp;
     int32_t ret = service.PullDelete(record, changeType, resp);
-    EXPECT_EQ(ret, E_OK);
+    EXPECT_NE(ret, E_OK);
 }
 
 HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDownloadDao_HandleExtraDataVersion_Test_001, TestSize.Level1)

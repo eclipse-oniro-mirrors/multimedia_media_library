@@ -376,32 +376,33 @@ NativeRdb::ValuesBucket MediaFileInterworkScanner::GetInsertValue(RestoreFileInf
     value.PutInt(PhotoColumn::PHOTO_SUBTYPE, fileInfo.subtype);
     value.PutInt(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceType::FILE_MANAGER));
     value.PutInt(PhotoColumn::PHOTO_COVER_POSITION, data->GetCoverPosition());
-    value.PutInt(PhotoColumn::PHOTO_ORIENTATION, data->GetOrientation());
-    value.PutInt(PhotoColumn::PHOTO_EXIF_ROTATE, data->GetExifRotate());
-    value.PutString(MediaColumn::MEDIA_MIME_TYPE, data->GetFileMimeType());
-    value.PutString(PhotoColumn::PHOTO_MEDIA_SUFFIX, data->GetFileExtension());
-    value.PutInt(MediaColumn::MEDIA_TYPE, fileInfo.mediaType);
-    value.PutLong(MediaColumn::MEDIA_SIZE, data->GetFileSize());
-    value.PutInt(MediaColumn::MEDIA_DURATION, data->GetFileDuration());
-    value.PutLong(MediaColumn::MEDIA_TIME_PENDING, -1);
+    // 层2 透传 Put（metadata_fields.h 清单），新增清单字段互操作恢复自动覆盖。
+    // 无跳过表：存量清单字段均为成员直取（media_suffix/aspect_ratio 无扫描路径的双源问题）。
+    // putDefaultWhenAbsent=true：经纬度无值保持 value_or 兜底恒 Put（golden 锁定，同 cloud 版）。
+    for (const auto &entry : Metadata::GetConfigFieldGetters()) {
+        // HasColumn 守卫：已存在列跳过，保持与改造前类型化 PutXXX 一致的首写生效
+        if (value.HasColumn(entry.column)) {
+            continue;
+        }
+        NativeRdb::ValueObject configValue;
+        if (entry.get(*data, configValue, true)) {
+            value.Put(entry.column, configValue);
+        }
+    }
     if (data->GetFileWidth() <= 0 || data->GetFileHeight() <= 0) {
         MEDIA_WARN_LOG("WritePhotoSize [FileInterworkScanner] fileId=%{public}d, width=%{public}d, height=%{public}d",
             data->GetFileId(), data->GetFileWidth(), data->GetFileHeight());
     }
-    value.PutInt(PhotoColumn::PHOTO_HEIGHT, data->GetFileHeight());
-    value.PutInt(PhotoColumn::PHOTO_WIDTH, data->GetFileWidth());
-    value.PutDouble(PhotoColumn::PHOTO_ASPECT_RATIO, data->GetFileAspectRatio());
-    value.PutDouble(PhotoColumn::PHOTO_LONGITUDE, data->GetLongitude());
-    value.PutDouble(PhotoColumn::PHOTO_LATITUDE, data->GetLatitude());
-    value.PutString(PhotoColumn::PHOTO_ALL_EXIF, data->GetAllExif());
-    value.PutString(PhotoColumn::PHOTO_SHOOTING_MODE, data->GetShootingMode());
-    value.PutString(PhotoColumn::PHOTO_SHOOTING_MODE_TAG, data->GetShootingModeTag());
+    value.PutInt(PhotoColumn::PHOTO_ORIENTATION, data->GetOrientation());
+    value.PutInt(PhotoColumn::PHOTO_EXIF_ROTATE, data->GetExifRotate());
+    value.PutString(MediaColumn::MEDIA_MIME_TYPE, data->GetFileMimeType());
+    value.PutInt(MediaColumn::MEDIA_TYPE, fileInfo.mediaType);
+    value.PutLong(MediaColumn::MEDIA_SIZE, data->GetFileSize());
+    value.PutInt(MediaColumn::MEDIA_DURATION, data->GetFileDuration());
+    value.PutLong(MediaColumn::MEDIA_TIME_PENDING, -1);
     value.PutLong(PhotoColumn::PHOTO_LAST_VISIT_TIME, data->GetLastVisitTime());
-    value.PutString(PhotoColumn::PHOTO_FRONT_CAMERA, data->GetFrontCamera());
-    value.PutInt(PhotoColumn::PHOTO_DYNAMIC_RANGE_TYPE, data->GetDynamicRangeType());
-    value.PutInt(PhotoColumn::PHOTO_HDR_MODE, data->GetHdrMode());
-    value.PutString(PhotoColumn::PHOTO_USER_COMMENT, data->GetUserComment());
     value.PutInt(PhotoColumn::PHOTO_QUALITY, 0);
+    value.PutInt(PhotoColumn::IS_STYLE_PHOTO, data->GetIsStylePhoto());
     value.PutInt(PhotoColumn::PHOTO_VIDEO_MODE, data->GetVideoMode());
     return value;
 }

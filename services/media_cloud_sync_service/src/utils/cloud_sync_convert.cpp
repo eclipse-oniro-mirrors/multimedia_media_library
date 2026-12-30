@@ -25,6 +25,7 @@
 #include <charconv>
 
 #include "cloud_media_photos_service.h"
+#include "cloud_media_sync_const.h"
 #include "media_column.h"
 #include "media_log.h"
 #include "medialibrary_errno.h"
@@ -44,7 +45,7 @@ static bool convertToLong(const std::string &str, int64_t &value)
 
 int32_t CloudSyncConvert::CompensateAttTitle(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    std::string title = data.attributesTitle;
+    std::string title = GetDtoStringField(data, PhotoColumn::MEDIA_TITLE);
     CHECK_AND_RETURN_RET_WARN_LOG(!title.empty(), E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::title.");
     values.PutString(PhotoColumn::MEDIA_TITLE, title);
     return E_OK;
@@ -52,7 +53,7 @@ int32_t CloudSyncConvert::CompensateAttTitle(const CloudMediaPullDataDto &data, 
 
 int32_t CloudSyncConvert::CompensateAttMediaType(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t mediaType = data.attributesMediaType;
+    int32_t mediaType = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::MEDIA_TYPE, -1));
     if (mediaType == -1) {
         mediaType = data.basicFileType == FILE_TYPE_VIDEO ? static_cast<int32_t>(MediaType::MEDIA_TYPE_VIDEO)
                                                           : static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
@@ -72,7 +73,8 @@ int32_t CloudSyncConvert::CompensateDuration(const CloudMediaPullDataDto &data, 
 
 int32_t CloudSyncConvert::CompensateAttHidden(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t hidden = data.attributesHidden;
+    // -1 哨兵（云端显式下发）跳过不落库
+    int32_t hidden = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::MEDIA_HIDDEN, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(hidden != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::hidden.");
     values.PutInt(PhotoColumn::MEDIA_HIDDEN, hidden);
     return E_OK;
@@ -80,7 +82,7 @@ int32_t CloudSyncConvert::CompensateAttHidden(const CloudMediaPullDataDto &data,
 
 int32_t CloudSyncConvert::CompensateAttHiddenTime(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int64_t hiddenTime = data.attributesHiddenTime;
+    int64_t hiddenTime = GetDtoInt64Field(data, PhotoColumn::PHOTO_HIDDEN_TIME, -1);
     CHECK_AND_RETURN_RET_WARN_LOG(hiddenTime != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::hiddenTime.");
     values.PutLong(PhotoColumn::PHOTO_HIDDEN_TIME, hiddenTime);
     return E_OK;
@@ -88,7 +90,7 @@ int32_t CloudSyncConvert::CompensateAttHiddenTime(const CloudMediaPullDataDto &d
 
 int32_t CloudSyncConvert::CompensateAttRelativePath(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    std::string relativePath = data.attributesRelativePath;
+    std::string relativePath = GetDtoStringField(data, PhotoColumn::MEDIA_RELATIVE_PATH);
     CHECK_AND_RETURN_RET(!relativePath.empty(), E_CLOUDSYNC_INVAL_ARG);
     values.PutString(PhotoColumn::MEDIA_RELATIVE_PATH, relativePath);
     return E_OK;
@@ -96,7 +98,7 @@ int32_t CloudSyncConvert::CompensateAttRelativePath(const CloudMediaPullDataDto 
 
 int32_t CloudSyncConvert::CompensateAttVirtualPath(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    std::string virtualPath = data.attributesVirtualPath;
+    std::string virtualPath = GetDtoStringField(data, PhotoColumn::MEDIA_VIRTUAL_PATH);
     CHECK_AND_RETURN_RET(!virtualPath.empty(), E_CLOUDSYNC_INVAL_ARG);
     values.PutString(PhotoColumn::MEDIA_VIRTUAL_PATH, virtualPath);
     return E_OK;
@@ -105,8 +107,9 @@ int32_t CloudSyncConvert::CompensateAttVirtualPath(const CloudMediaPullDataDto &
 int32_t CloudSyncConvert::CompensateAttMetaDateModified(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int64_t metaDateModified = data.attributesMetaDateModified == 0 ? data.basicEditedTime
-                                                                    : data.attributesMetaDateModified;
+    // 0 时回退 basicEditedTime（跨字段回退语义）
+    int64_t metaDateModified = GetDtoInt64Field(data, PhotoColumn::PHOTO_META_DATE_MODIFIED, 0);
+    metaDateModified = metaDateModified == 0 ? data.basicEditedTime : metaDateModified;
     CHECK_AND_RETURN_RET_WARN_LOG(
         metaDateModified != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::metaDateModified.");
     values.PutLong(PhotoColumn::PHOTO_META_DATE_MODIFIED, metaDateModified);
@@ -115,7 +118,8 @@ int32_t CloudSyncConvert::CompensateAttMetaDateModified(
 
 int32_t CloudSyncConvert::CompensateAttSubtype(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t subtype = data.attributesSubtype;
+    // -1 哨兵（云端显式下发）跳过不落库
+    int32_t subtype = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_SUBTYPE, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(subtype != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::subtype.");
     values.PutInt(PhotoColumn::PHOTO_SUBTYPE, subtype);
     return E_OK;
@@ -124,7 +128,7 @@ int32_t CloudSyncConvert::CompensateAttSubtype(const CloudMediaPullDataDto &data
 int32_t CloudSyncConvert::CompensateAttBurstCoverLevel(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t burstCoverLevel = data.attributesBurstCoverLevel;
+    int32_t burstCoverLevel = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_BURST_COVER_LEVEL, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(
         burstCoverLevel != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::burstCoverLevel.");
     int32_t maxLevel = static_cast<int32_t>(BurstCoverLevelType::MEMBER);
@@ -138,7 +142,7 @@ int32_t CloudSyncConvert::CompensateAttBurstCoverLevel(
 
 int32_t CloudSyncConvert::CompensateAttBurstKey(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    std::string burstKey = data.attributesBurstKey;
+    std::string burstKey = GetDtoStringField(data, PhotoColumn::PHOTO_BURST_KEY);
     CHECK_AND_RETURN_RET(!burstKey.empty(), E_CLOUDSYNC_INVAL_ARG);
     const bool hasLocalAsset = data.localPhotosPoOp.has_value();
     const std::string localBurstKey = hasLocalAsset ? data.localPhotosPoOp.value().burstKey.value_or("") : "";
@@ -173,9 +177,10 @@ int32_t CloudSyncConvert::CompensateAttDateDay(const CloudMediaPullDataDto &data
 
 int32_t CloudSyncConvert::CompensateAttShootingMode(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    std::string shootingMode = data.attributesShootingMode;
-    if (!data.attributesShootingModeTag.empty()) {
-        shootingMode = ShootingModeAlbum::MapShootingModeTagToShootingMode(data.attributesShootingModeTag);
+    std::string shootingMode = GetDtoStringField(data, PhotoColumn::PHOTO_SHOOTING_MODE);
+    std::string shootingModeTag = GetDtoStringField(data, PhotoColumn::PHOTO_SHOOTING_MODE_TAG);
+    if (!shootingModeTag.empty()) {
+        shootingMode = ShootingModeAlbum::MapShootingModeTagToShootingMode(shootingModeTag);
     }
     CHECK_AND_RETURN_RET(!shootingMode.empty(), E_CLOUDSYNC_INVAL_ARG);
     values.PutString(PhotoColumn::PHOTO_SHOOTING_MODE, shootingMode);
@@ -185,7 +190,7 @@ int32_t CloudSyncConvert::CompensateAttShootingMode(const CloudMediaPullDataDto 
 int32_t CloudSyncConvert::CompensateAttShootingModeTag(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    std::string shootingModeTag = data.attributesShootingModeTag;
+    std::string shootingModeTag = GetDtoStringField(data, PhotoColumn::PHOTO_SHOOTING_MODE_TAG);
     CHECK_AND_RETURN_RET(!shootingModeTag.empty(), E_CLOUDSYNC_INVAL_ARG);
     values.PutString(PhotoColumn::PHOTO_SHOOTING_MODE_TAG, shootingModeTag);
     return E_OK;
@@ -194,7 +199,7 @@ int32_t CloudSyncConvert::CompensateAttShootingModeTag(
 int32_t CloudSyncConvert::CompensateAttDynamicRangeType(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t dynamicRangeType = data.attributesDynamicRangeType;
+    int32_t dynamicRangeType = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_DYNAMIC_RANGE_TYPE, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(
         dynamicRangeType != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::dynamicRangeType.");
     values.PutInt(PhotoColumn::PHOTO_DYNAMIC_RANGE_TYPE, dynamicRangeType);
@@ -204,7 +209,7 @@ int32_t CloudSyncConvert::CompensateAttDynamicRangeType(
 int32_t CloudSyncConvert::CompensateAttHdrMode(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t hdrMode = data.attributesHdrMode;
+    int32_t hdrMode = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_HDR_MODE, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(
         hdrMode != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::hdrMode.");
     values.PutInt(PhotoColumn::PHOTO_HDR_MODE, hdrMode);
@@ -214,14 +219,15 @@ int32_t CloudSyncConvert::CompensateAttHdrMode(
 int32_t CloudSyncConvert::CompensateAttVideoMode(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t videoMode = data.attributesVideoMode;
+    // 原值无条件落库
+    int32_t videoMode = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_VIDEO_MODE, -1));
     values.PutInt(PhotoColumn::PHOTO_VIDEO_MODE, videoMode);
     return E_OK;
 }
 
 int32_t CloudSyncConvert::CompensateAttFrontCamera(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    std::string frontCamera = data.attributesFrontCamera;
+    std::string frontCamera = GetDtoStringField(data, PhotoColumn::PHOTO_FRONT_CAMERA);
     CHECK_AND_RETURN_RET(!frontCamera.empty(), E_CLOUDSYNC_INVAL_ARG);
     values.PutString(PhotoColumn::PHOTO_FRONT_CAMERA, frontCamera);
     return E_OK;
@@ -230,16 +236,15 @@ int32_t CloudSyncConvert::CompensateAttFrontCamera(const CloudMediaPullDataDto &
 int32_t CloudSyncConvert::CompensateAttXtStyleTemplateName(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    std::string xtStyleTemplateName = data.attributesXtStyleTemplateName;
-    CHECK_AND_RETURN_RET_WARN_LOG(
-        !xtStyleTemplateName.empty(), E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::xtStyleTemplateName.");
+    std::string xtStyleTemplateName = GetDtoStringField(data, PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME);
+    CHECK_AND_RETURN_RET(!xtStyleTemplateName.empty(), E_CLOUDSYNC_INVAL_ARG);
     values.PutString(PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, xtStyleTemplateName);
     return E_OK;
 }
 
 int32_t CloudSyncConvert::CompensateAttEditTime(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int64_t editTime = data.attributesEditTime;
+    int64_t editTime = GetDtoInt64Field(data, PhotoColumn::PHOTO_EDIT_TIME, -1);
     CHECK_AND_RETURN_RET_WARN_LOG(editTime != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::editTime.");
     values.PutLong(PhotoColumn::PHOTO_EDIT_TIME, editTime);
     return E_OK;
@@ -248,7 +253,8 @@ int32_t CloudSyncConvert::CompensateAttEditTime(const CloudMediaPullDataDto &dat
 int32_t CloudSyncConvert::CompensateAttOriginalSubtype(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t originalSubtype = data.attributesOriginalSubtype;
+    // -1 哨兵（云端显式下发）跳过不落库
+    int32_t originalSubtype = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_ORIGINAL_SUBTYPE, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(
         originalSubtype != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::originalSubtype.");
     values.PutInt(PhotoColumn::PHOTO_ORIGINAL_SUBTYPE, originalSubtype);
@@ -257,7 +263,8 @@ int32_t CloudSyncConvert::CompensateAttOriginalSubtype(
 
 int32_t CloudSyncConvert::CompensateAttCoverPosition(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int64_t coverPosition = data.attributesCoverPosition;
+    // -1 哨兵（云端显式下发）跳过不落库
+    int64_t coverPosition = GetDtoInt64Field(data, PhotoColumn::PHOTO_COVER_POSITION, -1);
     CHECK_AND_RETURN_RET_WARN_LOG(coverPosition != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::coverPosition.");
     values.PutLong(PhotoColumn::PHOTO_COVER_POSITION, coverPosition);
     return E_OK;
@@ -266,7 +273,8 @@ int32_t CloudSyncConvert::CompensateAttCoverPosition(const CloudMediaPullDataDto
 int32_t CloudSyncConvert::CompensateAttIsRectificationCover(const CloudMediaPullDataDto &data,
                                                             NativeRdb::ValuesBucket &values)
 {
-    int32_t isRectificationCover = data.attributesIsRectificationCover;
+    int32_t isRectificationCover =
+        static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_IS_RECTIFICATION_COVER, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(isRectificationCover != -1, E_CLOUDSYNC_INVAL_ARG,
                                   "Cannot find attributes::isRectificationCover.");
     values.PutInt(PhotoColumn::PHOTO_IS_RECTIFICATION_COVER, isRectificationCover);
@@ -276,7 +284,9 @@ int32_t CloudSyncConvert::CompensateAttIsRectificationCover(const CloudMediaPull
 int32_t CloudSyncConvert::CompensateAttMovingPhotoEffectMode(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t movingPhotoEffectMode = data.attributesMovingPhotoEffectMode;
+    // -1 哨兵（云端显式下发）跳过不落库
+    int32_t movingPhotoEffectMode =
+        static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::MOVING_PHOTO_EFFECT_MODE, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(
         movingPhotoEffectMode != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::movingPhotoEffectMode.");
     values.PutInt(PhotoColumn::MOVING_PHOTO_EFFECT_MODE, movingPhotoEffectMode);
@@ -286,7 +296,7 @@ int32_t CloudSyncConvert::CompensateAttMovingPhotoEffectMode(
 int32_t CloudSyncConvert::CompensateAttSupportedWatermarkType(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t watermarkType = data.attributesSupportedWatermarkType;
+    int32_t watermarkType = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::SUPPORTED_WATERMARK_TYPE, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(watermarkType != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::watermarkType.");
     values.PutInt(PhotoColumn::SUPPORTED_WATERMARK_TYPE, watermarkType);
     return E_OK;
@@ -295,7 +305,7 @@ int32_t CloudSyncConvert::CompensateAttSupportedWatermarkType(
 int32_t CloudSyncConvert::CompensateIsStylePhoto(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t isStylePhoto = data.attributesIsStylePhoto;
+    int32_t isStylePhoto = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::IS_STYLE_PHOTO, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(
         isStylePhoto != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::isStylePhoto.");
     values.PutInt(PhotoColumn::IS_STYLE_PHOTO, isStylePhoto);
@@ -305,7 +315,8 @@ int32_t CloudSyncConvert::CompensateIsStylePhoto(
 int32_t CloudSyncConvert::CompensateSupportedDeferredEffects(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t supportedDeferredEffects = data.supportedDeferredEffects;
+    int32_t supportedDeferredEffects =
+        static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(
         supportedDeferredEffects != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::supportedDeferredEffects.");
     values.PutInt(PhotoColumn::SUPPORTED_DEFERRED_EFFECTS, supportedDeferredEffects);
@@ -315,7 +326,9 @@ int32_t CloudSyncConvert::CompensateSupportedDeferredEffects(
 int32_t CloudSyncConvert::CompensateDeferredEffectsStatus(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t deferredEffectsStatus = data.deferredEffectsStatus;
+    // -2 哨兵（云端显式下发）跳过不落库，通道缺键时初值 -1 无条件落库
+    int32_t deferredEffectsStatus =
+        static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::DEFERRED_EFFECT_STATUS, -2));
     CHECK_AND_RETURN_RET_WARN_LOG(
         // 字段初始默认值就是-1，做特殊适配-2
         deferredEffectsStatus != -2, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::deferredEffectsStatus.");
@@ -326,7 +339,8 @@ int32_t CloudSyncConvert::CompensateDeferredEffectsStatus(
 int32_t CloudSyncConvert::CompensateAttStrongAssociation(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t strongAssociation = data.attributesStrongAssociation;
+    int32_t strongAssociation =
+        static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_STRONG_ASSOCIATION, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(
         strongAssociation != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::strongAssociation.");
     values.PutInt(PhotoColumn::PHOTO_STRONG_ASSOCIATION, strongAssociation);
@@ -339,7 +353,7 @@ int32_t CloudSyncConvert::CompensateAttStrongAssociation(
 int32_t CloudSyncConvert::CompensateAttRiskStatus(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t photoRiskStatus = data.attributesRiskStatus;
+    int32_t photoRiskStatus = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_RISK_STATUS, 0));
     // Only put value if cloud has actual risk control information (analyzed)
     // UNIDENTIFIED(0) means not analyzed, so don't overwrite local value
     if (photoRiskStatus >= 1) {
@@ -351,7 +365,7 @@ int32_t CloudSyncConvert::CompensateAttRiskStatus(
 int32_t CloudSyncConvert::CompensateAttIsCritical(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t photoRiskStatus = data.attributesRiskStatus;
+    int32_t photoRiskStatus = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_RISK_STATUS, 0));
     // Put value according to photoRiskStatus
     if (photoRiskStatus > 1) {
         values.PutInt(PhotoColumn::PHOTO_IS_CRITICAL, 1);
@@ -412,7 +426,7 @@ int32_t CloudSyncConvert::CompensateAssetShareRisk(
         return E_CLOUDSYNC_INVAL_ARG;
     }
     const auto &sharePhotoDetailDto = data.sharePhotoDetailDtoOp.value();
-    if (!ComputeRiskFromScaDetailList(sharePhotoDetailDto.scaDetailList, MEDIA_ASSET_USAGES,
+    if (!ComputeRiskFromScaDetailList(sharePhotoDetailDto.scaDetailDataList, MEDIA_ASSET_USAGES,
         shareRiskStatus, shareRiskType)) {
         MEDIA_ERR_LOG(
             "CompensateAssetShareRisk: invalid sca share risk data, cloudId=%{public}s",
@@ -464,7 +478,8 @@ int32_t CloudSyncConvert::CompensatePropTitle(const CloudMediaPullDataDto &data,
 
 int32_t CloudSyncConvert::CompensatePropOrientation(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t exifRotateValue = data.propertiesRotate;
+    // orientation 经注册表下行钩子转换（EXIF->角度）写入 int64fields，缺键保持 -1 跳过语义
+    int32_t exifRotateValue = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_ORIENTATION, -1));
     CHECK_AND_RETURN_RET_WARN_LOG(
         exifRotateValue != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::exifRotateValue.");
     values.PutInt(PhotoColumn::PHOTO_ORIENTATION, exifRotateValue);
@@ -481,37 +496,45 @@ int32_t CloudSyncConvert::CompensatePropPosition(const CloudMediaPullDataDto &da
 
 int32_t CloudSyncConvert::CompensatePropHeight(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t height = data.propertiesHeight;
+    // -1 哨兵（云端未下发）由注册表下行钩子 PhotosSyncSkipDownlinkOnNegOne 收口过滤，
+    // -1 不进 int64fields 通道；本存在性检查为下游防线（原 height != -1 跳过语义的等价实现）
+    auto it = data.int64fields.find(PhotoColumn::PHOTO_HEIGHT);
+    CHECK_AND_RETURN_RET_WARN_LOG(it != data.int64fields.end(), E_CLOUDSYNC_INVAL_ARG,
+        "Cannot find properties::height.");
+    int32_t height = static_cast<int32_t>(it->second);
     CHECK_AND_PRINT_LOG(height != 0, "height is invalid, height: %{public}d", height);
-    CHECK_AND_RETURN_RET_WARN_LOG(height != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find properties::height.");
     values.PutInt(PhotoColumn::PHOTO_HEIGHT, height);
     return E_OK;
 }
 
 int32_t CloudSyncConvert::CompensatePropWidth(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t width = data.propertiesWidth;
+    // 同 CompensatePropHeight：-1 哨兵由注册表下行钩子收口，本存在性检查为下游防线
+    auto it = data.int64fields.find(PhotoColumn::PHOTO_WIDTH);
+    CHECK_AND_RETURN_RET_WARN_LOG(it != data.int64fields.end(), E_CLOUDSYNC_INVAL_ARG,
+        "Cannot find properties::width.");
+    int32_t width = static_cast<int32_t>(it->second);
     CHECK_AND_PRINT_LOG(width != 0, "width is invalid, width: %{public}d", width);
-    CHECK_AND_RETURN_RET_WARN_LOG(width != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find properties::width.");
     values.PutInt(PhotoColumn::PHOTO_WIDTH, width);
     return E_OK;
 }
 
 int32_t CloudSyncConvert::CompensatePropAspectRatio(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    double aspectRatio =
-        MediaFileUtils::CalculateAspectRatio(data.propertiesHeight, data.propertiesWidth);
+    int32_t height = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_HEIGHT, 0));
+    int32_t width = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_WIDTH, 0));
+    double aspectRatio = MediaFileUtils::CalculateAspectRatio(height, width);
     values.PutDouble(PhotoColumn::PHOTO_ASPECT_RATIO, aspectRatio);
     return E_OK;
 }
 
 void CloudSyncConvert::CompensateTimeInfo(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
+    std::string firstUpdateTime = GetDtoStringField(data, FILE_FIRST_UPDATE_TIME);
     int64_t dateAdded = 0;
-    if (data.propertiesFirstUpdateTime.empty() || !convertToLong(data.propertiesFirstUpdateTime, dateAdded) ||
-        dateAdded <= 0) {
+    if (firstUpdateTime.empty() || !convertToLong(firstUpdateTime, dateAdded) || dateAdded <= 0) {
         MEDIA_ERR_LOG("invalid propertiesFirstUpdateTime: %{public}s, cloudId: %{public}s",
-            data.propertiesFirstUpdateTime.c_str(),
+            firstUpdateTime.c_str(),
             data.cloudId.c_str());
         dateAdded = data.basicCreatedTime;
     }
@@ -520,9 +543,10 @@ void CloudSyncConvert::CompensateTimeInfo(const CloudMediaPullDataDto &data, Nat
     values.Put(PhotoColumn::MEDIA_DATE_ADDED, dateAdded);
     HandleDateAddedYearMonthDay(originalDateAdded, dateAdded, values);
 
-    int64_t dateModified = data.attributesEditedTimeMs;
+    // editedTime_ms（=date_modified 通道键，毫秒）经 int64fields 传递，缺键 0
+    int64_t dateModified = GetDtoInt64Field(data, MediaColumn::MEDIA_DATE_MODIFIED, 0);
     if (dateModified <= 0) {
-        MEDIA_ERR_LOG("invalid attributesEditedTimeMs: %{public}lld, cloudId: %{public}s",
+        MEDIA_DEBUG_LOG("invalid attributesEditedTimeMs: %{public}lld, cloudId: %{public}s",
             static_cast<long long>(dateModified),
             data.cloudId.c_str());
         dateModified = data.basicEditedTime;
@@ -538,7 +562,7 @@ void CloudSyncConvert::CompensateTimeInfo(const CloudMediaPullDataDto &data, Nat
     dateTaken = PhotoFileUtils::NormalizeTimestamp(dateTaken, std::min(dateAdded, dateModified));
     values.Put(PhotoColumn::MEDIA_DATE_TAKEN, dateTaken);
 
-    std::string detailTime = data.propertiesDetailTime;
+    std::string detailTime = GetDtoStringField(data, PhotoColumn::PHOTO_DETAIL_TIME);
     const auto [parseDateTaken, parseDetailTime] =
         PhotoFileUtils::ExtractTimeInfo(detailTime, PhotoColumn::PHOTO_DETAIL_TIME_FORMAT);
     if (parseDateTaken < MIN_MILSEC_TIMESTAMP || parseDateTaken > MAX_MILSEC_TIMESTAMP ||
@@ -653,8 +677,10 @@ int32_t CloudSyncConvert::CompensateBasicFixLivePhoto(
 {
     int32_t fileType = data.basicFileType;
     CHECK_AND_RETURN_RET_WARN_LOG(fileType != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find basic::fileType.");
+    int32_t movingPhotoEffectMode =
+        static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::MOVING_PHOTO_EFFECT_MODE, 0));
     if (fileType == FILE_TYPE_LIVEPHOTO &&
-        data.attributesMovingPhotoEffectMode != static_cast<int32_t>(MovingPhotoEffectMode::IMAGE_ONLY)) {
+        movingPhotoEffectMode != static_cast<int32_t>(MovingPhotoEffectMode::IMAGE_ONLY)) {
         values.Put(PhotoColumn::PHOTO_SUBTYPE, static_cast<int32_t>(PhotoSubType::MOVING_PHOTO));
     }
     return E_OK;
@@ -717,12 +743,21 @@ int32_t CloudSyncConvert::CompensateBasicBurstCoverLevel(
     return E_OK;
 }
 
+int32_t CloudSyncConvert::CompensateEditDataExist(
+    const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
+{
+    int32_t editDataExist = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_EDIT_DATA_EXIST, -1));
+    CHECK_AND_RETURN_RET_WARN_LOG(
+        editDataExist != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::editDataExist.");
+    values.PutInt(PhotoColumn::PHOTO_EDIT_DATA_EXIST, editDataExist);
+    return E_OK;
+}
+
 int32_t CloudSyncConvert::CompensateCompressionQuality(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    int32_t compressionQuality = data.compressionQuality;
-    CHECK_AND_RETURN_RET_WARN_LOG(
-        compressionQuality != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes: compressionQuality.");
+    int32_t compressionQuality = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::COMPRESSION_QUALITY, -1));
+    CHECK_AND_RETURN_RET(compressionQuality != -1, E_CLOUDSYNC_INVAL_ARG);
     values.PutInt(PhotoColumn::COMPRESSION_QUALITY, compressionQuality);
     return E_OK;
 }
@@ -730,7 +765,7 @@ int32_t CloudSyncConvert::CompensateCompressionQuality(
 int32_t CloudSyncConvert::CompensateUniqueId(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    std::string uniqueId = data.attributesUniqueId;
+    std::string uniqueId = GetDtoStringField(data, PhotoColumn::UNIQUE_ID);
     CHECK_AND_RETURN_RET(!uniqueId.empty(), E_CLOUDSYNC_INVAL_ARG);
     values.PutString(PhotoColumn::UNIQUE_ID, uniqueId);
     return E_OK;
@@ -739,19 +774,9 @@ int32_t CloudSyncConvert::CompensateUniqueId(
 int32_t CloudSyncConvert::CompensatePackageName(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    std::string packageName = data.attributesPackageName;
+    std::string packageName = GetDtoStringField(data, MediaColumn::MEDIA_PACKAGE_NAME);
     CHECK_AND_RETURN_RET(!packageName.empty(), E_CLOUDSYNC_INVAL_ARG);
     values.PutString(MediaColumn::MEDIA_PACKAGE_NAME, packageName);
-    return E_OK;
-}
-
-int32_t CloudSyncConvert::CompensateEditDataExist(
-    const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
-{
-    int32_t editDataExist = data.editDataExist;
-    CHECK_AND_RETURN_RET_WARN_LOG(
-        editDataExist != -1, E_CLOUDSYNC_INVAL_ARG, "Cannot find attributes::editDataExist.");
-    values.PutInt(PhotoColumn::PHOTO_EDIT_DATA_EXIST, editDataExist);
     return E_OK;
 }
 
@@ -801,6 +826,7 @@ int32_t CloudSyncConvert::ExtractAttributeValue(const CloudMediaPullDataDto &dat
     CompensateAttStrongAssociation(data, values);
     CompensateSupportedDeferredEffects(data, values);
     CompensateDeferredEffectsStatus(data, values);
+    CompensateEditDataExist(data, values);
     CompensateUniqueId(data, values);
     CompensatePackageName(data, values);
     // Safe Album: risk status for children's watch
@@ -812,7 +838,6 @@ int32_t CloudSyncConvert::ExtractAttributeValue(const CloudMediaPullDataDto &dat
     CompensateAttShareAlbumOwner(data, values);
     CompensateAttShareDateDay(data, values);
     CompensateAttShareGroup(data, values);
-    CompensateEditDataExist(data, values);
     CompensateAssetShareRisk(data, values);
     return E_OK;
 }
@@ -847,7 +872,6 @@ int32_t CloudSyncConvert::ExtractCompatibleValue(const CloudMediaPullDataDto &da
 
 bool CloudSyncConvert::RecordToValueBucket(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    std::string title = data.attributesTitle;
     if (!data.hasAttributes) {
         int32_t ret = TryCompensateValue(data, values);
         CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "PullData lose key value, ret: %{public}d.", ret);
@@ -873,21 +897,9 @@ int32_t CloudSyncConvert::CompensateAttributesHashMap(
 int32_t CloudSyncConvert::CompensateDateAddedYearMonthDay(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    auto itYear = data.stringfields.find(PhotoColumn::PHOTO_DATE_ADDED_YEAR);
-    auto itMonth = data.stringfields.find(PhotoColumn::PHOTO_DATE_ADDED_MONTH);
-    auto itDay = data.stringfields.find(PhotoColumn::PHOTO_DATE_ADDED_DAY);
-    string dateAddedYear = "";
-    string dateAddedMonth = "";
-    string dateAddedDay = "";
-    if (itYear != data.stringfields.end()) {
-        dateAddedYear = itYear->second;
-    }
-    if (itMonth != data.stringfields.end()) {
-        dateAddedMonth = itMonth->second;
-    }
-    if (itDay != data.stringfields.end()) {
-        dateAddedDay = itDay->second;
-    }
+    string dateAddedYear = GetDtoStringField(data, PhotoColumn::PHOTO_DATE_ADDED_YEAR);
+    string dateAddedMonth = GetDtoStringField(data, PhotoColumn::PHOTO_DATE_ADDED_MONTH);
+    string dateAddedDay = GetDtoStringField(data, PhotoColumn::PHOTO_DATE_ADDED_DAY);
     int64_t dateAdded = 0;
     MediaValuesBucketUtils::GetLong(values, MediaColumn::MEDIA_DATE_ADDED, dateAdded);
     if (!PhotoFileUtils::ValidateDateAddedYearMonthDay(dateAddedYear, dateAddedMonth, dateAddedDay, dateAdded)) {
@@ -895,7 +907,6 @@ int32_t CloudSyncConvert::CompensateDateAddedYearMonthDay(
         dateAddedYear = parts.year;
         dateAddedMonth = parts.month;
         dateAddedDay = parts.day;
-        values.Put(PhotoColumn::PHOTO_META_DATE_MODIFIED, MediaFileUtils::UTCTimeMilliSeconds());
     }
     values.Put(PhotoColumn::PHOTO_DATE_ADDED_YEAR, dateAddedYear);
     values.Put(PhotoColumn::PHOTO_DATE_ADDED_MONTH, dateAddedMonth);
@@ -919,8 +930,8 @@ int32_t CloudSyncConvert::CompensateInt64FieldsHashMap(
     const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
     // compensate attributes HashMap here.
-    HandleLivePhoto4dStatus(data, values);
     HandleMusicMasterModeStatus(data, values);
+    HandleLivePhoto4dStatus(data, values);
     HandleXtStyleTemplateNumberStatus(data, values);
     return E_OK;
 }
@@ -971,11 +982,7 @@ int32_t CloudSyncConvert::HandleLivePhoto4dStatus(
 
 int32_t CloudSyncConvert::CompensatePhotoLcdSize(const CloudMediaPullDataDto &data, NativeRdb::ValuesBucket &values)
 {
-    auto itLcdSize = data.stringfields.find(PhotoColumn::LCD_ASPECT_RATIO);
-    std::string lcdSize = "";
-    if (itLcdSize != data.stringfields.end()) {
-        lcdSize = itLcdSize->second;
-    }
+    std::string lcdSize = GetDtoStringField(data, PhotoColumn::LCD_ASPECT_RATIO);
     CHECK_AND_RETURN_RET(!lcdSize.empty(), E_CLOUDSYNC_INVAL_ARG);
     values.Put(PhotoColumn::PHOTO_LCD_SIZE, lcdSize);
     return E_OK;
@@ -1004,11 +1011,13 @@ int32_t CloudSyncConvert::CompensateLivePhoto4DPair(
 
 int32_t CloudSyncConvert::CompensateAttIsShared(const CloudMediaPullDataDto &pullData, NativeRdb::ValuesBucket &values)
 {
-    int32_t shareType = CloudMediaContext::GetInstance().GetSceneType();
-    CHECK_AND_RETURN_RET_WARN_LOG(shareType == pullData.attributesIsShared, E_ERR,
-        "shareType:%{public}d inconsistent with attributesIsShared:%{public}d", shareType, pullData.attributesIsShared);
-    CHECK_AND_RETURN_RET(shareType == static_cast<int32_t>(SceneType::SHARE), E_OK);
-    values.PutInt(PhotoColumn::PHOTO_IS_SHARED, shareType);
+    int32_t isShared = static_cast<int32_t>(GetDtoInt64Field(pullData, PhotoColumn::PHOTO_IS_SHARED, 0));
+    int32_t sceneType = CloudMediaContext::GetInstance().GetSceneType();
+    CHECK_AND_RETURN_RET_WARN_LOG(sceneType == isShared, E_ERR,
+        "sceneType:%{public}d inconsistent with attributesIsShared:%{public}d",
+        sceneType, isShared);
+    CHECK_AND_RETURN_RET(sceneType == static_cast<int32_t>(SceneType::SHARE), E_OK);
+    values.PutInt(PhotoColumn::PHOTO_IS_SHARED, sceneType);
     values.PutInt(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceType::MEDIA_SHARE_ALBUM));
     return E_OK;
 }
