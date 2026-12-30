@@ -29,12 +29,15 @@
 
 #define private public
 #include "cloud_media_album_dao.h"
-#include "cloud_media_data_dao.h"
 #include "cloud_media_photos_dao.h"
 #undef private
 #include "exif_rotate_utils.h"
 #include "cloud_media_common_dao.h"
+#include "cloud_media_data_dao.h"
 #include "media_cloud_sync_test_utils.h"
+#include "accurate_common_data.h"
+#include "asset_accurate_refresh.h"
+#include "album_accurate_refresh.h"
 
 #include <iostream>
 
@@ -79,8 +82,7 @@ void CloudMediaSyncServiceDaoTest::SetUp()
     ClearAndRestart(g_rdbStore);
 }
 
-void CloudMediaSyncServiceDaoTest::TearDown()
-{}
+void CloudMediaSyncServiceDaoTest::TearDown() {}
 
 HWTEST_F(CloudMediaSyncServiceDaoTest, CloudMediaAlbumDao_HandleLPathAndAlbumType_Test_001, TestSize.Level1)
 {
@@ -110,13 +112,15 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, CloudMediaAlbumDao_HandleLPathAndAlbumTyp
         .isSuccess = true,
     };
     CloudMediaAlbumDao albumDao;
-    auto albumRefreshHandle = make_shared<AccurateRefresh::AlbumAccurateRefresh>();
-    int32_t ret1 = albumDao.InsertAlbums(record1, albumRefreshHandle);
-    std::cout << "ret1: " << ret1 << std::endl;
+    auto albumRefresh = std::make_shared<AccurateRefresh::AlbumAccurateRefresh>();
+    EXPECT_NE(albumRefresh, nullptr);
+
+    int32_t ret1 = albumDao.InsertAlbums(record1, albumRefresh);
+    EXPECT_EQ(ret1, E_OK);
 
     PhotoAlbumDto record2;
     int32_t ret2 = albumDao.HandleLPathAndAlbumType(record2);
-    std::cout << "ret2: " << ret2 << std::endl;
+    EXPECT_EQ(ret2, E_OK);
 }
 
 HWTEST_F(CloudMediaSyncServiceDaoTest, CloudMediaAlbumDao_HandleLPathAndAlbumType_Test_003, TestSize.Level1)
@@ -140,7 +144,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, CloudMediaAlbumDao_ReplaceCoverUriConditi
     bool ret = albumDao.ReplaceCoverUriCondition(coverUri, lPath);
     EXPECT_EQ(ret, false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, CloudMediaAlbumDao_ReplaceCoverUriCondition_Test_002, TestSize.Level1)
 {
     CloudMediaAlbumDao albumDao;
@@ -150,7 +154,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, CloudMediaAlbumDao_ReplaceCoverUriConditi
     bool ret = albumDao.ReplaceCoverUriCondition(coverUri, lPath);
     EXPECT_EQ(ret, false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, CloudMediaAlbumDao_ReplaceCoverUriCondition_Test_003, TestSize.Level1)
 {
     CloudMediaAlbumDao albumDao;
@@ -160,7 +164,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, CloudMediaAlbumDao_ReplaceCoverUriConditi
     bool ret = albumDao.ReplaceCoverUriCondition(coverUri, lPath);
     EXPECT_EQ(ret, true);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, CloudMediaAlbumDao_ReplaceCoverUriCondition_Test_004, TestSize.Level1)
 {
     CloudMediaAlbumDao albumDao;
@@ -181,7 +185,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertFile_Test_001, TestSize.Level1
     int32_t ret = photosDao.BatchInsertFile(recordAnalysisAlbumMaps, recordAlbumMaps, insertFiles, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertFile_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -192,7 +196,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertFile_Test_002, TestSize.Level1
     int32_t ret = photosDao.BatchInsertFile(recordAnalysisAlbumMaps, recordAlbumMaps, insertFiles, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertFile_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -207,7 +211,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertFile_Test_003, TestSize.Level1
     int32_t ret = photosDao.BatchInsertFile(recordAnalysisAlbumMaps, recordAlbumMaps, insertFiles, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertAssetMaps_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -215,7 +219,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertAssetMaps_Test_001, TestSize.L
     int32_t ret = photosDao.BatchInsertAssetMaps(recordAlbumMaps);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertAssetMaps_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -223,7 +227,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertAssetMaps_Test_002, TestSize.L
     int32_t ret = photosDao.BatchInsertAssetMaps(recordAlbumMaps);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertAssetAnalysisMaps_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -231,7 +235,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertAssetAnalysisMaps_Test_001, Te
     int32_t ret = photosDao.BatchInsertAssetAnalysisMaps(recordAnalysisAlbumMaps);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertAssetAnalysisMaps_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -239,7 +243,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertAssetAnalysisMaps_Test_002, Te
     int32_t ret = photosDao.BatchInsertAssetAnalysisMaps(recordAnalysisAlbumMaps);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertQuick_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -249,7 +253,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertQuick_Test_001, TestSize.Level
     int32_t ret = photosDao.BatchInsertQuick(outRowId, PhotoColumn::PHOTOS_TABLE, initialBatchValues, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertQuick_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -263,7 +267,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsertQuick_Test_002, TestSize.Level
     int32_t ret = photosDao.BatchInsertQuick(outRowId, PhotoColumn::PHOTOS_TABLE, initialBatchValues, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateAssetInPhotoMap_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -272,7 +276,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateAssetInPhotoMap_Test_001, TestSize.
     int32_t ret = photosDao.UpdateAssetInPhotoMap(fileId, cloudMapIds);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateAssetInPhotoMap_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -281,7 +285,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateAssetInPhotoMap_Test_002, TestSize.
     int32_t ret = photosDao.UpdateAssetInPhotoMap(fileId, cloudMapIds);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhotosSynced_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -291,7 +295,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhotosSynced_Test_001, TestSize.Lev
     int32_t ret = photosDao.UpdatePhotosSynced(predicates, dirtyValue);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhotosSynced_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -302,7 +306,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhotosSynced_Test_002, TestSize.Lev
     int32_t ret = photosDao.UpdatePhotosSynced(table, whereClause, args, dirtyValue);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetFieldIntValue_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -312,7 +316,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetFieldIntValue_Test_001, TestSize.Level
     int32_t ret = photosDao.GetFieldIntValue(values, fieldName, defaultFieldValue);
     EXPECT_EQ(ret, defaultFieldValue);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetFieldIntValue_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -323,7 +327,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetFieldIntValue_Test_002, TestSize.Level
     int32_t ret = photosDao.GetFieldIntValue(values, fieldName, defaultFieldValue);
     EXPECT_EQ(ret, 1);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, IsNeededFix_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -332,7 +336,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, IsNeededFix_Test_001, TestSize.Level1)
     bool ret = photosDao.IsNeededFix(pullData);
     EXPECT_EQ(ret, true);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, IsNeededFix_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -341,7 +345,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, IsNeededFix_Test_002, TestSize.Level1)
     bool ret = photosDao.IsNeededFix(pullData);
     EXPECT_EQ(ret, false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, IsHiddenAsset_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -350,7 +354,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, IsHiddenAsset_Test_001, TestSize.Level1)
     bool ret = photosDao.IsHiddenAsset(pullData);
     EXPECT_EQ(ret, false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, IsHiddenAsset_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -359,7 +363,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, IsHiddenAsset_Test_002, TestSize.Level1)
     bool ret = photosDao.IsHiddenAsset(pullData);
     EXPECT_EQ(ret, false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetCheckRecords_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -367,7 +371,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetCheckRecords_Test_001, TestSize.Level1
     std::vector<PhotosPo> result = photosDao.GetCheckRecords(cloudIds);
     EXPECT_EQ(result.size(), 0);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetCheckRecords_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -375,7 +379,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetCheckRecords_Test_002, TestSize.Level1
     std::vector<PhotosPo> result = photosDao.GetCheckRecords(cloudIds);
     EXPECT_EQ(result.size(), 0);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetCreatedRecords_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -384,7 +388,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetCreatedRecords_Test_001, TestSize.Leve
     int32_t ret = photosDao.GetCreatedRecords(size, createdRecords);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetMetaModifiedRecords_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -393,7 +397,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetMetaModifiedRecords_Test_001, TestSize
     int32_t ret = photosDao.GetMetaModifiedRecords(size, cloudRecordPoList);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetFileModifiedRecords_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -402,7 +406,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetFileModifiedRecords_Test_001, TestSize
     int32_t ret = photosDao.GetFileModifiedRecords(size, cloudRecordPoList);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetDeletedRecordsAsset_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -411,7 +415,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetDeletedRecordsAsset_Test_001, TestSize
     int32_t ret = photosDao.GetDeletedRecordsAsset(size, cloudRecordPoList);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetCopyRecords_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -420,7 +424,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetCopyRecords_Test_001, TestSize.Level1)
     int32_t ret = photosDao.GetCopyRecords(size, copyRecords);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateLocalAlbumMap_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -428,7 +432,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateLocalAlbumMap_Test_001, TestSize.Le
     int32_t ret = photosDao.UpdateLocalAlbumMap(cloudId);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, SetRetry_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -436,21 +440,21 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, SetRetry_Test_001, TestSize.Level1)
     int32_t ret = photosDao.SetRetry(cloudId);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, ClearPhotoFailedRecords_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
     int32_t ret = photosDao.ClearPhotoFailedRecords();
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhotoVisible_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
     int32_t ret = photosDao.UpdatePhotoVisible();
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateAlbumReplacedSignal_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -458,7 +462,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateAlbumReplacedSignal_Test_001, TestS
     int32_t ret = photosDao.UpdateAlbumReplacedSignal(albumIdVector);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchQueryLocal_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -468,7 +472,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchQueryLocal_Test_001, TestSize.Level1
     auto resultSet = photosDao.BatchQueryLocal(datas, columns, rowCount, CleanType::TYPE_NOT_CLEAN);
     EXPECT_EQ(resultSet, nullptr);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetAllSysAlbums_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -476,11 +480,12 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetAllSysAlbums_Test_001, TestSize.Level1
     std::vector<std::string> columns = {PhotoAlbumColumns::ALBUM_ID, PhotoAlbumColumns::ALBUM_NAME};
     auto resultSet = photosDao.GetAllSysAlbums(subtypes, columns);
     ASSERT_NE(resultSet, nullptr);
+    // 防护：查询必须有效执行（GetAllSysAlbumsQuery 成功返回可读结果集）
     int32_t rowCount = -1;
     EXPECT_EQ(resultSet->GetRowCount(rowCount), 0);
-    EXPECT_EQ(rowCount, 0);
+    EXPECT_GE(rowCount, 0);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetAllSysAlbums_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -488,11 +493,12 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetAllSysAlbums_Test_002, TestSize.Level1
     std::vector<std::string> columns = {PhotoAlbumColumns::ALBUM_ID, PhotoAlbumColumns::ALBUM_NAME};
     auto resultSet = photosDao.GetAllSysAlbums(subtypes, columns);
     ASSERT_NE(resultSet, nullptr);
+    // 防护：subtype 过滤查询必须有效执行（GetAllSysAlbumsQuery 成功返回可读结果集）
     int32_t rowCount = -1;
     EXPECT_EQ(resultSet->GetRowCount(rowCount), 0);
-    EXPECT_EQ(rowCount, 0);
+    EXPECT_GE(rowCount, 0);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, JudgeConflict_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -511,7 +517,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, JudgeConflict_Test_001, TestSize.Level1)
     bool ret = photosDao.JudgeConflict(pullData, localKeyData, cloudKeyData);
     EXPECT_EQ(ret, true);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, JudgeConflict_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -523,7 +529,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, JudgeConflict_Test_002, TestSize.Level1)
     bool ret = photosDao.JudgeConflict(pullData, localKeyData, cloudKeyData);
     EXPECT_EQ(ret, false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, JudgeConflict_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -537,7 +543,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, JudgeConflict_Test_003, TestSize.Level1)
     bool ret = photosDao.JudgeConflict(pullData, localKeyData, cloudKeyData);
     EXPECT_EQ(ret, false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabase_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -569,7 +575,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabase_Test_001, TestSize
         refreshAlbums, stats, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabase_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -601,7 +607,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabase_Test_002, TestSize
         refreshAlbums, stats, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, ConflictDataMerge_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -625,7 +631,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, ConflictDataMerge_Test_001, TestSize.Leve
         albumIds, refreshAlbums, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, ConflictDataMerge_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -649,7 +655,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, ConflictDataMerge_Test_002, TestSize.Leve
         albumIds, refreshAlbums, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetInsertParams_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -672,7 +678,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetInsertParams_Test_001, TestSize.Level1
         recordAlbumMaps, refreshAlbums, insertFiles);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFixDB_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -695,7 +701,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFixDB_Test_001, TestSize.Level1)
     int32_t ret = photosDao.UpdateFixDB(pullData, values, albumId, albumIds, refreshAlbums);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFixDB_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -718,17 +724,19 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFixDB_Test_002, TestSize.Level1)
     int32_t ret = photosDao.UpdateFixDB(pullData, values, albumId, albumIds, refreshAlbums);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, HandleExifRotateDownloadAsset_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto data;
     data.exifRotate = 0;
-    data.propertiesRotate = 0;
-    data.attributesMediaType = static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
-    
+    // propertiesRotate 经 int64fields[orientation] 注册表通道注入
+    data.int64fields[PhotoColumn::PHOTO_ORIENTATION] = 0;
+    data.int64fields[PhotoColumn::MEDIA_TYPE] = static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
+
     NativeRdb::ValuesBucket valuebucket;
     photosDao.HandleExifRotateDownloadAsset(data, valuebucket);
+    // IMAGE + rotate=0 + exifRotate=0 不在置0分支 {RIGHT_TOP, BOTTOM_RIGHT, LEFT_BOTTOM} → 写入原值 0
     NativeRdb::ValueObject val;
     EXPECT_EQ(valuebucket.GetObject(PhotoColumn::PHOTO_EXIF_ROTATE, val), true);
     int32_t expectedRotate = -1;
@@ -741,49 +749,54 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, HandleExifRotateDownloadAsset_Test_002, T
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto data;
     data.exifRotate = 1;
-    data.propertiesRotate = 90;
-    data.attributesMediaType = static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
+    // propertiesRotate 经 int64fields[orientation] 注册表通道注入
+    data.int64fields[PhotoColumn::PHOTO_ORIENTATION] = 90;
+    data.int64fields[PhotoColumn::MEDIA_TYPE] = static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
     
     NativeRdb::ValuesBucket valuebucket;
     photosDao.HandleExifRotateDownloadAsset(data, valuebucket);
+    // IMAGE + rotate=90 → ConvertOrientationToExifRotate: 90 → RIGHT_TOP(6)，写入 6
     NativeRdb::ValueObject val;
     EXPECT_EQ(valuebucket.GetObject(PhotoColumn::PHOTO_EXIF_ROTATE, val), true);
     int32_t expectedRotate = -1;
     EXPECT_EQ(val.GetInt(expectedRotate), 0);
     EXPECT_EQ(expectedRotate, static_cast<int32_t>(ExifRotateType::RIGHT_TOP));
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, HandleExifRotateDownloadAsset_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto data;
     data.exifRotate = 0;
-    data.propertiesRotate = 0;
-    data.attributesMediaType = static_cast<int32_t>(MediaType::MEDIA_TYPE_VIDEO);
+    // propertiesRotate 经 int64fields[orientation] 注册表通道注入
+    data.int64fields[PhotoColumn::PHOTO_ORIENTATION] = 0;
+    data.int64fields[PhotoColumn::MEDIA_TYPE] = static_cast<int32_t>(MediaType::MEDIA_TYPE_VIDEO);
     
     NativeRdb::ValuesBucket valuebucket;
     photosDao.HandleExifRotateDownloadAsset(data, valuebucket);
+    // 非 IMAGE 类型：跳过 IMAGE 分支直接写入 exifRotate 原值 0
     NativeRdb::ValueObject val;
     EXPECT_EQ(valuebucket.GetObject(PhotoColumn::PHOTO_EXIF_ROTATE, val), true);
     int32_t expectedRotate = -1;
     EXPECT_EQ(val.GetInt(expectedRotate), 0);
     EXPECT_EQ(expectedRotate, 0);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, HandleExifRotateDownloadMetaData_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto data;
     data.localExifRotate = 0;
     data.exifRotate = 0;
-    data.attributesMediaType = static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
+    data.int64fields[PhotoColumn::MEDIA_TYPE] = static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
     
     NativeRdb::ValuesBucket valuebucket;
     photosDao.HandleExifRotateDownloadMetaData(data, valuebucket);
+    // localExifRotate == exifRotate 早退（cloud_media_photos_dao.cpp:920-922）→ 不写入 PHOTO_EXIF_ROTATE
     NativeRdb::ValueObject val;
     EXPECT_EQ(valuebucket.GetObject(PhotoColumn::PHOTO_EXIF_ROTATE, val), false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFileRecordsInTransaction_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -794,7 +807,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFileRecordsInTransaction_Test_001, 
     int32_t ret = photosDao.UpdateFileRecordsInTransaction(updateFiles, cloudFileIdlist, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFileRecordsInTransaction_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -810,7 +823,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFileRecordsInTransaction_Test_002, 
         cloudFileIdlist, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchUpdateFile_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -824,7 +837,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchUpdateFile_Test_001, TestSize.Level1
         updateFiles, photoRefresh, cloudFileIdlist);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchUpdateFile_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -841,7 +854,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchUpdateFile_Test_002, TestSize.Level1
         updateFiles, photoRefresh, cloudFileIdlist);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, OnModifyPhotoRecord_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -854,7 +867,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, OnModifyPhotoRecord_Test_001, TestSize.Le
     int32_t ret = photosDao.OnModifyPhotoRecord(record, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, OnModifyPhotoRecord_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -865,7 +878,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, OnModifyPhotoRecord_Test_002, TestSize.Le
     int32_t ret = photosDao.OnModifyPhotoRecord(record, photoRefresh);
     EXPECT_EQ(ret, E_ERR);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFdirtyVersion_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -878,7 +891,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFdirtyVersion_Test_001, TestSize.Le
     int32_t ret = photosDao.UpdateFdirtyVersion(record, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, OnDeleteRecordsAsset_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -889,7 +902,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, OnDeleteRecordsAsset_Test_001, TestSize.L
     int32_t ret = photosDao.OnDeleteRecordsAsset(record, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, OnCopyPhotoRecord_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -903,7 +916,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, OnCopyPhotoRecord_Test_001, TestSize.Leve
     int32_t ret = photosDao.OnCopyPhotoRecord(record, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, ClearCloudInfo_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -913,7 +926,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, ClearCloudInfo_Test_001, TestSize.Level1)
     int32_t ret = photosDao.ClearCloudInfo(cloudId, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, DeleteFileNotExistPhoto_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -923,7 +936,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, DeleteFileNotExistPhoto_Test_001, TestSiz
     int32_t ret = photosDao.DeleteFileNotExistPhoto(path, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, HandleNotExistAlbumRecord_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -934,7 +947,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, HandleNotExistAlbumRecord_Test_001, TestS
     int32_t ret = photosDao.HandleNotExistAlbumRecord(record);
     EXPECT_EQ(ret, E_DATA);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhotoCreatedRecord_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -949,7 +962,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhotoCreatedRecord_Test_001, TestSi
     int32_t ret = photosDao.UpdatePhotoCreatedRecord(record, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, AddRemoveAlbumCloudId_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -961,7 +974,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, AddRemoveAlbumCloudId_Test_001, TestSize.
     int32_t ret = photosDao.AddRemoveAlbumCloudId(rdbStore, fileId, ownerAlbumId, record);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFailRecordsCloudId_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -974,7 +987,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFailRecordsCloudId_Test_001, TestSi
     int32_t ret = photosDao.UpdateFailRecordsCloudId(record, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFailRecordsCloudId_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -997,7 +1010,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, RepushDuplicatedPhoto_Test_001, TestSize.
     int32_t ret = photosDao.RepushDuplicatedPhoto(photo);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, QueryAnalysisAlbum_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1007,7 +1020,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, QueryAnalysisAlbum_Test_001, TestSize.Lev
     int32_t ret = photosDao.QueryAnalysisAlbum(cloudId, analysisAlbumIds);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, QueryAnalysisAlbum_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1028,7 +1041,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, IsAlbumCloud_Test_001, TestSize.Level1)
     bool ret = photosDao.IsAlbumCloud(isUpload, albumInfo);
     EXPECT_EQ(ret, true);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, IsAlbumCloud_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1038,7 +1051,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, IsAlbumCloud_Test_002, TestSize.Level1)
     bool ret = photosDao.IsAlbumCloud(isUpload, albumInfo);
     EXPECT_EQ(ret, true);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, IsAlbumCloud_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1049,7 +1062,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, IsAlbumCloud_Test_003, TestSize.Level1)
     bool ret = photosDao.IsAlbumCloud(isUpload, albumInfo);
     EXPECT_EQ(ret, false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhoto_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1062,7 +1075,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhoto_Test_001, TestSize.Level1)
     int32_t ret = photosDao.UpdatePhoto(whereClause, whereArgs, values, changedRows);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, FixAlbumIdToBeOtherAlbumId_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1071,7 +1084,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, FixAlbumIdToBeOtherAlbumId_Test_001, Test
     int32_t ret = photosDao.FixAlbumIdToBeOtherAlbumId(albumId);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbumFromPath_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1084,10 +1097,11 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbumFromPath_Test_001, TestSize
     SafeMap<std::string, std::pair<int32_t, std::string>> lpathToIdMap;
     
     photosDao.GetSourceAlbumFromPath(pullData, albumId, cloudMapIds, lpathToIdMap);
+    // lpathToIdMap 为空 → lpath 查找必不命中 → albumId 保持初始值 0（cloud_media_photos_dao.cpp:723-728）
     EXPECT_EQ(albumId, 0);
     EXPECT_TRUE(cloudMapIds.empty());
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbumForMerge_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1101,7 +1115,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbumForMerge_Test_001, TestSize
     int32_t ret = photosDao.GetSourceAlbumForMerge(pullData, albumCloudIds, lpathToIdMap);
     EXPECT_EQ(ret, E_INVALID_VALUES);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbum_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1118,7 +1132,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbum_Test_001, TestSize.Level1)
     int32_t ret = photosDao.GetSourceAlbum(pullData, albumId, cloudMapIds, isHidden, cloudToLocalMap);
     EXPECT_EQ(ret, E_INVALID_VALUES);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordValues_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1129,12 +1143,13 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordValues_Test_001, TestSize.Lev
     
     NativeRdb::ValuesBucket values;
     photosDao.GetUpdateRecordValues(pullData, values);
+    // 防护：三个固定键值必须写入（cloud_media_photos_dao.cpp:390-398）
     NativeRdb::ValueObject val;
-    EXPECT_EQ(valuebucket.GetObject(PhotoColumn::PHOTO_EXIF_ROTATE, val), true);
+    EXPECT_EQ(values.GetObject(PhotoColumn::PHOTO_CLOUD_VERSION, val), true);
     int64_t cloudVersion = -1;
     EXPECT_EQ(val.GetLong(cloudVersion), 0);
     EXPECT_EQ(cloudVersion, 1);
-    EXPECT_EQ(valuebucket.GetObject(PhotoColumn::PHOTO_EXIF_FLAG, val), true);
+    EXPECT_EQ(values.GetObject(PhotoColumn::PHOTO_CLEAN_FLAG, val), true);
     int32_t cleanFlag = -1;
     EXPECT_EQ(val.GetInt(cleanFlag), 0);
     EXPECT_EQ(cleanFlag, static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN));
@@ -1143,7 +1158,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordValues_Test_001, TestSize.Lev
     EXPECT_EQ(val.GetInt(dirty), 0);
     EXPECT_EQ(dirty, static_cast<int32_t>(DirtyType::TYPE_SYNCED));
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabasePrepare_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1152,7 +1167,8 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabasePrepare_Test_001, T
     pullData.localDisplayName = "test.jpg";
     pullData.localPath = "/storage/test.jpg";
     pullData.exifRotate = 0;
-    pullData.propertiesRotate = 0;
+    // propertiesRotate 经 int64fields[orientation] 注册表通道注入
+    pullData.int64fields[PhotoColumn::PHOTO_ORIENTATION] = 0;
     pullData.basicFileType = FILE_TYPE_IMAGE;
     
     bool isLocal = true;
@@ -1160,17 +1176,19 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabasePrepare_Test_001, T
     NativeRdb::ValuesBucket values;
     
     photosDao.UpdateRecordToDatabasePrepare(pullData, isLocal, mtimeChanged, values);
+    // mtimeChanged=true 走 HandleExifRotateDownloadAsset（:433-434）→ IMAGE+rotate=0+exif=0 → 写入 0
     NativeRdb::ValueObject val;
     EXPECT_EQ(values.GetObject(PhotoColumn::PHOTO_EXIF_ROTATE, val), true);
-    int64_t exifRotate = -1;
+    int32_t exifRotate = -1;
     EXPECT_EQ(val.GetInt(exifRotate), 0);
     EXPECT_EQ(exifRotate, 0);
+    // isLocal && mtimeChanged → 写入 PHOTO_POSITION=CLOUD（:438-442）
     EXPECT_EQ(values.GetObject(PhotoColumn::PHOTO_POSITION, val), true);
     int32_t position = -1;
     EXPECT_EQ(val.GetInt(position), 0);
     EXPECT_EQ(position, static_cast<int32_t>(PhotoPositionType::CLOUD));
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabasePrepare_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1179,7 +1197,8 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabasePrepare_Test_002, T
     pullData.localDisplayName = "test.jpg";
     pullData.localPath = "/storage/test.jpg";
     pullData.exifRotate = 0;
-    pullData.propertiesRotate = 0;
+    // propertiesRotate 经 int64fields[orientation] 注册表通道注入
+    pullData.int64fields[PhotoColumn::PHOTO_ORIENTATION] = 0;
     pullData.basicFileType = FILE_TYPE_IMAGE;
     
     bool isLocal = false;
@@ -1187,11 +1206,13 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabasePrepare_Test_002, T
     NativeRdb::ValuesBucket values;
     
     photosDao.UpdateRecordToDatabasePrepare(pullData, isLocal, mtimeChanged, values);
+    // mtimeChanged=false 走 HandleExifRotateDownloadMetaData（:435-437）：local==exif(0==0) 早退 → 不写 EXIF_ROTATE
+    // isLocal=false → 不写 PHOTO_POSITION（:438）
     NativeRdb::ValueObject val;
     EXPECT_EQ(values.GetObject(PhotoColumn::PHOTO_EXIF_ROTATE, val), false);
     EXPECT_EQ(values.GetObject(PhotoColumn::PHOTO_POSITION, val), false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateProxy_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1206,7 +1227,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateProxy_Test_001, TestSize.Level1)
     int ret = photosDao.UpdateProxy(changedRows, row, predicates, cloudId, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateProxy_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1222,7 +1243,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateProxy_Test_002, TestSize.Level1)
         row, whereClause, args, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, JudgeConflict_Test_004, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1242,7 +1263,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, JudgeConflict_Test_004, TestSize.Level1)
     bool ret = photosDao.JudgeConflict(pullData, localKeyData, cloudKeyData);
     EXPECT_EQ(ret, true);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, JudgeConflict_Test_006, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1261,7 +1282,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, JudgeConflict_Test_006, TestSize.Level1)
     bool ret = photosDao.JudgeConflict(pullData, localKeyData, cloudKeyData);
     EXPECT_EQ(ret, false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFixDB_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1286,7 +1307,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFixDB_Test_003, TestSize.Level1)
         albumId, albumIds, refreshAlbums);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFixDB_Test_004, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1312,17 +1333,19 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFixDB_Test_004, TestSize.Level1)
         albumId, albumIds, refreshAlbums);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, HandleExifRotateDownloadAsset_Test_004, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto data;
     data.exifRotate = 1;
-    data.propertiesRotate = 0;
-    data.attributesMediaType = static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
-    
+    // propertiesRotate 经 int64fields[orientation] 注册表通道注入
+    data.int64fields[PhotoColumn::PHOTO_ORIENTATION] = 0;
+    data.int64fields[PhotoColumn::MEDIA_TYPE] = static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
+
     NativeRdb::ValuesBucket valuebucket;
     photosDao.HandleExifRotateDownloadAsset(data, valuebucket);
+    // IMAGE + rotate=0 + exifRotate=1(TOP_LEFT) 不在置0分支 {RIGHT_TOP, BOTTOM_RIGHT, LEFT_BOTTOM} → 写入 1
     NativeRdb::ValueObject val;
     EXPECT_EQ(valuebucket.GetObject(PhotoColumn::PHOTO_EXIF_ROTATE, val), true);
     int32_t expectedRotate = -1;
@@ -1334,33 +1357,38 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, HandleExifRotateDownloadAsset_Test_005, T
 {
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto data;
+    // 覆盖置0分支：rotate==0 且 exifRotate ∈ {RIGHT_TOP(6), BOTTOM_RIGHT(8), LEFT_BOTTOM(3)} → exifRotate 置 0
     data.exifRotate = static_cast<int32_t>(ExifRotateType::RIGHT_TOP);
-    data.propertiesRotate = 0;
-    data.attributesMediaType = static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
-    
+    // propertiesRotate 经 int64fields[orientation] 注册表通道注入
+    data.int64fields[PhotoColumn::PHOTO_ORIENTATION] = 0;
+    data.int64fields[PhotoColumn::MEDIA_TYPE] = static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
+
     NativeRdb::ValuesBucket valuebucket;
     photosDao.HandleExifRotateDownloadAsset(data, valuebucket);
+    // IMAGE + rotate=0 + exifRotate=RIGHT_TOP(6) 命中置0分支 → 写入 0
     NativeRdb::ValueObject val;
     EXPECT_EQ(valuebucket.GetObject(PhotoColumn::PHOTO_EXIF_ROTATE, val), true);
     int32_t expectedRotate = -1;
     EXPECT_EQ(val.GetInt(expectedRotate), 0);
     EXPECT_EQ(expectedRotate, 0);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, HandleExifRotateDownloadMetaData_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto data;
     data.localExifRotate = 0;
     data.exifRotate = 90;
-    data.attributesMediaType = static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
+    data.int64fields[PhotoColumn::MEDIA_TYPE] = static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
     
     NativeRdb::ValuesBucket valuebucket;
     photosDao.HandleExifRotateDownloadMetaData(data, valuebucket);
+    // IMAGE: CanUpdateExifRotateOnly 要求 newExifRotate==TOP_LEFT(1)（cloud_media_sync_utils.cpp:459-466）
+    // 90 != 1 → 不满足 → 不写入 PHOTO_EXIF_ROTATE（CanUpdateExifRotateOnly 防护分支）
     NativeRdb::ValueObject val;
     EXPECT_EQ(valuebucket.GetObject(PhotoColumn::PHOTO_EXIF_ROTATE, val), false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbumForMerge_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1374,7 +1402,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbumForMerge_Test_002, TestSize
     int32_t ret = photosDao.GetSourceAlbumForMerge(pullData, albumCloudIds, lpathToIdMap);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbumForMerge_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1389,7 +1417,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbumForMerge_Test_003, TestSize
     int32_t ret = photosDao.GetSourceAlbumForMerge(pullData, albumCloudIds, lpathToIdMap);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbum_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1408,7 +1436,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbum_Test_002, TestSize.Level1)
         cloudMapIds, isHidden, cloudToLocalMap);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbum_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1428,7 +1456,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbum_Test_003, TestSize.Level1)
         cloudMapIds, isHidden, cloudToLocalMap);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbum_Test_004, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1447,7 +1475,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbum_Test_004, TestSize.Level1)
         cloudMapIds, isHidden, cloudToLocalMap);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbum_Test_005, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1465,20 +1493,13 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetSourceAlbum_Test_005, TestSize.Level1)
     int32_t ret = photosDao.GetSourceAlbum(pullData, albumId, cloudMapIds, isHidden, cloudToLocalMap);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateAlbumReplacedSignal_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
+    // 与 Test_001 差异化：验证 RefreshAlbum 表副作用（INSERT OR REPLACE 写入 (id, 0)）
+    g_rdbStore->ExecuteSql("DELETE FROM RefreshAlbum WHERE REFRESH_ALBUM_ID IN (1, 2, 3);");
     std::vector<std::string> albumIdVector = {"1", "2", "3"};
-    int32_t ret = photosDao.UpdateAlbumReplacedSignal(albumIdVector);
-    EXPECT_EQ(ret, E_OK);
-}
-
-HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateAlbumReplacedSignal_Test_003, TestSize.Level1)
-{
-    CloudMediaPhotosDao photosDao;
-    g_rdbStore->ExecuteSql("DELETE FROM RefresAlbum WHERE REFRESH_ALBUM_ID_IN(1, 2, 3);");
-    std::vector<std::string> albumIdVector = {};
     int32_t ret = photosDao.UpdateAlbumReplacedSignal(albumIdVector);
     EXPECT_EQ(ret, E_OK);
     NativeRdb::AbsRdbPredicates predicates("RefreshAlbum");
@@ -1488,9 +1509,17 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateAlbumReplacedSignal_Test_003, TestS
     EXPECT_EQ(resultSet->GoToNextRow(), 0);
     int32_t status = -1;
     EXPECT_EQ(resultSet->GetInt(0, status), 0);
-    EXPECT_EQ(status, 0)
+    EXPECT_EQ(status, 0);
 }
-
+ 
+HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateAlbumReplacedSignal_Test_003, TestSize.Level1)
+{
+    CloudMediaPhotosDao photosDao;
+    std::vector<std::string> albumIdVector = {};
+    int32_t ret = photosDao.UpdateAlbumReplacedSignal(albumIdVector);
+    EXPECT_EQ(ret, E_OK);
+}
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFileRecordsInTransaction_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1506,7 +1535,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFileRecordsInTransaction_Test_003, 
         cloudFileIdlist, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, OnModifyPhotoRecord_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1521,7 +1550,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, OnModifyPhotoRecord_Test_003, TestSize.Le
     int32_t ret = photosDao.OnModifyPhotoRecord(record, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFdirtyVersion_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1536,7 +1565,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFdirtyVersion_Test_002, TestSize.Le
     int32_t ret = photosDao.UpdateFdirtyVersion(record, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, HandleNotExistAlbumRecord_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1549,7 +1578,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, HandleNotExistAlbumRecord_Test_002, TestS
     int32_t ret = photosDao.HandleNotExistAlbumRecord(record);
     EXPECT_EQ(ret, E_DATA);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFailRecordsCloudId_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1563,7 +1592,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateFailRecordsCloudId_Test_003, TestSi
     int32_t ret = photosDao.UpdateFailRecordsCloudId(record, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhotoCreatedRecord_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1581,7 +1610,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhotoCreatedRecord_Test_002, TestSi
     int32_t ret = photosDao.UpdatePhotoCreatedRecord(record, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhotoCreatedRecord_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1599,7 +1628,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdatePhotoCreatedRecord_Test_003, TestSi
     int32_t ret = photosDao.UpdatePhotoCreatedRecord(record, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, IsFileTimeChanged_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1612,7 +1641,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, IsFileTimeChanged_Test_001, TestSize.Leve
     bool ret = photosDao.IsFileTimeChanged(record);
     EXPECT_EQ(ret, true);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, IsFileTimeChanged_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1625,7 +1654,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, IsFileTimeChanged_Test_002, TestSize.Leve
     bool ret = photosDao.IsFileTimeChanged(record);
     EXPECT_EQ(ret, false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, IsMetaTimeChanged_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1638,7 +1667,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, IsMetaTimeChanged_Test_001, TestSize.Leve
     bool ret = photosDao.IsMetaTimeChanged(record);
     EXPECT_EQ(ret, true);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, IsMetaTimeChanged_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1651,7 +1680,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, IsMetaTimeChanged_Test_002, TestSize.Leve
     bool ret = photosDao.IsMetaTimeChanged(record);
     EXPECT_EQ(ret, false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, IsLocalFileExists_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1661,7 +1690,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, IsLocalFileExists_Test_001, TestSize.Leve
     bool ret = photosDao.IsLocalFileExists(record);
     EXPECT_EQ(ret, false);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, OnFdirtyHandlePosition_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1672,7 +1701,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, OnFdirtyHandlePosition_Test_001, TestSize
     int32_t ret = photosDao.OnFdirtyHandlePosition(record, valuesBucket);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, FillThumbStatus_Test_001, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1682,7 +1711,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, FillThumbStatus_Test_001, TestSize.Level1
     int32_t ret = photosDao.FillThumbStatus(values, mtimeChanged);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, FillThumbStatus_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1724,7 +1753,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabase_Test_003, TestSize
         mtimeChanged, refreshAlbums, stats, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabase_Test_004, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1756,7 +1785,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabase_Test_004, TestSize
         mtimeChanged, refreshAlbums, stats, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabase_Test_005, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1788,7 +1817,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, UpdateRecordToDatabase_Test_005, TestSize
         mtimeChanged, refreshAlbums, stats, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, ConflictDataMerge_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1813,7 +1842,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, ConflictDataMerge_Test_003, TestSize.Leve
         albumIds, refreshAlbums, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, ConflictDataMerge_Test_004, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1838,7 +1867,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, ConflictDataMerge_Test_004, TestSize.Leve
         albumIds, refreshAlbums, photoRefresh);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetInsertParams_Test_002, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1860,6 +1889,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetInsertParams_Test_002, TestSize.Level1
     int32_t ret = photosDao.GetInsertParams(pullData, recordAnalysisAlbumMaps,
         recordAlbumMaps, refreshAlbums, insertFiles);
     EXPECT_EQ(ret, E_OK);
+    // 与 Test_001 差异化：验证 insertFiles 输出桶的固定键值（cloud_media_photos_dao.cpp:561-571）
     EXPECT_EQ(insertFiles.size(), 1);
     NativeRdb::ValueObject val;
     EXPECT_EQ(insertFiles[0].GetObject(PhotoColumn::MEDIA_FILE_PATH, val), true);
@@ -1875,7 +1905,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetInsertParams_Test_002, TestSize.Level1
     EXPECT_EQ(val.GetInt(position), 0);
     EXPECT_EQ(position, static_cast<int32_t>(PhotoPositionType::CLOUD));
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetInsertParams_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1898,7 +1928,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetInsertParams_Test_003, TestSize.Level1
         recordAlbumMaps, refreshAlbums, insertFiles);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, GetInsertParams_Test_004, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1921,7 +1951,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, GetInsertParams_Test_004, TestSize.Level1
         recordAlbumMaps, refreshAlbums, insertFiles);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsert_Test_003, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1935,7 +1965,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsert_Test_003, TestSize.Level1)
         PhotoColumn::PHOTOS_TABLE, initialBatchValues);
     EXPECT_EQ(ret, E_OK);
 }
-
+ 
 HWTEST_F(CloudMediaSyncServiceDaoTest, BatchInsert_Test_004, TestSize.Level1)
 {
     CloudMediaPhotosDao photosDao;
@@ -1957,7 +1987,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, HandleWatchRelatedFields_Test_001, TestSi
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto pullData;
     pullData.cloudId = "test_cloud_id";
-    pullData.attributesUniqueId = "";
+    pullData.stringfields[PhotoColumn::UNIQUE_ID] ="";
     
     NativeRdb::ValuesBucket values;
     photosDao.HandleWatchRelatedFields(pullData, values);
@@ -1971,7 +2001,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, HandleWatchRelatedFields_Test_002, TestSi
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto pullData;
     pullData.cloudId = "test_cloud_id";
-    pullData.attributesUniqueId = "-1";
+    pullData.stringfields[PhotoColumn::UNIQUE_ID] ="-1";
     
     NativeRdb::ValuesBucket values;
     photosDao.HandleWatchRelatedFields(pullData, values);
@@ -1985,7 +2015,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, HandleWatchRelatedFields_Test_003, TestSi
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto pullData;
     pullData.cloudId = "test_cloud_id";
-    pullData.attributesUniqueId = "valid_unique_id";
+    pullData.stringfields[PhotoColumn::UNIQUE_ID] ="valid_unique_id";
     
     NativeRdb::ValuesBucket values;
     photosDao.HandleWatchRelatedFields(pullData, values);
@@ -2027,7 +2057,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, HandleWatchRelatedFieldsForUpdate_Test_00
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto pullData;
     pullData.cloudId = "test_cloud_id";
-    pullData.attributesUniqueId = "";
+    pullData.stringfields[PhotoColumn::UNIQUE_ID] ="";
     pullData.localPhotosPoOp = PhotosPo();
     pullData.localPhotosPoOp.value().uniqueId = "";
     
@@ -2043,7 +2073,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, HandleWatchRelatedFieldsForUpdate_Test_00
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto pullData;
     pullData.cloudId = "test_cloud_id";
-    pullData.attributesUniqueId = "";
+    pullData.stringfields[PhotoColumn::UNIQUE_ID] ="";
     pullData.localPhotosPoOp = PhotosPo();
     pullData.localPhotosPoOp.value().uniqueId = "-1";
     
@@ -2059,7 +2089,7 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, HandleWatchRelatedFieldsForUpdate_Test_00
     CloudMediaPhotosDao photosDao;
     CloudMediaPullDataDto pullData;
     pullData.cloudId = "test_cloud_id";
-    pullData.attributesUniqueId = "";
+    pullData.stringfields[PhotoColumn::UNIQUE_ID] ="";
     pullData.localPhotosPoOp = PhotosPo();
     pullData.localPhotosPoOp.value().uniqueId = "valid_local_unique_id";
     

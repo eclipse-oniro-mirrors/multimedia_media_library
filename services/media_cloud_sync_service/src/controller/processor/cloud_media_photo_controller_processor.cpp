@@ -17,8 +17,6 @@
 
 #include "cloud_media_photo_controller_processor.h"
 
-#include <charconv>
-
 #include "media_log.h"
 #include "cloud_file_data_vo.h"
 #include "cloud_file_data_dto.h"
@@ -26,6 +24,7 @@
 #include "photos_dto.h"
 #include "photos_po_writer.h"
 #include "cloud_media_sync_const.h"
+#include "photos_sync_column_registry.h"
 
 namespace OHOS::Media::CloudSync {
 using namespace OHOS::Media::ORM;
@@ -147,9 +146,6 @@ int32_t CloudMediaPhotoControllerProcessor::ConvertFromPhotosDtoToRetryRecordsRe
 
 bool CloudMediaPhotoControllerProcessor::GetBasicInfo(const PhotosPo &record, CloudMdkRecordPhotosVo &photosVo)
 {
-    photosVo.title = record.title.value_or("");
-    photosVo.mediaType = record.mediaType.value_or(0);
-    photosVo.hidden = record.hidden.value_or(0);
     photosVo.sourcePath = record.sourcePath.value_or("");
     photosVo.displayName = record.displayName.value_or("");
     photosVo.dateTrashed = record.dateTrashed.value_or(0);
@@ -165,64 +161,27 @@ bool CloudMediaPhotoControllerProcessor::GetBasicInfo(const PhotosPo &record, Cl
 
 bool CloudMediaPhotoControllerProcessor::GetAttributesInfo(const PhotosPo &record, CloudMdkRecordPhotosVo &photosVo)
 {
-    photosVo.subtype = record.subtype.value_or(0);
-    photosVo.burstCoverLevel = record.burstCoverLevel.value_or(1);
-    photosVo.burstKey = record.burstKey.value_or("");
     photosVo.dateYear = record.dateYear.value_or("");
     photosVo.dateMonth = record.dateMonth.value_or("");
     photosVo.dateDay = record.dateDay.value_or("");
     photosVo.duration = record.duration.value_or(0);
-    photosVo.relativePath = record.relativePath.value_or("");
-    photosVo.virtualPath = record.virtualPath.value_or("");
-    photosVo.shootingMode = record.shootingMode.value_or("");
-    photosVo.shootingModeTag = record.shootingModeTag.value_or("");
-    photosVo.dynamicRangeType = record.dynamicRangeType.value_or(0);
-    photosVo.hdrMode = record.hdrMode.value_or(0);
-    photosVo.videoMode = record.videoMode.value_or(-1);
-    photosVo.frontCamera = record.frontCamera.value_or("");
-    photosVo.xtStyleTemplateName = record.xtStyleTemplateName.value_or("-1");
-    photosVo.xtStyleTemplateNumber =
-        record.xtStyleTemplateNumber.value_or(static_cast<int32_t>(XtStyleTemplateNumber::UNPROCESSED));
-    photosVo.originalSubtype = record.originalSubtype.value_or(0);
-    photosVo.coverPosition = record.coverPosition.value_or(0);
-    photosVo.isRectificationCover = record.isRectificationCover.value_or(0);
     photosVo.exifRotate = record.exifRotate.value_or(0);
-    photosVo.movingPhotoEffectMode = record.movingPhotoEffectMode.value_or(0);
-    photosVo.supportedWatermarkType = record.supportedWatermarkType.value_or(0);
-    photosVo.musicMasterMode = record.musicMasterMode.value_or(0);
-    photosVo.isStylePhoto = record.isStylePhoto.value_or(0);
-    photosVo.supportedDeferredEffects = record.supportedDeferredEffects.value_or(0);
-    photosVo.deferredEffectStatus = record.deferredEffectStatus.value_or(-1);
-    photosVo.strongAssociation = record.strongAssociation.value_or(0);
     photosVo.fileId = record.fileId.value_or(0);
     photosVo.data = record.data.value_or("");
-    photosVo.ownerAlbumId = record.ownerAlbumId.value_or(0);
     photosVo.fileSourceType = record.fileSourceType.value_or(0);
     photosVo.storagePath = record.storagePath.value_or("");
-    photosVo.uniqueId = record.uniqueId.value_or("");
-    photosVo.packageName = record.packageName.value_or("");
-    photosVo.photoRiskStatus = record.photoRiskStatus.value_or(0);
-    photosVo.compressionQuality = record.compressionQuality.value_or(-1);
-    photosVo.isShared = record.isShared.value_or(0);
     photosVo.shareOwnerInfo = record.shareOwnerInfo.value_or("");
     photosVo.shareAlbumOwner = record.shareAlbumOwner.value_or("");
     photosVo.shareDateDay = record.shareDateDay.value_or(0);
     photosVo.shareGroup = record.shareGroup.value_or(0);
-    photosVo.editDataExist = record.editDataExist.value_or(0);
     return true;
 }
 
 bool CloudMediaPhotoControllerProcessor::GetPropertiesInfo(const PhotosPo &record, CloudMdkRecordPhotosVo &photosVo)
 {
-    photosVo.metaDateModified = record.metaDateModified.value_or(0);
-    photosVo.hiddenTime = record.hiddenTime.value_or(0);
-    photosVo.editTime = record.editTime.value_or(0);
     photosVo.dateAdded = record.dateAdded.value_or(0);
     photosVo.dateModified = record.dateModified.value_or(0);
     photosVo.dateTaken = record.dateTaken.value_or(0);
-    photosVo.detailTime = record.detailTime.value_or("");
-    photosVo.height = record.height.value_or(0);
-    photosVo.width = record.width.value_or(0);
     photosVo.deviceName = record.deviceName.value_or("");
     photosVo.latitude = record.latitude.value_or(0);
     photosVo.longitude = record.longitude.value_or(0);
@@ -248,8 +207,12 @@ CloudMdkRecordPhotosVo CloudMediaPhotoControllerProcessor::ConvertRecordPoToVo(c
     this->GetAttributesInfo(record, photosVo);
     this->GetPropertiesInfo(record, photosVo);
     this->GetCloudInfo(record, photosVo);
-    this->GetAttributesHashMap(record, photosVo);
-    this->GetInt64FieldsHashMap(record, photosVo);
+    // ToMap 只构建一次，供动态列注册表填充与 lcd_aspect_ratio 改名共用
+    PhotosPo photosInfo = record;
+    PhotosPoWriter writer = PhotosPoWriter(photosInfo);
+    std::unordered_map<std::string, std::string> stringfieldsMap = writer.ToMap(false);
+    PhotosSyncFillFromPoMap(photosVo, stringfieldsMap);
+    this->HandleLcdAspectRatio(stringfieldsMap, photosVo);
     return photosVo;
 }
 
@@ -264,9 +227,7 @@ bool CloudMediaPhotoControllerProcessor::GetBasicInfo(const OnFetchPhotosVo &pho
     data.localSize = photosVo.size;
     data.lcdSize = photosVo.lcdSize;
     data.thmSize = photosVo.thmSize;
-    data.propertiesRotate = photosVo.rotation;
     data.basicIsFavorite = photosVo.isFavorite;
-    data.attributesHidden = photosVo.hidden;
     data.basicRecycledTime = photosVo.recycledTime;
     data.latitude = photosVo.latitude;
     data.longitude = photosVo.longitude;
@@ -279,12 +240,12 @@ bool CloudMediaPhotoControllerProcessor::GetBasicInfo(const OnFetchPhotosVo &pho
 void CloudMediaPhotoControllerProcessor::GetShareAttributesInfo(const OnFetchPhotosVo &photosVo,
     CloudMediaPullDataDto &data)
 {
-    CHECK_AND_RETURN(photosVo.sharePhotoDetailDtoOp.has_value());
+    CHECK_AND_RETURN(photosVo.sharePhotoDetailOp.has_value());
     if (!data.sharePhotoDetailDtoOp.has_value()) {
         data.sharePhotoDetailDtoOp = SharePhotoDetailDto();
     }
     auto &shareDetailDto = data.sharePhotoDetailDtoOp.value();
-    const auto &sharePhotoDetailVo = photosVo.sharePhotoDetailDtoOp.value();
+    const auto &sharePhotoDetailVo = photosVo.sharePhotoDetailOp.value();
     shareDetailDto.attributesShareOwnerInfo = sharePhotoDetailVo.shareOwnerInfo;
     shareDetailDto.attributesShareAlbumOwner = sharePhotoDetailVo.shareAlbumOwner;
     shareDetailDto.attributesShareDateDay = sharePhotoDetailVo.shareDateDay;
@@ -293,19 +254,19 @@ void CloudMediaPhotoControllerProcessor::GetShareAttributesInfo(const OnFetchPho
 
 void CloudMediaPhotoControllerProcessor::GetScadetailInfo(const OnFetchPhotosVo &photosVo, CloudMediaPullDataDto &data)
 {
-    CHECK_AND_RETURN(photosVo.sharePhotoDetailDtoOp.has_value());
+    CHECK_AND_RETURN(photosVo.sharePhotoDetailOp.has_value());
     if (!data.sharePhotoDetailDtoOp.has_value()) {
         data.sharePhotoDetailDtoOp = SharePhotoDetailDto();
     }
     auto &shareDetailDto = data.sharePhotoDetailDtoOp.value();
-    const auto &sharePhotoDetailVo = photosVo.sharePhotoDetailDtoOp.value();
+    const auto &sharePhotoDetailVo = photosVo.sharePhotoDetailOp.value();
     shareDetailDto.currentUserId = sharePhotoDetailVo.currentUserId;
     shareDetailDto.mediaCreateId = sharePhotoDetailVo.mediaCreateId;
     for (const auto &scaDetailVo : sharePhotoDetailVo.scaDetailList) {
         ScaDetailDataDto scaDetail;
         scaDetail.usage = scaDetailVo.usage;
         scaDetail.riskResult = scaDetailVo.riskResult;
-        shareDetailDto.scaDetailList.emplace_back(scaDetail);
+        shareDetailDto.scaDetailDataList.emplace_back(scaDetail);
     }
 }
 
@@ -314,47 +275,11 @@ bool CloudMediaPhotoControllerProcessor::GetAttributesInfo(const OnFetchPhotosVo
     data.attributesFileId = photosVo.fileId;
     data.basicMimeType = photosVo.mimeType;
     data.basicIsRecycle = photosVo.isRecycle;
-    data.propertiesHeight = photosVo.photoHeight;
-    data.propertiesWidth = photosVo.photoWidth;
-    data.propertiesDetailTime = photosVo.detailTime;
-    data.attributesTitle = photosVo.title;
-    data.attributesMediaType = photosVo.mediaType;
     data.duration = photosVo.duration;
-    data.attributesHiddenTime = photosVo.hiddenTime;
-    data.attributesRelativePath = photosVo.relativePath;
-    data.attributesVirtualPath = photosVo.virtualPath;
-    data.attributesShootingMode = photosVo.shootingMode;
-    data.attributesShootingModeTag = photosVo.shootingModeTag;
-    data.attributesBurstKey = photosVo.burstKey;
-    data.attributesBurstCoverLevel = photosVo.burstCoverLevel;
-    data.attributesSubtype = photosVo.subtype;
-    data.attributesOriginalSubtype = photosVo.originalSubtype;
-    data.attributesDynamicRangeType = photosVo.dynamicRangeType;
-    data.attributesHdrMode = photosVo.hdrMode;
-    data.attributesVideoMode = photosVo.videoMode;
-    data.attributesFrontCamera = photosVo.frontCamera;
-    data.attributesXtStyleTemplateName = photosVo.xtStyleTemplateName;
-    data.attributesXtStyleTemplateNumber = photosVo.xtStyleTemplateNumber;
-    data.attributesMovingPhotoEffectMode = photosVo.movingPhotoEffectMode;
-    data.attributesCoverPosition = photosVo.coverPosition;
-    data.attributesIsRectificationCover = photosVo.isRectificationCover;
     data.exifRotate = photosVo.exifRotate;
     data.attributesEditDataCamera = photosVo.editDataCamera;
-    data.attributesSupportedWatermarkType = photosVo.supportedWatermarkType;
-    data.attributesMusicMasterMode = photosVo.musicMasterMode;
-    data.attributesIsStylePhoto = photosVo.isStylePhoto;
-    data.supportedDeferredEffects = photosVo.supportedDeferredEffects;
-    data.deferredEffectsStatus = photosVo.deferredEffectStatus;
-    data.attributesStrongAssociation = photosVo.strongAssociation;
-    data.attributesUniqueId = photosVo.uniqueId;
-    data.attributesPackageName = photosVo.packageName;
     // Safe Album: risk status for children's watch
-    data.attributesRiskStatus = photosVo.photoRiskStatus;
-    data.attributesIsShared = photosVo.isShared;
-    data.attributesIsCritical = photosVo.isCritical;
     this->GetShareAttributesInfo(photosVo, data);
-    data.compressionQuality = photosVo.compressionQuality;
-    data.editDataExist = photosVo.editDataExist;
     return true;
 }
 
@@ -362,14 +287,12 @@ bool CloudMediaPhotoControllerProcessor::GetPropertiesInfo(const OnFetchPhotosVo
 {
     data.basicCreatedTime = photosVo.createTime;
     data.basicEditedTime = photosVo.dualEditTime;
-    data.attributesEditedTimeMs = photosVo.editedTimeMs;
-    data.modifiedTime = photosVo.editedTimeMs;
+    // modifiedTime 读 int64fields 的 date_modified（注册表行，缺键保持 0）
+    auto itModified = photosVo.int64fields.find(MediaColumn::MEDIA_DATE_MODIFIED);
+    data.modifiedTime = (itModified != photosVo.int64fields.end()) ? itModified->second : 0;
     data.attributesDateYear = photosVo.dateYear;
     data.attributesDateMonth = photosVo.dateMonth;
     data.attributesDateDay = photosVo.dateDay;
-    data.attributesEditTime = photosVo.editTime;
-    data.propertiesFirstUpdateTime = photosVo.firstVisitTime;
-    data.attributesMetaDateModified = photosVo.metaDateModified;
     return true;
 }
 
@@ -476,20 +399,6 @@ ReportFailureDto CloudMediaPhotoControllerProcessor::GetReportFailureDto(const R
     return reportFailureDto;
 }
 
-bool CloudMediaPhotoControllerProcessor::GetAttributesHashMap(const PhotosPo &record, CloudMdkRecordPhotosVo &photosVo)
-{
-    PhotosPo photosInfo = record;
-    PhotosPoWriter writer = PhotosPoWriter(photosInfo);
-    std::unordered_map<std::string, std::string> stringfieldsMap = writer.ToMap(false);
-    for (const auto &fieldName : PHOTOS_SYNC_COLUMN_STRING) {
-        auto it = stringfieldsMap.find(fieldName);
-        CHECK_AND_CONTINUE(it != stringfieldsMap.end());
-        photosVo.stringfields[fieldName] = it->second;
-    }
-    HandleLcdAspectRatio(stringfieldsMap, photosVo);
-    return true;
-}
-
 bool CloudMediaPhotoControllerProcessor::GetAttributesHashMap(
     const OnFetchPhotosVo &photosVo, CloudMediaPullDataDto &data)
 {
@@ -506,23 +415,6 @@ bool CloudMediaPhotoControllerProcessor::HandleUserComment(const PhotosPo &recor
         record.userComment.value_or("").size(),
         USER_COMMENT_LIMIT_SIZE);
     photosVo.userComment = record.userComment.value_or("");
-    return true;
-}
-
-bool CloudMediaPhotoControllerProcessor::GetInt64FieldsHashMap(
-    const PhotosPo &record, CloudMdkRecordPhotosVo &photosVo)
-{
-    PhotosPo photosInfo = record;
-    PhotosPoWriter writer = PhotosPoWriter(photosInfo);
-    std::unordered_map<std::string, std::string> stringfieldsMap = writer.ToMap(false);
-    for (const auto &fieldName : PHOTOS_SYNC_COLUMN_INT64) {
-        auto it = stringfieldsMap.find(fieldName);
-        CHECK_AND_CONTINUE(it != stringfieldsMap.end());
-        int64_t value = 0;
-        auto [ptr, ec] = std::from_chars(it->second.data(), it->second.data() + it->second.size(), value);
-        CHECK_AND_CONTINUE(ec == std::errc() && ptr == it->second.data() + it->second.size());
-        photosVo.int64fields[fieldName] = value;
-    }
     return true;
 }
 

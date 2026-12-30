@@ -71,6 +71,8 @@ const std::string FILE_SIZE = "size";
 const std::string FILE_ROTATION = "rotate";
 const std::string FILE_TYPE = "fileType";
 const std::string FILE_SOURCE_PATH = "sourcePath";
+// properties.first_update_time 的 MDK 键 = 注册表通道键（注册表行与 service 侧消费点共用，防 typo）
+const std::string FILE_FIRST_UPDATE_TIME = "first_update_time";
 const std::string LCD_SUFFIX = "LCD";
 const std::string THUMB_EX_SUFFIX = "THM_EX/THM";
 const std::string LCD_EX_SUFFIX = "THM_EX/LCD";
@@ -197,22 +199,6 @@ const std::vector<std::string> ALBUM_LOCAL_QUERY_COLUMNS = {
     Media::PhotoAlbumColumns::ALBUM_DIRTY,
     Media::PhotoAlbumColumns::ALBUM_LPATH,
     Media::PhotoAlbumColumns::ALBUM_CLOUD_ID,
-};
-
-const std::vector<std::string> PHOTOS_SYNC_COLUMN_STRING = {
-    PhotoColumn::PHOTO_DATE_ADDED_YEAR,
-    PhotoColumn::PHOTO_DATE_ADDED_MONTH,
-    PhotoColumn::PHOTO_DATE_ADDED_DAY,
-    PhotoColumn::LCD_ASPECT_RATIO,
-    PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_LATEST_PAIR
-    // Add Photos fields here. such as PhotoColumn::PHOTO_MEDIA_SUFFIX,
-};
-
-const std::vector<std::string> PHOTOS_SYNC_COLUMN_INT64 = {
-    // Add Photos int64 fields here.
-    PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_STATUS,
-    PhotoColumn::MUSIC_MASTER_MODE,
-    PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER,
 };
 
 const std::vector<std::string> ALBUM_SYNC_COLUMN_STRING_TO_CLOUD = {

@@ -36,6 +36,8 @@ group("test") {
     "unittest/exif_utils_test:unittest",
     "unittest/media_camera_character_database_adapter_test:unittest",
     "unittest/media_library_share_test:unittest",
+    "unittest/media_library_photos_orm_test:unittest",
+    "unittest/media_library_upgrade_column_order_test:unittest",
     "unittest/media_notification_test:unittest",
     "unittest/media_permission_check_test:unittest",
     "unittest/media_permission_test:unittest",

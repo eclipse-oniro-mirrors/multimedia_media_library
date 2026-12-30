@@ -3375,63 +3375,21 @@ shared_ptr<FileAsset> FileAssetNapi::GetFileAssetInstance() const
 namespace {
     const set<string> &GetSystemApiKeys()
     {
-        static const set<string> SYSTEM_API_KEYS = {
-            MediaColumn::MEDIA_DATE_TRASHED,
-            MediaColumn::MEDIA_HIDDEN,
-            PhotoColumn::PHOTO_USER_COMMENT,
-            PhotoColumn::CAMERA_SHOT_KEY,
-            PhotoColumn::MOVING_PHOTO_EFFECT_MODE,
-            PhotoColumn::SUPPORTED_WATERMARK_TYPE,
-            PhotoColumn::PHOTO_IS_AUTO,
-            PhotoColumn::PHOTO_IS_RECENT_SHOW,
-            PhotoColumn::PHOTO_ORIGINAL_SUBTYPE,
-            PhotoColumn::PHOTO_APPLINK,
-            PhotoColumn::PHOTO_HAS_APPLINK,
-            PhotoColumn::PHOTO_COMPOSITE_DISPLAY_STATUS,
-            PhotoColumn::PHOTO_CLOUD_ID,
-            PENDING_STATUS,
-            CONST_MEDIA_DATA_DB_DATE_TRASHED_MS,
-            CONST_MEDIA_SUM_SIZE,
-            PhotoColumn::PHOTO_EXIF_ROTATE,
-            PhotoColumn::PHOTO_STORAGE_PATH,
-            PhotoColumn::PHOTO_FILE_SOURCE_TYPE,
-            MediaColumn::MEDIA_OWNER_PACKAGE,
-            PhotoColumn::PHOTO_DATE_ADDED_YEAR,
-            PhotoColumn::PHOTO_DATE_ADDED_MONTH,
-            PhotoColumn::PHOTO_DATE_ADDED_DAY,
-            PhotoColumn::UNIQUE_ID,
-            PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_STATUS,
-            PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_LATEST_PAIR,
-            PhotoColumn::PHOTO_HIDDEN_TIME,
-            PhotoColumn::PHOTO_RISK_STATUS,
-            PhotoColumn::ATTACHMENT_SIZE,
-            PhotoColumn::PHOTO_LCD_FILE_SIZE,
-            PhotoColumn::PHOTO_THUMB_STATUS,
-            PhotoColumn::PHOTO_TRANS_CODE_FILE_SIZE,
-            PhotoColumn::PHOTO_TRANSCODE_TIME,
-            PhotoColumn::MUSIC_MASTER_MODE,
-            PhotoColumn::LOCAL_ENHANCEMENT_ABILITY,
-            PhotoColumn::LOCAL_ENHANCEMENT_STATUS,
-            PhotoColumn::PHOTO_SHARE_OWNER_INFO,
-            PhotoColumn::PHOTO_SHARE_RISK_STATUS,
-            PhotoColumn::PHOTO_VISIBILITY,
-            PhotoColumn::PHOTO_SHARE_GROUP,
-            PhotoColumn::PHOTO_SHARE_RISK_TYPE,
-            PhotoColumn::PHOTO_SHARE_DATE_DAY,
-            PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER,
-            PhotoColumn::SUPPORTED_DEFERRED_EFFECTS,
-            PhotoColumn::DEFERRED_EFFECT_STATUS,
-        };
+        // 物理列段由共享门控清单派生；别名键（非物理列，非改造目标）手写保留。
+        static const set<string> SYSTEM_API_KEYS = [] {
+            auto keys = BuildPhotoKeyAccessSet<set<string>>(ACCESS_SYSTEM | ACCESS_SYSTEM26);
+            keys.insert(PENDING_STATUS);
+            keys.insert(CONST_MEDIA_DATA_DB_DATE_TRASHED_MS);
+            keys.insert(CONST_MEDIA_SUM_SIZE);
+            return keys;
+        }();
         return SYSTEM_API_KEYS;
     }
 
     const set<string> &GetSystemApiKeysSinceApi26()
     {
-        static const set<string> SYSTEM_API_KEYS_SINCE_API26 = {
-            PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_LATEST_PAIR,
-            PhotoColumn::LOCAL_ENHANCEMENT_ABILITY,
-            PhotoColumn::LOCAL_ENHANCEMENT_STATUS,
-        };
+        static const set<string> SYSTEM_API_KEYS_SINCE_API26 =
+            BuildPhotoKeyAccessSet<set<string>>(ACCESS_SYSTEM26);
         return SYSTEM_API_KEYS_SINCE_API26;
     }
 }

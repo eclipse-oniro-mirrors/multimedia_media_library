@@ -37,10 +37,10 @@ std::string SharePhotoDetailDto::ToString() const
        << "\"currentUserId\": \"" << currentUserId << "\","
        << "\"mediaCreateId\": \"" << mediaCreateId << "\","
        << "\"scaDetailDataList\": [";
-    for (size_t i = 0; i < scaDetailList.size(); i++) {
-        ss << "{\"usage\": \"" << scaDetailList[i].usage << "\", \"riskResult\": "
-           << scaDetailList[i].riskResult << "}";
-        if (i != scaDetailList.size() - 1) {
+    for (size_t i = 0; i < scaDetailDataList.size(); i++) {
+        ss << "{\"usage\": \"" << scaDetailDataList[i].usage << "\", \"riskResult\": "
+           << scaDetailDataList[i].riskResult << "}";
+        if (i != scaDetailDataList.size() - 1) {
             ss << ", ";
         }
     }
@@ -65,12 +65,7 @@ void CloudMediaPullDataDto::GetBasicInfo(std::stringstream &ss) const
        << "\"cFileType\": " << basicFileType << ","
        << "\"cCloudVersion\": " << basicCloudVersion << ","
        << "\"hasAttributes\": " << std::to_string(hasAttributes) << ","
-       << "\"cMediaType\": " << attributesMediaType << ","
-       << "\"duration\": " << duration << ","
-       << "\"cHidden\": " << attributesHidden << ","
-       << "\"cHiddenTime\": " << attributesHiddenTime << ","
-       << "\"cMetaDateModified\": " << attributesMetaDateModified << ","
-       << "\"cSubtype\": " << attributesSubtype << ",";
+       << "\"duration\": " << duration << ",";
 }
 void CloudMediaPullDataDto::GetAttributesInfo(std::stringstream &ss) const
 {
@@ -78,20 +73,11 @@ void CloudMediaPullDataDto::GetAttributesInfo(std::stringstream &ss) const
        << "\"cDateMonth\": \"" << attributesDateMonth << "\","
        << "\"cDateDay\": \"" << attributesDateDay << "\","
        << "\"exifRotate\": " << exifRotate << ","
-       << "\"cEditedTimeMs\": " << attributesEditedTimeMs << ","
-       << "\"cFixVersion\": " << attributesFixVersion << ","
-       << "\"storagePath\": " << attributesStoragePath << ","
-       << "\"attributesIsStylePhoto\": " << attributesIsStylePhoto << ","
-       << "\"editDataExist\": " << editDataExist << ",";
+       << "\"cFixVersion\": " << attributesFixVersion << ",";
 }
 void CloudMediaPullDataDto::GetPropertiesInfo(std::stringstream &ss) const
 {
     ss << "\"hasProperties\": " << std::to_string(hasProperties) << ","
-       << "\"cRotate\": " << propertiesRotate << ","
-       << "\"cHeight\": " << propertiesHeight << ","
-       << "\"cWidth\": " << propertiesWidth << ","
-       << "\"cFirstUpdateTime\": \"" << propertiesFirstUpdateTime << "\","
-       << "\"cDetailTime\": \"" << propertiesDetailTime << "\","
        << "\"lFileId\": " << localFileId << ","
        << "\"cPath\": \"" << MediaPathUtils::DesensitizePath(localPath) << "\","
        << "\"lSize\": " << localSize << ","
@@ -108,8 +94,7 @@ void CloudMediaPullDataDto::GetPropertiesInfo(std::stringstream &ss) const
 }
 void CloudMediaPullDataDto::GetCloudInfo(std::stringstream &ss) const
 {
-    ss << "\"cCloudId\": \"" << attributesCloudId << "\","
-       << "\"cOriginCloudId\": \"" << attributesOriginCloudId << "\",";
+    ss << "\"cCloudId\": \"" << attributesCloudId;
 }
 void CloudMediaPullDataDto::GetAlbumIds(std::stringstream &ss) const
 {
@@ -153,6 +138,16 @@ bool CloudMediaPullDataDto::IsVideoAsset()
     return this->basicFileType == FILE_TYPE_VIDEO;
 }
 
+bool CloudMediaPullDataDto::GetIsRecycleUpdated() const
+{
+    return this->isRecycleUpdated;
+}
+
+void CloudMediaPullDataDto::SetIsRecycleUpdated(bool isUpdated)
+{
+    this->isRecycleUpdated = isUpdated;
+}
+
 bool CloudMediaPullDataDto::FindAlbumCloudId(std::string &albumCloudId)
 {
     auto it = std::find_if(this->attributesSrcAlbumIds.begin(),
@@ -173,16 +168,6 @@ bool CloudMediaPullDataDto::FindAlbumUploadStatus() const
     return albumInfo.uploadStatus.value_or(0) == 1;
 }
 
-bool CloudMediaPullDataDto::GetIsRecycleUpdated() const
-{
-    return this->isRecycleUpdated;
-}
-
-void CloudMediaPullDataDto::SetIsRecycleUpdated(bool isUpdated)
-{
-    this->isRecycleUpdated = isUpdated;
-}
-
 void CloudMediaPullDataDto::GetAttributesHashMap(std::stringstream &ss) const
 {
     ss << "\"stringfields\": {";
@@ -190,13 +175,12 @@ void CloudMediaPullDataDto::GetAttributesHashMap(std::stringstream &ss) const
         ss << "\"" << node.first << "\": ";
         ss << "\"" << node.second << "\", ";
     }
-    ss << "}, ";
+    ss << "},";
     ss << "\"int64fields\": {";
     for (const auto &node : this->int64fields) {
         ss << "\"" << node.first << "\": ";
         ss << node.second << ", ";
     }
-    ss << "}";
     return;
 }
 }  // namespace OHOS::Media::CloudSync

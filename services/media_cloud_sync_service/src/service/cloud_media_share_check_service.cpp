@@ -81,10 +81,14 @@ void CloudMediaShareCheckService::VerifySceneTypeAndIsSharedWhenInsert(const Clo
     CHECK_AND_RETURN(!pullData.localPhotosPoOp.has_value());
 
     const int32_t sceneType = CloudMediaContext::GetInstance().GetSceneType();
-    const int32_t isSharedOfCloud = pullData.attributesIsShared;
+    const int32_t isSharedOfCloud =
+        static_cast<int32_t>(GetDtoInt64Field(pullData, PhotoColumn::PHOTO_IS_SHARED, 0));
     const bool isValid = sceneType == isSharedOfCloud;
-    CHECK_AND_PRINT_LOG(isValid, "sceneType: %{public}d, isSharedOfCloud: %{public}d, pullData: %{public}s",
-        sceneType, isSharedOfCloud, pullData.ToString().c_str());
+    CHECK_AND_PRINT_LOG(isValid,
+                        "sceneType: %{public}d, isSharedOfCloud: %{public}d, pullData: %{public}s",
+                        sceneType,
+                        isSharedOfCloud,
+                        pullData.ToString().c_str());
     return;
 }
 
@@ -94,13 +98,18 @@ void CloudMediaShareCheckService::VerifySceneTypeAndIsSharedWhenUpdate(const Clo
     const PhotosPo &photoInfo = pullData.localPhotosPoOp.value();
 
     const int32_t sceneType = CloudMediaContext::GetInstance().GetSceneType();
-    const int32_t isSharedOfCloud = pullData.attributesIsShared;
+    const int32_t isSharedOfCloud =
+        static_cast<int32_t>(GetDtoInt64Field(pullData, PhotoColumn::PHOTO_IS_SHARED, 0));
     const int32_t isSharedOfLocal = photoInfo.isShared.value_or(0);
 
     const bool isValid = sceneType == isSharedOfCloud && sceneType == isSharedOfLocal;
-    CHECK_AND_PRINT_LOG(isValid,
+    CHECK_AND_PRINT_LOG(
+        isValid,
         "sceneType: %{public}d, isSharedOfCloud: %{public}d, isSharedOfLocal: %{public}d, pullData: %{public}s",
-        sceneType, isSharedOfCloud, isSharedOfLocal, pullData.ToString().c_str());
+        sceneType,
+        isSharedOfCloud,
+        isSharedOfLocal,
+        pullData.ToString().c_str());
     return;
 }
 
