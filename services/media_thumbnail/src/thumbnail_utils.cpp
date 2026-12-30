@@ -64,7 +64,7 @@ namespace Media {
 static constexpr int STORAGE_MANAGER_MANAGER_ID = 5003;
 static const std::string CLOUD_DATASHARE_URI = "datashareproxy://com.huawei.hmos.clouddrive/cloud_sp?Proxy=true";
 
-static bool QueryPendingThumbAstcFileIds(const std::shared_ptr<MediaLibraryRdbStore> &store,
+static bool QueryPendingAstc6x6FileIds(const std::shared_ptr<MediaLibraryRdbStore> &store,
     std::vector<std::string> &fileIds, uint32_t limit)
 {
     std::string sql = "SELECT " + PhotoExtColumn::PHOTO_ID + " FROM " + PhotoExtColumn::PHOTOS_EXT_TABLE +
@@ -82,6 +82,36 @@ static bool QueryPendingThumbAstcFileIds(const std::shared_ptr<MediaLibraryRdbSt
         int64_t fileId = -1;
         if (resultSet->GetLong(fileIdIndex, fileId) == NativeRdb::E_OK) {
             fileIds.push_back(std::to_string(fileId));
+        }
+    }
+    return true;
+}
+
+// 6*6 失败重试第一步：按 id 升序取 photo_id > minFileId 且 thumb_astc = -1 的记录；
+// lastFileId 返回本批最大 photo_id（无记录时保持 minFileId 不变），供游标推进
+static bool QueryAstc6x6FailedFileIds(const std::shared_ptr<MediaLibraryRdbStore> &store,
+    std::vector<std::string> &fileIds, uint32_t limit, int64_t minFileId, int64_t &lastFileId)
+{
+    std::string sql = "SELECT " + PhotoExtColumn::PHOTO_ID + " FROM " + PhotoExtColumn::PHOTOS_EXT_TABLE +
+        " WHERE " + PhotoExtColumn::THUMB_ASTC + " = ? AND " + PhotoExtColumn::PHOTO_ID + " > ?" +
+        " ORDER BY " + PhotoExtColumn::PHOTO_ID + " ASC";
+    std::vector<std::string> args = { std::to_string(static_cast<int32_t>(ThumbAstcState::ASTC_6X6_FAILED)),
+        std::to_string(minFileId) };
+    if (limit > 0) {
+        sql += " LIMIT " + std::to_string(limit);
+    }
+    auto resultSet = store->QuerySql(sql, args);
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, false, "query failed astc file ids failed");
+    int32_t fileIdIndex = -1;
+    CHECK_AND_RETURN_RET_LOG(resultSet->GetColumnIndex(PhotoExtColumn::PHOTO_ID, fileIdIndex) == NativeRdb::E_OK,
+        false, "get photo id column index failed");
+    while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
+        int64_t fileId = -1;
+        if (resultSet->GetLong(fileIdIndex, fileId) == NativeRdb::E_OK) {
+            fileIds.push_back(std::to_string(fileId));
+            if (fileId > lastFileId) {
+                lastFileId = fileId;
+            }
         }
     }
     return true;
@@ -936,12 +966,12 @@ bool ThumbnailUtils::QueryNoAstcInfos(ThumbRdbOpt &opts, vector<ThumbnailData> &
     return true;
 }
 
-bool ThumbnailUtils::QueryAstcUpgradeInfos(ThumbRdbOpt &opts, vector<ThumbnailData> &infos, int &err,
+bool ThumbnailUtils::QueryAstc6x6UpgradeInfos(ThumbRdbOpt &opts, vector<ThumbnailData> &infos, int &err,
     uint32_t limit)
 {
     vector<string> fileIds;
-    if (!QueryPendingThumbAstcFileIds(opts.store, fileIds, limit)) {
-        MEDIA_ERR_LOG("QueryPendingThumbAstcFileIds failed");
+    if (!QueryPendingAstc6x6FileIds(opts.store, fileIds, limit)) {
+        MEDIA_ERR_LOG("QueryPendingAstc6x6FileIds failed");
         err = E_ERR;
         return false;
     }
@@ -961,6 +991,54 @@ bool ThumbnailUtils::QueryAstcUpgradeInfos(ThumbRdbOpt &opts, vector<ThumbnailDa
     rdbPredicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, 0);
     rdbPredicates.EqualTo(PhotoColumn::PHOTO_IS_TEMP, 0);
     rdbPredicates.EqualTo(PhotoColumn::PHOTO_THUMBNAIL_VISIBLE, 1);
+    rdbPredicates.In(CONST_MEDIA_DATA_DB_ID, fileIds);
+    rdbPredicates.BeginWrap()
+        ->BeginWrap()
+        ->EqualTo(PhotoColumn::PHOTO_POSITION, "1")->Or()->EqualTo(PhotoColumn::PHOTO_POSITION, "3")
+        ->EndWrap()->Or()->BeginWrap()
+        ->EqualTo(PhotoColumn::PHOTO_POSITION, "2")->And()
+        ->BeginWrap()
+        ->EqualTo(PhotoColumn::PHOTO_THUMB_STATUS, "0")->Or()->EqualTo(PhotoColumn::PHOTO_THUMB_STATUS, "1")
+        ->EndWrap()
+        ->EndWrap()->EndWrap();
+    rdbPredicates.OrderByAsc(CONST_MEDIA_DATA_DB_ID);
+    if (limit > 0) {
+        rdbPredicates.Limit(limit);
+    }
+
+    CHECK_AND_RETURN_RET_LOG(ThumbnailRdbUtils::QueryThumbnailDataInfos(opts.store, rdbPredicates, column, infos, err),
+        false, "QueryThumbnailDataInfos failed, err:%{public}d", err);
+    return true;
+}
+
+bool ThumbnailUtils::QueryAstc6x6RetryInfos(ThumbRdbOpt &opts, vector<ThumbnailData> &infos, int &err,
+    uint32_t limit, int64_t minFileId, int64_t &lastFileId)
+{
+    lastFileId = minFileId;
+    vector<string> fileIds;
+    if (!QueryAstc6x6FailedFileIds(opts.store, fileIds, limit, minFileId, lastFileId)) {
+        MEDIA_ERR_LOG("QueryAstc6x6FailedFileIds failed");
+        err = E_ERR;
+        return false;
+    }
+    if (fileIds.empty()) {
+        return true;
+    }
+    // 第二步：按现有过滤条件 + 4*4 就绪（thumbnail_ready 为生成完成时间戳）查 Photos 详情
+    vector<string> column = {
+        CONST_MEDIA_DATA_DB_ID, CONST_MEDIA_DATA_DB_FILE_PATH, CONST_MEDIA_DATA_DB_MEDIA_TYPE, CONST_MEDIA_DATA_DB_NAME,
+        CONST_MEDIA_DATA_DB_POSITION, CONST_MEDIA_DATA_DB_ORIENTATION, PhotoColumn::PHOTO_EXIF_ROTATE,
+        CONST_MEDIA_DATA_DB_DATE_TAKEN, CONST_MEDIA_DATA_DB_DATE_MODIFIED, PhotoColumn::PHOTO_THUMB_STATUS,
+        PhotoColumn::PHOTO_IS_SHARED, CONST_MEDIA_DATA_DB_THUMBNAIL_READY,
+    };
+    RdbPredicates rdbPredicates(opts.table);
+    rdbPredicates.EqualTo(PhotoColumn::PHOTO_SYNC_STATUS, static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE));
+    rdbPredicates.EqualTo(PhotoColumn::PHOTO_CLEAN_FLAG, static_cast<int32_t>(CleanType::TYPE_NOT_CLEAN));
+    rdbPredicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, 0);
+    rdbPredicates.EqualTo(PhotoColumn::PHOTO_IS_TEMP, 0);
+    rdbPredicates.EqualTo(PhotoColumn::PHOTO_THUMBNAIL_VISIBLE, 1);
+    rdbPredicates.GreaterThanOrEqualTo(PhotoColumn::PHOTO_THUMBNAIL_READY,
+        std::to_string(THUMBNAIL_READY_TIMESTAMP_MIN));
     rdbPredicates.In(CONST_MEDIA_DATA_DB_ID, fileIds);
     rdbPredicates.BeginWrap()
         ->BeginWrap()

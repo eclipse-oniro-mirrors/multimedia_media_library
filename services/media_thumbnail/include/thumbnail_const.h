@@ -67,6 +67,8 @@ enum class ThumbnailReady : int32_t {
     THUMB_NEED_REGENERATE_ASTC,
 };
 
+constexpr int64_t THUMBNAIL_READY_TIMESTAMP_MIN = 10000;
+
 enum class LcdReady : int64_t {
     GENERATE_LCD_LATER,
     GENERATE_LCD_FAILED,
@@ -116,6 +118,8 @@ enum class GenThumbScene : uint32_t {
     NO_AVAILABLE_MTH_AND_YEAR_THUMB,
     REPAIR_EXIFROTATE,
     THUMB_IS_OBSOLETE,
+
+    RETRY_ASTC_6X6_BACKGROUND,
 };
 
 enum class ThumbnailSceneType : int32_t {
@@ -188,7 +192,8 @@ constexpr int32_t THUMBNAIL_FREE_SIZE_LIMIT_10 = 10;
 
 // thumb_astc（tab_photos_ext）缩略图日视图 astc 静默升级状态值契约
 enum class ThumbAstcState : int32_t {
-    ASTC_6X6_FAILED = -1,       // 6*6 生成失败（终态；重新生成 4*4 时会被 1 覆盖自愈）
+    ASTC_6X6_FAILED = -1,       // 6*6 生成失败；每轮后台重试流（RunAstc6x6RetryFlow）单趟重试一次，
+                                // 重新生成 4*4 时仍会被 1 覆盖自愈
     DEFAULT = 0,                // 默认值：未生成 4*4（存量图片升级后即此值，不参与 6*6 升级）
     THUMB_4X4_GENERATED = 1,    // 4*4 生成成功，待静默升级 6*6
     ASTC_6X6_GENERATED = 2,     // 6*6 生成成功

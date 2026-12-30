@@ -93,7 +93,8 @@ void BackgroundGenerateManager::ProducerRun()
     }
     RunLcdFlow(opts, running_, waitMtx_, waitCv_);
     if (ThumbnailImageFrameWorkUtils::IsSupportGenAstc()) {
-        RunAstcSilentUpgradeFlow(opts, running_, waitMtx_, waitCv_);
+        RunAstc6x6SilentUpgradeFlow(opts, running_, waitMtx_, waitCv_);
+        RunAstc6x6RetryFlow(opts, running_, waitMtx_, waitCv_);
     }
     RunRetryFlow(opts, running_, waitMtx_, waitCv_, retryRecord_);
     running_.store(false);

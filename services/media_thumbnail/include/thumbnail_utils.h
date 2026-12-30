@@ -83,8 +83,14 @@ public:
     EXPORT static bool QueryLocalNoThumbnailInfos(ThumbRdbOpt &opts, std::vector<ThumbnailData> &infos, int &err);
     EXPORT static bool QueryNoAstcInfos(ThumbRdbOpt &opts, std::vector<ThumbnailData> &infos, int &err,
         uint32_t limit = 0);
-    EXPORT static bool QueryAstcUpgradeInfos(ThumbRdbOpt &opts, std::vector<ThumbnailData> &infos, int &err,
+    EXPORT static bool QueryAstc6x6UpgradeInfos(ThumbRdbOpt &opts, std::vector<ThumbnailData> &infos, int &err,
         uint32_t limit = 0);
+    // 6*6 失败重试查询：thumb_astc = ASTC_6X6_FAILED 且 Photos.thumbnail_ready >=
+    // THUMBNAIL_READY_TIMESTAMP_MIN（4*4 生成完成时间戳，枚举态不算就绪）。单趟游标语义：仅返回 photo_id > minFileId 的记录；
+    // lastFileId 返回本批最大 photo_id（含被 Photos 侧过滤掉的记录，供游标推进），
+    // 无记录时 lastFileId == minFileId
+    EXPORT static bool QueryAstc6x6RetryInfos(ThumbRdbOpt &opts, std::vector<ThumbnailData> &infos, int &err,
+        uint32_t limit, int64_t minFileId, int64_t &lastFileId);
     // 单条 upsert 同写 thumbnail_size（本地缩略图目录实测）与 thumb_astc 状态：
     // 4*4 生成成功写 1（待静默升级 6*6）；6*6 升级终态写 2/-1（顺带刷新替换 4*4 后变化的 size）
     EXPORT static void StoreThumbnailSizeWithThumbAstc(const ThumbRdbOpt &opts, const ThumbnailData &data,

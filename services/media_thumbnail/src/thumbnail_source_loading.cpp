@@ -63,10 +63,10 @@ const std::unordered_map<SourceState, SourceState> SourceLoader::LOCAL_THUMB_SOU
 };
 
 const std::unordered_map<SourceState, SourceState> SourceLoader::ASTC_6X6_SILENT_UPGRADE_SOURCE_LOADING_STATES = {
-    { SourceState::BEGIN, SourceState::LOCAL_THUMB_ANY_SIZE },
+    { SourceState::BEGIN, SourceState::LOCAL_ORIGIN },
+    { SourceState::LOCAL_ORIGIN, SourceState::LOCAL_THUMB_ANY_SIZE },
     { SourceState::LOCAL_THUMB_ANY_SIZE, SourceState::LOCAL_LCD },
-    { SourceState::LOCAL_LCD, SourceState::LOCAL_ORIGIN },
-    { SourceState::LOCAL_ORIGIN, SourceState::FINISH },
+    { SourceState::LOCAL_LCD, SourceState::FINISH },
 };
 
 const std::unordered_map<SourceState, SourceState> SourceLoader::CLOUD_SOURCE_LOADING_STATES = {
