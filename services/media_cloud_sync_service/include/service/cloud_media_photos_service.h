@@ -16,8 +16,13 @@
 #ifndef OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_PHOTOS_SERVICE_H
 #define OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_PHOTOS_SERVICE_H
 
+#include <atomic>
+#include <condition_variable>
 #include <map>
+#include <mutex>
 #include <vector>
+
+#include <thread_pool.h>
 
 #include "media_column.h"
 #include "rdb_store.h"
@@ -38,6 +43,8 @@
 #include "cloud_media_asset_retain_compare_dao.h"
 #include "cloud_media_photos_rename_service.h"
 #include "cloud_media_photos_album_hidden_service.h"
+#include "cloud_media_enhance_dao.h"
+#include "cloud_sync_prepare_data_type.h"
 #include "media_asset_bucket_type.h"
 #include "cloud_media_share_check_service.h"
 // LCOV_EXCL_START
@@ -58,6 +65,7 @@ public:
     int32_t GetFileModifiedRecords(int32_t size, std::vector<PhotosPo> &modifiedRecords);
     std::vector<PhotosPo> GetDeletedRecords(int32_t size);
     int32_t GetCopyRecords(int32_t size, std::vector<PhotosPo> &copyRecords);
+    bool GenerateThumbnailsForForceUpload();
     int32_t OnCreateRecords(std::vector<PhotosDto> &photos, int32_t &failSize);
     int32_t OnMdirtyRecords(std::vector<PhotosDto> &records, int32_t &failSize);
     int32_t OnFdirtyRecords(std::vector<PhotosDto> &records, int32_t &failSize);
@@ -160,6 +168,9 @@ private:
         std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh);
     int32_t ProcessDuplicatePhoto(const CloudMediaPullDataDto &pullData, const DuplicatePhotoInfo &duplicateInfo,
         std::set<std::string> &refreshAlbums, std::vector<NativeRdb::ValuesBucket> &updateFiles);
+    void ProcessForceThumbnailBatches(int32_t &count);
+    void SubmitThumbnailBatch(const std::vector<ThumbnailMissingRecord> &records);
+    void WaitForBatchCompletion();
     AssetBucketType GetBucketType();
     int32_t HandleSharePhotoHighRisk(
         const PhotosDto &photo, std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh);
@@ -174,6 +185,17 @@ private:
     CloudMediaPhotosRenameService photosRenameService_;
     CloudMediaPhotosAlbumHiddenService photosAlbumHiddenService_;
     CloudMediaShareCheckService shareCheckService_;
+    CloudMediaEnhanceDao enhanceDao_;
+
+    static const int32_t FORCE_THUMB_THREAD_COUNT = 2;
+    std::unique_ptr<OHOS::ThreadPool> thumbExecutor_{nullptr};
+    std::atomic<bool> thumbBatchRunning_{false};
+    std::atomic<bool> thumbStopRequested_{false};
+    std::atomic<int32_t> thumbWatchdogCount_{0};
+    std::atomic<int32_t> thumbTotalCount_{0};
+    std::atomic<int32_t> thumbBatchRemaining_{0};
+    std::condition_variable thumbCv_;
+    std::mutex thumbMtx_;
 };
 }  // namespace OHOS::Media::CloudSync
 #endif  // OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_PHOTOS_SERVICE_H// LCOV_EXCL_STOP

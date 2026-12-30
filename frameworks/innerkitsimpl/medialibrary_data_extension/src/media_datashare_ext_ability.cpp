@@ -57,6 +57,7 @@
 #include "media_tool_permission_handler.h"
 #include "grant_permission_handler.h"
 #include "read_write_permission_handler.h"
+#include "deprecated/private_photo_permission_handler.h"
 #include "db_permission_handler.h"
 #include "system_api_check_handler.h"
 #include "userfilemgr_uri.h"
@@ -207,8 +208,10 @@ void MediaDataShareExtAbility::InitPermissionHandler()
     grantPermissionHandler->SetNextHandler(mediaToolPermissionHandler);
     auto dbPermissionHandler = std::make_shared<DbPermissionHandler>();
     dbPermissionHandler->SetNextHandler(grantPermissionHandler);
+    auto privatePhotoPermissionHandler = std::make_shared<PrivatePhotoPermissionHandler>();
+    privatePhotoPermissionHandler->SetNextHandler(dbPermissionHandler);
     auto rwPermissionHandler = std::make_shared<ReadWritePermissionHandler>();
-    rwPermissionHandler->SetNextHandler(dbPermissionHandler);
+    rwPermissionHandler->SetNextHandler(privatePhotoPermissionHandler);
     permissionHandler_ = std::make_shared<SystemApiCheckHandler>();
     permissionHandler_->SetNextHandler(rwPermissionHandler);
     MEDIA_DEBUG_LOG("InitPermissionHandler end:permissionHandler_=%{public}d", permissionHandler_ != nullptr);

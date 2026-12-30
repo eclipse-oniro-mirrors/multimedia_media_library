@@ -17,7 +17,9 @@
 
 #include "cloud_media_photos_service.h"
 
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "albums_refresh_manager.h"
@@ -61,6 +63,12 @@
 #include "cloud_media_asset_manager.h"
 #include "medialibrary_meta_recovery.h"
 #include "thumbnail_service.h"
+#include "userfilemgr_uri.h"
+#include "request_policy.h"
+#include "media_itypes_utils.h"
+#include "preferences.h"
+#include "preferences_helper.h"
+#include "media_pure_file_utils.h"
 #include "parameters.h"
 #include "cloud_file_error.h"
 #include "medialibrary_related_system_state_manager.h"
@@ -72,6 +80,14 @@
 // LCOV_EXCL_START
 using ChangeType = OHOS::AAFwk::ChangeInfo::ChangeType;
 namespace OHOS::Media::CloudSync {
+
+const int32_t FORCE_THUMB_BATCH_TIMEOUT_SECONDS = 10;
+const int32_t FORCE_THUMB_MAX_COUNT = 2500;
+const int32_t FORCE_THUMB_BATCH_LIMIT = 20;
+const std::string FORCE_THUMB_GENERATE_CONFIG = "/data/storage/el2/base/preferences/cloud_sync_prepare_data.xml";
+const std::string FORCE_THUMB_GENERATE_FLAG = "force_thumb_generate_flag";
+const std::string FORCE_THUMB_GENERATE_COUNT = "force_thumb_generate_count";
+
 int32_t CloudMediaPhotosService::PullDelete(const CloudMediaPullDataDto &data, std::set<std::string> &refreshAlbums,
     std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh)
 {
@@ -783,14 +799,175 @@ std::vector<PhotosDto> CloudMediaPhotosService::GetCheckRecords(const std::vecto
     return result;
 }
 
+bool IsForceGenerateFlagSet()
+{
+    int32_t errCode = 0;
+    NativePreferences::PreferencesHelper::RemovePreferencesFromCache(FORCE_THUMB_GENERATE_CONFIG);
+    auto prefs = NativePreferences::PreferencesHelper::GetPreferences(FORCE_THUMB_GENERATE_CONFIG, errCode);
+    CHECK_AND_RETURN_RET_LOG(prefs != nullptr, false, "Failed to get preferences, errCode: %{public}d", errCode);
+    return prefs->GetInt(FORCE_THUMB_GENERATE_FLAG, 0) == 1;
+}
+
 int32_t CloudMediaPhotosService::GetCreatedRecords(int32_t size, std::vector<PhotosPo> &createdRecords)
 {
     MEDIA_INFO_LOG("CloudMediaPhotosService::GetCreatedRecords enter %{public}d", size);
     int32_t ret = this->photosDao_.GetCreatedRecords(size, createdRecords);
+    if (ret == E_OK && createdRecords.empty() && IsForceGenerateFlagSet()) {
+        int32_t unPreparedCount = 0;
+        this->photosDao_.GetThumbnailMissingCount(unPreparedCount);
+        if (unPreparedCount > 0 && GenerateThumbnailsForForceUpload()) {
+            createdRecords.clear();
+            ret = this->photosDao_.GetCreatedRecords(size, createdRecords);
+        }
+    }
     MEDIA_INFO_LOG("CloudMediaPhotosService::GetCreatedRecords end, ret: %{public}d, size: %{public}zu",
         ret,
         createdRecords.size());
     return ret;
+}
+
+void ClearForceGenerateFlag()
+{
+    if (!MediaPureFileUtils::IsFileExists(FORCE_THUMB_GENERATE_CONFIG)) {
+        NativePreferences::PreferencesHelper::RemovePreferencesFromCache(FORCE_THUMB_GENERATE_CONFIG);
+        return;
+    }
+    NativePreferences::PreferencesHelper::DeletePreferences(FORCE_THUMB_GENERATE_CONFIG);
+}
+
+void LoadForceGenerateProgress(int32_t &count)
+{
+    int32_t errCode = 0;
+    NativePreferences::PreferencesHelper::RemovePreferencesFromCache(FORCE_THUMB_GENERATE_CONFIG);
+    auto prefs = NativePreferences::PreferencesHelper::GetPreferences(FORCE_THUMB_GENERATE_CONFIG, errCode);
+    CHECK_AND_RETURN_LOG(prefs != nullptr, "Failed to get preferences, errCode: %{public}d", errCode);
+    count = prefs->GetInt(FORCE_THUMB_GENERATE_COUNT, 0);
+    MEDIA_INFO_LOG("Loaded force generate progress, count: %{public}d", count);
+}
+
+void SaveForceGenerateProgress(int32_t count)
+{
+    int32_t errCode = 0;
+    NativePreferences::PreferencesHelper::RemovePreferencesFromCache(FORCE_THUMB_GENERATE_CONFIG);
+    auto prefs = NativePreferences::PreferencesHelper::GetPreferences(FORCE_THUMB_GENERATE_CONFIG, errCode);
+    CHECK_AND_RETURN_LOG(prefs != nullptr, "Failed to get preferences, errCode: %{public}d", errCode);
+    prefs->PutInt(FORCE_THUMB_GENERATE_COUNT, count);
+    prefs->FlushSync();
+}
+
+void CloudMediaPhotosService::SubmitThumbnailBatch(const std::vector<ThumbnailMissingRecord> &records)
+{
+    for (const auto &record : records) {
+        if (thumbTotalCount_.load() >= FORCE_THUMB_MAX_COUNT || thumbStopRequested_.load()) {
+            thumbBatchRemaining_.fetch_sub(1);
+            continue;
+        }
+        thumbExecutor_->AddTask([this, record]() {
+            if (thumbStopRequested_.load()) {
+                thumbBatchRemaining_.fetch_sub(1);
+                thumbCv_.notify_one();
+                return;
+            }
+            int32_t err = ThumbnailService::GetInstance()->CreateThumbnailFileScannedForForceUpload(
+                record.fileId, true);
+            if (err == E_OK) {
+                thumbTotalCount_.fetch_add(1);
+                thumbWatchdogCount_.fetch_add(1);
+            } else {
+                MEDIA_WARN_LOG("CreateThumbnailFileScannedForForceUpload failed: %{public}d, fileId: %{public}s",
+                               err, record.fileId.c_str());
+            }
+            thumbBatchRemaining_.fetch_sub(1);
+            thumbCv_.notify_one();
+        });
+    }
+}
+
+void CloudMediaPhotosService::WaitForBatchCompletion()
+{
+    std::unique_lock<std::mutex> lock(thumbMtx_);
+    auto totalDeadline = std::chrono::system_clock::now() +
+        std::chrono::seconds(FORCE_THUMB_BATCH_TIMEOUT_SECONDS);
+    int32_t lastProgress = thumbWatchdogCount_.load();
+    auto progressDeadline = totalDeadline;
+    while (thumbBatchRemaining_.load() > 0 && !thumbStopRequested_.load()) {
+        if (thumbCv_.wait_until(lock, progressDeadline) == std::cv_status::timeout) {
+            if (std::chrono::system_clock::now() >= totalDeadline) {
+                MEDIA_WARN_LOG("Force thumbnail batch total timeout reached, stopping");
+                thumbStopRequested_.store(true);
+                break;
+            }
+            if (thumbWatchdogCount_.load() == lastProgress) {
+                MEDIA_WARN_LOG("Force thumbnail batch no progress in %{public}ds, stopping",
+                               FORCE_THUMB_BATCH_TIMEOUT_SECONDS);
+                thumbStopRequested_.store(true);
+                break;
+            }
+            lastProgress = thumbWatchdogCount_.load();
+            progressDeadline = std::chrono::system_clock::now() +
+                std::chrono::seconds(FORCE_THUMB_BATCH_TIMEOUT_SECONDS);
+        }
+    }
+}
+
+void CloudMediaPhotosService::ProcessForceThumbnailBatches(int32_t &count)
+{
+    MEDIA_INFO_LOG("ProcessForceThumbnailBatches begin, count: %{public}d", count);
+    thumbStopRequested_.store(false);
+    thumbTotalCount_.store(count);
+
+    if (thumbExecutor_ == nullptr) {
+        thumbExecutor_ = std::make_unique<OHOS::ThreadPool>("ForceThumbExecutor");
+        if (thumbExecutor_ == nullptr) {
+            MEDIA_ERR_LOG("Failed to create thumbExecutor_.");
+            return;
+        }
+        thumbExecutor_->Start(FORCE_THUMB_THREAD_COUNT);
+    }
+
+    std::vector<ThumbnailMissingRecord> records;
+    int32_t ret = photosDao_.GetThumbnailMissingRecords(FORCE_THUMB_BATCH_LIMIT, records);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("GetThumbnailMissingRecords failed: %{public}d", ret);
+        return;
+    }
+    if (records.empty()) {
+        MEDIA_INFO_LOG("No more missing thumbnail records");
+        return;
+    }
+    thumbBatchRemaining_.store(static_cast<int32_t>(records.size()));
+    thumbWatchdogCount_.store(0);
+    SubmitThumbnailBatch(records);
+    WaitForBatchCompletion();
+    count = thumbTotalCount_.load();
+    SaveForceGenerateProgress(count);
+    MEDIA_INFO_LOG("ProcessForceThumbnailBatches end, count: %{public}d", count);
+}
+
+bool CloudMediaPhotosService::GenerateThumbnailsForForceUpload()
+{
+    MEDIA_INFO_LOG("GenerateThumbnailsForForceUpload enter");
+    const int64_t FORCE_THUMB_MIN_FREE_SIZE = 5LL * 1024 * 1024 * 1024;
+    if (MediaFileUtils::GetFreeSize() < FORCE_THUMB_MIN_FREE_SIZE) {
+        MEDIA_ERR_LOG("Free space below 5G, return");
+        return false;
+    }
+    bool expected = false;
+    if (!thumbBatchRunning_.compare_exchange_strong(expected, true)) {
+        MEDIA_INFO_LOG("Force thumbnail generation already running, skip");
+        return false;
+    }
+    int32_t count = 0;
+    LoadForceGenerateProgress(count);
+    int32_t prevCount = count;
+    ProcessForceThumbnailBatches(count);
+    if (count >= FORCE_THUMB_MAX_COUNT) {
+        MEDIA_INFO_LOG("Force generate limit reached, clearing flag. count: %{public}d", count);
+        ClearForceGenerateFlag();
+    }
+    MEDIA_INFO_LOG("GenerateThumbnailsForForceUpload done, count: %{public}d", count - prevCount);
+    thumbBatchRunning_.store(false);
+    return true;
 }
 
 int32_t CloudMediaPhotosService::GetMetaModifiedRecords(int32_t size, std::vector<PhotosPo> &modifiedRecords)

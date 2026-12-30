@@ -44,6 +44,12 @@
 #include "cloud_media_album_cache.h"
 
 namespace OHOS::Media::CloudSync {
+
+struct ThumbnailMissingRecord {
+    std::string fileId;
+    int64_t size{0};
+};
+
 class EXPORT CloudMediaPhotosDao {
 public:
     CloudMediaPhotosDao() = default;
@@ -99,6 +105,8 @@ public:
     int32_t GetFileModifiedRecords(int32_t size, std::vector<PhotosPo> &cloudRecordPoList);
     int32_t GetDeletedRecordsAsset(int32_t size, std::vector<PhotosPo> &cloudRecordPoList);
     int32_t GetCopyRecords(int32_t size, std::vector<PhotosPo> &copyRecords);
+    int32_t GetThumbnailMissingCount(int32_t &result);
+    int32_t GetThumbnailMissingRecords(int32_t limit, std::vector<ThumbnailMissingRecord> &records);
     int32_t UpdateLocalAlbumMap(const std::string &cloudId);
     int32_t OnModifyPhotoRecord(
         const PhotosDto &record, std::shared_ptr<AccurateRefresh::AssetAccurateRefresh> &photoRefresh);
@@ -401,6 +409,35 @@ private:
 
     // share_risk_status: 2=封禁
     static constexpr int32_t RISK_RESULT_BLOCKED = 2;
+
+    const std::string SQL_THUMBNAIL_MISSING_WHERE = "\
+    WITH DATA AS \
+    ( \
+        SELECT \
+            * \
+        FROM Photos \
+        WHERE \
+            dirty = 1 AND \
+            (thumbnail_ready < 3 OR lcd_visit_time < 2) AND \
+            date_trashed = 0 AND \
+            hidden = 0 AND \
+            time_pending = 0 AND \
+            COALESCE(is_temp, 0) = 0 AND \
+            file_source_type != 1 \
+        ORDER BY size ASC \
+    ) \
+    SELECT DATA.*, \
+        PhotoAlbum.cloud_id AS album_cloud_id, \
+        PhotoAlbum.lpath AS lpath \
+    FROM DATA \
+        LEFT JOIN PhotoAlbum \
+        ON DATA.owner_album_id = PhotoAlbum.album_id \
+    WHERE \
+        COALESCE(PhotoAlbum.dirty, 0) <> 1 AND \
+        COALESCE(upload_status, 1) = 1 OR \
+        LOWER(COALESCE(lpath, '')) = LOWER('/DCIM/Camera') \
+    LIMIT ?  \
+    ;";
 };
 }  // namespace OHOS::Media::CloudSync
 #endif  // OHOS_MEDIA_CLOUD_SYNC_CLOUD_MEDIA_PHOTOS_DAO_H

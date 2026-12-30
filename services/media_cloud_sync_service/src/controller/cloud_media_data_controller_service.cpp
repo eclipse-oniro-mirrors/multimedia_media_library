@@ -239,7 +239,8 @@ int32_t CloudMediaDataControllerService::GetCloudSyncUnPreparedData(MessageParce
     CloudSyncPrepareDataType type = static_cast<CloudSyncPrepareDataType>(reqBody.type);
     CloudSyncUnPreparedDataRespBody respBody;
     ret = this->enhanceService_.GetCloudSyncUnPreparedData(type, respBody.count);
-    MEDIA_INFO_LOG("GetCloudSyncUnPreparedData %{public}d, %{public}d", respBody.count, ret);
+    MEDIA_INFO_LOG("GetCloudSyncUnPreparedData type: %{public}d, count: %{public}d, ret: %{public}d",
+        reqBody.type, respBody.count, ret);
     return IPC::UserDefineIPC().WriteResponseBody(reply, respBody);
 }
 
@@ -253,7 +254,7 @@ int32_t CloudMediaDataControllerService::SubmitCloudSyncPreparedDataTask(Message
     }
     CloudSyncPrepareDataType type = static_cast<CloudSyncPrepareDataType>(reqBody.type);
     ret = this->enhanceService_.SubmitCloudSyncPreparedDataTask(type);
-    MEDIA_INFO_LOG("SubmitCloudSyncPreparedDataTask, %{public}d", ret);
+    MEDIA_INFO_LOG("SubmitCloudSyncPreparedDataTask type: %{public}d, ret: %{public}d", reqBody.type, ret);
     return IPC::UserDefineIPC().WriteResponseBody(reply, ret);
 }
 

@@ -63,6 +63,7 @@ ohos_unittest("medialibrary_photo_enhance_test") {
     "data_share:datashare_common",
     "data_share:datashare_consumer",
     "data_share:datashare_provider",
+    "dfs_service:cloudsync_kit_inner",
     "googletest:gmock",
     "hilog:libhilog",
     "relational_store:native_rdb",

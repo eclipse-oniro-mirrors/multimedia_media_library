@@ -24,12 +24,10 @@ namespace OHOS {
 namespace Media {
 
 static constexpr const char* MEDIA_DB_PATH = "/data/storage/el2/database/rdb/media_library.db";
-static constexpr const char* BACKUP_DIR_NAME = ".backup";
-static constexpr int32_t INTEGRITY_CHECK_TIMEOUT_MS = 5000;
 
 DbIntegrityChecker::DbIntegrityChecker(const std::string& backupRestorePath,
     const std::string& upgradePath)
-    : backupRestorePath_(backupRestorePath), upgradePath_(upgradePath)
+    : backupRestorePath_(backupRestorePath)
 {
 }
 

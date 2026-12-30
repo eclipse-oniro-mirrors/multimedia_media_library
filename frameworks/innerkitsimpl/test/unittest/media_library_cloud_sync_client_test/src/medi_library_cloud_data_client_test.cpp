@@ -28,6 +28,7 @@
 #include "cloud_media_data_client.h"
 #undef protected
 #undef private
+#include "cloud_sync_prepare_data_type.h"
 
 using namespace testing::ext;
 

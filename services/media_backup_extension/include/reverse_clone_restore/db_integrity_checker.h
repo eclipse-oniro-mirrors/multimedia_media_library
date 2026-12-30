@@ -47,7 +47,6 @@ private:
     bool OpenAndCheckDatabase(const std::string& dbPath);
 
     std::string backupRestorePath_;
-    std::string upgradePath_;
     std::atomic<bool> checkResult_{false};
     std::atomic<bool> isCheckCompleted_{false};
     std::atomic<bool> isCancelled_{false};

@@ -18,6 +18,8 @@
 #include "media_cloud_sync_service_service_test.h"
 
 #include <memory>
+#include <chrono>
+#include <thread>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -39,6 +41,7 @@
 #include "cloud_media_download_service.h"
 #include "cloud_media_photos_service.h"
 #include "cloud_media_scan_service.h"
+#include "cloud_media_enhance_service.h"
 #undef private
 #include "cloud_file_error.h"
 #include "cloud_media_download_dao.h"
@@ -2317,5 +2320,192 @@ HWTEST_F(CloudMediaSyncServiceTest, CloudMediaDownloadService_GetDownloadNumberO
     EXPECT_EQ(lcdNumber, lcdThresholdNumber);
     CloudMediaDownloadService::lcdNumberCache_ = 0;
     CloudMediaDownloadService::queryCount_ = 0;
+}
+
+/**
+ * @tc.name: CloudMediaPhotosService_GenerateThumbnailsForForceUpload_Test_001
+ * @tc.desc: Test GenerateThumbnailsForForceUpload when not already running
+ */
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_GenerateThumbnailsForForceUpload_Test_001, TestSize.Level1)
+{
+    CloudMediaPhotosService service;
+    service.thumbBatchRunning_.store(false);
+    // GetFreeSize statvfs's the app sandbox dir ("/data/storage/el2/base"), which typically does
+    // not exist for a test binary -> below the 5G guard -> false. Derive the expectation from the
+    // same source instead of hardcoding, so the check holds in either environment.
+    const int64_t forceThumbMinFreeSize = 5LL * 1024 * 1024 * 1024;
+    bool expectRun = MediaFileUtils::GetFreeSize() >= forceThumbMinFreeSize;
+    bool ret = service.GenerateThumbnailsForForceUpload();
+    EXPECT_EQ(ret, expectRun);
+    // the call is synchronous: the running flag must always be cleared afterwards
+    EXPECT_EQ(service.thumbBatchRunning_.load(), false);
+}
+
+/**
+ * @tc.name: CloudMediaPhotosService_GenerateThumbnailsForForceUpload_Test_002
+ * @tc.desc: Test GenerateThumbnailsForForceUpload when already running, should return false
+ */
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_GenerateThumbnailsForForceUpload_Test_002, TestSize.Level1)
+{
+    CloudMediaPhotosService service;
+    service.thumbBatchRunning_.store(true);
+    bool ret = service.GenerateThumbnailsForForceUpload();
+    EXPECT_EQ(ret, false);
+    service.thumbBatchRunning_.store(false);
+}
+
+/**
+ * @tc.name: CloudMediaPhotosService_GenerateThumbnailsForForceUpload_Test_003
+ * @tc.desc: Test GenerateThumbnailsForForceUpload when thumbStopRequested is already set,
+ *           the synchronous batch should finish and clear the running flag
+ */
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_GenerateThumbnailsForForceUpload_Test_003, TestSize.Level1)
+{
+    CloudMediaPhotosService service;
+    service.thumbBatchRunning_.store(false);
+    service.thumbStopRequested_.store(true);
+    const int64_t forceThumbMinFreeSize = 5LL * 1024 * 1024 * 1024;
+    bool expectRun = MediaFileUtils::GetFreeSize() >= forceThumbMinFreeSize;
+    bool ret = service.GenerateThumbnailsForForceUpload();
+    EXPECT_EQ(ret, expectRun);
+    EXPECT_EQ(service.thumbBatchRunning_.load(), false);
+}
+
+/**
+ * @tc.name: CloudMediaPhotosService_SubmitThumbnailBatch_Test_002
+ * @tc.desc: Test SubmitThumbnailBatch when thumbStopRequested is true,
+ *           should skip all records and decrement thumbBatchRemaining_
+ */
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_SubmitThumbnailBatch_Test_002, TestSize.Level1)
+{
+    CloudMediaPhotosService service;
+    service.thumbExecutor_ = std::make_unique<OHOS::ThreadPool>("TestThumbExecutor");
+    ASSERT_NE(service.thumbExecutor_, nullptr);
+    service.thumbExecutor_->SetMaxTaskNum(100);
+    service.thumbExecutor_->Start(3);
+    service.thumbTotalCount_.store(0);
+    service.thumbStopRequested_.store(true);
+    service.thumbBatchRemaining_.store(2);
+
+    std::vector<ThumbnailMissingRecord> records;
+    ThumbnailMissingRecord r1;
+    r1.fileId = "test_file_1";
+    r1.size = 1024;
+    ThumbnailMissingRecord r2;
+    r2.fileId = "test_file_2";
+    r2.size = 2048;
+    records.push_back(r1);
+    records.push_back(r2);
+
+    service.SubmitThumbnailBatch(records);
+    EXPECT_EQ(service.thumbBatchRemaining_.load(), 0);
+    service.thumbExecutor_->Stop();
+}
+
+/**
+ * @tc.name: CloudMediaPhotosService_SubmitThumbnailBatch_Test_003
+ * @tc.desc: Test SubmitThumbnailBatch when thumbTotalCount_ has reached FORCE_THUMB_MAX_COUNT,
+ *           should skip all records
+ */
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_SubmitThumbnailBatch_Test_003, TestSize.Level1)
+{
+    CloudMediaPhotosService service;
+    service.thumbExecutor_ = std::make_unique<OHOS::ThreadPool>("TestThumbExecutor");
+    ASSERT_NE(service.thumbExecutor_, nullptr);
+    service.thumbExecutor_->SetMaxTaskNum(100);
+    service.thumbExecutor_->Start(3);
+    service.thumbStopRequested_.store(false);
+    service.thumbBatchRemaining_.store(1);
+
+    // FORCE_THUMB_MAX_COUNT is 2500
+    service.thumbTotalCount_.store(2500);
+    std::vector<ThumbnailMissingRecord> records;
+    ThumbnailMissingRecord r1;
+    r1.fileId = "test_file_limit";
+    r1.size = 1024;
+    records.push_back(r1);
+
+    service.SubmitThumbnailBatch(records);
+    EXPECT_EQ(service.thumbBatchRemaining_.load(), 0);
+    service.thumbExecutor_->Stop();
+}
+
+/**
+ * @tc.name: CloudMediaPhotosService_GetCreatedRecords_ForceUpload_Test_001
+ * @tc.desc: Test GetCreatedRecords when force flag is not set, should not trigger
+ *           GenerateThumbnailsForForceUpload
+ */
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaPhotosService_GetCreatedRecords_ForceUpload_Test_001, TestSize.Level1)
+{
+    CloudMediaPhotosService service;
+    int32_t size = 0;
+    std::vector<PhotosPo> createdRecords;
+    int32_t ret = service.GetCreatedRecords(size, createdRecords);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_EQ(service.thumbBatchRunning_.load(), false);
+}
+
+/**
+ * @tc.name: CloudMediaEnhanceService_GetCloudSyncUnPreparedData_Test_001
+ * @tc.desc: Test GetCloudSyncUnPreparedData with ASSET_MULTISTATE_INCOMPLETE type,
+ *           should return E_OK
+ */
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaEnhanceService_GetCloudSyncUnPreparedData_Test_001, TestSize.Level1)
+{
+    CloudMediaEnhanceService service;
+    int32_t result = -1;
+    int32_t ret = service.GetCloudSyncUnPreparedData(CloudSyncPrepareDataType::ASSET_MULTISTATE_INCOMPLETE, result);
+    EXPECT_EQ(ret, E_OK);
+}
+
+/**
+ * @tc.name: CloudMediaEnhanceService_GetCloudSyncUnPreparedData_Test_002
+ * @tc.desc: Test GetCloudSyncUnPreparedData with ASSET_THUMBNAIL_MISSING type,
+ *           should return E_OK (storage check may short-circuit to 0)
+ */
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaEnhanceService_GetCloudSyncUnPreparedData_Test_002, TestSize.Level1)
+{
+    CloudMediaEnhanceService service;
+    int32_t result = -1;
+    int32_t ret = service.GetCloudSyncUnPreparedData(CloudSyncPrepareDataType::ASSET_THUMBNAIL_MISSING, result);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_GE(result, 0);
+}
+
+/**
+ * @tc.name: CloudMediaEnhanceService_GetCloudSyncUnPreparedData_Test_003
+ * @tc.desc: Test GetCloudSyncUnPreparedData with invalid type, should return E_ERR
+ */
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaEnhanceService_GetCloudSyncUnPreparedData_Test_003, TestSize.Level1)
+{
+    CloudMediaEnhanceService service;
+    int32_t result = -1;
+    int32_t invalidType = 999;
+    int32_t ret = service.GetCloudSyncUnPreparedData(static_cast<CloudSyncPrepareDataType>(invalidType), result);
+    EXPECT_EQ(ret, E_ERR);
+}
+
+/**
+ * @tc.name: CloudMediaEnhanceService_SubmitCloudSyncPreparedDataTask_Test_001
+ * @tc.desc: Test SubmitCloudSyncPreparedDataTask with ASSET_THUMBNAIL_MISSING type,
+ *           should return E_OK and set force generate flag in preferences
+ */
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaEnhanceService_SubmitCloudSyncPreparedDataTask_Test_001, TestSize.Level1)
+{
+    CloudMediaEnhanceService service;
+    int32_t ret = service.SubmitCloudSyncPreparedDataTask(CloudSyncPrepareDataType::ASSET_THUMBNAIL_MISSING);
+    EXPECT_EQ(ret, E_OK);
+}
+
+/**
+ * @tc.name: CloudMediaEnhanceService_SubmitCloudSyncPreparedDataTask_Test_002
+ * @tc.desc: Test SubmitCloudSyncPreparedDataTask with invalid type, should return E_ERR
+ */
+HWTEST_F(CloudMediaSyncServiceTest, CloudMediaEnhanceService_SubmitCloudSyncPreparedDataTask_Test_002, TestSize.Level1)
+{
+    CloudMediaEnhanceService service;
+    int32_t invalidType = 999;
+    int32_t ret = service.SubmitCloudSyncPreparedDataTask(static_cast<CloudSyncPrepareDataType>(invalidType));
+    EXPECT_EQ(ret, E_ERR);
 }
 }
