@@ -247,7 +247,8 @@ static void DiagnoseRenameFailure(const std::string &src, const std::string &dst
 {
     if (savedErrno != 0) {
         MEDIA_ERR_LOG("DiagnoseRename: rename(%{public}s,%{public}s) errno=%{public}d (%{public}s)",
-            src.c_str(), dst.c_str(), savedErrno, strerror(savedErrno));
+            MediaPathUtils::DesensitizePath(src).c_str(), MediaPathUtils::DesensitizePath(dst).c_str(),
+            savedErrno, strerror(savedErrno));
     }
     PathStat srcPs(src);
     PathStat dstPs(dst);
@@ -1192,8 +1193,7 @@ static bool EnsureDbDirSpace(const char *stage)
 }
 
 static void DeleteDbFileGroup(const std::string& basePath) {
-    std::vector<std::string> suffixes = {"", "-compare", "-dwr", "-shm", "-wal", "_binlog"};
-    for (const auto& suffix : suffixes) {
+    for (const auto& suffix : DB_FILE_SUFFIXES) {
         std::string file = basePath + suffix;
         bool result = MediaFileUtils::DeleteFileOrFolder(file, suffix != "_binlog");
         if (!result) {

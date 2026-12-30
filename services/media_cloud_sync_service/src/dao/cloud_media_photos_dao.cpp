@@ -2233,5 +2233,37 @@ void CloudMediaPhotosDao::UpdateAnalysisAlbumsCountForCloud()
     std::vector<std::string> subtype = { to_string(PhotoAlbumSubType::SHOOTING_MODE) };
     MediaLibraryRdbUtils::UpdateAnalysisAlbumCountInternal(rdbStore, subtype);
 }
+
+int32_t CloudMediaPhotosDao::GetThumbnailMissingCount(int32_t &result)
+{
+    std::vector<ThumbnailMissingRecord> records;
+    int32_t size = 20;
+    int32_t ret = GetThumbnailMissingRecords(size, records);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("GetThumbnailMissingCount failed: %{public}d", ret);
+        return ret;
+    }
+    result = static_cast<int32_t>(records.size());
+    MEDIA_INFO_LOG("GetThumbnailMissingCount end, count: %{public}d", result);
+    return E_OK;
+}
+
+int32_t CloudMediaPhotosDao::GetThumbnailMissingRecords(int32_t limit, std::vector<ThumbnailMissingRecord> &records)
+{
+    auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+    CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_RDB_STORE_NULL, "Failed to get rdbStore.");
+
+    std::vector<NativeRdb::ValueObject> bindArgs = {limit};
+    auto resultSet = rdbStore->QuerySql(SQL_THUMBNAIL_MISSING_WHERE, bindArgs);
+    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, E_RDB, "resultSet is null");
+    while (resultSet->GoToNextRow() == NativeRdb::E_OK) {
+        ThumbnailMissingRecord record;
+        record.fileId = GetStringVal("file_id", resultSet);
+        records.push_back(std::move(record));
+    }
+    resultSet->Close();
+    MEDIA_INFO_LOG("GetThumbnailMissingRecords end, count: %{public}zu", records.size());
+    return E_OK;
+}
 // LCOV_EXCL_STOP
 }  // namespace OHOS::Media::CloudSync

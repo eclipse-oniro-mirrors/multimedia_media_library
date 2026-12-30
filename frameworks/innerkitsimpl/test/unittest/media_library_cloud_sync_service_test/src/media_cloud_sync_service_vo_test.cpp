@@ -22,6 +22,7 @@
 #include "media_itypes_utils.h"
 #include "cloud_error_detail_vo.h"
 #include "cloud_file_data_vo.h"
+#include "cloud_sync_unprepared_data_vo.h"
 #include "cloud_mdkrecord_photo_album_vo.h"
 #include "failed_size_resp_vo.h"
 #include "get_aging_file_vo.h"
@@ -89,6 +90,8 @@ void FillContainersPart2(std::vector<std::shared_ptr<IPC::IMediaParcelable>> &co
 {
     containers.emplace_back(std::make_shared<CloudErrorDetail>());
     containers.emplace_back(std::make_shared<CloudFileDataVo>());
+    containers.emplace_back(std::make_shared<CloudSyncUnPreparedDataReqBody>());
+    containers.emplace_back(std::make_shared<CloudSyncUnPreparedDataRespBody>());
     containers.emplace_back(std::make_shared<CloudMdkRecordPhotoAlbumVo>());
     containers.emplace_back(std::make_shared<CloudMdkRecordPhotoAlbumReqBody>());
     containers.emplace_back(std::make_shared<CloudMdkRecordPhotoAlbumRespBody>());
@@ -532,5 +535,78 @@ HWTEST_F(CloudMediaSyncServiceVoTest, CloudMdkRecordPhotosRespBody_TruncateDataB
     CloudMdkRecordPhotosRespBody respBody{uploadRecords};
     EXPECT_TRUE(respBody.TruncateDataBy200K());
     EXPECT_EQ(1, respBody.GetDataSize());
+}
+
+/**
+ * @tc.name: CloudSyncUnPreparedDataReqBody_Test
+ * @tc.desc: Test CloudSyncUnPreparedDataReqBody Marshalling/Unmarshalling/ToString
+ */
+HWTEST_F(CloudMediaSyncServiceVoTest, CloudSyncUnPreparedDataReqBody_Test, TestSize.Level1)
+{
+    auto reqBody = std::make_shared<CloudSyncUnPreparedDataReqBody>();
+    ASSERT_TRUE(reqBody);
+    reqBody->type = static_cast<int32_t>(CloudSyncPrepareDataType::ASSET_THUMBNAIL_MISSING);
+
+    MessageParcel parcel;
+    EXPECT_TRUE(reqBody->Marshalling(parcel));
+
+    auto reqBody2 = std::make_shared<CloudSyncUnPreparedDataReqBody>();
+    ASSERT_TRUE(reqBody2);
+    EXPECT_TRUE(reqBody2->Unmarshalling(parcel));
+    EXPECT_EQ(reqBody2->type, static_cast<int32_t>(CloudSyncPrepareDataType::ASSET_THUMBNAIL_MISSING));
+
+    std::string str = reqBody->ToString();
+    EXPECT_FALSE(str.empty());
+}
+
+/**
+ * @tc.name: CloudSyncUnPreparedDataReqBody_DefaultType_Test
+ * @tc.desc: Test CloudSyncUnPreparedDataReqBody with default (zero-initialized) type
+ */
+HWTEST_F(CloudMediaSyncServiceVoTest, CloudSyncUnPreparedDataReqBody_DefaultType_Test, TestSize.Level1)
+{
+    auto reqBody = std::make_shared<CloudSyncUnPreparedDataReqBody>();
+    ASSERT_TRUE(reqBody);
+    reqBody->type = static_cast<int32_t>(CloudSyncPrepareDataType::ASSET_MULTISTATE_INCOMPLETE);
+
+    MessageParcel parcel;
+    EXPECT_TRUE(reqBody->Marshalling(parcel));
+
+    auto reqBody2 = std::make_shared<CloudSyncUnPreparedDataReqBody>();
+    ASSERT_TRUE(reqBody2);
+    EXPECT_TRUE(reqBody2->Unmarshalling(parcel));
+    EXPECT_EQ(reqBody2->type, static_cast<int32_t>(CloudSyncPrepareDataType::ASSET_MULTISTATE_INCOMPLETE));
+}
+
+/**
+ * @tc.name: CloudSyncUnPreparedDataReqBody_ToString_Test
+ * @tc.desc: Test CloudSyncUnPreparedDataReqBody ToString output format
+ */
+HWTEST_F(CloudMediaSyncServiceVoTest, CloudSyncUnPreparedDataReqBody_ToString_Test, TestSize.Level1)
+{
+    CloudSyncUnPreparedDataReqBody reqBody;
+    reqBody.type = 2;
+    std::string str = reqBody.ToString();
+    EXPECT_FALSE(str.empty());
+    EXPECT_NE(str.find("\"type\": 2"), std::string::npos);
+}
+
+/**
+ * @tc.name: CloudSyncUnPreparedDataRespBody_Marshalling_Test
+ * @tc.desc: Test CloudSyncUnPreparedDataRespBody Marshalling/Unmarshalling
+ */
+HWTEST_F(CloudMediaSyncServiceVoTest, CloudSyncUnPreparedDataRespBody_Marshalling_Test, TestSize.Level1)
+{
+    auto respBody = std::make_shared<CloudSyncUnPreparedDataRespBody>();
+    ASSERT_TRUE(respBody);
+    respBody->count = 42;
+
+    MessageParcel parcel;
+    EXPECT_TRUE(respBody->Marshalling(parcel));
+
+    auto respBody2 = std::make_shared<CloudSyncUnPreparedDataRespBody>();
+    ASSERT_TRUE(respBody2);
+    EXPECT_TRUE(respBody2->Unmarshalling(parcel));
+    EXPECT_EQ(respBody2->count, 42);
 }
 }

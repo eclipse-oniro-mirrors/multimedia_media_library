@@ -2166,4 +2166,145 @@ HWTEST_F(CloudMediaSyncServiceDaoTest, HandleWatchRelatedFieldsForUpdate_Test_00
     NativeRdb::ValueObject val;
     EXPECT_EQ(values.GetObject(MediaColumn::MEDIA_PACKAGE_NAME, val), false);
 }
+
+/**
+ * @tc.name: GetThumbnailMissingCount_Test_001
+ * @tc.desc: Test GetThumbnailMissingCount with empty Photos table, should return E_OK and count 0
+ */
+HWTEST_F(CloudMediaSyncServiceDaoTest, GetThumbnailMissingCount_Test_001, TestSize.Level1)
+{
+    CloudMediaPhotosDao photosDao;
+    int32_t result = -1;
+    int32_t ret = photosDao.GetThumbnailMissingCount(result);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_EQ(result, 0);
+}
+
+/**
+ * @tc.name: GetThumbnailMissingCount_Test_002
+ * @tc.desc: Test GetThumbnailMissingCount after inserting a matching record (dirty=1, thumbnail_ready<3),
+ *           should return E_OK and count > 0
+ */
+HWTEST_F(CloudMediaSyncServiceDaoTest, GetThumbnailMissingCount_Test_002, TestSize.Level1)
+{
+    CloudMediaPhotosDao photosDao;
+    NativeRdb::ValuesBucket values;
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_ID, "100", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_FILE_PATH, "/data/test.jpg", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_SIZE, "1024", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_TITLE, "test", values);
+    SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_DIRTY, "1", values);
+    SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_THUMBNAIL_READY, "0", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_DATE_TRASHED, "0", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_TIME_PENDING, "0", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_HIDDEN, "0", values);
+    int64_t rowId = -1;
+    int32_t ret = InsertTable(g_rdbStore, PhotoColumn::PHOTOS_TABLE, values, rowId);
+    EXPECT_EQ(ret, E_OK);
+
+    int32_t result = -1;
+    ret = photosDao.GetThumbnailMissingCount(result);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_GT(result, 0);
+}
+
+/**
+ * @tc.name: GetThumbnailMissingCount_Test_003
+ * @tc.desc: Test GetThumbnailMissingCount with a non-matching record (dirty=0),
+ *           should return E_OK and count 0
+ */
+HWTEST_F(CloudMediaSyncServiceDaoTest, GetThumbnailMissingCount_Test_003, TestSize.Level1)
+{
+    CloudMediaPhotosDao photosDao;
+    NativeRdb::ValuesBucket values;
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_ID, "200", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_FILE_PATH, "/data/test2.jpg", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_SIZE, "2048", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_TITLE, "test2", values);
+    SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_DIRTY, "0", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_DATE_TRASHED, "0", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_TIME_PENDING, "0", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_HIDDEN, "0", values);
+    int64_t rowId = -1;
+    int32_t ret = InsertTable(g_rdbStore, PhotoColumn::PHOTOS_TABLE, values, rowId);
+    EXPECT_EQ(ret, E_OK);
+
+    int32_t result = -1;
+    ret = photosDao.GetThumbnailMissingCount(result);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_EQ(result, 0);
+}
+
+/**
+ * @tc.name: GetThumbnailMissingRecords_Test_001
+ * @tc.desc: Test GetThumbnailMissingRecords with empty Photos table, should return E_OK and empty records
+ */
+HWTEST_F(CloudMediaSyncServiceDaoTest, GetThumbnailMissingRecords_Test_001, TestSize.Level1)
+{
+    CloudMediaPhotosDao photosDao;
+    int32_t limit = 100;
+    std::vector<ThumbnailMissingRecord> records;
+    int32_t ret = photosDao.GetThumbnailMissingRecords(limit, records);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_EQ(records.size(), 0);
+}
+
+/**
+ * @tc.name: GetThumbnailMissingRecords_Test_002
+ * @tc.desc: Test GetThumbnailMissingRecords after inserting a matching record,
+ *           should return E_OK and records with correct fileId and size
+ */
+HWTEST_F(CloudMediaSyncServiceDaoTest, GetThumbnailMissingRecords_Test_002, TestSize.Level1)
+{
+    CloudMediaPhotosDao photosDao;
+    NativeRdb::ValuesBucket values;
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_ID, "300", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_FILE_PATH, "/data/test3.jpg", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_SIZE, "4096", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_TITLE, "test3", values);
+    SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_DIRTY, "1", values);
+    SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_THUMBNAIL_READY, "0", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_DATE_TRASHED, "0", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_TIME_PENDING, "0", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_HIDDEN, "0", values);
+    int64_t rowId = -1;
+    int32_t ret = InsertTable(g_rdbStore, PhotoColumn::PHOTOS_TABLE, values, rowId);
+    EXPECT_EQ(ret, E_OK);
+
+    int32_t limit = 100;
+    std::vector<ThumbnailMissingRecord> records;
+    ret = photosDao.GetThumbnailMissingRecords(limit, records);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_EQ(records.size(), 1);
+    // GetThumbnailMissingRecords仅填充fileId，size保持结构体默认值0（cloud_media_photos_dao.cpp:2239-2241）
+    EXPECT_EQ(records[0].size, 0);
+}
+
+/**
+ * @tc.name: GetThumbnailMissingRecords_Test_003
+ * @tc.desc: Test GetThumbnailMissingRecords with limit=0, should return E_OK and empty records
+ */
+HWTEST_F(CloudMediaSyncServiceDaoTest, GetThumbnailMissingRecords_Test_003, TestSize.Level1)
+{
+    CloudMediaPhotosDao photosDao;
+    NativeRdb::ValuesBucket values;
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_ID, "400", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_FILE_PATH, "/data/test4.jpg", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_SIZE, "8192", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_TITLE, "test4", values);
+    SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_DIRTY, "1", values);
+    SetValuesBucketInPhotosTable(PhotoColumn::PHOTO_THUMBNAIL_READY, "0", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_DATE_TRASHED, "0", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_TIME_PENDING, "0", values);
+    SetValuesBucketInPhotosTable(MediaColumn::MEDIA_HIDDEN, "0", values);
+    int64_t rowId = -1;
+    int32_t ret = InsertTable(g_rdbStore, PhotoColumn::PHOTOS_TABLE, values, rowId);
+    EXPECT_EQ(ret, E_OK);
+
+    int32_t limit = 0;
+    std::vector<ThumbnailMissingRecord> records;
+    ret = photosDao.GetThumbnailMissingRecords(limit, records);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_EQ(records.size(), 0);
+}
 } // namespace OHOS::Media::CloudSync

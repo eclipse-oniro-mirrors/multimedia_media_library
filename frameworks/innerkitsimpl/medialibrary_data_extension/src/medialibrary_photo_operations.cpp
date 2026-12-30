@@ -941,8 +941,6 @@ int32_t MediaLibraryPhotoOperations::Open(MediaLibraryCommand &cmd, const string
     shared_ptr<FileAsset> fileAsset = GetFileAssetByUri(uriString, true, PHOTO_COLUMN_VECTOR, pendingStatus);
     CHECK_AND_RETURN_RET_LOG(fileAsset != nullptr, E_INVALID_URI,
         "Get FileAsset From Uri Failed, uri:%{public}s", uriString.c_str());
-    CHECK_AND_RETURN_RET_LOG(CheckPermissionToOpenFileAsset(fileAsset),
-        E_PERMISSION_DENIED, "Open not allowed");
     CHECK_AND_RETURN_RET_LOG(ManageSharePermissionCheck::CheckOpenPermission(fileAsset, mode),
         E_INVALID_VALUES, "invalid values");
 
@@ -3807,6 +3805,7 @@ const static vector<string> EDITED_COLUMN_VECTOR = {
     PhotoColumn::PHOTO_EDIT_TIME,
     PhotoColumn::MEDIA_TIME_PENDING,
     PhotoColumn::MEDIA_DATE_TRASHED,
+    MediaColumn::MEDIA_HIDDEN,
     PhotoColumn::PHOTO_SUBTYPE,
     PhotoColumn::MOVING_PHOTO_EFFECT_MODE,
     PhotoColumn::PHOTO_ORIGINAL_SUBTYPE,

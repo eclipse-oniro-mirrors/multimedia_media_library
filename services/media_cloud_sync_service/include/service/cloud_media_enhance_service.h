@@ -24,6 +24,7 @@
 #include <thread_pool.h>
 
 #include "cloud_media_enhance_dao.h"
+#include "cloud_media_photos_dao.h"
 #include "cloud_media_define.h"
 #include "cloud_sync_prepare_data_type.h"
 
@@ -41,6 +42,7 @@ private:
 
 private:
     CloudMediaEnhanceDao enhanceDao_;
+    CloudMediaPhotosDao photosDao_;
     std::unique_ptr<OHOS::ThreadPool> executor_{nullptr};
     // submitCount_/submitPhotoId_ 被 executor 工作线程与相机回调线程并发读写，须持 mtx_
     int32_t submitCount_{0};

@@ -33,45 +33,73 @@
 #include "request_policy.h"
 #include "preferences.h"
 #include "preferences_helper.h"
+#include "thumbnail_const.h"
+#include "thumbnail_file_utils.h"
 
 namespace OHOS::Media::CloudSync {
 const int32_t SUBMIT_TIMEOUT_SECONDS = 5;
+const int32_t FORCE_THUMB_MAX_COUNT = 2500;
+const int64_t FORCE_THUMB_MIN_FREE_SIZE = 5LL * 1024 * 1024 * 1024; // 5G
 const std::string FORCE_THUMB_GENERATE_CONFIG = "/data/storage/el2/base/preferences/cloud_sync_prepare_data.xml";
 const std::string FORCE_THUMB_GENERATE_FLAG = "force_thumb_generate_flag";
+const std::string FORCE_THUMB_GENERATE_COUNT = "force_thumb_generate_count";
 #ifdef ABILITY_CAMERA_SUPPORT
 const int32_t SUBMIT_MAX = 10;
 #endif
 // LCOV_EXCL_START
 int32_t CloudMediaEnhanceService::GetCloudSyncUnPreparedData(CloudSyncPrepareDataType type, int32_t &result)
 {
-    MEDIA_INFO_LOG("GetCloudSyncUnPreparedData begin");
+    MEDIA_INFO_LOG("GetCloudSyncUnPreparedData begin, type: %{public}d", static_cast<int32_t>(type));
     if (type == CloudSyncPrepareDataType::ASSET_MULTISTATE_INCOMPLETE) {
-        int32_t ret = this->enhanceDao_.GetCloudSyncUnPreparedDataCount(result);
-        CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "Failed to GetCloudSyncUnPreparedData");
-        return ret;
-    } else if (type == CloudSyncPrepareDataType::ASSET_THUMBNAIL_MISSING) {
         int32_t ret = this->enhanceDao_.GetCloudSyncUnPreparedDataCount(result);
         CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "Failed to GetCloudSyncUnPreparedData.");
         return ret;
+    } else if (type == CloudSyncPrepareDataType::ASSET_THUMBNAIL_MISSING) {
+        if (ThumbnailFileUtils::CheckRemainSpaceMeetCondition(THUMBNAIL_FREE_SIZE_LIMIT_5)) {
+            MEDIA_INFO_LOG("Storage space above 5%%, return 0");
+            result = 0;
+            return E_OK;
+        }
+        if (MediaFileUtils::GetFreeSize() < FORCE_THUMB_MIN_FREE_SIZE) {
+            MEDIA_INFO_LOG("Free space below 5G, return 0");
+            result = 0;
+            return E_OK;
+        }
+        int32_t errCode = 0;
+        auto prefs = NativePreferences::PreferencesHelper::GetPreferences(FORCE_THUMB_GENERATE_CONFIG, errCode);
+        if (prefs != nullptr && prefs->GetInt(FORCE_THUMB_GENERATE_FLAG, 0) == 1) {
+            int32_t count = prefs->GetInt(FORCE_THUMB_GENERATE_COUNT, 0);
+            if (count < FORCE_THUMB_MAX_COUNT) {
+                MEDIA_INFO_LOG("Force generation still in progress, return 0");
+                result = 0;
+                return E_OK;
+            }
+        }
+        int32_t ret = photosDao_.GetThumbnailMissingCount(result);
+        CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "Failed to GetThumbnailMissingCount.");
+        return ret;
     }
-    MEDIA_ERR_LOG("Invaild CloudSyncPrepareDataType");
+    MEDIA_ERR_LOG("Invalid CloudSyncPrepareDataType: %{public}d", static_cast<int32_t>(type));
     return E_ERR;
 }
 
 int32_t CloudMediaEnhanceService::SubmitCloudSyncPreparedDataTask(CloudSyncPrepareDataType type)
 {
-    MEDIA_INFO_LOG("SubmitCloudSyncPreparedDataTask begin");
-
+    MEDIA_INFO_LOG("SubmitCloudSyncPreparedDataTask begin, type: %{public}d", static_cast<int32_t>(type));
     if (type == CloudSyncPrepareDataType::ASSET_THUMBNAIL_MISSING) {
         int32_t errCode = 0;
         auto prefs = NativePreferences::PreferencesHelper::GetPreferences(FORCE_THUMB_GENERATE_CONFIG, errCode);
-        CHECK_AND_RETURN_RET_LOG(prefs != nullptr, E_ERR, "get preferences error: %{public}d", errCode);
+        CHECK_AND_RETURN_RET_LOG(prefs != nullptr, E_ERR, "Failed to get preferences, errCode: %{public}d", errCode);
+        if (!prefs->HasKey(FORCE_THUMB_GENERATE_COUNT)) {
+            prefs->PutInt(FORCE_THUMB_GENERATE_COUNT, 0);
+        }
         prefs->PutInt(FORCE_THUMB_GENERATE_FLAG, 1);
         prefs->FlushSync();
         MEDIA_INFO_LOG("SubmitCloudSyncPreparedDataTask set force generate flag");
         return E_OK;
     }
-
+    CHECK_AND_RETURN_RET_LOG(type == CloudSyncPrepareDataType::ASSET_MULTISTATE_INCOMPLETE, E_ERR,
+                             "Invalid CloudSyncPrepareDataType: %{public}d", static_cast<int32_t>(type));
     // check-then-set 必须原子完成，防止并发调用双提交
     bool expected = false;
     if (!submitRunning_.compare_exchange_strong(expected, true)) {
@@ -110,9 +138,6 @@ int32_t CloudMediaEnhanceService::SubmitCloudSyncPreparedDataTask(CloudSyncPrepa
     }
 
     SubmitNextCloudSyncPreparedDataTask();
-#else
-    // 无相机能力时不会实际提交任务，立即复位标记，避免 submitRunning_ 永久占用
-    submitRunning_.store(false);
 #endif
 
     return E_OK;

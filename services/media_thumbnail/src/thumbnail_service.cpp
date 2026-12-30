@@ -301,6 +301,16 @@ int32_t ThumbnailService::CreateLcdPastDirtyDataFix(const std::string &fileId)
     return E_OK;
 }
 
+int32_t ThumbnailService::CreateThumbnailFileScannedForForceUpload(const std::string &fileId, bool isSync)
+{
+    ThumbRdbOpt opts = {
+        .store = MediaLibraryUnistoreManager::GetInstance().GetRdbStore(),
+        .table = PhotoColumn::PHOTOS_TABLE,
+        .row = fileId
+    };
+    return ThumbnailGenerateHelper::CreateThumbnailFileScaned(opts, isSync);
+}
+
 int32_t ThumbnailService::CreateThumbnailFileScaned(const std::string &uri, const string &path, bool isSync)
 {
     string fileId;

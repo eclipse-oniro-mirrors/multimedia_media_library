@@ -17,12 +17,20 @@
 
 #include "verify_strategy.h"
 
+#include "dfx_manager.h"
 #include "media_log.h"
+#include "medialibrary_bundle_manager.h"
 #include "medialibrary_errno.h"
 
 namespace OHOS {
 namespace Media {
-using OperationType = DataShare::OperationType;
+static void ReportInvalidKey(const std::string &key)
+{
+    std::string bundleName = MediaLibraryBundleManager::GetInstance()->GetClientBundleName();
+    std::string keyStr = key;
+    MEDIA_INFO_LOG("Invalid key, bundlename: %{public}s, key: %{public}s", bundleName.c_str(), key.c_str());
+    DfxManager::GetInstance()->HandleInvalidKey(bundleName, keyStr);
+}
 
 // ---- Global whitelist (exact match) ----
 const std::set<std::string> ValidatorRegistry::WHITELIST_ = {
@@ -87,6 +95,7 @@ int32_t FieldFormatStrategy::ValidateSingleParam(const DataShare::OperationItem 
     std::string field = item.GetSingle(0);
     if (!VerifyField(field)) {
         MEDIA_ERR_LOG("FieldFormatStrategy(SINGLE_PARAM) failed, field: %{public}s", field.c_str());
+        ReportInvalidKey(field);
         return E_SQL_CHECK_FAIL;
     }
     return E_VERIFY_CONTINUE;
@@ -101,6 +110,7 @@ int32_t FieldFormatStrategy::ValidateMultiParam(const DataShare::OperationItem &
     for (const auto &field : fields) {
         if (!VerifyField(field)) {
             MEDIA_ERR_LOG("FieldFormatStrategy(MULTI_PARAM) failed, field: %{public}s", field.c_str());
+            ReportInvalidKey(field);
             return E_SQL_CHECK_FAIL;
         }
     }
@@ -124,6 +134,7 @@ int32_t NumericFieldStrategy::Validate(const DataShare::OperationItem &item)
         std::string field = item.GetSingle(0);
         if (std::regex_match(field, PURE_NUMERIC)) {
             MEDIA_ERR_LOG("NumericFieldStrategy failed, field is pure numeric: %{public}s", field.c_str());
+            ReportInvalidKey(field);
             return E_SQL_CHECK_FAIL;
         }
     }
@@ -142,32 +153,33 @@ int32_t ValueCheckStrategy::Validate(const DataShare::OperationItem &item)
 ValidatorRegistry::ValidatorRegistry()
 {
     // 2-param public operations
-    for (auto type : { OperationType::ORDER_BY_ASC, OperationType::ORDER_BY_DESC }) {
+    for (auto type : { DataShare::OperationType::ORDER_BY_ASC, DataShare::OperationType::ORDER_BY_DESC }) {
         Register(type, std::make_unique<FieldFormatStrategy>());
     }
     // 3-param public operations
-    for (auto type : { OperationType::EQUAL_TO }) {
+    for (auto type : { DataShare::OperationType::EQUAL_TO }) {
         Register(type, std::make_unique<FieldFormatStrategy>());
         Register(type, std::make_unique<NumericFieldStrategy>());
     }
     // 2-param system operations
-    for (auto type : { OperationType::IS_NULL, OperationType::IS_NOT_NULL,
-                      OperationType::INDEXED_BY, OperationType::KEY_PREFIX }) {
+    for (auto type : { DataShare::OperationType::IS_NULL, DataShare::OperationType::IS_NOT_NULL,
+                      DataShare::OperationType::INDEXED_BY, DataShare::OperationType::KEY_PREFIX }) {
         Register(type, std::make_unique<FieldFormatStrategy>());
     }
     // 3-param system operations
-    for (auto type : { OperationType::NOT_EQUAL_TO, OperationType::GREATER_THAN,
-                      OperationType::LESS_THAN, OperationType::GREATER_THAN_OR_EQUAL_TO,
-                      OperationType::LESS_THAN_OR_EQUAL_TO, OperationType::NOT_IN,
-                      OperationType::SQL_IN, OperationType::LIKE, OperationType::UNLIKE,
-                      OperationType::BEGIN_WITH, OperationType::END_WITH,
-                      OperationType::CONTAINS, OperationType::GLOB,
-                      OperationType::BETWEEN, OperationType::NOTBETWEEN }) {
+    for (auto type : { DataShare::OperationType::NOT_EQUAL_TO, DataShare::OperationType::GREATER_THAN,
+                      DataShare::OperationType::LESS_THAN, DataShare::OperationType::GREATER_THAN_OR_EQUAL_TO,
+                      DataShare::OperationType::LESS_THAN_OR_EQUAL_TO, DataShare::OperationType::NOT_IN,
+                      DataShare::OperationType::SQL_IN,
+                      DataShare::OperationType::LIKE, DataShare::OperationType::UNLIKE,
+                      DataShare::OperationType::BEGIN_WITH, DataShare::OperationType::END_WITH,
+                      DataShare::OperationType::CONTAINS, DataShare::OperationType::GLOB,
+                      DataShare::OperationType::BETWEEN, DataShare::OperationType::NOTBETWEEN }) {
         Register(type, std::make_unique<FieldFormatStrategy>());
         Register(type, std::make_unique<NumericFieldStrategy>());
     }
     // Multi-param system operations (field is in multiParams[0])
-    for (auto type : { OperationType::IN_KEY, OperationType::GROUP_BY }) {
+    for (auto type : { DataShare::OperationType::IN_KEY, DataShare::OperationType::GROUP_BY }) {
         Register(type, std::make_unique<FieldFormatStrategy>(FieldCheckMode::MULTI_PARAM));
     }
 }

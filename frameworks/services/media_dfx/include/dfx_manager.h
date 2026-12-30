@@ -141,8 +141,8 @@ public:
     EXPORT void HandleReadLcd(bool isSuccess);
     EXPORT void HandleThumbnailQuality();
     EXPORT void HandleVisitLcd();
-    void HandleInvalidKey(std::string& bundleName, std::string& sql);
-    void HandleInvalidPrivateOpen(std::string& bundleName, std::string& operation);
+    EXPORT void HandleInvalidKey(std::string& bundleName, std::string& sql);
+    EXPORT void HandleInvalidPrivateOpen(std::string& bundleName, std::string& operation);
     void HandleSpecialOpen(std::string& bundleName, std::string& operation);
     void HandlePhotoError(const PhotoErrorData &data);
     void CheckPhotoError(std::shared_ptr<DfxReporter> &dfxReporter);
