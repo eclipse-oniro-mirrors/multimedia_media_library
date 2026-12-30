@@ -465,7 +465,7 @@ ohos_shared_library("userfile_manager_ani") {
 
 generate_static_abc("photo_access_helper") {
   base_url = "./ets"
-  files = [ "./ets/@ohos.file.photoAccessHelper.ets" ]
+  files = [ "./ets/@ohos.file.photoAccessHelper.ats" ]
   is_boot_abc = "True"
   device_dst_file = "/system/framework/photo_access_helper.abc"
 }
@@ -480,7 +480,7 @@ ohos_prebuilt_etc("photo_access_helper_etc") {
 
 generate_static_abc("userfile_manager") {
   base_url = "./ets"
-  files = [ "./ets/@ohos.filemanagement.userFileManager.ets" ]
+  files = [ "./ets/@ohos.filemanagement.userFileManager.ats" ]
   is_boot_abc = "True"
   device_dst_file = "/system/framework/userfile_manager.abc"
 }

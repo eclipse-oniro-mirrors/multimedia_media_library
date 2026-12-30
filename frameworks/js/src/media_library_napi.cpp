@@ -11540,6 +11540,24 @@ static int32_t CallPhotoAccessCreateAsset(MediaLibraryAsyncContext* context, std
     return respBody.fileId;
 }
 
+static bool CheckCreateAssetParams(MediaLibraryAsyncContext *context)
+{
+    if (!CheckDisplayNameParams(context)) {
+        context->error = JS_E_DISPLAYNAME;
+        return false;
+    }
+    if (!CheckTitleValid(context)) {
+        context->error = JS_E_DISPLAYNAME;
+        context->errorMsg = "Title is invalid";
+        return false;
+    }
+    if ((context->resultNapiType != ResultNapiType::TYPE_PHOTOACCESS_HELPER) && (!CheckRelativePathParams(context))) {
+        context->error = JS_E_RELATIVEPATH;
+        return false;
+    }
+    return true;
+}
+
 static void PhotoAccessCreateAssetExecute(napi_env env, void *data)
 {
     OHOS::QOS::SetThreadQos(OHOS::QOS::QosLevel::QOS_USER_INTERACTIVE);
@@ -11547,17 +11565,7 @@ static void PhotoAccessCreateAssetExecute(napi_env env, void *data)
     tracer.Start("JSCreateAssetExecute");
 
     auto *context = static_cast<MediaLibraryAsyncContext*>(data);
-    if (!CheckDisplayNameParams(context)) {
-        context->error = JS_E_DISPLAYNAME;
-        return;
-    }
-    if (!CheckTitleValid(context)) {
-        context->error = JS_E_DISPLAYNAME;
-        context->errorMsg = "Title is invalid";
-        return;
-    }
-    if ((context->resultNapiType != ResultNapiType::TYPE_PHOTOACCESS_HELPER) && (!CheckRelativePathParams(context))) {
-        context->error = JS_E_RELATIVEPATH;
+    if (!CheckCreateAssetParams(context)) {
         return;
     }
 
@@ -11573,6 +11581,12 @@ static void PhotoAccessCreateAssetExecute(napi_env env, void *data)
     }
     if (index < 0) {
         context->SaveError(index);
+        if (context->error == OHOS_PERMISSION_DENIED_CODE && context->errorMsg.empty()) {
+            context->errorMsg = "The app lacks permission to create asset in photo access helper. (Permission: " +
+                PERM_WRITE_IMAGEVIDEO + ")";
+            NAPI_ERR_LOG("Create asset permission denied, publicErrorCode: %{public}d, msg: %{public}s",
+                context->error, context->errorMsg.c_str());
+        }
         NAPI_ERR_LOG("InsertExt fail, index: %{public}d.", index);
     } else {
         if (context->resultNapiType == ResultNapiType::TYPE_PHOTOACCESS_HELPER) {
@@ -14508,7 +14522,9 @@ static bool ParseAndSetFileUriArray(const napi_env &env, OHOS::AAFwk::Want &want
     uint32_t len = 0;
     CHECK_COND_RET(napi_get_array_length(env, value, &len) == napi_ok, false, "Failed to get array length.");
     if (len > CONFIRM_BOX_ARRAY_MAX_LENGTH) {
-        NapiError::ThrowError(env, OHOS_INVALID_PARAM_CODE, "Array size over 100.");
+        std::string errMsg = "The srcFileUris array size over 100, actual size: " + std::to_string(len) + ".";
+        NAPI_ERR_LOG("ErrorCode: %{public}d, errorMessage: %{public}s", OHOS_INVALID_PARAM_CODE, errMsg.c_str());
+        NapiError::ThrowError(env, OHOS_INVALID_PARAM_CODE, errMsg.c_str());
         return false;
     }
 
@@ -14610,7 +14626,9 @@ static bool ParseAndSetConfigArray(const napi_env &env, OHOS::AAFwk::Want &want,
     uint32_t len = 0;
     CHECK_COND_RET(napi_get_array_length(env, value, &len) == napi_ok, false, "Failed to get array length.");
     if (len > CONFIRM_BOX_ARRAY_MAX_LENGTH) {
-        NapiError::ThrowError(env, OHOS_INVALID_PARAM_CODE, "Array size over 100.");
+        std::string errMsg = "The photoCreateConfigs array size over 100, actual size: " + std::to_string(len) + ".";
+        NAPI_ERR_LOG("ErrorCode: %{public}d, errorMessage: %{public}s", OHOS_INVALID_PARAM_CODE, errMsg.c_str());
+        NapiError::ThrowError(env, OHOS_INVALID_PARAM_CODE, errMsg.c_str());
         return false;
     }
 
