@@ -25,7 +25,7 @@ class EXPORT AdditionFileInfo {
 public:
     operator bool() const { return isUpdate; }
     bool isUpdate{false};
-    int32_t fileSourceType;
+    int32_t fileSourceType{0};
     std::string storagePath;
     std::string title;
     std::string displayName;

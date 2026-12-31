@@ -678,7 +678,7 @@ int32_t CloudMediaDataClientHandler::UpdateStoragePath(const std::string &cloudI
 {
     MEDIA_INFO_LOG("UpdateStoragePath begin, cloudId: %{public}s, isUpdate: %{public}d",
         cloudId.c_str(), info.isUpdate);
-    CHECK_AND_RETURN_RET_LOG(info.isUpdate, E_OK, "UpdateStoragePath isUpdate is false, no-op");
+    CHECK_AND_RETURN_RET_LOG(info.isUpdate, E_MEDIA_CLOUD_ARGS_INVAILD, "UpdateStoragePath isUpdate is false, no-op");
     uint32_t operationCode = static_cast<uint32_t>(CloudMediaOperationCode::CMD_UPDATE_STORAGE_PATH);
     UpdateStoragePathReqBody reqBody;
     reqBody.cloudId = cloudId;

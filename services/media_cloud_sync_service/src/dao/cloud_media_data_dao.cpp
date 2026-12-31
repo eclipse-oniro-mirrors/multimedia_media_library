@@ -424,7 +424,8 @@ int32_t CloudMediaDataDao::UpdateDataInPhotos(const DataShare::DataSharePredicat
 
 int32_t CloudMediaDataDao::UpdateStoragePath(const std::string &cloudId, const AdditionFileInfo &info)
 {
-    CHECK_AND_RETURN_RET_LOG(info.isUpdate, E_OK,
+    CHECK_AND_RETURN_RET_LOG(!cloudId.empty(), E_MEDIA_CLOUD_ARGS_INVAILD, "UpdateStoragePath cloudId is empty");
+    CHECK_AND_RETURN_RET_LOG(info.isUpdate, E_MEDIA_CLOUD_ARGS_INVAILD,
         "UpdateStoragePath isUpdate is false, no-op, cloudId: %{public}s", cloudId.c_str());
     NativeRdb::AbsRdbPredicates predicates = NativeRdb::AbsRdbPredicates(PhotoColumn::PHOTOS_TABLE);
     predicates.EqualTo(PhotoColumn::PHOTO_CLOUD_ID, cloudId);
@@ -439,6 +440,7 @@ int32_t CloudMediaDataDao::UpdateStoragePath(const std::string &cloudId, const A
     if (!info.displayName.empty()) {
         values.PutString(MediaColumn::MEDIA_NAME, info.displayName);
     }
+    CHECK_AND_RETURN_RET_LOG(!values.IsEmpty(), E_MEDIA_CLOUD_ARGS_INVAILD, "UpdateStoragePath values is empty");
 
     int32_t changedRows = DEFAULT_VALUE;
     AccurateRefresh::AssetAccurateRefresh assetRefresh(AccurateRefresh::UPDATE_POSITION_BUSSINESS_NAME);
