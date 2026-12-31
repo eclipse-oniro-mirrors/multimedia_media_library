@@ -134,9 +134,8 @@ int32_t CloudMediaPhotosService::PullDelete(const CloudMediaPullDataDto &data, s
 
 int32_t CloudMediaPhotosService::IsMtimeChanged(const CloudMediaPullDataDto &pullData, bool &changed)
 {
-    int64_t editedTimeMs = GetDtoInt64Field(pullData, MediaColumn::MEDIA_DATE_MODIFIED, 0);
-    if (!pullData.localDateModified.empty() && editedTimeMs > 0) {
-        std::string cloudDateModified = std::to_string(editedTimeMs);
+    if (!pullData.localDateModified.empty() && pullData.attributesEditedTimeMs > 0) {
+        std::string cloudDateModified = std::to_string(pullData.attributesEditedTimeMs);
         changed = !(pullData.localDateModified == cloudDateModified);
         CHECK_AND_PRINT_INFO_LOG(!changed, "localDateModified: %{public}s, attributesEditedTimeMs: %{public}s",
             pullData.localDateModified.c_str(),
@@ -185,6 +184,7 @@ void CloudMediaPhotosService::ExtractEditDataCamera(const CloudMediaPullDataDto 
 int32_t CloudMediaPhotosService::ClearLocalData(const CloudMediaPullDataDto &pullData,
     std::vector<PhotosDto> &fdirtyData)
 {
+    MEDIA_INFO_LOG("here ClearLocalData");
     CHECK_AND_RETURN_RET_LOG(pullData.localPhotosPoOp.has_value(), false, "localPhotosPoOp has no value");
     PhotosDto dto;
     PhotosPo photoInfo = pullData.localPhotosPoOp.value();
@@ -199,7 +199,7 @@ int32_t CloudMediaPhotosService::ClearLocalData(const CloudMediaPullDataDto &pul
     dto.modifiedTime = pullData.modifiedTime;
     dto.originalCloudId = photoInfo.originalAssetCloudId.value_or("");
     dto.localPath = cloudPath;
-    dto.attributesMediaType = static_cast<int32_t>(GetDtoInt64Field(pullData, PhotoColumn::MEDIA_TYPE, -1));
+    dto.attributesMediaType = pullData.attributesMediaType;
     dto.fileSourceType = photoInfo.fileSourceType.value_or(0);
     dto.storagePath = photoInfo.storagePath.value_or("");
     CloudMediaSyncUtils::FillPhotosDto(
@@ -223,8 +223,7 @@ int32_t CloudMediaPhotosService::ClearLocalData(const CloudMediaPullDataDto &pul
         CloudMediaSyncUtils::RemoveLivePhoto4dTranscodeFiles(cloudPath);
     }
 #ifdef MEDIALIBRARY_FEATURE_ANALYSIS_DATA
-    auto itEditTime = pullData.int64fields.find(PhotoColumn::PHOTO_EDIT_TIME);
-    int64_t cloudEditTime = itEditTime != pullData.int64fields.end() ? itEditTime->second : -1;
+    int64_t cloudEditTime = pullData.attributesEditTime;
     int64_t localEditTime = photoInfo.editTime.value_or(0);
     if (pullData.hasAttributes && cloudEditTime != -1 && cloudEditTime != localEditTime) {
         MEDIA_INFO_LOG("editTime changed, clear vision data, fileId: %{public}d, cloudEditTime: %{public}" PRId64
@@ -296,7 +295,7 @@ int32_t CloudMediaPhotosService::GetCloudKeyData(const CloudMediaPullDataDto &pu
 
     keyData.displayName = pullData.basicFileName;
 
-    int64_t singleEditTime = GetDtoInt64Field(pullData, PhotoColumn::PHOTO_META_DATE_MODIFIED, 0);
+    int64_t singleEditTime = pullData.attributesMetaDateModified;
     int64_t dualEditTime = pullData.basicEditedTime;
     keyData.modifyTime = dualEditTime > singleEditTime ? dualEditTime : singleEditTime;
 
@@ -305,10 +304,8 @@ int32_t CloudMediaPhotosService::GetCloudKeyData(const CloudMediaPullDataDto &pu
     keyData.dateTrashed = pullData.basicRecycledTime;
 
     int32_t exifRotateValue = ORIENTATION_NORMAL;
-    // orientation 经 int64fields 通道读取，缺键 -1 保持跳过语义
-    int32_t rotateValue = static_cast<int32_t>(GetDtoInt64Field(pullData, PhotoColumn::PHOTO_ORIENTATION, -1));
-    if (rotateValue != -1) {
-        exifRotateValue = rotateValue;
+    if (pullData.propertiesRotate != -1) {
+        exifRotateValue = pullData.propertiesRotate;
     }
     keyData.exifRotateValue = exifRotateValue;
     keyData.lPath = CloudMediaSyncUtils::GetLpath(pullData);
@@ -606,7 +603,7 @@ int32_t CloudMediaPhotosService::CreateEntry(const std::vector<CloudMediaPullDat
         }
         dto.size = insertData.localSize;
         dto.mediaType = mediaType;
-        dto.modifiedTime = GetDtoInt64Field(insertData, MediaColumn::MEDIA_DATE_MODIFIED, 0);
+        dto.modifiedTime = insertData.attributesEditedTimeMs;
         // new data 不更新 originalCloudId (无)
         CloudMediaSyncUtils::FillPhotosDto(dto, insertData, insertFiles.back());
         MEDIA_DEBUG_LOG("CreateEntry NewData: %{public}s", dto.ToString().c_str());
@@ -695,9 +692,9 @@ void CloudMediaPhotosService::SetPullDataFromPhotosPo(CloudMediaPullDataDto &pul
     pullData.dateTaken = photo.dateTaken.value_or(0);
     pullData.localOriginalAssetCloudId = photo.originalAssetCloudId.value_or("");
     pullData.localExifRotate = photo.exifRotate.value_or(0);
-    pullData.localSubtype = photo.subtype.value_or(0);
-    pullData.localMovingPhotoEffectMode = photo.movingPhotoEffectMode.value_or(0);
-    pullData.localOriginalSubtype = photo.originalSubtype.value_or(0);
+    pullData.attributesSubtype = photo.subtype.value_or(0);
+    pullData.attributesMovingPhotoEffectMode = photo.movingPhotoEffectMode.value_or(0);
+    pullData.attributesOriginalSubtype = photo.originalSubtype.value_or(0);
     pullData.localDisplayName = photo.displayName.value_or("");
     pullData.localPhotosPoOp = photo;
 }

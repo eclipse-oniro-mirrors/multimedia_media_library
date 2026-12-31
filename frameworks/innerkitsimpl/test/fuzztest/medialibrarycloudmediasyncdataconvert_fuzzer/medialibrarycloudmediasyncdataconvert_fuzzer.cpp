@@ -104,6 +104,7 @@ static void CloudFileDataConvertFuzzer()
     cloudFileDataConvert.HandleUniqueFileds(dataMap, upLoadRecord);
     cloudFileDataConvert.HandleFileType(dataMap, upLoadRecord);
     cloudFileDataConvert.HandlePosition(map, upLoadRecord);
+    cloudFileDataConvert.HandleRotate(map, upLoadRecord);
     cloudFileDataConvert.HandleProperties(dataMap, upLoadRecord);
 
     int32_t orientation = provider->ConsumeIntegral<int32_t>();

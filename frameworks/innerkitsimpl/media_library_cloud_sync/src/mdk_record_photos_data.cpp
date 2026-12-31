@@ -837,16 +837,6 @@ std::optional<int64_t> MDKRecordPhotosData::GetAttributeFieldLongValue(const std
     return this->recordReader_.GetLongValue(this->attributes_, fieldName);
 }
 
-std::optional<std::string> MDKRecordPhotosData::GetPropertyFieldValue(const std::string &fieldName) const
-{
-    return this->recordReader_.GetStringValue(this->properties_, fieldName);
-}
-
-std::optional<int64_t> MDKRecordPhotosData::GetPropertyFieldLongValue(const std::string &fieldName) const
-{
-    return this->recordReader_.GetLongValue(this->properties_, fieldName);
-}
-
 std::optional<int32_t> MDKRecordPhotosData::GetEditDataExist() const
 {
     return this->recordReader_.GetIntValue(this->attributes_, PhotoColumn::PHOTO_EDIT_DATA_EXIST);

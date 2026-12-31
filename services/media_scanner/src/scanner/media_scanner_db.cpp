@@ -14,8 +14,6 @@
  */
 #define MLOG_TAG "Scanner"
 
-#include <unordered_set>
-
 #include "media_scanner_db.h"
 
 #include "media_error_column.h"
@@ -332,30 +330,13 @@ static void SetImageVideoValuesFromMetaDataApi10(const Metadata &metadata, Value
     bool skipPhoto)
 {
     values.PutString(PhotoColumn::PHOTO_MEDIA_SUFFIX, ScannerUtils::GetFileExtension(metadata.GetFileName()));
-    // 层2 透传 Put（metadata_fields.h 清单），新增清单字段扫描落库自动覆盖。
-    // 跳过表（跳过原因逐字段说明）：
-    static const std::unordered_set<std::string> configSkipColumns = {
-        PhotoColumn::PHOTO_MEDIA_SUFFIX,  // 双源：由文件名推导 GetFileExtension(GetFileName())，非 fileExt_ 直取
-        PhotoColumn::PHOTO_ASPECT_RATIO,  // 重算：CalculateAspectRatio(height, width)，非 aspectRatio_ 直取
-        PhotoColumn::PHOTO_USER_COMMENT,  // 条件：仅 skipPhoto 且非空时写入
-        PhotoColumn::PHOTO_LONGITUDE,     // PutNull：无值 PutNull（UPDATE 清旧值），不同于循环"无值不 Put"，见 SetPhotoLocationValues
-        PhotoColumn::PHOTO_LATITUDE,      // PutNull：同 PHOTO_LONGITUDE
-    };
-    for (const auto &entry : Metadata::GetConfigFieldGetters()) {
-        // HasColumn 守卫：已存在列跳过，保持与改造前类型化 PutXXX 一致的首写生效
-        if (configSkipColumns.count(entry.column) > 0 || values.HasColumn(entry.column)) {
-            continue;
-        }
-        // 可选字段无值不 Put（无值走 PutNull 路径的列已在跳过表，见 SetPhotoLocationValues）
-        NativeRdb::ValueObject configValue;
-        if (entry.get(metadata, configValue, false)) {
-            values.Put(entry.column, configValue);
-        }
-    }
+    values.PutInt(PhotoColumn::MUSIC_MASTER_MODE, metadata.GetMusicMasterMode());
     if (metadata.GetFileWidth() <= 0 || metadata.GetFileHeight() <= 0) {
         MEDIA_WARN_LOG("WritePhotoSize [ScannerDb] fileId=%{public}d, width=%{public}d, height=%{public}d",
             metadata.GetFileId(), metadata.GetFileWidth(), metadata.GetFileHeight());
     }
+    values.PutInt(PhotoColumn::PHOTO_HEIGHT, metadata.GetFileHeight());
+    values.PutInt(PhotoColumn::PHOTO_WIDTH, metadata.GetFileWidth());
     double aspectRatio =
         MediaFileUtils::CalculateAspectRatio(metadata.GetFileHeight(), metadata.GetFileWidth());
     values.PutDouble(PhotoColumn::PHOTO_ASPECT_RATIO, aspectRatio);
@@ -365,12 +346,20 @@ static void SetImageVideoValuesFromMetaDataApi10(const Metadata &metadata, Value
     if (skipPhoto && !metadata.GetUserComment().empty()) {
         values.PutString(PhotoColumn::PHOTO_USER_COMMENT, metadata.GetUserComment());
     }
+    values.PutString(PhotoColumn::PHOTO_ALL_EXIF, metadata.GetAllExif());
+    values.PutString(PhotoColumn::PHOTO_SHOOTING_MODE, metadata.GetShootingMode());
+    values.PutString(PhotoColumn::PHOTO_SHOOTING_MODE_TAG, metadata.GetShootingModeTag());
     values.PutLong(PhotoColumn::PHOTO_LAST_VISIT_TIME, metadata.GetLastVisitTime());
+    values.PutInt(PhotoColumn::PHOTO_DYNAMIC_RANGE_TYPE, metadata.GetDynamicRangeType());
+    values.PutInt(PhotoColumn::PHOTO_HDR_MODE, metadata.GetHdrMode());
     values.PutLong(PhotoColumn::PHOTO_COVER_POSITION, metadata.GetCoverPosition());
+    values.PutString(PhotoColumn::PHOTO_FRONT_CAMERA, metadata.GetFrontCamera());
+    values.PutString(PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, metadata.GetXtStyleTemplateName());
+    values.PutInt(PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER, metadata.GetXtStyleTemplateNumber());
     values.PutString(PhotoColumn::PHOTO_DETAIL_TIME, metadata.GetDetailTime());
     values.PutLong(PhotoColumn::PHOTO_META_DATE_MODIFIED, MediaFileUtils::UTCTimeMilliSeconds());
-    values.PutInt(PhotoColumn::IS_STYLE_PHOTO, metadata.GetIsStylePhoto());
     values.PutString(PhotoColumn::MEDIA_MIME_TYPE, metadata.GetFileMimeType());
+
     if (metadata.GetPhotoSubType() != 0) {
         values.PutInt(PhotoColumn::PHOTO_SUBTYPE, metadata.GetPhotoSubType());
         HandleMovingPhoto(metadata, values);
@@ -1042,9 +1031,8 @@ void MediaScannerDb::ExtractMetaFromColumn(const shared_ptr<NativeRdb::ResultSet
 {
     ResultSetDataType dataType = ResultSetDataType::TYPE_NULL;
     Metadata::MetadataFnPtr requestFunc = nullptr;
-    // static 共享表（全实例恒等只读，构造零插入）
-    auto itr = Metadata::memberFuncMap_.find(col);
-    if (itr != Metadata::memberFuncMap_.end()) {
+    auto itr = metadata->memberFuncMap_.find(col);
+    if (itr != metadata->memberFuncMap_.end()) {
         dataType = itr->second.first;
         requestFunc = itr->second.second;
     } else {

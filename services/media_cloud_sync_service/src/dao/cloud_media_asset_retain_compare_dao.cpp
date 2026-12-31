@@ -36,22 +36,19 @@ DuplicatePhotoInfo CloudMediaAssetCompareDao::FindDuplicatePhoto(const CloudMedi
     CHECK_AND_RETURN_RET(!pullData.basicFileName.empty(), duplicateInfo);
 
     duplicateInfo = FindSamePhotoInAlbum(pullData, maxFileId);
-    if (duplicateInfo.isValid &&
-        (duplicateInfo.south_device_type == static_cast<int32_t>(SouthDeviceType::SOUTH_DEVICE_CLOUD))) {
+    if (duplicateInfo.isValid) {
         MEDIA_INFO_LOG("Found duplicate photo in album, fileId: %{public}d", duplicateInfo.fileId);
         return duplicateInfo;
     }
 
     duplicateInfo = FindSamePhotoWithoutAlbum(pullData, maxFileId);
-    if (duplicateInfo.isValid &&
-        (duplicateInfo.south_device_type == static_cast<int32_t>(SouthDeviceType::SOUTH_DEVICE_CLOUD))) {
+    if (duplicateInfo.isValid) {
         MEDIA_INFO_LOG("Found duplicate photo without album, fileId: %{public}d", duplicateInfo.fileId);
         return duplicateInfo;
     }
 
     duplicateInfo = FindSamePhotoBySourcePath(pullData, maxFileId);
-    if (duplicateInfo.isValid &&
-        (duplicateInfo.south_device_type == static_cast<int32_t>(SouthDeviceType::SOUTH_DEVICE_CLOUD))) {
+    if (duplicateInfo.isValid) {
         MEDIA_INFO_LOG("Found duplicate photo by source path, fileId: %{public}d", duplicateInfo.fileId);
         return duplicateInfo;
     }
@@ -73,7 +70,7 @@ DuplicatePhotoInfo CloudMediaAssetCompareDao::FindSamePhotoInAlbum(const CloudMe
 
     int32_t mediaType = GetMediaTypeFromPullData(pullData);
     int32_t pictureFlag = (mediaType == MEDIA_TYPE_VIDEO) ? 0 : 1;
-    int32_t orientation = static_cast<int32_t>(GetDtoInt64Field(pullData, PhotoColumn::PHOTO_ORIENTATION, 0));
+    int32_t orientation = (pullData.propertiesRotate != -1) ? pullData.propertiesRotate : 0;
 
     const std::vector<NativeRdb::ValueObject> params = {
         albumPath, maxFileId, pullData.basicFileName, pullData.basicSize, pictureFlag, orientation};
@@ -89,7 +86,7 @@ DuplicatePhotoInfo CloudMediaAssetCompareDao::FindSamePhotoWithoutAlbum(const Cl
 
     int32_t mediaType = GetMediaTypeFromPullData(pullData);
     int32_t pictureFlag = (mediaType == MEDIA_TYPE_VIDEO) ? 0 : 1;
-    int32_t orientation = static_cast<int32_t>(GetDtoInt64Field(pullData, PhotoColumn::PHOTO_ORIENTATION, 0));
+    int32_t orientation = (pullData.propertiesRotate != -1) ? pullData.propertiesRotate : 0;
 
     const std::vector<NativeRdb::ValueObject> params = {
         maxFileId, pullData.basicFileName, pullData.basicSize, pictureFlag, orientation};
@@ -111,7 +108,7 @@ DuplicatePhotoInfo CloudMediaAssetCompareDao::FindSamePhotoBySourcePath(const Cl
 
     int32_t mediaType = GetMediaTypeFromPullData(pullData);
     int32_t pictureFlag = (mediaType == MEDIA_TYPE_VIDEO) ? 0 : 1;
-    int32_t orientation = static_cast<int32_t>(GetDtoInt64Field(pullData, PhotoColumn::PHOTO_ORIENTATION, 0));
+    int32_t orientation = (pullData.propertiesRotate != -1) ? pullData.propertiesRotate : 0;
 
     const std::vector<NativeRdb::ValueObject> params = {
         sourcePath, maxFileId, pullData.basicFileName, pullData.basicSize, pictureFlag, orientation};
@@ -138,7 +135,6 @@ DuplicatePhotoInfo CloudMediaAssetCompareDao::ExecuteDuplicateQuery(const std::s
     duplicateInfo.cleanFlag = GetInt32Val(PhotoColumn::PHOTO_CLEAN_FLAG, resultSet);
     duplicateInfo.position = GetInt32Val(PhotoColumn::PHOTO_POSITION, resultSet);
     duplicateInfo.real_lcd_visit_time = GetInt64Val(PhotoColumn::PHOTO_REAL_LCD_VISIT_TIME, resultSet);
-    duplicateInfo.south_device_type = GetInt32Val(PhotoColumn::PHOTO_SOUTH_DEVICE_TYPE, resultSet);
     duplicateInfo.isValid = true;
 
     resultSet->Close();

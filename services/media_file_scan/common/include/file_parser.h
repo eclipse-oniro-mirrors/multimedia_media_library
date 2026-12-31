@@ -15,7 +15,6 @@
  
 #ifndef FILE_PARSER_H
 #define FILE_PARSER_H
-#include <memory>
 #include <string>
 #include <mutex>
 #include <unordered_map>
@@ -128,8 +127,6 @@ protected:
     const FileSourceType sourceType_;
     const ScanMode scanMode_;
     InnerFileInfo fileInfo_;
-    // Metadata 数据统一载体：ParseFileInfo 填充，GetAssetCommonValues 经 GetConfigFieldGetters 转 ValuesBucket
-    std::unique_ptr<Metadata> metadata_ = std::make_unique<Metadata>();
     FileUpdateType updateType_ {FileUpdateType::NO_CHANGE};
     bool isCloneRestoring_ {false};
 };

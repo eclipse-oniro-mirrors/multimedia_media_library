@@ -27,11 +27,37 @@
 namespace OHOS::Media::CloudSync {
 bool CloudMdkRecordPhotosVo::MarshallingBasicInfo(Parcel &parcel) const
 {
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteString(title), false, "title");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(mediaType), false, "mediaType");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(duration), false, "duration");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(hidden), false, "hidden");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt64(hiddenTime), false, "hiddenTime");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteString(relativePath), false, "relativePath");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteString(virtualPath), false, "virtualPath");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt64(metaDateModified), false, "metaDateModified");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(subtype), false, "subtype");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(burstCoverLevel), false, "burstCoverLevel");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteString(burstKey), false, "burstKey");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteString(dateYear), false, "dateYear");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteString(dateMonth), false, "dateMonth");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteString(dateDay), false, "dateDay");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteString(shootingMode), false, "shootingMode");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteString(shootingModeTag), false, "shootingModeTag");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(dynamicRangeType), false, "dynamicRangeType");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(hdrMode), false, "hdrMode");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(videoMode), false, "videoMode");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteString(frontCamera), false, "frontCamera");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt64(editTime), false, "editTime");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(originalSubtype), false, "originalSubtype");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt64(coverPosition), false, "coverPosition");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(isRectificationCover), false, "isRectificationCover");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(exifRotate), false, "exifRotate");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(movingPhotoEffectMode), false, "movingPhotoEffectMode");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(supportedWatermarkType), false, "supportedWatermarkType");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(xtStyleTemplateNumber), false, "xtStyleTemplateNumber");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(musicMasterMode), false, "musicMasterMode");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(strongAssociation), false, "strongAssociation");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(compressionQuality), false, "compressionQuality");
     return true;
 }
 bool CloudMdkRecordPhotosVo::MarshallingAttributesInfo(MessageParcel &parcel) const
@@ -42,11 +68,15 @@ bool CloudMdkRecordPhotosVo::MarshallingAttributesInfo(MessageParcel &parcel) co
     CHECK_AND_RETURN_RET_LOG(parcel.WriteString(data), false, "data");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt64(dateAdded), false, "dateAdded");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt64(dateModified), false, "dateModified");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(ownerAlbumId), false, "ownerAlbumId");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteDouble(latitude), false, "latitude");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteDouble(longitude), false, "longitude");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteString(sourcePath), false, "sourcePath");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteString(displayName), false, "displayName");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt64(dateTaken), false, "dateTaken");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteString(detailTime), false, "detailTime");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(height), false, "height");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(width), false, "width");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteString(deviceName), false, "deviceName");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt64(dateTrashed), false, "dateTrashed");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(isFavorite), false, "isFavorite");
@@ -62,6 +92,10 @@ bool CloudMdkRecordPhotosVo::MarshallingAttributesInfo(MessageParcel &parcel) co
     CHECK_AND_RETURN_RET_LOG(parcel.WriteString(recordId), false, "recordId");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(fileSourceType), false, "fileSourceType");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteString(storagePath), false, "storagePath");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteString(uniqueId), false, "uniqueId");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteString(packageName), false, "packageName");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(photoRiskStatus), false, "photoRiskStatus");
+    CHECK_AND_RETURN_RET_LOG(parcel.WriteInt32(isShared), false, "isShared");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteString(shareOwnerInfo), false, "shareOwnerInfo");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt64(shareDateDay), false, "shareDateDay");
     CHECK_AND_RETURN_RET_LOG(parcel.WriteInt64(shareGroup), false, "shareGroup");
@@ -72,11 +106,37 @@ bool CloudMdkRecordPhotosVo::MarshallingAttributesInfo(MessageParcel &parcel) co
 }
 bool CloudMdkRecordPhotosVo::ReadBasicInfo(Parcel &parcel)
 {
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadString(title), false, "title");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(mediaType), false, "mediaType");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(duration), false, "duration");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(hidden), false, "hidden");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt64(hiddenTime), false, "hiddenTime");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadString(relativePath), false, "relativePath");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadString(virtualPath), false, "virtualPath");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt64(metaDateModified), false, "metaDateModified");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(subtype), false, "subtype");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(burstCoverLevel), false, "burstCoverLevel");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadString(burstKey), false, "burstKey");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadString(dateYear), false, "dateYear");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadString(dateMonth), false, "dateMonth");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadString(dateDay), false, "dateDay");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadString(shootingMode), false, "shootingMode");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadString(shootingModeTag), false, "shootingModeTag");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(dynamicRangeType), false, "dynamicRangeType");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(hdrMode), false, "hdrMode");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(videoMode), false, "videoMode");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadString(frontCamera), false, "frontCamera");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt64(editTime), false, "editTime");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(originalSubtype), false, "originalSubtype");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt64(coverPosition), false, "coverPosition");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(isRectificationCover), false, "isRectificationCover");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(exifRotate), false, "exifRotate");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(movingPhotoEffectMode), false, "movingPhotoEffectMode");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(supportedWatermarkType), false, "supportedWatermarkType");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(xtStyleTemplateNumber), false, "xtStyleTemplateNumber");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(musicMasterMode), false, "musicMasterMode");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(strongAssociation), false, "strongAssociation");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(compressionQuality), false, "compressionQuality");
     return true;
 }
 bool CloudMdkRecordPhotosVo::ReadAttributesInfo(MessageParcel &parcel)
@@ -87,11 +147,15 @@ bool CloudMdkRecordPhotosVo::ReadAttributesInfo(MessageParcel &parcel)
     CHECK_AND_RETURN_RET_LOG(parcel.ReadString(data), false, "data");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt64(dateAdded), false, "dateAdded");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt64(dateModified), false, "dateModified");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(ownerAlbumId), false, "ownerAlbumId");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadDouble(latitude), false, "latitude");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadDouble(longitude), false, "longitude");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadString(sourcePath), false, "sourcePath");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadString(displayName), false, "displayName");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt64(dateTaken), false, "dateTaken");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadString(detailTime), false, "detailTime");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(height), false, "height");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(width), false, "width");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadString(deviceName), false, "deviceName");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt64(dateTrashed), false, "dateTrashed");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(isFavorite), false, "isFavorite");
@@ -107,6 +171,10 @@ bool CloudMdkRecordPhotosVo::ReadAttributesInfo(MessageParcel &parcel)
     CHECK_AND_RETURN_RET_LOG(parcel.ReadString(recordId), false, "recordId");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(fileSourceType), false, "fileSourceType");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadString(storagePath), false, "storagePath");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadString(uniqueId), false, "uniqueId");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadString(packageName), false, "packageName");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(photoRiskStatus), false, "photoRiskStatus");
+    CHECK_AND_RETURN_RET_LOG(parcel.ReadInt32(isShared), false, "isShared");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadString(shareOwnerInfo), false, "shareOwnerInfo");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt64(shareDateDay), false, "shareDateDay");
     CHECK_AND_RETURN_RET_LOG(parcel.ReadInt64(shareGroup), false, "shareGroup");
@@ -143,14 +211,19 @@ void CloudMdkRecordPhotosVo::GetBasicInfo(std::stringstream &ss) const
 {
     ss << "\"orientation\": \"" << orientation << "\","
        << "\"size\": " << size << ","
+       << "\"hidden\": " << hidden << ","
        << "\"dirty\": " << dirty << ","
        << "\"dateTrashed\": " << dateTrashed << ","
-       << "\"isFavorite\": " << isFavorite << ",";
+       << "\"isFavorite\": " << isFavorite << ","
+       << "\"mediaType\": " << mediaType << ","
+       << "\"subtype\": " << subtype << ","
+       << "\"ownerAlbumId\": " << ownerAlbumId << ",";
 }
 
 void CloudMdkRecordPhotosVo::GetPropertiesInfo(std::stringstream &ss) const
 {
-    ss << "\"fileId\": " << fileId << ","
+    ss << "\"editTime\": " << editTime << ","
+       << "\"fileId\": " << fileId << ","
        << "\"cloudId\": \"" << cloudId << "\","
        << "\"originalAssetCloudId\": \"" << originalAssetCloudId << "\","
        << "\"dateAdded\": " << dateAdded << ","
@@ -158,7 +231,9 @@ void CloudMdkRecordPhotosVo::GetPropertiesInfo(std::stringstream &ss) const
        << "\"dateTaken\": " << dateTaken << ","
        << "\"dateYear\": \"" << dateYear << "\","
        << "\"dateMonth\": \"" << dateMonth << "\","
-       << "\"dateDay\": \"" << dateDay << "\",";
+       << "\"dateDay\": \"" << dateDay << "\","
+       << "\"detailTime\": \"" << detailTime << "\","
+       << "\"metaDateModified\": " << metaDateModified << ",";
 }
 
 void CloudMdkRecordPhotosVo::GetCloudInfo(std::stringstream &ss) const
@@ -166,19 +241,46 @@ void CloudMdkRecordPhotosVo::GetCloudInfo(std::stringstream &ss) const
     ss << "\"recordType\": \"" << recordType << "\","
        << "\"recordId\": \"" << recordId << "\","
        << "\"isNew\": " << isNew << ","
-       << "\"baseVersion\": " << baseVersion << ",";
+       << "\"baseVersion\": " << baseVersion << ","
+       << "\"originalSubtype\": " << originalSubtype << ","
+       << "\"hiddenTime\": " << hiddenTime << ",";
 }
 
 void CloudMdkRecordPhotosVo::GetAttributesInfo(std::stringstream &ss) const
 {
     ss << "\"duration\": " << duration << ","
+       << "\"relativePath\": \"" << relativePath << "\","
+       << "\"virtualPath\": \"" << virtualPath << "\","
+       << "\"burstCoverLevel\": " << burstCoverLevel << ","
+       << "\"burstKey\": \"" << burstKey << "\","
+       << "\"shootingMode\": \"" << shootingMode << "\","
+       << "\"shootingModeTag\": \"" << shootingModeTag << "\","
+       << "\"dynamicRangeType\": " << dynamicRangeType << ","
+       << "\"hdrMode\": " << hdrMode << ","
+       << "\"videoMode\": " << videoMode << ","
+       << "\"frontCamera\": \"" << frontCamera << "\","
+       << "\"coverPosition\": " << coverPosition << ","
+       << "\"isRectificationCover\": " << isRectificationCover << ","
        << "\"exifRotate\": " << exifRotate << ","
+       << "\"movingPhotoEffectMode\": " << movingPhotoEffectMode << ","
+       << "\"supportedWatermarkType\": " << supportedWatermarkType << ","
+       << "\"xtStyleTemplateNumber\": " << xtStyleTemplateNumber << ","
+        << "\"musicMasterMode\": " << musicMasterMode << ","
+
+       << "\"strongAssociation\": " << strongAssociation << ","
        << "\"data\": \"" << MediaPathUtils::DesensitizePath(data) << "\","
        << "\"latitude_has_value\": " << (latitude != 0) << ","
        << "\"longitude_has_value\": " << (longitude != 0) << ","
+       << "\"height\": " << height << ","
+       << "\"width\": " << width << ","
        << "\"deviceName\": \"" << deviceName << "\","
        << "\"userComment\": \"" << userComment << "\","
        << "\"mimeType\": " << mimeType << ","
+       << "\"uniqueId\": " << uniqueId << ","
+       << "\"packageName\": " << packageName << ","
+       << "\"photoRiskStatus\": " << photoRiskStatus << ","
+       << "\"compressionQuality\": " << compressionQuality << ","
+       << "\"isShared\": " << isShared << ","
        << "\"shareOwnerInfo\": \"" << shareOwnerInfo << "\","
        << "\"shareDateDay\": " << shareDateDay << ","
        << "\"shareGroup\": " << shareGroup << ","

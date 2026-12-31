@@ -164,6 +164,7 @@ CloudMediaPullDataDto BuildPullData(const std::string &cloudId, const std::strin
     pullData.basicSize = fileSize;
     pullData.basicFileName = fileName;
     pullData.basicFileType = fileType;
+    pullData.propertiesRotate = 0;
     return pullData;
 }
 
@@ -301,6 +302,7 @@ HWTEST_F(CloudMediaAssetRetainCompareTest, FindDuplicatePhoto_test_009, TestSize
     dao.SetRdbStore(g_rdbStore);
 
     CloudMediaPullDataDto pullData = BuildPullData("test_cloud_id_009", "test_video.mp4", 1024, 2);
+    pullData.propertiesRotate = 0;
 
     int32_t maxFileId = 100;
     DuplicatePhotoInfo result = dao.FindDuplicatePhoto(pullData, maxFileId);
@@ -345,6 +347,7 @@ HWTEST_F(CloudMediaAssetRetainCompareTest, FindDuplicatePhoto_test_017, TestSize
     InsertPhotoRow(12, "test.jpg", 1024, 1, options);
 
     CloudMediaPullDataDto pullData = BuildPullData("test_cloud_id_017", "test.jpg", 1024, 1);
+    pullData.propertiesRotate = -1;
 
     int32_t maxFileId = 100;
     DuplicatePhotoInfo result = dao.FindDuplicatePhoto(pullData, maxFileId);
@@ -372,6 +375,7 @@ HWTEST_F(CloudMediaAssetRetainCompareTest, FindDuplicatePhoto_test_020, TestSize
     InsertPhotoRow(15, "test.jpg", 1024, 1);
 
     CloudMediaPullDataDto pullData = BuildPullData("test_cloud_id_020", "test.jpg", 1024, 1);
+    pullData.propertiesRotate = 0;
 
     int32_t maxFileId = 10;
     DuplicatePhotoInfo result = dao.FindDuplicatePhoto(pullData, maxFileId);
@@ -398,6 +402,7 @@ HWTEST_F(CloudMediaAssetRetainCompareTest, FindSamePhotoWithoutAlbum_test_023, T
     InsertPhotoRow(23, "without_album.jpg", 2048, 1, options);
 
     CloudMediaPullDataDto pullData = BuildPullData("test_cloud_id_023", "without_album.jpg", 2048, 1);
+    pullData.propertiesRotate = 0;
     DuplicatePhotoInfo result = dao.FindSamePhotoWithoutAlbum(pullData, 100);
     EXPECT_FALSE(result.isValid);
 }
@@ -425,6 +430,7 @@ HWTEST_F(CloudMediaAssetRetainCompareTest, FindSamePhotoBySourcePath_test_026, T
 
     CloudMediaPullDataDto pullData = BuildPullData("test_cloud_id_026", "source_filter.jpg", 1024, 1);
     pullData.attributesStoragePath = "/storage/source_filter.jpg";
+    pullData.propertiesRotate = 0;
     DuplicatePhotoInfo result = dao.FindSamePhotoBySourcePath(pullData, 100);
     EXPECT_FALSE(result.isValid);
 }

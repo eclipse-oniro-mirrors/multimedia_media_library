@@ -202,6 +202,7 @@ static void GetCloudKeyDataTest()
     pullData.hasAttributes = true;
     pullData.basicFileName = provider->ConsumeBytesAsString(NUM_BYTES);
     pullData.basicSize = provider->ConsumeIntegral<int64_t>();
+    pullData.propertiesRotate = provider->ConsumeIntegral<int32_t>();
     pullData.basicFileType = FuzzFileType();
     KeyData keyData;
     CHECK_AND_RETURN_LOG(cloudMediaPhotosService != nullptr, "cloudMediaPhotosService is nullptr");

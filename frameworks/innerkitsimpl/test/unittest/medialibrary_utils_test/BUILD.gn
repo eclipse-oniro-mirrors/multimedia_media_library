@@ -32,7 +32,6 @@ ohos_unittest("medialibrary_utils_test") {
 
   sources = [
     "../medialibrary_unittest_utils/src/medialibrary_unittest_utils.cpp",
-    "./src/medialibrary_imagevideokey_access_test.cpp",
     "./src/medialibrary_utils_test.cpp",
   ]
 

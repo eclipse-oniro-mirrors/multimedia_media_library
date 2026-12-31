@@ -28,7 +28,6 @@
 #include "media_path_utils.h"
 #include "cloud_media_client_utils.h"
 #include "cloud_media_sync_const.h"
-#include "photos_sync_column_registry.h"
 #include "mdk_record_photos_data.h"
 #include "media_file_utils.h"
 #include "moving_photo_file_utils.h"
@@ -51,31 +50,6 @@ constexpr off_t THUMB_LIMIT_SIZE = 2 * 1024 * 1024;
 constexpr int32_t USER_COMMENT_LIMIT_SIZE = 1024;
 const int32_t FILE_SOURCE_TYPE_MEDIA = 0;
 const int32_t FILE_SOURCE_TYPE_MEDIA_SHARE_ALBUM = 5;
-
-// 读上行 VO int64fields 通道（消费点统一取值入口）。
-// 缺键返回 0，与原成员 value_or(0) 等价——相关字段均为注册表默认行（缺列亦写 0），
-// 且 VO 唯一生产点 ConvertRecordPoToVo 中 PhotosSyncFillFromPoMap 先于消费点执行，通道必已填充
-static int64_t GetVoInt64Field(const CloudMdkRecordPhotosVo &vo, const std::string &key)
-{
-    auto it = vo.int64fields.find(key);
-    return it != vo.int64fields.end() ? it->second : 0;
-}
-
-// subtype/movingPhotoEffectMode/originalSubtype 三字段联合判断经通道取值
-static bool IsVoMovingPhoto(const CloudMdkRecordPhotosVo &vo)
-{
-    return MovingPhotoFileUtils::IsMovingPhoto(
-        static_cast<int32_t>(GetVoInt64Field(vo, PhotoColumn::PHOTO_SUBTYPE)),
-        static_cast<int32_t>(GetVoInt64Field(vo, PhotoColumn::MOVING_PHOTO_EFFECT_MODE)),
-        static_cast<int32_t>(GetVoInt64Field(vo, PhotoColumn::PHOTO_ORIGINAL_SUBTYPE)));
-}
-
-static bool IsVoGraffiti(const CloudMdkRecordPhotosVo &vo)
-{
-    return MovingPhotoFileUtils::IsGraffiti(
-        static_cast<int32_t>(GetVoInt64Field(vo, PhotoColumn::PHOTO_SUBTYPE)),
-        static_cast<int32_t>(GetVoInt64Field(vo, PhotoColumn::PHOTO_ORIGINAL_SUBTYPE)));
-}
 
 CloudFileDataConvert::CloudFileDataConvert(CloudOperationType type, int32_t userId) : userId_(userId), type_(type)
 {}
@@ -226,23 +200,62 @@ int32_t CloudFileDataConvert::HandleUniqueFileds(
 {
     std::map<std::string, MDKRecordField> map;
     /* store media unique fileds in attributes */
+    map[PhotoColumn::MEDIA_TITLE] = MDKRecordField(upLoadRecord.title);
+    map[PhotoColumn::MEDIA_TYPE] = MDKRecordField(upLoadRecord.mediaType);
     map[PhotoColumn::MEDIA_DURATION] = MDKRecordField(upLoadRecord.duration);
+    map[PhotoColumn::MEDIA_HIDDEN] = MDKRecordField(upLoadRecord.hidden);
+    map[PhotoColumn::PHOTO_HIDDEN_TIME] = MDKRecordField(upLoadRecord.hiddenTime);
+    map[PhotoColumn::MEDIA_RELATIVE_PATH] = MDKRecordField(upLoadRecord.relativePath);
+    map[PhotoColumn::MEDIA_VIRTUAL_PATH] = MDKRecordField(upLoadRecord.virtualPath);
+    map[PhotoColumn::PHOTO_META_DATE_MODIFIED] = MDKRecordField(upLoadRecord.metaDateModified);
+    map[PhotoColumn::PHOTO_SUBTYPE] = MDKRecordField(upLoadRecord.subtype);
+    map[PhotoColumn::PHOTO_BURST_COVER_LEVEL] = MDKRecordField(upLoadRecord.burstCoverLevel);
+    map[PhotoColumn::PHOTO_BURST_KEY] = MDKRecordField(upLoadRecord.burstKey);
     map[PhotoColumn::PHOTO_DATE_YEAR] = MDKRecordField(upLoadRecord.dateYear);
     map[PhotoColumn::PHOTO_DATE_MONTH] = MDKRecordField(upLoadRecord.dateMonth);
     map[PhotoColumn::PHOTO_DATE_DAY] = MDKRecordField(upLoadRecord.dateDay);
+    map[PhotoColumn::PHOTO_SHOOTING_MODE] = MDKRecordField(upLoadRecord.shootingMode);
+    map[PhotoColumn::PHOTO_SHOOTING_MODE_TAG] = MDKRecordField(upLoadRecord.shootingModeTag);
+    map[PhotoColumn::PHOTO_DYNAMIC_RANGE_TYPE] = MDKRecordField(upLoadRecord.dynamicRangeType);
+    map[PhotoColumn::PHOTO_HDR_MODE] = MDKRecordField(upLoadRecord.hdrMode);
+    map[PhotoColumn::PHOTO_VIDEO_MODE] = MDKRecordField(upLoadRecord.videoMode);
+    map[PhotoColumn::PHOTO_FRONT_CAMERA] = MDKRecordField(upLoadRecord.frontCamera);
+    map[PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME] = MDKRecordField(upLoadRecord.xtStyleTemplateName);
+    map[PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER] = MDKRecordField(upLoadRecord.xtStyleTemplateNumber);
+    map[PhotoColumn::PHOTO_EDIT_TIME] = MDKRecordField(upLoadRecord.editTime);
+    map[PhotoColumn::PHOTO_ORIGINAL_SUBTYPE] = MDKRecordField(upLoadRecord.originalSubtype);
+    map[PhotoColumn::PHOTO_COVER_POSITION] = MDKRecordField(upLoadRecord.coverPosition);
+    map[PhotoColumn::PHOTO_IS_RECTIFICATION_COVER] = MDKRecordField(upLoadRecord.isRectificationCover);
+    map[PhotoColumn::MOVING_PHOTO_EFFECT_MODE] = MDKRecordField(upLoadRecord.movingPhotoEffectMode);
+    map[PhotoColumn::SUPPORTED_WATERMARK_TYPE] = MDKRecordField(upLoadRecord.supportedWatermarkType);
+    map[PhotoColumn::MUSIC_MASTER_MODE] = MDKRecordField(upLoadRecord.musicMasterMode);
+    map[PhotoColumn::IS_STYLE_PHOTO] = MDKRecordField(upLoadRecord.isStylePhoto);
+    map[PhotoColumn::PHOTO_STRONG_ASSOCIATION] = MDKRecordField(upLoadRecord.strongAssociation);
     map[MediaColumn::MEDIA_ID] = MDKRecordField(upLoadRecord.fileId);
     map[PhotoColumn::MEDIA_FILE_PATH] = MDKRecordField(upLoadRecord.data);
-    // date_modified 与 editedTime_ms 同源两键（均出自 PO date_modified）：editedTime_ms 行占用
-    // date_modified 通道键进注册表，本行秒值写入保留显式代码
+    map[PhotoColumn::MEDIA_DATE_ADDED] = MDKRecordField((upLoadRecord.dateAdded) / MILLISECOND_TO_SECOND);
     map[PhotoColumn::MEDIA_DATE_MODIFIED] = MDKRecordField((upLoadRecord.dateModified) / MILLISECOND_TO_SECOND);
+    map[PhotoColumn::PHOTO_SUBTYPE] = MDKRecordField(upLoadRecord.subtype);
+    map[PhotoColumn::PHOTO_BURST_COVER_LEVEL] = MDKRecordField(upLoadRecord.burstCoverLevel);
+    map[PhotoColumn::PHOTO_BURST_KEY] = MDKRecordField(upLoadRecord.burstKey);
+    map[PhotoColumn::PHOTO_OWNER_ALBUM_ID] = MDKRecordField(upLoadRecord.ownerAlbumId);
+    map[PhotoColumn::SUPPORTED_DEFERRED_EFFECTS] = MDKRecordField(upLoadRecord.supportedDeferredEffects);
+    map[PhotoColumn::DEFERRED_EFFECT_STATUS] = MDKRecordField(upLoadRecord.deferredEffectStatus);
     map[FILE_FIX_VERSION] = MDKRecordField(0);
+    map[KEY_EDITED_TIME_MS] = MDKRecordField(upLoadRecord.dateModified);
     // no need to upload file_source_type and storage_path.
+    map[PhotoColumn::UNIQUE_ID] = MDKRecordField(upLoadRecord.uniqueId);
+    map[MediaColumn::MEDIA_PACKAGE_NAME] = MDKRecordField(upLoadRecord.packageName);
+    map[PhotoColumn::PHOTO_RISK_STATUS] = MDKRecordField(upLoadRecord.photoRiskStatus);
+    map[PhotoColumn::COMPRESSION_QUALITY] = MDKRecordField(upLoadRecord.compressionQuality);
+    map[PhotoColumn::PHOTO_IS_SHARED] = MDKRecordField(upLoadRecord.isShared);
     map[PhotoColumn::PHOTO_SHARE_OWNER_INFO] = MDKRecordField(upLoadRecord.shareOwnerInfo);
     map[PhotoColumn::PHOTO_SHARE_ALBUM_OWNER] = MDKRecordField(upLoadRecord.shareAlbumOwner);
     map[PhotoColumn::PHOTO_SHARE_DATE_DAY] = MDKRecordField(upLoadRecord.shareDateDay);
     map[PhotoColumn::PHOTO_SHARE_GROUP] = MDKRecordField(upLoadRecord.shareGroup);
-    // 注册表通道内容全部由注册表产生，attributes/properties 归属由条目 container 判别
-    HandleSyncColumnRegistryAttributes(map, upLoadRecord);
+    map[PhotoColumn::PHOTO_EDIT_DATA_EXIST] = MDKRecordField(upLoadRecord.editDataExist);
+    HandleAttributesHashMap(map, upLoadRecord);
+    HandleInt64FieldsHashMap(map, upLoadRecord);
     int32_t ret = HandleThumbSize(map, upLoadRecord);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "HandleThumbSize err: %{public}d", ret);
     ret = HandleLcdSize(map, upLoadRecord);
@@ -259,23 +272,20 @@ int32_t CloudFileDataConvert::HandleUniqueFileds(
 int32_t CloudFileDataConvert::HandleFileType(
     std::map<std::string, MDKRecordField> &data, const CloudMdkRecordPhotosVo &upLoadRecord)
 {
-    int32_t mediaType = static_cast<int32_t>(GetVoInt64Field(upLoadRecord, PhotoColumn::MEDIA_TYPE));
-    int32_t subtype = static_cast<int32_t>(GetVoInt64Field(upLoadRecord, PhotoColumn::PHOTO_SUBTYPE));
-    int32_t originalSubtype = static_cast<int32_t>(GetVoInt64Field(upLoadRecord, PhotoColumn::PHOTO_ORIGINAL_SUBTYPE));
-    MEDIA_DEBUG_LOG("enter HandleFileType %{public}d, %{public}d", subtype, upLoadRecord.dirty);
-    if (subtype == static_cast<int32_t>(PhotoSubType::MOVING_PHOTO)) {
+    MEDIA_DEBUG_LOG("enter HandleFileType %{public}d, %{public}d", upLoadRecord.subtype, upLoadRecord.dirty);
+    if (upLoadRecord.subtype == static_cast<int32_t>(PhotoSubType::MOVING_PHOTO)) {
         data["fileType"] = MDKRecordField(FILE_TYPE_LIVEPHOTO);
         return E_OK;
     }
     // 2. fill fileType with Image/Video when create file
     if (upLoadRecord.dirty == static_cast<int32_t>(DirtyType::TYPE_NEW)) {
         data["fileType"] =
-            MDKRecordField(mediaType == Media::MEDIA_TYPE_VIDEO ? FILE_TYPE_VIDEO : FILE_TYPE_IMAGE);
+            MDKRecordField(upLoadRecord.mediaType == Media::MEDIA_TYPE_VIDEO ? FILE_TYPE_VIDEO : FILE_TYPE_IMAGE);
         return E_OK;
     }
     // 3. fill fileType with Image when it's a Graffiti
-    if (subtype == static_cast<int32_t>(PhotoSubType::DEFAULT) &&
-        originalSubtype == static_cast<int32_t>(PhotoSubType::MOVING_PHOTO)) {
+    if (upLoadRecord.subtype == static_cast<int32_t>(PhotoSubType::DEFAULT) &&
+        upLoadRecord.originalSubtype == static_cast<int32_t>(PhotoSubType::MOVING_PHOTO)) {
         data["fileType"] = MDKRecordField(FILE_TYPE_IMAGE);
     }
     return E_OK;
@@ -296,6 +306,32 @@ int32_t CloudFileDataConvert::HandlePosition(
     return E_OK;
 }
 
+int32_t CloudFileDataConvert::HandleRotate(
+    std::map<std::string, MDKRecordField> &map, const CloudMdkRecordPhotosVo &upLoadRecord)
+{
+    MEDIA_DEBUG_LOG("enter HandleRotate orientation: %{public}d", upLoadRecord.orientation);
+    int32_t val;
+    switch (upLoadRecord.orientation) {
+        case ROTATE_ANGLE_0:
+            val = ORIENTATION_NORMAL;
+            break;
+        case ROTATE_ANGLE_90:
+            val = ORIENTATION_ROTATE_90;
+            break;
+        case ROTATE_ANGLE_180:
+            val = ORIENTATION_ROTATE_180;
+            break;
+        case ROTATE_ANGLE_270:
+            val = ORIENTATION_ROTATE_270;
+            break;
+        default:
+            val = ORIENTATION_NORMAL;
+            break;
+    }
+    map["rotate"] = MDKRecordField(val);
+    return E_OK;
+}
+
 int32_t CloudFileDataConvert::HandleSourcePath(
     std::map<std::string, MDKRecordField> &properties, const CloudMdkRecordPhotosVo &upLoadRecord)
 {
@@ -310,12 +346,14 @@ int32_t CloudFileDataConvert::HandleProperties(
 {
     std::map<std::string, MDKRecordField> properties;
     this->HandleSourcePath(properties, upLoadRecord);
-    // first_update_time 与 attributes.date_added 同源两键（均出自 PO date_added）：date_added 行
-    // 占用通道键进注册表，本行写入保留显式代码
-    properties[FILE_FIRST_UPDATE_TIME] = MDKRecordField(std::to_string(upLoadRecord.dateAdded));
+    properties["sourceFileName"] = MDKRecordField(upLoadRecord.displayName);
+    properties["first_update_time"] = MDKRecordField(std::to_string(upLoadRecord.dateAdded));
+    properties["fileCreateTime"] = MDKRecordField(std::to_string(upLoadRecord.dateTaken));
+    properties["detail_time"] = MDKRecordField(upLoadRecord.detailTime);
     properties["duration"] = MDKRecordField(upLoadRecord.duration);
+    this->HandleWidthAndHeight(properties, upLoadRecord);
     HandlePosition(properties, upLoadRecord);
-    HandleSyncColumnRegistryProperties(properties, upLoadRecord);
+    HandleRotate(properties, upLoadRecord);
     data[FILE_PROPERTIES] = MDKRecordField(properties);
     return E_OK;
 }
@@ -384,7 +422,7 @@ int32_t CloudFileDataConvert::HandleEditDataCamera(std::map<std::string, MDKReco
     // -- editDataCamera as properties, append to FILE_ATTRIBUTES --
     MEDIA_DEBUG_LOG("editDataCameraPath %{public}s", editDataCameraPath.c_str());
     if (!editDataCameraPath.empty() && access(editDataCameraPath.c_str(), F_OK) == 0) {
-        MEDIA_DEBUG_LOG("HandleEditData editDataCameraPath is not empty and access success");
+        MEDIA_INFO_LOG("HandleEditData editDataCameraPath is not empty and access success");
         if (data.find(FILE_ATTRIBUTES) == data.end()) {
             MEDIA_ERR_LOG("Cannot add edit_data_camera to properties.");
             return E_INVALID_ARGUMENTS;
@@ -416,13 +454,12 @@ int32_t CloudFileDataConvert::HandleEditData(
 int32_t CloudFileDataConvert::CheckContentLivePhoto(const CloudMdkRecordPhotosVo &upLoadRecord, std::string &lowerPath)
 {
     std::string path = upLoadRecord.data;
-    int64_t coverPosition = GetVoInt64Field(upLoadRecord, PhotoColumn::PHOTO_COVER_POSITION);
-    bool isMovingPhoto = IsVoMovingPhoto(upLoadRecord);
-    bool isGraffiti = IsVoGraffiti(upLoadRecord);
-    CHECK_AND_PRINT_LOG(!isMovingPhoto && !isGraffiti,
-        "HandleContent isMovingPhoto: %{public}d, isGraffiti: %{public}d", isMovingPhoto, isGraffiti);
-    bool isMediaLivePhoto = upLoadRecord.fileSourceType == FILE_SOURCE_TYPE_MEDIA
-        || upLoadRecord.fileSourceType == FILE_SOURCE_TYPE_MEDIA_SHARE_ALBUM;
+    int64_t coverPosition = upLoadRecord.coverPosition;
+    bool isMovingPhoto = MovingPhotoFileUtils::IsMovingPhoto(
+        upLoadRecord.subtype, upLoadRecord.movingPhotoEffectMode, upLoadRecord.originalSubtype);
+    bool isGraffiti = MovingPhotoFileUtils::IsGraffiti(upLoadRecord.subtype, upLoadRecord.originalSubtype);
+    bool isMediaLivePhoto = upLoadRecord.fileSourceType == FILE_SOURCE_TYPE_MEDIA ||
+        upLoadRecord.fileSourceType == FILE_SOURCE_TYPE_MEDIA_SHARE_ALBUM;
     isMediaLivePhoto = isMediaLivePhoto && isMovingPhoto && !isGraffiti;
     if (isMediaLivePhoto) {
         std::string localPath = CloudMediaClientUtils::FindLocalPathFromCloudPath(path, userId_);
@@ -445,7 +482,6 @@ int32_t CloudFileDataConvert::CheckContentLivePhoto(const CloudMdkRecordPhotosVo
 int32_t CloudFileDataConvert::CheckContentFile(const CloudMdkRecordPhotosVo &upLoadRecord, const std::string &lowerPath)
 {
     struct stat fileStat;
-
     int err = stat(lowerPath.c_str(), &fileStat);
     if (err < 0) {
         int32_t errNum = errno;
@@ -481,7 +517,8 @@ int32_t CloudFileDataConvert::HandleContent(
 {
     std::string path = upLoadRecord.data;
     std::string lowerPath = "";
-    bool isMovingPhoto = IsVoMovingPhoto(upLoadRecord);
+    bool isMovingPhoto = MovingPhotoFileUtils::IsMovingPhoto(
+        upLoadRecord.subtype, upLoadRecord.movingPhotoEffectMode, upLoadRecord.originalSubtype);
     int32_t ret = this->CheckContentLivePhoto(upLoadRecord, lowerPath);
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "HandleContent CheckContentLivePhoto err: %{public}d", ret);
     ret = this->CheckContentFile(upLoadRecord, lowerPath);
@@ -582,8 +619,7 @@ int32_t CloudFileDataConvert::HandleAttachments(
     std::map<std::string, MDKRecordField> &recordData, const CloudMdkRecordPhotosVo &upLoadRecord)
 {
     bool needUseExDir;
-    // orientation 为双表示例外保留成员（成员=角度值、通道=EXIF 值），仍直读成员
-    if (static_cast<int32_t>(GetVoInt64Field(upLoadRecord, PhotoColumn::MEDIA_TYPE)) == MEDIA_TYPE_IMAGE) {
+    if (upLoadRecord.mediaType == MEDIA_TYPE_IMAGE) {
         needUseExDir = upLoadRecord.exifRotate == 0 ?
             upLoadRecord.orientation != 0 : upLoadRecord.exifRotate > static_cast<int32_t>(ExifRotateType::TOP_LEFT);
     } else {
@@ -614,6 +650,21 @@ int32_t CloudFileDataConvert::HandleSize(
         return E_DB_SIZE_IS_ZERO;
     }
     data["size"] = MDKRecordField(upLoadRecord.size);
+    return E_OK;
+}
+
+int32_t CloudFileDataConvert::HandleWidthAndHeight(
+    std::map<std::string, MDKRecordField> &properties, const CloudMdkRecordPhotosVo &upLoadRecord)
+{
+    bool isValid = upLoadRecord.height != 0 && upLoadRecord.width != 0;
+    CHECK_AND_PRINT_LOG(isValid, "Get local height or local width is 0 ");
+    /* Resolution is combined by cloud sdk, just upload height and width */
+    if (upLoadRecord.height != 0) {
+        properties["height"] = MDKRecordField(upLoadRecord.height);
+    }
+    if (upLoadRecord.width != 0) {
+        properties["width"] = MDKRecordField(upLoadRecord.width);
+    }
     return E_OK;
 }
 
@@ -655,7 +706,7 @@ int32_t CloudFileDataConvert::SetSourceAlbum(MDKRecord &record, const CloudMdkRe
     std::map<std::string, MDKRecordField> data;
     record.GetRecordData(data);
     std::string displayName = upLoadRecord.displayName;
-    int32_t hidden = static_cast<int32_t>(GetVoInt64Field(upLoadRecord, PhotoColumn::MEDIA_HIDDEN));
+    int32_t hidden = upLoadRecord.hidden;
     std::string albumCloudId = upLoadRecord.albumCloudId;
     std::string albumLPath = upLoadRecord.albumLPath;
     if (hidden == 1) {
@@ -672,7 +723,7 @@ int32_t CloudFileDataConvert::SetSourceAlbum(MDKRecord &record, const CloudMdkRe
     MEDIA_DEBUG_LOG("SetSourceAlbum Hidden:%{public}d, albumCloudId:%{public}s, albumLPath::%{public}s",
         hidden,
         albumCloudId.c_str(),
-        MediaFileUtils::DesensitizeUri(albumLPath).c_str());
+        albumLPath.c_str());
     data["isLogic"] = MDKRecordField(false);
     // pictures should be found an albumid except for hidden and recycle
     bool isRecycle = upLoadRecord.dateTrashed != 0;
@@ -730,11 +781,11 @@ int32_t CloudFileDataConvert::InsertAlbumIdChanges(
 
 int32_t CloudFileDataConvert::ConvertToMdkRecord(const CloudMdkRecordPhotosVo &upLoadRecord, MDKRecord &record)
 {
-    MEDIA_DEBUG_LOG("CloudFileDataConvert::ConvertToMdkRecord type:%{public}d, cloudId: %{public}s",
+    MEDIA_INFO_LOG("CloudFileDataConvert::ConvertToMdkRecord type:%{public}d, cloudId: %{public}s",
         static_cast<int32_t>(type_),
         upLoadRecord.cloudId.c_str());
     // 0 空
-    MEDIA_DEBUG_LOG("ConvertToMdkRecord fileSourceType is %{public}d, storagePath is %{public}s",
+    MEDIA_INFO_LOG("ConvertToMdkRecord fileSourceType is %{public}d, storagePath is %{public}s",
         upLoadRecord.fileSourceType, upLoadRecord.storagePath.c_str());
     record.SetRecordType(recordType_);
     if (type_ == CloudOperationType::FILE_CREATE) {
@@ -905,7 +956,12 @@ int32_t CloudFileDataConvert::ExtractPosition(MDKRecordPhotosData &data, OnFetch
 void CloudFileDataConvert::ConvertProperties(MDKRecordPhotosData &data, OnFetchPhotosVo &onFetchPhotoVo)
 {
     onFetchPhotoVo.hasproperties = data.hasProperties();
+    HandleRotation(onFetchPhotoVo.rotation, data);
     onFetchPhotoVo.fileSourcePath = data.GetSourcePath().value_or("");
+    onFetchPhotoVo.firstVisitTime = data.GetFirstUpdateTime().value_or("");
+    onFetchPhotoVo.photoHeight = data.GetHeight().value_or(0);
+    onFetchPhotoVo.photoWidth = data.GetWidth().value_or(0);
+    onFetchPhotoVo.detailTime = data.GetDetailTime().value_or("");
     HandlePropertyExifRotate(data, onFetchPhotoVo);
     ExtractPosition(data, onFetchPhotoVo);
 }
@@ -917,13 +973,48 @@ void CloudFileDataConvert::ConvertAttributes(MDKRecordPhotosData &data, OnFetchP
     onFetchPhotoVo.localPath = data.GetFilePath().value_or("");
     onFetchPhotoVo.lcdSize = data.GetLcdSize().value_or(0L);
     onFetchPhotoVo.thmSize = data.GetThmSize().value_or(0L);
+    onFetchPhotoVo.metaDateModified = data.GetPhotoMetaDateModified().value_or(0L);
+    onFetchPhotoVo.editedTimeMs = data.GetEditedTimeMs().value_or(0L);
     onFetchPhotoVo.fixVersion = data.GetFixVersion().value_or(-1);
+    onFetchPhotoVo.frontCamera = data.GetFrontCamera().value_or("");
+    onFetchPhotoVo.xtStyleTemplateName = data.GetXtStyleTemplateName().value_or("-1");
+    onFetchPhotoVo.xtStyleTemplateNumber =
+        data.GetXtStyleTemplateNumber().value_or(static_cast<int32_t>(XtStyleTemplateNumber::UNPROCESSED));
     onFetchPhotoVo.editDataCamera = data.GetEditDataCamera().value_or("");
+    onFetchPhotoVo.title = data.GetTitle().value_or("");
+    onFetchPhotoVo.mediaType = data.GetMediaType().value_or(-1);
+    onFetchPhotoVo.hidden = data.GetHidden().value_or(0);
+    onFetchPhotoVo.hiddenTime = data.GetHiddenTime().value_or(0L);
+    onFetchPhotoVo.relativePath = data.GetRelativePath().value_or("");
+    onFetchPhotoVo.virtualPath = data.GetVirtualPath().value_or("");
     onFetchPhotoVo.dateYear = data.GetDateYear().value_or("");
     onFetchPhotoVo.dateMonth = data.GetDateMonth().value_or("");
     onFetchPhotoVo.dateDay = data.GetDateDay().value_or("");
+    onFetchPhotoVo.shootingMode = data.GetShootingMode().value_or("");
+    onFetchPhotoVo.shootingModeTag = data.GetShootingModeTag().value_or("");
+    onFetchPhotoVo.burstKey = data.GetBurstKey().value_or("");
+    onFetchPhotoVo.burstCoverLevel = data.GetBurstCoverLevel().value_or(1);
+    onFetchPhotoVo.subtype = data.GetSubType().value_or(0);
+    onFetchPhotoVo.originalSubtype = data.GetOriginalSubType().value_or(0);
+    onFetchPhotoVo.dynamicRangeType = data.GetDynamicRangeType().value_or(0);
+    onFetchPhotoVo.hdrMode = data.GetHdrMode().value_or(0);
+    onFetchPhotoVo.videoMode = data.GetVideoMode().value_or(-1);
+    onFetchPhotoVo.movingPhotoEffectMode = data.GetMovingPhotoEffectMode().value_or(0);
+    onFetchPhotoVo.editTime = data.GetEditTime().value_or(0);
+    onFetchPhotoVo.coverPosition = data.GetCoverPosition().value_or(0);
+    onFetchPhotoVo.isRectificationCover = data.GetIsRectificationCover().value_or(0);
     onFetchPhotoVo.exifRotate = data.GetExifRotate().value_or(0);
+    onFetchPhotoVo.supportedWatermarkType = data.GetSupportedWatermarkType().value_or(0);
+    onFetchPhotoVo.musicMasterMode = data.GetMusicMasterMode().value_or(0);
+    onFetchPhotoVo.strongAssociation = data.GetStrongAssociation().value_or(0);
+    onFetchPhotoVo.supportedDeferredEffects = data.GetSupportedDeferredEffects().value_or(0);
+    onFetchPhotoVo.deferredEffectStatus = data.GetDeferredEffectsStatus().value_or(-1);
     // no need to fetch file_source_type and storage_path from cloud.
+    onFetchPhotoVo.uniqueId = data.GetUniqueId().value_or("");
+    onFetchPhotoVo.packageName = data.GetPackageName().value_or("");
+    onFetchPhotoVo.photoRiskStatus = data.GetPhotoRiskStatus().value_or(0);
+    onFetchPhotoVo.compressionQuality = data.GetCompressionQuality().value_or(-1);
+    onFetchPhotoVo.editDataExist = data.GetEditDataExist().value_or(0);
     ConvertShareAlbumInfoToVo(data, onFetchPhotoVo);
     ConvertScaDetailToVo(data, onFetchPhotoVo);
 }
@@ -980,8 +1071,29 @@ int32_t CloudFileDataConvert::ConverMDKRecordToOnFetchPhotosVo(
     ConvertSourceAlbumIds(mdkRecord, onFetchPhotoVo);
     ConvertAttributes(photosData, onFetchPhotoVo);
     ConvertProperties(photosData, onFetchPhotoVo);
-    ConvertSyncColumnRegistryFields(photosData, onFetchPhotoVo);
+    ConvertAttributesHashMap(photosData, onFetchPhotoVo);
+    ConvertInt64FieldsHashMap(photosData, onFetchPhotoVo);
     return E_OK;
+}
+
+int32_t CloudFileDataConvert::HandleAttributesHashMap(
+    std::map<std::string, MDKRecordField> &data, const CloudMdkRecordPhotosVo &uploadRecord)
+{
+    for (const auto &node : uploadRecord.stringfields) {
+        data[node.first] = MDKRecordField(node.second);
+    }
+    return E_OK;
+}
+
+void CloudFileDataConvert::ConvertAttributesHashMap(MDKRecordPhotosData &data, OnFetchPhotosVo &onFetchPhotoVo)
+{
+    std::optional<std::string> valueStrOp;
+    for (const auto &fieldName : PHOTOS_SYNC_COLUMN_STRING) {
+        valueStrOp = data.GetAttributeFieldValue(fieldName);
+        CHECK_AND_CONTINUE(valueStrOp.has_value());
+        onFetchPhotoVo.stringfields[fieldName] = valueStrOp.value();
+    }
+    return;
 }
 
 void CloudFileDataConvert::HandleRotation(int32_t &rotation, MDKRecordPhotosData &data)
@@ -993,7 +1105,7 @@ void CloudFileDataConvert::HandleRotation(int32_t &rotation, MDKRecordPhotosData
         return;
     }
     std::string cloudId = data.GetCloudId().value_or("");
-    MEDIA_WARN_LOG("Rotate is flipped, cloudId = %{public}s, rotate = %{public}d",
+    MEDIA_WARN_LOG("Rotate is filpped, cloudId = %{public}s, rotate = %{public}d",
         cloudId.c_str(), rotate);
 }
 
@@ -1002,105 +1114,37 @@ void CloudFileDataConvert::HandlePropertyExifRotate(MDKRecordPhotosData &data, O
     bool isValid = onFetchPhotoVo.exifRotate == 0 && data.GetPropertyExifRotate().has_value();
     CHECK_AND_RETURN(isValid);
     onFetchPhotoVo.exifRotate = data.GetPropertyExifRotate().value_or(0);
-    MEDIA_DEBUG_LOG("cloudId = %{public}s, exifRotate = %{public}d",
+    MEDIA_INFO_LOG("Has propertyExifRotate, cloudId = %{public}s, exifRotate = %{public}d",
         onFetchPhotoVo.cloudId.c_str(), onFetchPhotoVo.exifRotate);
 }
 
-// 注册表自检：进程内首次执行注册表驱动转换时运行一次（C++11 静态局部线程安全初始化）。
-// 校验失败表示注册表键为空/重复或 downlinkDefault 类型不符，此时继续转换会把不一致映射
-// 静默落盘；调用方必须在校验失败时提前返回，禁止 fail-open。
-static inline bool IsSyncColumnRegistryValid()
-{
-    static const bool isRegistryValid = PhotosSyncValidateRegistry();
-    if (!isRegistryValid) {
-        MEDIA_ERR_LOG("PhotosSyncColumnRegistry validation failed, skip registry driven conversion");
-    }
-    return isRegistryValid;
-}
-
-void CloudFileDataConvert::HandleSyncColumnRegistryAttributes(
+int32_t CloudFileDataConvert::HandleInt64FieldsHashMap(
     std::map<std::string, MDKRecordField> &data, const CloudMdkRecordPhotosVo &uploadRecord)
 {
-    CHECK_AND_RETURN(IsSyncColumnRegistryValid());
-    for (const auto &entry : GetPhotoSyncColumnRegistry()) {
-        if (entry.container != PhotosSyncContainer::ATTRIBUTES) {
-            continue;
-        }
-        if (entry.type == DataType::STRING) {
-            auto it = uploadRecord.stringfields.find(entry.dbColumn);
-            CHECK_AND_CONTINUE(it != uploadRecord.stringfields.end());
-            data[entry.mdkKey] = MDKRecordField(it->second);
-        } else {
-            auto it = uploadRecord.int64fields.find(entry.dbColumn);
-            CHECK_AND_CONTINUE(it != uploadRecord.int64fields.end());
-            data[entry.mdkKey] = MDKRecordField(it->second);
-        }
+    for (const auto &node : uploadRecord.int64fields) {
+        data[node.first] = MDKRecordField(node.second);
     }
+    return E_OK;
 }
 
-void CloudFileDataConvert::HandleSyncColumnRegistryProperties(
-    std::map<std::string, MDKRecordField> &properties, const CloudMdkRecordPhotosVo &uploadRecord)
+void CloudFileDataConvert::ConvertInt64FieldsHashMap(MDKRecordPhotosData &data, OnFetchPhotosVo &onFetchPhotoVo)
 {
-    CHECK_AND_RETURN(IsSyncColumnRegistryValid());
-    for (const auto &entry : GetPhotoSyncColumnRegistry()) {
-        if (entry.container != PhotosSyncContainer::PROPERTIES) {
-            continue;
-        }
-        if (entry.type == DataType::STRING) {
-            auto it = uploadRecord.stringfields.find(entry.dbColumn);
-            CHECK_AND_CONTINUE(it != uploadRecord.stringfields.end());
-            properties[entry.mdkKey] = MDKRecordField(it->second);
-        } else {
-            auto it = uploadRecord.int64fields.find(entry.dbColumn);
-            CHECK_AND_CONTINUE(it != uploadRecord.int64fields.end());
-            properties[entry.mdkKey] = MDKRecordField(it->second);
-        }
+    std::optional<int64_t> valueLongOp;
+    for (const auto &fieldName : PHOTOS_SYNC_COLUMN_INT64) {
+        valueLongOp = data.GetAttributeFieldLongValue(fieldName);
+        CHECK_AND_CONTINUE(valueLongOp.has_value());
+        onFetchPhotoVo.int64fields[fieldName] = valueLongOp.value();
     }
-}
-
-void CloudFileDataConvert::ConvertSyncColumnRegistryFields(MDKRecordPhotosData &data, OnFetchPhotosVo &onFetchPhotoVo)
-{
-    CHECK_AND_RETURN(IsSyncColumnRegistryValid());
-    for (const auto &entry : GetPhotoSyncColumnRegistry()) {
-        std::optional<PhotosSyncChannelValue> raw;
-        if (entry.container == PhotosSyncContainer::ATTRIBUTES) {
-            if (entry.type == DataType::STRING) {
-                auto valueStr = data.GetAttributeFieldValue(entry.mdkKey);
-                if (valueStr.has_value()) {
-                    raw = PhotosSyncChannelValue(valueStr.value());
-                }
-            } else {
-                auto valueLong = data.GetAttributeFieldLongValue(entry.mdkKey);
-                if (valueLong.has_value()) {
-                    raw = PhotosSyncChannelValue(valueLong.value());
-                }
-            }
-        } else {
-            if (entry.type == DataType::STRING) {
-                auto valueStr = data.GetPropertyFieldValue(entry.mdkKey);
-                if (valueStr.has_value()) {
-                    raw = PhotosSyncChannelValue(valueStr.value());
-                }
-            } else {
-                auto valueLong = data.GetPropertyFieldLongValue(entry.mdkKey);
-                if (valueLong.has_value()) {
-                    raw = PhotosSyncChannelValue(valueLong.value());
-                }
-            }
-        }
-        auto value = PhotosSyncResolveDownlinkValue(entry, raw);
-        if (value.has_value()) {
-            PhotosSyncWriteChannel(onFetchPhotoVo, entry.dbColumn, *value);
-        }
-    }
+    return;
 }
 
 std::string CloudFileDataConvert::GetContentRelatedLog(const CloudMdkRecordPhotosVo &upLoadRecord) const
 {
-    bool isMovingPhoto = IsVoMovingPhoto(upLoadRecord);
-    bool isGraffiti = IsVoGraffiti(upLoadRecord);
-    bool isMediaLivePhoto = upLoadRecord.fileSourceType == FILE_SOURCE_TYPE_MEDIA
-        || upLoadRecord.fileSourceType == FILE_SOURCE_TYPE_MEDIA_SHARE_ALBUM;
+    bool isMovingPhoto = MovingPhotoFileUtils::IsMovingPhoto(
+        upLoadRecord.subtype, upLoadRecord.movingPhotoEffectMode, upLoadRecord.originalSubtype);
+    bool isGraffiti = MovingPhotoFileUtils::IsGraffiti(upLoadRecord.subtype, upLoadRecord.originalSubtype);
+    bool isMediaLivePhoto = upLoadRecord.fileSourceType == FILE_SOURCE_TYPE_MEDIA ||
+        upLoadRecord.fileSourceType == FILE_SOURCE_TYPE_MEDIA_SHARE_ALBUM;
     std::stringstream log;
     log << "fileId: " << upLoadRecord.fileId << ", ";
     log << "cloudId: " << upLoadRecord.cloudId << ", ";
@@ -1114,22 +1158,20 @@ std::string CloudFileDataConvert::GetContentRelatedLog(const CloudMdkRecordPhoto
 
 void CloudFileDataConvert::ConvertShareAlbumInfoToVo(const MDKRecordPhotosData &data, OnFetchPhotosVo &onFetchPhotoVo)
 {
-    // 本函数先于 ConvertSyncColumnRegistryFields 执行，不得改读 VO maps，
-    // gating 直读 MDK data（语义与原 value_or(0) 一致）
-    int32_t isShared = data.GetPhotoIsShared().value_or(0);
-    CHECK_AND_RETURN(isShared == 1);
-    onFetchPhotoVo.InitSharePhotoDetailVo(isShared);
-    auto &sharePhotoDetailVo = onFetchPhotoVo.sharePhotoDetailOp.value();
+    onFetchPhotoVo.isShared = data.GetPhotoIsShared().value_or(0);
+    CHECK_AND_RETURN(onFetchPhotoVo.isShared == 1);
+    onFetchPhotoVo.InitSharePhotoDetailVo(onFetchPhotoVo.isShared);
+    auto &sharePhotoDetailVo = onFetchPhotoVo.sharePhotoDetailDtoOp.value();
     sharePhotoDetailVo.shareOwnerInfo = data.GetPhotoShareOwnerInfo().value_or("");
     sharePhotoDetailVo.shareAlbumOwner = data.GetShareAlbumOwner().value_or("");
-    sharePhotoDetailVo.shareDateDay = data.GetPhotoShareDateDay().value_or(0L);
-    sharePhotoDetailVo.shareGroup = data.GetPhotoShareGroup().value_or(0L);
+    sharePhotoDetailVo.shareDateDay = data.GetPhotoShareDateDay().value_or(0);
+    sharePhotoDetailVo.shareGroup = data.GetPhotoShareGroup().value_or(0);
 }
 
 void CloudFileDataConvert::ConvertScaDetailToVo(MDKRecordPhotosData &data, OnFetchPhotosVo &onFetchPhotoVo)
 {
-    CHECK_AND_RETURN(onFetchPhotoVo.sharePhotoDetailOp.has_value());
-    auto &sharePhotoDetailVo = onFetchPhotoVo.sharePhotoDetailOp.value();
+    CHECK_AND_RETURN(onFetchPhotoVo.sharePhotoDetailDtoOp.has_value());
+    auto &sharePhotoDetailVo = onFetchPhotoVo.sharePhotoDetailDtoOp.value();
     sharePhotoDetailVo.currentUserId = data.GetCurrentUserId();
     sharePhotoDetailVo.mediaCreateId = data.GetMediaCreateId().value_or("");
     data.GetScadetailList(sharePhotoDetailVo.scaDetailList);

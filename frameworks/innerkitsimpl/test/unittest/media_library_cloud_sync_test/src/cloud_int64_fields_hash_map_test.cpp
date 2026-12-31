@@ -17,8 +17,6 @@
 
 #include "cloud_int64_fields_hash_map_test.h"
 
-#include <unordered_map>
-
 #include "cloud_file_data_convert.h"
 #include "cloud_mdkrecord_photos_vo.h"
 #include "mdk_record_photos_data.h"
@@ -26,7 +24,6 @@
 #include "cloud_media_photo_controller_processor.h"
 #include "cloud_media_pull_data_dto.h"
 #include "cloud_sync_convert.h"
-#include "photos_sync_column_registry.h"
 #include "medialibrary_errno.h"
 
 using namespace testing::ext;
@@ -42,46 +39,69 @@ void CloudInt64FieldsHashMapTest::SetUp()
 void CloudInt64FieldsHashMapTest::TearDown()
 {}
 
-// livephoto_4d_status 由注册表行（SkipOnMissing）经 PhotosSyncFillFromPoMap 传递，
-// 本文件验证注册表通道对该列的 PO→VO 填充语义。
-
-HWTEST_F(CloudInt64FieldsHashMapTest, FillFromPoMap_LivePhoto4dStatus_Normal, TestSize.Level1)
+HWTEST_F(CloudInt64FieldsHashMapTest, HandleInt64FieldsHashMap_Normal, TestSize.Level1)
 {
-    CloudMdkRecordPhotosVo photosVo;
-    std::unordered_map<std::string, std::string> poMap;
-    poMap[PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_STATUS] = "123456789";
+    CloudFileDataConvert convert(FILE_CREATE, 100);
+    CloudMdkRecordPhotosVo uploadRecord;
+    uploadRecord.int64fields["test_field1"] = 123456789;
+    uploadRecord.int64fields["test_field2"] = 987654321;
 
-    PhotosSyncFillFromPoMap(photosVo, poMap);
+    std::map<std::string, MDKRecordField> data;
+    int32_t ret = convert.HandleInt64FieldsHashMap(data, uploadRecord);
 
-    auto it = photosVo.int64fields.find(PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_STATUS);
-    EXPECT_TRUE(it != photosVo.int64fields.end());
-    EXPECT_EQ(it->second, 123456789);
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_EQ(data.size(), 2);
+    EXPECT_TRUE(data.find("test_field1") != data.end());
+    EXPECT_TRUE(data.find("test_field2") != data.end());
 }
 
-HWTEST_F(CloudInt64FieldsHashMapTest, FillFromPoMap_LivePhoto4dStatus_MissingKeySkipped, TestSize.Level1)
+HWTEST_F(CloudInt64FieldsHashMapTest, HandleInt64FieldsHashMap_Empty, TestSize.Level1)
 {
-    CloudMdkRecordPhotosVo photosVo;
-    std::unordered_map<std::string, std::string> poMap;
+    CloudFileDataConvert convert(FILE_CREATE, 100);
+    CloudMdkRecordPhotosVo uploadRecord;
 
-    PhotosSyncFillFromPoMap(photosVo, poMap);
+    std::map<std::string, MDKRecordField> data;
+    int32_t ret = convert.HandleInt64FieldsHashMap(data, uploadRecord);
 
-    // SkipOnMissing 行缺列不写通道（保持旧白名单"缺键/缺列不写通道"语义）
-    EXPECT_TRUE(photosVo.int64fields.find(PhotoColumn::MOVING_PHOTO_LIVEPHOTO_4D_STATUS) ==
-        photosVo.int64fields.end());
+    EXPECT_EQ(ret, E_OK);
+    EXPECT_EQ(data.size(), 0);
 }
 
-HWTEST_F(CloudInt64FieldsHashMapTest, FillFromPoMap_NonRegistryFieldNotLeaked, TestSize.Level1)
+HWTEST_F(CloudInt64FieldsHashMapTest, GetInt64FieldsHashMap_Normal, TestSize.Level1)
 {
+    CloudMediaPhotoControllerProcessor processor;
+    PhotosPo record;
+    record.attributes["test_field1"] = "123456789";
+    record.attributes["test_field2"] = "987654321";
+
     CloudMdkRecordPhotosVo photosVo;
-    std::unordered_map<std::string, std::string> poMap;
-    poMap["test_field1"] = "123456789";
-    poMap["test_field2"] = "987654321";
+    bool ret = processor.GetInt64FieldsHashMap(record, photosVo);
 
-    PhotosSyncFillFromPoMap(photosVo, poMap);
+    EXPECT_TRUE(ret);
+    // fields (test_field1, test_field2) are not included in PHOTOS_SYNC_COLUMN_INT64.
+    EXPECT_TRUE(photosVo.int64fields.empty());
+}
 
-    // 非注册表列不进通道（原 GetInt64FieldsHashMap 白名单过滤语义由注册表行枚举承担）
-    EXPECT_TRUE(photosVo.int64fields.find("test_field1") == photosVo.int64fields.end());
-    EXPECT_TRUE(photosVo.int64fields.find("test_field2") == photosVo.int64fields.end());
+HWTEST_F(CloudInt64FieldsHashMapTest, CompensateInt64FieldsHashMap_Normal, TestSize.Level1)
+{
+    CloudMediaPullDataDto data;
+    data.int64fields["test_field1"] = 123456789;
+    data.int64fields["test_field2"] = 987654321;
+
+    NativeRdb::ValuesBucket values;
+    int32_t ret = CloudSyncConvert::CompensateInt64FieldsHashMap(data, values);
+
+    EXPECT_EQ(ret, E_OK);
+}
+
+HWTEST_F(CloudInt64FieldsHashMapTest, CompensateInt64FieldsHashMap_Empty, TestSize.Level1)
+{
+    CloudMediaPullDataDto data;
+
+    NativeRdb::ValuesBucket values;
+    int32_t ret = CloudSyncConvert::CompensateInt64FieldsHashMap(data, values);
+
+    EXPECT_EQ(ret, E_OK);
 }
 
 }  // namespace OHOS::Media::CloudSync
