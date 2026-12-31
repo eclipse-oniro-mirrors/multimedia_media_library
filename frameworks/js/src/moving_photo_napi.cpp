@@ -55,6 +55,8 @@ namespace Media {
 static const string MOVING_PHOTO_NAPI_CLASS = "MovingPhoto";
 static const string URI_TYPE = "uriType";
 static const string TYPE_PHOTOS = "1";
+static const string SINGLE_FILE_MOVING_PHOTO_KEY = "SingleFileMovingPhoto";
+static const string SINGLE_FILE_MOVING_PHOTO_VALUE = "true";
 
 thread_local napi_ref MovingPhotoNapi::constructor_ = nullptr;
 enum class MovingPhotoResourceType : int32_t {
@@ -960,7 +962,10 @@ napi_value MovingPhotoNapi::NewSingleFileMovingPhotoNapi(napi_env env, const str
 {
     MovingPhotoParam movingPhotoParam;
     movingPhotoParam.compatibleMode = CompatibleMode::ORIGINAL_FORMAT_MODE;
-    napi_value instance = NewMovingPhotoNapi(env, photoUri, SourceMode::EDITED_MODE, movingPhotoParam);
+    string singleFilePhotoUri = photoUri;
+    MediaFileUtils::UriAppendKeyValue(singleFilePhotoUri, SINGLE_FILE_MOVING_PHOTO_KEY,
+        SINGLE_FILE_MOVING_PHOTO_VALUE);
+    napi_value instance = NewMovingPhotoNapi(env, singleFilePhotoUri, SourceMode::EDITED_MODE, movingPhotoParam);
     if (instance == nullptr) {
         return nullptr;
     }
