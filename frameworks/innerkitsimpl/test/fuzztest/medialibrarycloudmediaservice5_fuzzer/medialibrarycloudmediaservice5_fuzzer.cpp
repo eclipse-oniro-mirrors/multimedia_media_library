@@ -160,6 +160,7 @@ static void GetMergeDataMapFuzzer()
     CloudMediaPullDataDto data;
     data.hasAttributes = provider->ConsumeBool();
     data.basicFileName = provider->ConsumeBytesAsString(NUM_BYTES);
+    data.propertiesRotate = provider->ConsumeIntegral<int32_t>();
     data.basicFileType = FuzzFileType();
     std::vector<CloudMediaPullDataDto> pullDatas = {data};
     std::map<string, KeyData> mergeDataMap;

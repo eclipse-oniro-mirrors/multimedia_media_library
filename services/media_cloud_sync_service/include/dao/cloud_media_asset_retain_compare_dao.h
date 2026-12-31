@@ -39,7 +39,6 @@ struct DuplicatePhotoInfo {
     int32_t position{0};
     bool isValid{false};
     int64_t real_lcd_visit_time {0};
-    int32_t south_device_type{0};
 };
 
 class CloudMediaAssetCompareDao {

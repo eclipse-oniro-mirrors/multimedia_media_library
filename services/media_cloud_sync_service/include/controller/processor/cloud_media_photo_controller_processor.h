@@ -62,8 +62,9 @@ private:
     bool GetPropertiesInfo(const OnFetchPhotosVo &photosVo, CloudMediaPullDataDto &data);
     bool GetCloudInfo(const OnFetchPhotosVo &photosVo, CloudMediaPullDataDto &data);
     bool GetAlbumInfo(const OnFetchPhotosVo &photosVo, CloudMediaPullDataDto &data);
-    // PO→VO 填充统一由 PhotosSyncFillFromPoMap 注册表驱动；以下 VO→DTO 版本保留整 map 拷贝
+    bool GetAttributesHashMap(const PhotosPo &record, CloudMdkRecordPhotosVo &photosVo);
     bool GetAttributesHashMap(const OnFetchPhotosVo &photosVo, CloudMediaPullDataDto &data);
+    bool GetInt64FieldsHashMap(const PhotosPo &record, CloudMdkRecordPhotosVo &photosVo);
     bool GetInt64FieldsHashMap(const OnFetchPhotosVo &photosVo, CloudMediaPullDataDto &data);
     bool HandleUserComment(const PhotosPo &record, CloudMdkRecordPhotosVo &photosVo);
     bool HandleLcdAspectRatio(const std::unordered_map<std::string, std::string> &stringfieldsMap,

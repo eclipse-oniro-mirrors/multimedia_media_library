@@ -22,7 +22,6 @@
 #include "cloud_media_download_controller_processor.h"
 #include "cloud_media_photo_controller_processor.h"
 #include "medialibrary_db_const.h"
-#include "media_column.h"
 
 using namespace testing::ext;
 
@@ -276,9 +275,9 @@ HWTEST_F(CloudMediaContorllerProcessorTest, PhotoControllerProcessor_ConvertReco
     record.cloudId = "test2";
 
     CloudMdkRecordPhotosVo photosVo = processor.ConvertRecordPoToVo(record);
-    EXPECT_EQ(photosVo.stringfields[PhotoColumn::MEDIA_TITLE], record.title.value());
-    EXPECT_EQ(photosVo.int64fields[PhotoColumn::PHOTO_SUBTYPE], record.subtype.value());
-    EXPECT_EQ(photosVo.int64fields[PhotoColumn::PHOTO_META_DATE_MODIFIED], record.metaDateModified.value());
+    EXPECT_EQ(photosVo.title, record.title.value());
+    EXPECT_EQ(photosVo.subtype, record.subtype.value());
+    EXPECT_EQ(photosVo.metaDateModified, record.metaDateModified.value());
     EXPECT_EQ(photosVo.cloudId, record.cloudId.value());
 }
 

@@ -56,10 +56,6 @@ static const std::vector<std::string> directFields = {
     PhotoColumn::PHOTO_HDR_MODE,
     PhotoColumn::PHOTO_USER_COMMENT,
     PhotoColumn::PHOTO_VIDEO_MODE,
-    PhotoColumn::IS_STYLE_PHOTO,
-    PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME,
-    PhotoColumn::MUSIC_MASTER_MODE,
-    PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER,
 };
 
 CustomRestoreScannerObj::CustomRestoreScannerObj(CustomRestoreInfo& info)
@@ -229,12 +225,14 @@ int32_t CustomRestoreScannerObj::ConvertToValues()
         item.values.Put(MediaColumn::MEDIA_TYPE, item.fileInfo.mediaType);
         item.values.Put(MediaColumn::MEDIA_TIME_PENDING, -1);
         item.values.Put(PhotoColumn::PHOTO_QUALITY, 0);
-        item.values.Put(PhotoColumn::PHOTO_ACCOUNT_ID, accountId_);
 
         // Direct fields from Metadata via valueFuncMap_
         for (const auto &field : directFields) {
             item.values.Put(field, item.metadata->GetValue(field));
         }
+        item.values.Put(PhotoColumn::MUSIC_MASTER_MODE, item.metadata->GetMusicMasterMode());
+        item.values.Put(PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NUMBER, item.metadata->GetXtStyleTemplateNumber());
+        item.values.Put(PhotoColumn::PHOTO_ACCOUNT_ID, accountId_);
     }
     MEDIA_INFO_LOG("ConvertToValues done");
     return E_OK;

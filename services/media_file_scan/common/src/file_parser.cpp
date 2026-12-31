@@ -18,7 +18,6 @@
 
 #include <regex>
 #include <sys/stat.h>
-#include <unordered_set>
 
 #include "directory_ex.h"
 #include "file_scan_utils.h"
@@ -205,8 +204,7 @@ void FileParser::ParseFileInfo()
             fileInfo_.ceAvailable = CLOUD_ENHANCEMENT_PHOTO;
         }
     }
-    metadata_ = std::make_unique<Metadata>();
-    auto &data = metadata_;
+    std::unique_ptr<Metadata> data = make_unique<Metadata>();
     data->SetFilePath(fileInfo_.filePath);
     data->SetFileMediaType(fileInfo_.fileType);
     data->SetFileDateModified(fileInfo_.dateModified);
@@ -428,65 +426,25 @@ void FileParser::SetDateTakenFields(const PhotosRowData &rowData)
 NativeRdb::ValuesBucket FileParser::GetAssetInsertValues(bool forRecovery)
 {
     NativeRdb::ValuesBucket values;
-    values.Put(MediaColumn::MEDIA_SIZE, fileInfo_.fileSize);
-    values.Put(MediaColumn::MEDIA_TITLE, fileInfo_.title);
-    values.Put(MediaColumn::MEDIA_NAME, fileInfo_.displayName);
-    values.Put(MediaColumn::MEDIA_TYPE, fileInfo_.fileType);
-    values.Put(MediaColumn::MEDIA_MIME_TYPE, fileInfo_.mimeType);
-    values.Put(PhotoColumn::PHOTO_SYNC_STATUS, static_cast<int32_t>(SyncStatusType::TYPE_VISIBLE));
-
-    values.Put(MediaColumn::MEDIA_DATE_MODIFIED, fileInfo_.dateModified);
-    values.Put(PhotoColumn::PHOTO_META_DATE_MODIFIED, MediaFileUtils::UTCTimeMilliSeconds());
-
-    values.Put(MediaColumn::MEDIA_DURATION, fileInfo_.duration);
-    values.Put(PhotoColumn::PHOTO_ORIENTATION, fileInfo_.orientation);
-    if (fileInfo_.width <= 0 || fileInfo_.height <= 0) {
-        MEDIA_WARN_LOG("WritePhotoSize [FileParser] fileId=%{public}d, width=%{public}d, height=%{public}d",
-            fileInfo_.fileId, fileInfo_.width, fileInfo_.height);
+    if (!fileInfo_.needInsert) {
+        return values;
     }
-    PutStringVal(values, PhotoColumn::PHOTO_USER_COMMENT, fileInfo_.userComment);
-    double aspectRatio = MediaFileUtils::CalculateAspectRatio(fileInfo_.height, fileInfo_.width);
-    values.PutDouble(PhotoColumn::PHOTO_ASPECT_RATIO, aspectRatio);
-    values.Put(PhotoColumn::PHOTO_LAST_VISIT_TIME, fileInfo_.lastVisitTime);
-    values.Put(PhotoColumn::PHOTO_EXIF_ROTATE, fileInfo_.exifRotate);
-
-    values.Put(PhotoColumn::PHOTO_FILE_INODE, fileInfo_.inode);
-    values.Put(PhotoColumn::PHOTO_STORAGE_PATH, fileInfo_.filePath);
-    values.Put(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, fileInfo_.fileSourceType);
-    values.Put(PhotoColumn::PHOTO_VIDEO_MODE, fileInfo_.videoMode);
-
-    values.Put(PhotoColumn::LOCAL_ASSET_SIZE, fileInfo_.localAssetSize);
-    values.Put(PhotoColumn::PHOTO_COVER_POSITION, fileInfo_.coverPosition);
-
-    // metadata 配置清单列统一经 GetConfigFieldGetters 转 ValuesBucket；跳过表列因特殊语义保持上方手写
-    static const std::unordered_set<std::string> configSkipColumns = {
-        PhotoColumn::PHOTO_USER_COMMENT, // 空串需 PutNull，条件写
-        PhotoColumn::PHOTO_ASPECT_RATIO, // 宽高非法时须重算为 ASPECT_RATIO_UNSUPPORT，metadata_ 默认值不等价
-        PhotoColumn::PHOTO_LONGITUDE, // 为零 PutNull 语义，见 SetAssetLocationValues
-        PhotoColumn::PHOTO_LATITUDE, // 为零 PutNull 语义，见 SetAssetLocationValues
-        PhotoColumn::PHOTO_XT_STYLE_TEMPLATE_NAME, // 本链路不写，维持依赖 DB 默认值
-    };
-    for (const auto &entry : Metadata::GetConfigFieldGetters()) {
-        // HasColumn 守卫：已存在列跳过，保持与改造前类型化 PutXXX 一致的首写生效
-        if (configSkipColumns.count(entry.column) > 0 || values.HasColumn(entry.column)) {
-            continue;
-        }
-        NativeRdb::ValueObject configValue;
-        if (entry.get(*metadata_, configValue, false)) {
-            values.Put(entry.column, configValue);
-        }
-    }
-
-    SetAssetAlbumValues(values);
-    SetAssetLocationValues(values);
+    values = GetAssetCommonValues(forRecovery);
+    SetAssetBurstValues(values);
+    SetAssetCloudEnhancementValues(values);
+    values.Put(PhotoColumn::MEDIA_FILE_PATH, fileInfo_.cloudPath);
+    values.Put(MediaColumn::MEDIA_DATE_ADDED, fileInfo_.dateAdded);
     if (forRecovery) {
-        values.Put(PhotoColumn::PHOTO_SUBTYPE, fileInfo_.subtype);
-    } else {
-        SetAssetSubtypeValues(values);
-        CHECK_AND_EXECUTE(fileInfo_.subtype != static_cast<int32_t>(PhotoSubType::MOVING_PHOTO),
-            SetAssetLivePhoto4dValues(values));
+        const auto [year, month, day] = PhotoFileUtils::ConstructDateAddedDateParts(fileInfo_.dateAdded);
+        values.Put(PhotoColumn::PHOTO_DATE_ADDED_YEAR, year);
+        values.Put(PhotoColumn::PHOTO_DATE_ADDED_MONTH, month);
+        values.Put(PhotoColumn::PHOTO_DATE_ADDED_DAY, day);
     }
-
+    values.Put(MediaColumn::MEDIA_DATE_TAKEN, fileInfo_.dateTaken);
+    values.Put(PhotoColumn::PHOTO_DATE_YEAR, fileInfo_.dateYear);
+    values.Put(PhotoColumn::PHOTO_DATE_MONTH, fileInfo_.dateMonth);
+    values.Put(PhotoColumn::PHOTO_DATE_DAY, fileInfo_.dateDay);
+    values.Put(PhotoColumn::PHOTO_DETAIL_TIME, fileInfo_.detailTime);
     return values;
 }
 

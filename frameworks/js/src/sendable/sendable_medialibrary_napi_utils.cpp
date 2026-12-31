@@ -434,7 +434,6 @@ bool SendableMediaLibraryNapiUtils::GetLocationPredicate(AsyncContext &context,
 static bool CheckPublicKey(const std::string &inputKey, FetchOptionType fetchOptType)
 {
     if (fetchOptType == ASSET_FETCH_OPT) {
-        const auto &PUBLIC_PHOTO_KEYS = GetPublicPhotoKeys();
         return PUBLIC_PHOTO_KEYS.find(inputKey) != PUBLIC_PHOTO_KEYS.end();
     }
     return PUBLIC_ALBUM_KEYS.find(inputKey) != PUBLIC_ALBUM_KEYS.end();

@@ -26,20 +26,18 @@
 #include "photos_po.h"
 #include "photo_album_dto.h"
 
-
 namespace OHOS::Media::CloudSync {
 using namespace OHOS::Media::ORM;
-
 class SharePhotoDetailDto {
 public:
-    std::string attributesShareOwnerInfo;         /* share_owner_info */
-    std::string attributesShareAlbumOwner;        /* share_album_owner */
-    int64_t attributesShareDateDay{0};            /* share_date_day */
-    int64_t attributesShareGroup{0};              /* share_group */
+    std::string attributesShareOwnerInfo;  /* share_owner_info */
+    std::string attributesShareAlbumOwner; /* share_album_owner */
+    int64_t attributesShareDateDay{0};     /* share_date_day */
+    int64_t attributesShareGroup{0};       /* share_group */
     // Shared Album Risk Control
-    std::vector<ScaDetailDataDto> scaDetailDataList;
-    std::string currentUserId;                    /* 当前用户ID，用于角色判定 */
-    std::string mediaCreateId;                    /* 资产创建者ID */
+    std::vector<ScaDetailDataDto> scaDetailList;
+    std::string currentUserId;             /* 当前用户ID，用于角色判定 */
+    std::string mediaCreateId;             /* 资产创建者ID */
 
 public:
     virtual ~SharePhotoDetailDto() = default;
@@ -74,30 +72,70 @@ public:
     int32_t duration{-1};                         /* duration */
     // "attributes"
     bool hasAttributes{false};
+    std::string attributesTitle;                  /* title */
+    int32_t attributesMediaType{-1};              /* media_type */
+    int32_t attributesHidden{-1};                 /* hidden */
+    int64_t attributesHiddenTime{-1};             /* hidden_time */
+    std::string attributesRelativePath;           /* relative_path */
+    std::string attributesVirtualPath;            /* virtual_path */
     std::string attributesPath;                   /* data */
+    int64_t attributesMetaDateModified{-1};       /* meta_date_modified */
+    int32_t attributesSubtype{-1};                /* subtype */
+    int32_t attributesBurstCoverLevel{-1};        /* burst_cover_level */
+    std::string attributesBurstKey;               /* burst_key */
     std::string attributesDateYear;               /* date_year */
     std::string attributesDateMonth;              /* date_month */
     std::string attributesDateDay;                /* date_day */
+    std::string attributesShootingMode;           /* shooting_mode */
+    std::string attributesShootingModeTag;        /* shooting_mode_tag */
+    int32_t attributesDynamicRangeType{-1};       /* dynamic_range_type */
+    int32_t attributesHdrMode{-1};                /* hdr_mode */
+    int32_t attributesVideoMode{-1};              /* video_mode */
+    std::string attributesFrontCamera;            /* front_camera */
+    std::string attributesXtStyleTemplateName;    /* xt_style_template_name */
+    int32_t attributesXtStyleTemplateNumber{-2};  /* xt_style_template_number */
+    int64_t attributesEditTime{-1};               /* edit_time */
+    int32_t attributesOriginalSubtype{-1};        /* original_subtype */
+    int64_t attributesCoverPosition{-1};          /* cover_position */
+    int32_t attributesIsRectificationCover{-1};   /* is_rectification_cover */
     int32_t exifRotate{-1};                       /* exif_rotate*/
+    int32_t attributesMovingPhotoEffectMode{-1};  /* moving_photo_effect_mode */
+    int32_t attributesSupportedWatermarkType{-1}; /* supported_watermark_type */
+    int32_t attributesMusicMasterMode{0};         /* music_master_mode */
+    int32_t attributesIsStylePhoto{-1};           /* is_style_photo */
+    int32_t supportedDeferredEffects{-1};         /* supported_deferred_effects */
+    int32_t attributesStrongAssociation{-1};      /* strong_association */
     int32_t attributesFileId{-1};                 /* file_id */
     std::string attributesCloudId;                /* cloud_id */
     std::string attributesOriginCloudId;          /* origin cloud_id */
-
+    int32_t deferredEffectsStatus{-2};            /* deferred_effect_status */
+    int64_t attributesEditedTimeMs{-1};           /* editedTime_ms */
     int32_t attributesFixVersion{-1};
     std::string attributesEditDataCamera;
     std::vector<std::string> attributesSrcAlbumIds;
     int32_t attributesFileSourceType{0};          /* file_source_type */
     std::string attributesStoragePath;            /* storage_path */
-
+    
+    std::string attributesUniqueId;               /* unique_id */
+    std::string attributesPackageName;            /* package_name */
+    
     // Safe Album: critical type for children's watch
-    // is_critical 落库由 CompensateAttIsCritical 从 photo_risk_status 派生（无独立云侧成员）
-    std::optional<SharePhotoDetailDto> sharePhotoDetailDtoOp;  /* 共享照片风控详情，isShared时有效 */
+    int32_t attributesRiskStatus{0};              /* photo_risk_status */
+    int32_t attributesIsCritical{0};              /* is_critical */
+    int32_t attributesIsShared{0};                /* is_shared */
+    std::optional<SharePhotoDetailDto> sharePhotoDetailDtoOp;
+
     // "properties"
     bool hasProperties{false};
     std::string propertiesSourceFileName;
     std::string propertiesSourcePath;
+    int32_t propertiesRotate{-1};
     double latitude;
     double longitude;
+    int32_t propertiesHeight{-1};
+    int32_t propertiesWidth{-1};
+    std::string propertiesFirstUpdateTime;
+    std::string propertiesDetailTime;
 
     // local data
     int32_t localFileId{-1};
@@ -115,14 +153,11 @@ public:
     int32_t localThumbState{-1};
     std::string localOriginalAssetCloudId;
     int32_t localExifRotate{-1};
-    int32_t localSubtype{-1};
-    int32_t localMovingPhotoEffectMode{-1};
-    int32_t localOriginalSubtype{-1};
     std::string localDisplayName;
-    // 动态列通道：键→值的转换规格由 PHOTOS_SYNC_COLUMN_REGISTRY（photos_sync_column_registry.h）
-    // 驱动，parcel 为长度前缀布局
     std::map<std::string, std::string> stringfields;
     std::map<std::string, int64_t> int64fields;
+    int32_t compressionQuality{-1}; /* compression_quality */
+    int32_t editDataExist{-1};
 
 public:  // basic function
     std::string ToString() const;
@@ -142,19 +177,5 @@ private:
     bool isRecycleUpdated{false};
     void GetAttributesHashMap(std::stringstream &ss) const;
 };
-
-// 服务侧消费点统一经 maps 通道读取（键=注册表 dbColumn，缺键返回默认值）
-inline int64_t GetDtoInt64Field(const CloudMediaPullDataDto &data, const std::string &key, int64_t defaultValue)
-{
-    auto it = data.int64fields.find(key);
-    return (it != data.int64fields.end()) ? it->second : defaultValue;
-}
-
-inline std::string GetDtoStringField(const CloudMediaPullDataDto &data, const std::string &key,
-    const std::string &defaultValue = "")
-{
-    auto it = data.stringfields.find(key);
-    return (it != data.stringfields.end()) ? it->second : defaultValue;
-}
 }  // namespace OHOS::Media::CloudSync
 #endif  // OHOS_MEDIA_CLOUDSYNC_CLOUD_MEDIA_PULL_DATA_H

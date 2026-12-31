@@ -329,7 +329,6 @@ ohos_unittest("media_library_cloud_sync_service_controller_processor_test") {
     "include",
     "../medialibrary_unittest_utils/include",
     "${MEDIALIB_CLOUD_SYNC_SERVICE_PATH}/include/utils/",
-    "${MEDIALIB_INTERFACES_PATH}/inner_api/media_library_helper/include",
     "${MEDIALIB_UTILS_PATH}/include",
   ]
 

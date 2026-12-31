@@ -597,10 +597,9 @@ void CloudMediaPhotosDao::HandleWatchRelatedFieldsForUpdate(
     const std::string uniqueId = photoInfo.uniqueId.value_or("");
     int32_t riskStatus = photoInfo.photoRiskStatus.value_or(static_cast<int32_t>(PhotoRiskStatus::UNIDENTIFIED));
     const std::string packageName = photoInfo.packageName.value_or("");
-    const std::string cloudUniqueId = GetDtoStringField(pullData, PhotoColumn::UNIQUE_ID);
 
     if ((uniqueId.empty() || uniqueId == "-1") &&
-        (cloudUniqueId.empty() || cloudUniqueId == "-1")) {
+        (pullData.attributesUniqueId.empty() || pullData.attributesUniqueId == "-1")) {
         values.Delete(PhotoColumn::UNIQUE_ID);
         values.PutString(PhotoColumn::UNIQUE_ID, MediaFileUtils::GenerateUUID());
     } else if (!(uniqueId.empty() || uniqueId == "-1")) {
@@ -636,8 +635,7 @@ void CloudMediaPhotosDao::HandleWatchRelatedFields(const CloudMediaPullDataDto &
 {
     const bool hasLocalRecord = pullData.localPhotosPoOp.has_value();
     if (!hasLocalRecord) {
-        const std::string cloudUniqueId = GetDtoStringField(pullData, PhotoColumn::UNIQUE_ID);
-        if (cloudUniqueId.empty() || cloudUniqueId == "-1") {
+        if (pullData.attributesUniqueId.empty() || pullData.attributesUniqueId == "-1") {
             values.Delete(PhotoColumn::UNIQUE_ID);
             values.PutString(PhotoColumn::UNIQUE_ID, MediaFileUtils::GenerateUUID());
         }
@@ -908,8 +906,8 @@ void CloudMediaPhotosDao::HandleExifRotateDownloadAsset(const CloudMediaPullData
     int32_t exifRotate = data.exifRotate;
     CHECK_AND_RETURN_WARN_LOG(exifRotate >= 0,
         "Download with asset, exifRotate: %{public}d is invalid.", exifRotate);
-    int32_t rotate = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::PHOTO_ORIENTATION, 0));
-    int32_t mediaType = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::MEDIA_TYPE, -1));
+    int32_t rotate = data.propertiesRotate;
+    int32_t mediaType = data.attributesMediaType;
     if (mediaType == -1) {
         mediaType = data.basicFileType == FILE_TYPE_VIDEO ? static_cast<int32_t>(MediaType::MEDIA_TYPE_VIDEO)
                                                           : static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
@@ -931,7 +929,7 @@ void CloudMediaPhotosDao::HandleExifRotateDownloadMetaData(const CloudMediaPullD
     NativeRdb::ValuesBucket &valuebucket)
 {
     CHECK_AND_RETURN(data.localExifRotate != data.exifRotate);
-    int32_t mediaType = static_cast<int32_t>(GetDtoInt64Field(data, PhotoColumn::MEDIA_TYPE, -1));
+    int32_t mediaType = data.attributesMediaType;
     if (mediaType == -1) {
         mediaType = data.basicFileType == FILE_TYPE_VIDEO ? static_cast<int32_t>(MediaType::MEDIA_TYPE_VIDEO)
                                                           : static_cast<int32_t>(MediaType::MEDIA_TYPE_IMAGE);
