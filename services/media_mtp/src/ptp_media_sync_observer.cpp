@@ -335,8 +335,10 @@ void MediaSyncObserver::AddPhotoHandle(int32_t handle)
     columns.push_back(PhotoColumn::PHOTO_SUBTYPE);
     columns.push_back(PhotoColumn::MOVING_PHOTO_EFFECT_MODE);
     columns.push_back(PhotoColumn::PHOTO_BURST_KEY);
+    columns.push_back(MediaColumn::MEDIA_FILE_PATH);
     predicates.EqualTo(MediaColumn::MEDIA_ID, to_string(handle));
     predicates.NotEqualTo(PhotoColumn::PHOTO_POSITION, to_string(static_cast<int32_t>(PhotoPositionType::CLOUD)));
+    predicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, "0");
     CHECK_AND_RETURN_LOG(dataShareHelper_ != nullptr, "Mtp AddPhotoHandle dataShareHelper_ is nullptr");
     resultSet = dataShareHelper_->Query(uri, predicates, columns);
     CHECK_AND_RETURN_LOG(resultSet != nullptr, "Mtp AddPhotoHandle fail to get handles");
@@ -346,7 +348,11 @@ void MediaSyncObserver::AddPhotoHandle(int32_t handle)
     int32_t subtype = GetInt32Val(PhotoColumn::PHOTO_SUBTYPE, resultSet);
     int32_t effectMode = GetInt32Val(PhotoColumn::MOVING_PHOTO_EFFECT_MODE, resultSet);
     if (MtpDataUtils::IsMtpMovingPhoto(subtype, effectMode)) {
-        AddDelayInfo(handle + COMMON_MOVING_OFFSET, ownerAlbumId, "", DELAY_FOR_MOVING_MS);
+        if (MtpDataUtils::IsMovingPhotoVideoReady(GetStringVal(MediaColumn::MEDIA_FILE_PATH, resultSet))) {
+            AddDelayInfo(handle + COMMON_MOVING_OFFSET, ownerAlbumId, "", DELAY_FOR_MOVING_MS);
+        } else {
+            MEDIA_WARN_LOG("moving photo video not ready, skip video delay event, id:%{public}d", handle);
+        }
     } else if (subtype == static_cast<int32_t>(PhotoSubType::BURST)) {
         string burstKey = GetStringVal(PhotoColumn::PHOTO_BURST_KEY, resultSet);
         {
@@ -704,6 +710,7 @@ void MediaSyncObserver::HandleMovePhotoEvent(const ChangeInfo &changeInfo)
     columns.push_back(MediaColumn::MEDIA_ID);
     columns.push_back(PhotoColumn::PHOTO_SUBTYPE);
     columns.push_back(PhotoColumn::MOVING_PHOTO_EFFECT_MODE);
+    columns.push_back(MediaColumn::MEDIA_FILE_PATH);
     predicates.In(MediaColumn::MEDIA_ID, fileIds);
     predicates.NotEqualTo(PhotoColumn::PHOTO_POSITION, to_string(static_cast<int32_t>(PhotoPositionType::CLOUD)));
     CHECK_AND_RETURN_LOG(dataShareHelper_ != nullptr, "Mtp dataShareHelper_ is nullptr");
@@ -720,8 +727,12 @@ void MediaSyncObserver::HandleMovePhotoEvent(const ChangeInfo &changeInfo)
         SendEventPackets(fileId + COMMON_PHOTOS_OFFSET, MTP_EVENT_OBJECT_REMOVED_CODE);
         SendEventPackets(fileId + COMMON_PHOTOS_OFFSET, MTP_EVENT_OBJECT_ADDED_CODE);
         if (MtpDataUtils::IsMtpMovingPhoto(subtype, effectMode)) {
-            SendEventPackets(fileId + COMMON_MOVING_OFFSET, MTP_EVENT_OBJECT_REMOVED_CODE);
-            SendEventPackets(fileId + COMMON_MOVING_OFFSET, MTP_EVENT_OBJECT_ADDED_CODE);
+            if (MtpDataUtils::IsMovingPhotoVideoReady(GetStringVal(MediaColumn::MEDIA_FILE_PATH, resultSet))) {
+                SendEventPackets(fileId + COMMON_MOVING_OFFSET, MTP_EVENT_OBJECT_REMOVED_CODE);
+                SendEventPackets(fileId + COMMON_MOVING_OFFSET, MTP_EVENT_OBJECT_ADDED_CODE);
+            } else {
+                MEDIA_WARN_LOG("moving photo video not ready, skip video move event, id:%{public}d", fileId);
+            }
         }
     } while (resultSet->GoToNextRow() == NativeRdb::E_OK);
     resultSet->Close();

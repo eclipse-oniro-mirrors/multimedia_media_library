@@ -227,6 +227,9 @@ void MtpMedialibraryManager::SetPredicatesByParent(DataShare::DataSharePredicate
     predicates.EqualTo(MediaColumn::MEDIA_DATE_TRASHED, "0");
     predicates.EqualTo(MediaColumn::MEDIA_HIDDEN, "0");
     predicates.EqualTo(PhotoColumn::PHOTO_IS_TEMP, std::to_string(false));
+    // 写入中的资产（拍照/录像未完成、尚未扫描落库 size）不下发给 PC，
+    // 避免 PC 缓存 0 字节条目后刷新也不再重取
+    predicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, ZERO);
     predicates.NotEqualTo(PhotoColumn::PHOTO_FILE_SOURCE_TYPE,
         to_string(static_cast<int32_t>(FileSourceType::TEMP_FILE_MANAGER)));
     if (!burstKeys.empty()) {
@@ -708,7 +711,7 @@ int32_t MtpMedialibraryManager::GetAllHandles(
     predicates.NotEqualTo(PhotoColumn::PHOTO_POSITION, POSITION_CLOUD_FLAG);
     predicates.EqualTo(MediaColumn::MEDIA_DATE_TRASHED, ZERO);
     predicates.EqualTo(MediaColumn::MEDIA_HIDDEN, ZERO);
-
+    predicates.EqualTo(MediaColumn::MEDIA_TIME_PENDING, ZERO);
     auto burstKeys = GetBurstKeyFromPhotosInfo();
     if (!burstKeys.empty()) {
         predicates.BeginWrap()
@@ -1739,7 +1742,10 @@ int32_t MtpMedialibraryManager::GetObjectPropValue(const shared_ptr<MtpOperation
 {
     CHECK_AND_RETURN_RET_LOG(context != nullptr, MTP_ERROR_STORE_NOT_AVAILABLE, "context is nullptr");
     shared_ptr<DataShare::DataShareResultSet> resultSet;
-    if (IsRootGallery(context->parent)) {
+    if (context->handle < COMMON_PHOTOS_OFFSET) {
+        context->parent = PARENT_ID;
+    }
+    if (context->parent == PARENT_ID && context->handle < COMMON_PHOTOS_OFFSET) {
         // 文件管理虚拟目录特殊处理，直接返回属性值，不查询数据库
         CHECK_AND_RETURN_RET(context->handle != FILE_MANAGER_IN_PTP_ID,
             GetFileManagerInPtpPropValue(context->property, outIntVal, outStrVal));
