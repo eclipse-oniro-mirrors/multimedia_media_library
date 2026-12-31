@@ -139,6 +139,23 @@ static void UpdateSyncStatusFuzzer()
     cloudMediaDataClient.UpdateSyncStatus(cloudId, syncStatus);
 }
 
+static void UpdateStoragePathFuzzer()
+{
+    CloudMediaDataClient cloudMediaDataClient(1, 1);
+    std::string cloudId = provider->ConsumeBytesAsString(NUM_BYTES);
+    InsertPhotoAsset(cloudId);
+    AdditionFileInfo info;
+    info.isUpdate = provider->ConsumeBool();
+    info.fileSourceType = provider->ConsumeIntegral<int32_t>();
+    info.storagePath = provider->ConsumeBytesAsString(NUM_BYTES);
+    info.title = provider->ConsumeBytesAsString(NUM_BYTES);
+    info.displayName = provider->ConsumeBytesAsString(NUM_BYTES);
+    cloudMediaDataClient.UpdateStoragePath(cloudId, info);
+
+    cloudMediaDataClient.dataHandler_ = nullptr;
+    cloudMediaDataClient.UpdateStoragePath(cloudId, info);
+}
+
 static void UpdateThmStatusFuzzer()
 {
     CloudMediaDataClient cloudMediaDataClient(1, 1);
@@ -343,6 +360,7 @@ static void MediaLibraryCloudMediaDataClientFuzzer()
     UpdateDirtyFuzzer();
     UpdatePositionFuzzer();
     UpdateSyncStatusFuzzer();
+    UpdateStoragePathFuzzer();
     UpdateThmStatusFuzzer();
     GetAgingFileFuzzer();
     GetActiveAgingFileFuzzer();

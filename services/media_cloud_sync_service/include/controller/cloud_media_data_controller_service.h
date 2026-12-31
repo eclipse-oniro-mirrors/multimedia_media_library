@@ -60,6 +60,7 @@ private:
     int32_t CheckAndFixAlbum(MessageParcel &data, MessageParcel &reply);
     int32_t QueryData(MessageParcel &data, MessageParcel &reply);
     int32_t UpdateData(MessageParcel &data, MessageParcel &reply);
+    int32_t UpdateStoragePath(MessageParcel &data, MessageParcel &reply);
 
 private:
     using RequestHandle = int32_t (CloudMediaDataControllerService::*)(MessageParcel &, MessageParcel &);
@@ -69,9 +70,9 @@ private:
         {static_cast<uint32_t>(CloudMediaOperationCode::CMD_UPDATE_POSITION_FOR_CLOUD_CHECK),
             &CloudMediaDataControllerService::UpdatePosition},
         {static_cast<uint32_t>(CloudMediaOperationCode::CMD_UPDATE_POSITION_WITH_TYPE_FOR_CLOUD_CHECK),
-            &CloudMediaDataControllerService::UpdateFileSourceType},
-        {static_cast<uint32_t>(CloudMediaOperationCode::CMD_UPDATE_FILE_SOURCE_TYPE),
             &CloudMediaDataControllerService::UpdatePosWithType},
+        {static_cast<uint32_t>(CloudMediaOperationCode::CMD_UPDATE_FILE_SOURCE_TYPE),
+            &CloudMediaDataControllerService::UpdateFileSourceType},
         {static_cast<uint32_t>(CloudMediaOperationCode::CMD_UPDATE_THM_STATUS_FOR_CLOUD_CHECK),
             &CloudMediaDataControllerService::UpdateThmStatus},
         {static_cast<uint32_t>(CloudMediaOperationCode::CMD_GET_VIDEO_TO_CACHE),
@@ -100,6 +101,8 @@ private:
             &CloudMediaDataControllerService::QueryData},
         {static_cast<uint32_t>(CloudMediaOperationCode::CMD_UPDATE_DATA),
             &CloudMediaDataControllerService::UpdateData},
+        {static_cast<uint32_t>(CloudMediaOperationCode::CMD_UPDATE_STORAGE_PATH),
+            &CloudMediaDataControllerService::UpdateStoragePath},
     };
 
 public:

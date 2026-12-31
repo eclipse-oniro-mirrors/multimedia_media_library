@@ -271,4 +271,13 @@ int32_t CloudMediaDataService::UpdateData(const std::string &tableName,
     }
     return ret;
 }
+
+int32_t CloudMediaDataService::UpdateStoragePath(const std::string &cloudId, const AdditionFileInfo &info)
+{
+    MEDIA_INFO_LOG("UpdateStoragePath begin, cloudId: %{public}s, isUpdate: %{public}d",
+        cloudId.c_str(), info.isUpdate);
+    int32_t ret = this->dataDao_.UpdateStoragePath(cloudId, info);
+    CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "Failed to UpdateStoragePath.");
+    return ret;
+}
 }  // namespace OHOS::Media::CloudSync

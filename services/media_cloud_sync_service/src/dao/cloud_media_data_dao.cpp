@@ -421,4 +421,34 @@ int32_t CloudMediaDataDao::UpdateDataInPhotos(const DataShare::DataSharePredicat
     MEDIA_INFO_LOG("UpdateDataInPhotos Check updateRows: %{public}d", changedRows);
     return ret;
 }
+
+int32_t CloudMediaDataDao::UpdateStoragePath(const std::string &cloudId, const AdditionFileInfo &info)
+{
+    CHECK_AND_RETURN_RET_LOG(!cloudId.empty(), E_MEDIA_CLOUD_ARGS_INVAILD, "UpdateStoragePath cloudId is empty");
+    CHECK_AND_RETURN_RET_LOG(info.isUpdate, E_MEDIA_CLOUD_ARGS_INVAILD,
+        "UpdateStoragePath isUpdate is false, no-op, cloudId: %{public}s", cloudId.c_str());
+    NativeRdb::AbsRdbPredicates predicates = NativeRdb::AbsRdbPredicates(PhotoColumn::PHOTOS_TABLE);
+    predicates.EqualTo(PhotoColumn::PHOTO_CLOUD_ID, cloudId);
+
+    NativeRdb::ValuesBucket values;
+    if (!info.storagePath.empty()) {
+        values.PutString(PhotoColumn::PHOTO_STORAGE_PATH, info.storagePath);
+    }
+    if (!info.title.empty()) {
+        values.PutString(MediaColumn::MEDIA_TITLE, info.title);
+    }
+    if (!info.displayName.empty()) {
+        values.PutString(MediaColumn::MEDIA_NAME, info.displayName);
+    }
+    CHECK_AND_RETURN_RET_LOG(!values.IsEmpty(), E_MEDIA_CLOUD_ARGS_INVAILD, "UpdateStoragePath values is empty");
+
+    int32_t changedRows = DEFAULT_VALUE;
+    AccurateRefresh::AssetAccurateRefresh assetRefresh(AccurateRefresh::UPDATE_POSITION_BUSSINESS_NAME);
+    int32_t ret = assetRefresh.Update(changedRows, values, predicates);
+    CHECK_AND_EXECUTE(ret != E_OK, assetRefresh.Notify());
+    MEDIA_INFO_LOG("UpdateStoragePath completed, ret: %{public}d, changedRows: %{public}d, "
+                   "cloudId: %{public}s, isUpdate: %{public}d",
+                   ret, changedRows, cloudId.c_str(), info.isUpdate);
+    return ret;
+}
 }  // namespace OHOS::Media::CloudSync

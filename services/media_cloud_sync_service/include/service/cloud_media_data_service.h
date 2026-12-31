@@ -28,6 +28,7 @@
 #include "aging_file_query_dto.h"
 #include "cloud_media_data_dao.h"
 #include "cloud_media_data_service_processor.h"
+#include "cloud_lake_info.h"
 #include "cloud_media_common_dao.h"
 #include "cloud_media_define.h"
 #include "query_data_vo.h"
@@ -61,6 +62,7 @@ public:
                       const std::string &tableName, std::vector<std::unordered_map<std::string, std::string>> &results);
     int32_t UpdateData(const std::string &tableName, const DataShare::DataSharePredicates &predicates,
                         const DataShare::DataShareValuesBucket &value, const std::string &operateName);
+    int32_t UpdateStoragePath(const std::string &cloudId, const AdditionFileInfo &info);
 
 private:
     enum {

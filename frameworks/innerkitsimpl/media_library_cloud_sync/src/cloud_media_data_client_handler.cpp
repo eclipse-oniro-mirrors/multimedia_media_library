@@ -33,6 +33,7 @@
 #include "medialibrary_errno.h"
 #include "update_dirty_vo.h"
 #include "update_position_vo.h"
+#include "update_storage_path_vo.h"
 #include "update_sync_status_vo.h"
 #include "update_thm_status_vo.h"
 #include "get_aging_file_vo.h"
@@ -131,7 +132,7 @@ int32_t CloudMediaDataClientHandler::UpdatePosWithType(const std::vector<std::st
         cloudIds.size(), position, fileSourceType);
     CHECK_AND_RETURN_RET_LOG(!cloudIds.empty(), E_OK, "UpdatePosWithType: cloudIds is empty");
     uint32_t operationCode = static_cast<uint32_t>(
-        CloudMediaOperationCode::CMD_UPDATE_FILE_SOURCE_TYPE);
+        CloudMediaOperationCode::CMD_UPDATE_POSITION_WITH_TYPE_FOR_CLOUD_CHECK);
     UpdatePositionReqBody reqBody;
     reqBody.cloudIds = cloudIds;
     reqBody.position = position;
@@ -670,6 +671,24 @@ int32_t CloudMediaDataClientHandler::OnDownloadAsset(
         result.emplace_back(mediaResult);
     }
     CHECK_AND_RETURN_RET_LOG(ret == E_OK, ret, "Failed to OnDownloadAsset (unified), ret: %{public}d", ret);
+    return ret;
+}
+
+int32_t CloudMediaDataClientHandler::UpdateStoragePath(const std::string &cloudId, const AdditionFileInfo &info)
+{
+    MEDIA_INFO_LOG("UpdateStoragePath begin, cloudId: %{public}s, isUpdate: %{public}d",
+        cloudId.c_str(), info.isUpdate);
+    CHECK_AND_RETURN_RET_LOG(info.isUpdate, E_MEDIA_CLOUD_ARGS_INVAILD, "UpdateStoragePath isUpdate is false, no-op");
+    uint32_t operationCode = static_cast<uint32_t>(CloudMediaOperationCode::CMD_UPDATE_STORAGE_PATH);
+    UpdateStoragePathReqBody reqBody;
+    reqBody.cloudId = cloudId;
+    reqBody.info = info;
+    int32_t ret =
+        IPC::UserDefineIPCClient().SetUserId(userId_).SetTraceId(this->traceId_)
+            .SetHeader(GetHeader()).Post(operationCode, reqBody);
+    if (ret != E_OK) {
+        MEDIA_ERR_LOG("Failed to UpdateStoragePath, ret: %{public}d", ret);
+    }
     return ret;
 }
 // LCOV_EXCL_STOP
